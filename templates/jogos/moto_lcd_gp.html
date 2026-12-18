@@ -1,0 +1,386 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Moto LCD GP</title>
+  <style>
+    * { box-sizing: border-box; user-select: none; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: #121518;
+      display: grid;
+      place-items: center;
+      font-family: "Courier New", monospace;
+    }
+    .bezel {
+      background: #1e2226;
+      padding: 16px;
+      border-radius: 14px;
+      border: 2px solid #2f353b;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.75);
+      width: 480px;
+      max-width: 94vw;
+    }
+    .screen {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 4 / 3;
+      background: #9aa262;
+      border: 4px solid #0b0d0f;
+      overflow: hidden;
+    }
+    .bg-lcd {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      pointer-events: none;
+    }
+    canvas {
+      position: relative;
+      z-index: 2;
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+    .hud-controls {
+      position: absolute;
+      left: 50%;
+      bottom: 14px;
+      transform: translateX(-50%);
+      display: flex;
+      gap: 14px;
+      align-items: center;
+      z-index: 4;
+    }
+    .pad-btn {
+      width: 44px;
+      height: 44px;
+      border-radius: 50%;
+      border: 2px solid rgba(255, 255, 255, 0.75);
+      background: rgba(18, 21, 24, 0.65);
+      color: #fff;
+      font-size: 18px;
+      font-weight: bold;
+      cursor: pointer;
+      display: grid;
+      place-items: center;
+    }
+    .pad-btn:active { transform: scale(0.94); }
+    .pad-btn.turbo {
+      width: 48px;
+      height: 48px;
+      font-size: 13px;
+      background: rgba(185, 38, 28, 0.78);
+    }
+    .footer-bar {
+      margin-top: 10px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      color: #9ba3ab;
+      font-size: 12px;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .footer-bar a { color: #58a6ff; text-decoration: none; }
+    .footer-bar button {
+      background: #2c3136;
+      color: #e6edf3;
+      border: 1px solid #444c56;
+      border-radius: 6px;
+      padding: 4px 10px;
+      font-family: inherit;
+      font-size: 11px;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <div class="bezel">
+    <div class="screen">
+      <!-- Substitua /static/lcd80/moto_lcd_bg.jpg pela imagem gerada salva na sua pasta static -->
+      <img class="bg-lcd" id="bgImg" src="/static/lcd80/moto_lcd_bg.jpg" alt="Cenário LCD de corrida de motos" />
+      <canvas id="lcd" width="480" height="360"></canvas>
+      <div class="hud-controls">
+        <button class="pad-btn" id="btnLeft" title="Esquerda (←)">←</button>
+        <button class="pad-btn turbo" id="btnBoost" title="Acelerar / Reiniciar (Espaço)">▶</button>
+        <button class="pad-btn" id="btnRight" title="Direita (→)">→</button>
+      </div>
+    </div>
+    <div class="footer-bar">
+      <a href="/">← Menu</a>
+      <span id="statusText">SETAS ← → • ESPAÇO ACELERA</span>
+      <button id="btnReset">REINICIAR</button>
+    </div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById("lcd");
+    const ctx = canvas.getContext("2d");
+    const bgImg = document.getElementById("bgImg");
+
+    let hasCustomBg = false;
+    bgImg.onload = () => { hasCustomBg = true; };
+    bgImg.onerror = () => { hasCustomBg = false; };
+
+    let state = {
+      score: 0,
+      speedLevel: 2,
+      fuel: 100,
+      playerLane: 1, // 0, 1, 2
+      boost: false,
+      rivals: [],
+      tick: 0,
+      gameOver: false
+    };
+
+    let audioCtx = null;
+    function beep(freq = 150, dur = 0.035) {
+      try {
+        audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+        const o = audioCtx.createOscillator();
+        const g = audioCtx.createGain();
+        o.type = "square";
+        o.frequency.value = freq;
+        g.gain.value = 0.025;
+        o.connect(g);
+        g.connect(audioCtx.destination);
+        o.start();
+        o.stop(audioCtx.currentTime + dur);
+      } catch (_) {}
+    }
+
+    function resetGame() {
+      state = {
+        score: 0,
+        speedLevel: 2,
+        fuel: 100,
+        playerLane: 1,
+        boost: false,
+        rivals: [],
+        tick: 0,
+        gameOver: false
+      };
+      document.getElementById("statusText").textContent = "SETAS ← → • ESPAÇO ACELERA";
+    }
+
+    function steer(dir) {
+      if (state.gameOver) return;
+      state.playerLane = Math.max(0, Math.min(2, state.playerLane + dir));
+      beep(210, 0.035);
+    }
+
+    function update() {
+      if (state.gameOver) return;
+      state.tick++;
+
+      state.speedLevel = state.boost ? 6 : Math.min(5, 2 + Math.floor(state.score / 1200));
+      state.fuel = Math.max(0, state.fuel - (state.boost ? 0.15 : 0.065));
+
+      if (state.fuel <= 0) {
+        state.gameOver = true;
+        document.getElementById("statusText").textContent = "SEM FUEL — ESPAÇO REINICIA";
+        return;
+      }
+
+      if (state.tick % (state.boost ? 16 : 26) === 0) {
+        state.score += 100;
+        if (state.score % 1000 === 0) {
+          state.fuel = Math.min(100, state.fuel + 30);
+        }
+      }
+
+      const spawnEvery = Math.max(22, 48 - state.speedLevel * 4);
+      if (state.tick % spawnEvery === 0) {
+        state.rivals.push({ lane: Math.floor(Math.random() * 3), z: 0 });
+      }
+
+      const dz = 0.013 + state.speedLevel * 0.0045;
+      for (let i = state.rivals.length - 1; i >= 0; i--) {
+        const r = state.rivals[i];
+        r.z += dz;
+        if (r.z >= 0.80 && r.z <= 0.96 && r.lane === state.playerLane) {
+          state.gameOver = true;
+          beep(80, 0.2);
+          document.getElementById("statusText").textContent = "COLISÃO! ESPAÇO REINICIA";
+          return;
+        }
+        if (r.z > 1.06) state.rivals.splice(i, 1);
+      }
+    }
+
+    function lanePos(t, lane) {
+      const curve = Math.sin(t * 4.0 + state.tick * (0.02 + state.speedLevel * 0.004)) * 38 * t;
+      const cx = canvas.width * 0.5 + curve;
+      const spread = 24 + t * 115;
+      const offsets = [-0.65, 0, 0.65];
+      return {
+        x: cx + spread * offsets[lane],
+        y: 95 + t * 215,
+        scale: 0.45 + t * 1.05
+      };
+    }
+
+    function drawPixelBike(x, y, scale, tilt) {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(tilt);
+      ctx.scale(scale, scale);
+
+      // Matriz LCD escura em blocos nítidos
+      const px = 4;
+      const grid = [
+        "..XX..",
+        ".XXXX.",
+        ".XXXX.",
+        "XXXXXX",
+        "XXXXXX",
+        ".XXXX.",
+        ".X..X.",
+        "XX..XX"
+      ];
+      ctx.fillStyle = "#171914";
+      for (let r = 0; r < grid.length; r++) {
+        for (let c = 0; c < grid[r].length; c++) {
+          if (grid[r][c] === "X") {
+            ctx.fillRect((c - 3) * px, (r - 4) * px, px - 0.5, px - 0.5);
+          }
+        }
+      }
+      ctx.restore();
+    }
+
+    function drawFallbackRoad() {
+      ctx.fillStyle = "#6e8844";
+      ctx.fillRect(0, 72, canvas.width, canvas.height - 72);
+
+      const steps = 28;
+      for (let i = 0; i < steps; i++) {
+        const t0 = i / steps;
+        const t1 = (i + 1) / steps;
+        const y0 = 72 + t0 * (canvas.height - 72);
+        const y1 = 72 + t1 * (canvas.height - 72);
+        const c0 = canvas.width * 0.5 + Math.sin(t0 * 4 + state.tick * 0.02) * 38 * t0;
+        const c1 = canvas.width * 0.5 + Math.sin(t1 * 4 + state.tick * 0.02) * 38 * t1;
+        const w0 = 32 + t0 * 145;
+        const w1 = 32 + t1 * 145;
+
+        ctx.fillStyle = "#b8a65e";
+        ctx.beginPath();
+        ctx.moveTo(c0 - w0, y0);
+        ctx.lineTo(c0 + w0, y0);
+        ctx.lineTo(c1 + w1, y1);
+        ctx.lineTo(c1 - w1, y1);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+
+    function drawHud() {
+      ctx.fillStyle = "#b5be7e";
+      ctx.fillRect(0, 0, canvas.width, 72);
+      ctx.strokeStyle = "#2b2f24";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(0, 72);
+      ctx.lineTo(canvas.width, 72);
+      ctx.stroke();
+
+      // Placar
+      ctx.fillStyle = "#181b14";
+      ctx.font = "bold 34px 'Courier New', monospace";
+      ctx.fillText(String(state.score).padStart(4, "0"), 20, 44);
+
+      // SPEED bars
+      for (let i = 0; i < 6; i++) {
+        ctx.fillStyle = i < state.speedLevel ? "#181b14" : "rgba(24,27,20,0.2)";
+        ctx.save();
+        ctx.translate(155 + i * 16, 40);
+        ctx.rotate(-0.45);
+        ctx.fillRect(-5, -20, 9, 22);
+        ctx.restore();
+      }
+      ctx.fillStyle = "#181b14";
+      ctx.font = "bold 12px 'Courier New', monospace";
+      ctx.fillText("SPEED", 165, 62);
+
+      // FUEL gauge
+      const fx = 315;
+      const fy = 44;
+      ctx.strokeStyle = "#181b14";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(fx, fy, 24, Math.PI * 1.1, Math.PI * 1.9);
+      ctx.stroke();
+      const ang = Math.PI * 1.85 - (state.fuel / 100) * Math.PI * 0.7;
+      ctx.beginPath();
+      ctx.moveTo(fx, fy);
+      ctx.lineTo(fx + Math.cos(ang) * 20, fy + Math.sin(ang) * 20);
+      ctx.stroke();
+      ctx.font = "bold 12px 'Courier New', monospace";
+      ctx.fillText("FUEL", fx - 14, 64);
+    }
+
+    function render() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      if (!hasCustomBg) {
+        drawFallbackRoad();
+      }
+      drawHud();
+
+      const ordered = [...state.rivals].sort((a, b) => a.z - b.z);
+      for (const r of ordered) {
+        const p = lanePos(Math.max(0.05, Math.min(1, r.z)), r.lane);
+        drawPixelBike(p.x, p.y, p.scale, 0);
+      }
+
+      const player = lanePos(0.88, state.playerLane);
+      drawPixelBike(player.x, player.y, 1.35, (state.playerLane - 1) * 0.14);
+
+      if (state.gameOver) {
+        ctx.fillStyle = "rgba(15, 18, 12, 0.78)";
+        ctx.fillRect(65, 145, 350, 74);
+        ctx.fillStyle = "#f2f5e4";
+        ctx.font = "bold 24px 'Courier New', monospace";
+        ctx.fillText("GAME OVER", 172, 176);
+        ctx.font = "bold 13px 'Courier New', monospace";
+        ctx.fillText("PRESSIONE ESPAÇO OU ▶", 142, 202);
+      }
+    }
+
+    function loop() {
+      update();
+      render();
+      requestAnimationFrame(loop);
+    }
+
+    document.getElementById("btnLeft").onclick = () => steer(-1);
+    document.getElementById("btnRight").onclick = () => steer(1);
+    document.getElementById("btnBoost").onclick = () => {
+      if (state.gameOver) resetGame();
+      else { state.boost = !state.boost; beep(250, 0.04); }
+    };
+    document.getElementById("btnReset").onclick = resetGame;
+
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowLeft" || e.key === "a" || e.key === "A") steer(-1);
+      if (e.key === "ArrowRight" || e.key === "d" || e.key === "D") steer(1);
+      if (e.key === " " || e.key === "ArrowUp") {
+        e.preventDefault();
+        if (state.gameOver) resetGame();
+        else state.boost = true;
+      }
+    });
+    window.addEventListener("keyup", (e) => {
+      if (e.key === " " || e.key === "ArrowUp") state.boost = false;
+    });
+
+    loop();
+  </script>
+</body>
+</html>

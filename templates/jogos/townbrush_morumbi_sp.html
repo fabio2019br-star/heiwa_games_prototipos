@@ -1,0 +1,799 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Townbrush SP — Morumbi Edition</title>
+  <style>
+    :root {
+      --bg: #14171c;
+      --panel: rgba(20, 24, 31, 0.9);
+      --text: #f3efe6;
+      --muted: #b7b0a2;
+      --accent: #e09f5a;
+      --border: rgba(255, 255, 255, 0.14);
+    }
+    * { box-sizing: border-box; user-select: none; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      overflow: hidden;
+      height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    #stage {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    canvas {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      image-rendering: pixelated;
+      image-rendering: crisp-edges;
+      cursor: none;
+    }
+    .hud {
+      position: fixed;
+      inset: 14px;
+      pointer-events: none;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+    .hud-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .panel {
+      pointer-events: auto;
+      background: var(--panel);
+      backdrop-filter: blur(8px);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 7px 11px;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.38);
+    }
+    button, input[type="range"] { pointer-events: auto; }
+    button {
+      background: rgba(255,255,255,0.06);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 6px 9px;
+      font-family: inherit;
+      font-size: 11.5px;
+      cursor: pointer;
+      transition: transform 0.08s ease, background 0.15s ease, border-color 0.15s ease;
+    }
+    button:hover { background: rgba(255,255,255,0.13); }
+    button:active { transform: scale(0.96); }
+    button.active {
+      background: rgba(224, 159, 90, 0.24);
+      border-color: var(--accent);
+      color: #ffe5c2;
+    }
+    .stat {
+      font-size: 11.5px;
+      color: var(--muted);
+      padding: 0 3px;
+    }
+    .stat strong { color: var(--text); }
+    label {
+      font-size: 11px;
+      color: var(--muted);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    #toast {
+      position: fixed;
+      left: 50%;
+      bottom: 72px;
+      transform: translateX(-50%) translateY(8px);
+      background: rgba(18, 22, 28, 0.94);
+      border: 1px solid var(--border);
+      padding: 7px 14px;
+      border-radius: 999px;
+      font-size: 12px;
+      opacity: 0;
+      transition: opacity 0.2s ease, transform 0.2s ease;
+      pointer-events: none;
+    }
+    #toast.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+  </style>
+</head>
+<body>
+  <div id="stage">
+    <canvas id="game"></canvas>
+  </div>
+
+  <div class="hud">
+    <div class="hud-row">
+      <div class="panel">
+        <button id="tool-mansions" class="active" data-tool="mansions">Mansões</button>
+        <button id="tool-condos" data-tool="condos">Torres</button>
+        <button id="tool-trees" data-tool="trees">Bosque</button>
+        <button id="tool-avenue" data-tool="avenue">Via/Ponte</button>
+        <button id="tool-park" data-tool="park">Praças</button>
+        <button id="tool-erase" data-tool="erase">Apagar</button>
+      </div>
+
+      <div class="panel">
+        <span class="stat">Prédios: <strong id="count-buildings">0</strong></span>
+        <span class="stat">Árvores: <strong id="count-trees">0</strong></span>
+        <button id="btn-labels" class="active">Rótulos</button>
+        <button id="btn-sound" class="active">Som: ON</button>
+        <button id="btn-undo">Desfazer</button>
+        <button id="btn-regen">Reset Morumbi</button>
+        <button id="btn-save">PNG</button>
+      </div>
+    </div>
+
+    <div class="hud-row">
+      <div class="panel">
+        <label>
+          Pincel
+          <input id="brush-size" type="range" min="12" max="52" value="24" />
+        </label>
+        <label>
+          Luz
+          <input id="sun-angle" type="range" min="0" max="100" value="40" />
+        </label>
+      </div>
+      <div class="panel">
+        <span class="stat">Morumbi · Pinheiros · Estaiada · Arrasta p/ pintar · Roda: pincel · Dir.: apagar</span>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast">Morumbi atualizado</div>
+
+  <script>
+    const VW = 320;
+    const VH = 568;
+    const canvas = document.getElementById("game");
+    const ctx = canvas.getContext("2d", { alpha: false });
+    canvas.width = VW;
+    canvas.height = VH;
+
+    const state = {
+      tool: "mansions",
+      brushRadius: 24,
+      sun: 0.4,
+      showLabels: true,
+      pointer: { x: VW * 0.5, y: VH * 0.5, inside: false, down: false, right: false },
+      strokeBuilt: 0,
+      strokeActive: false,
+      water: new Uint8Array(VW * VH),
+      road: new Uint8Array(VW * VH),
+      park: new Uint8Array(VW * VH),
+      props: [], // mansion, condo, tower_estaiada, stadium, tree, ipê
+      history: [],
+      boats: [],
+      cars: [],
+      time: 0,
+      sound: true
+    };
+
+    let audioCtx = null;
+    function playPlop(pitch = 330) {
+      if (!state.sound) return;
+      if (!audioCtx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return;
+        audioCtx = new AC();
+      }
+      if (audioCtx.state === "suspended") audioCtx.resume();
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(pitch, audioCtx.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(pitch * 1.32, audioCtx.currentTime + 0.055);
+      gain.gain.setValueAtTime(0.028, audioCtx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.0008, audioCtx.currentTime + 0.085);
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start();
+      osc.stop(audioCtx.currentTime + 0.095);
+    }
+
+    function showToast(msg) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.classList.add("show");
+      clearTimeout(showToast._t);
+      showToast._t = setTimeout(() => el.classList.remove("show"), 1600);
+    }
+
+    function hash2(x, y) {
+      let n = Math.imul(x, 374761393) + Math.imul(y, 668265263);
+      n = (n ^ (n >>> 13)) * 1274126177;
+      return ((n ^ (n >>> 16)) >>> 0) / 4294967295;
+    }
+
+    // Curva aproximada do Rio Pinheiros no mapa estilizado do Morumbi
+    function riverXAtY(y) {
+      const t = y / VH;
+      return VW * (0.76 + Math.sin(t * 3.1 + 0.4) * 0.07 - t * 0.05);
+    }
+
+    function stampRoadSegment(x0, y0, x1, y1, halfW = 2.2) {
+      const steps = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) * 1.4));
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps;
+        const cx = x0 + (x1 - x0) * t;
+        const cy = y0 + (y1 - y0) * t;
+        const r = Math.ceil(halfW);
+        for (let dy = -r; dy <= r; dy++) {
+          for (let dx = -r; dx <= r; dx++) {
+            if (dx * dx + dy * dy <= halfW * halfW) {
+              const px = Math.floor(cx + dx);
+              const py = Math.floor(cy + dy);
+              if (px >= 0 && px < VW && py >= 42 && py < VH) {
+                state.road[py * VW + px] = 1;
+              }
+            }
+          }
+        }
+      }
+    }
+
+    function generateMorumbi() {
+      state.props = [];
+      state.history = [];
+      state.water.fill(0);
+      state.road.fill(0);
+      state.park.fill(0);
+
+      // 1. Rio Pinheiros à direita
+      for (let y = 42; y < VH; y++) {
+        const rx = riverXAtY(y);
+        const w = 13 + Math.sin(y * 0.04) * 2.5;
+        for (let x = Math.floor(rx - w); x <= Math.ceil(rx + w); x++) {
+          if (x >= 0 && x < VW) {
+            state.water[y * VW + x] = 1;
+          }
+        }
+      }
+
+      // 2. Parques característicos (Parque Burle Marx / áreas verdes)
+      const parks = [
+        { cx: 118, cy: 438, rx: 34, ry: 22 },
+        { cx: 56, cy: 268, rx: 22, ry: 18 },
+        { cx: 175, cy: 192, rx: 18, ry: 14 }
+      ];
+      for (let y = 42; y < VH; y++) {
+        for (let x = 0; x < VW; x++) {
+          const idx = y * VW + x;
+          if (state.water[idx]) continue;
+          for (const pk of parks) {
+            const d = ((x - pk.cx) / pk.rx) ** 2 + ((y - pk.cy) / pk.ry) ** 2;
+            if (d < 1.0) state.park[idx] = 1;
+          }
+        }
+      }
+
+      // 3. Malha viária inspirada no Morumbi
+      // Marginal Pinheiros
+      for (let y = 44; y < VH - 4; y += 8) {
+        const rx0 = riverXAtY(y) - 17;
+        const rx1 = riverXAtY(y + 8) - 17;
+        stampRoadSegment(rx0, y, rx1, y + 8, 2.4);
+      }
+
+      // Av. Giovanni Gronchi (diagonal principal)
+      stampRoadSegment(16, 488, 246, 266, 2.6);
+      // Av. Morumbi
+      stampRoadSegment(48, 128, 244, 266, 2.5);
+      // Av. Francisco Morato
+      stampRoadSegment(12, 342, 185, 322, 2.1);
+      // Av. Dr. Alberto Penteado / Jorge João Saad
+      stampRoadSegment(106, 178, 142, 405, 1.9);
+      // Av. Luis Carlos Berrini (eixo norte/sul junto à margem)
+      stampRoadSegment(232, 58, 246, 266, 2.3);
+      // Ponte Estaiada (ligação sobre o rio)
+      stampRoadSegment(228, 232, 286, 224, 3.0);
+      // Ponte Cidade Jardim
+      stampRoadSegment(224, 152, 284, 146, 2.4);
+      // Ponte Morumbi
+      stampRoadSegment(236, 336, 294, 330, 2.4);
+
+      // 4. Marcos icônicos
+      // Ponte Estaiada (estai + tabuleiro)
+      state.props.push({
+        x: 256, y: 228, type: "estaiada", w: 12, h: 46, tint: 0
+      });
+      // Estádio Cícero Pompeu de Toledo (Morumbi)
+      state.props.push({
+        x: 92, y: 392, type: "stadium", w: 38, h: 16, tint: 0
+      });
+      // Palácio dos Bandeirantes (área institucional)
+      state.props.push({
+        x: 170, y: 298, type: "mansion", w: 22, h: 12, tint: 1
+      });
+
+      // 5. Densidade inicial de mansões, condomínios e árvores
+      for (let i = 0; i < 160; i++) {
+        const x = 14 + Math.floor(Math.random() * (VW - 28));
+        const y = 62 + Math.floor(Math.random() * (VH - 78));
+        if (isWater(x, y) || isRoad(x, y)) continue;
+        const nearRiver = Math.abs(x - riverXAtY(y)) < 48;
+        const isParkArea = state.park[y * VW + x] === 1;
+        let type = "tree";
+        if (isParkArea) {
+          type = Math.random() < 0.25 ? "ipe" : "tree";
+        } else if (nearRiver && y < 320) {
+          type = Math.random() < 0.65 ? "condo" : "tree";
+        } else {
+          const r = Math.random();
+          if (r < 0.36) type = "mansion";
+          else if (r < 0.56) type = "condo";
+          else if (r < 0.68) type = "ipe";
+          else type = "tree";
+        }
+        state.props.push({
+          x, y, type,
+          w: type === "condo" ? 9 + Math.floor(Math.random() * 5) : 7 + Math.floor(Math.random() * 6),
+          h: type === "condo" ? 24 + Math.floor(Math.random() * 20) : (type === "mansion" ? 8 + Math.floor(Math.random() * 6) : 9 + Math.floor(Math.random() * 5)),
+          tint: Math.floor(Math.random() * 4)
+        });
+      }
+
+      state.boats = Array.from({ length: 4 }, (_, i) => ({
+        t: i * 0.25 + Math.random() * 0.15,
+        speed: 0.015 + Math.random() * 0.008
+      }));
+
+      state.cars = Array.from({ length: 18 }, (_, i) => ({
+        axis: i % 2 === 0 ? "marginal" : "gronchi",
+        t: Math.random(),
+        dir: i % 3 === 0 ? -1 : 1,
+        speed: 0.08 + Math.random() * 0.08
+      }));
+
+      updateStats();
+    }
+
+    function isWater(x, y) {
+      const ix = Math.max(0, Math.min(VW - 1, Math.floor(x)));
+      const iy = Math.max(0, Math.min(VH - 1, Math.floor(y)));
+      return state.water[iy * VW + ix] === 1;
+    }
+
+    function isRoad(x, y) {
+      const ix = Math.max(0, Math.min(VW - 1, Math.floor(x)));
+      const iy = Math.max(0, Math.min(VH - 1, Math.floor(y)));
+      return state.road[iy * VW + ix] === 1;
+    }
+
+    function snapshot() {
+      state.history.push({
+        water: new Uint8Array(state.water),
+        road: new Uint8Array(state.road),
+        park: new Uint8Array(state.park),
+        props: state.props.map(p => ({ ...p }))
+      });
+      if (state.history.length > 25) state.history.shift();
+    }
+
+    function undo() {
+      const prev = state.history.pop();
+      if (!prev) return;
+      state.water = prev.water;
+      state.road = prev.road;
+      state.park = prev.park;
+      state.props = prev.props;
+      updateStats();
+      showToast("Desfeito");
+    }
+
+    function paintAt(x, y, tool) {
+      const r = state.brushRadius;
+      const r2 = r * r;
+
+      if (tool === "avenue") {
+        for (let dy = -r; dy <= r; dy++) {
+          for (let dx = -r; dx <= r; dx++) {
+            if (dx * dx + dy * dy <= r2 * 0.22) {
+              const px = Math.floor(x + dx);
+              const py = Math.floor(y + dy);
+              if (px >= 0 && px < VW && py >= 42 && py < VH) {
+                state.road[py * VW + px] = 1;
+              }
+            }
+          }
+        }
+        state.props = state.props.filter(p => !isRoad(p.x, p.y) || p.type === "estaiada");
+        playPlop(250);
+        return;
+      }
+
+      if (tool === "park") {
+        for (let dy = -r; dy <= r; dy++) {
+          for (let dx = -r; dx <= r; dx++) {
+            if (dx * dx + dy * dy <= r2) {
+              const px = Math.floor(x + dx);
+              const py = Math.floor(y + dy);
+              if (px >= 0 && px < VW && py >= 42 && py < VH && !state.water[py * VW + px]) {
+                state.park[py * VW + px] = 1;
+                state.road[py * VW + px] = 0;
+              }
+            }
+          }
+        }
+        return;
+      }
+
+      if (tool === "erase") {
+        const before = state.props.length;
+        state.props = state.props.filter(p =>
+          p.type === "estaiada" || p.type === "stadium" || (p.x - x) ** 2 + (p.y - y) ** 2 > r2
+        );
+        if (state.props.length !== before) playPlop(200);
+        return;
+      }
+
+      const attempts = Math.max(2, Math.floor(r * 0.3));
+      for (let i = 0; i < attempts; i++) {
+        const ang = Math.random() * Math.PI * 2;
+        const dist = Math.sqrt(Math.random()) * r * 0.85;
+        const px = x + Math.cos(ang) * dist;
+        const py = y + Math.sin(ang) * dist;
+        if (px < 8 || px > VW - 8 || py < 50 || py > VH - 8) continue;
+        if (isWater(px, py) || isRoad(px, py)) continue;
+
+        const minSep = tool === "condos" ? 11 : 6.2;
+        if (state.props.some(p => (p.x - px) ** 2 + (p.y - py) ** 2 < minSep * minSep)) continue;
+
+        let type = "tree";
+        let w = 8, h = 10;
+        if (tool === "mansions") {
+          type = Math.random() < 0.72 ? "mansion" : (Math.random() < 0.5 ? "ipe" : "tree");
+          w = type === "mansion" ? 10 + Math.floor(Math.random() * 7) : 7 + Math.floor(Math.random() * 4);
+          h = type === "mansion" ? 8 + Math.floor(Math.random() * 6) : 9 + Math.floor(Math.random() * 5);
+        } else if (tool === "condos") {
+          type = "condo";
+          w = 8 + Math.floor(Math.random() * 5);
+          h = 26 + Math.floor(Math.random() * 24);
+        } else if (tool === "trees") {
+          type = Math.random() < 0.35 ? "ipe" : "tree";
+          w = 8 + Math.floor(Math.random() * 5);
+          h = 10 + Math.floor(Math.random() * 5);
+        }
+
+        state.props.push({
+          x: Math.round(px),
+          y: Math.round(py),
+          type, w, h,
+          tint: Math.floor(Math.random() * 4)
+        });
+        if (type === "mansion" || type === "condo") state.strokeBuilt++;
+        playPlop(290 + Math.random() * 190);
+      }
+    }
+
+    function updateStats() {
+      const buildings = state.props.filter(p => p.type === "mansion" || p.type === "condo" || p.type === "stadium").length;
+      const trees = state.props.length - buildings;
+      document.getElementById("count-buildings").textContent = buildings;
+      document.getElementById("count-trees").textContent = trees;
+    }
+
+    const terrainCanvas = document.createElement("canvas");
+    terrainCanvas.width = VW;
+    terrainCanvas.height = VH;
+    const tCtx = terrainCanvas.getContext("2d");
+    const terrainImg = tCtx.createImageData(VW, VH);
+
+    function rebuildTerrain() {
+      const d = terrainImg.data;
+      const sunShift = (state.sun - 0.5) * 24;
+      for (let y = 0; y < VH; y++) {
+        for (let x = 0; x < VW; x++) {
+          const idx = y * VW + x;
+          const p = idx * 4;
+          const grain = (hash2(x, y) - 0.5) * 10;
+
+          if (y < 42) {
+            const t = y / 42;
+            d[p] = 172 + t * 34;
+            d[p + 1] = 192 + t * 18;
+            d[p + 2] = 198 + t * 8;
+            d[p + 3] = 255;
+          } else if (state.water[idx]) {
+            const ripple = Math.sin(x * 0.2 + state.time * 2.2 + y * 0.08) * 6;
+            d[p] = Math.max(0, Math.min(255, 76 + ripple + grain));
+            d[p + 1] = Math.max(0, Math.min(255, 124 + ripple + grain));
+            d[p + 2] = Math.max(0, Math.min(255, 146 + ripple + grain));
+            d[p + 3] = 255;
+          } else if (state.road[idx]) {
+            d[p] = 74 + grain * 0.4;
+            d[p + 1] = 78 + grain * 0.4;
+            d[p + 2] = 86 + grain * 0.4;
+            d[p + 3] = 255;
+          } else if (state.park[idx]) {
+            d[p] = Math.max(0, Math.min(255, 104 + sunShift * 0.3 + grain));
+            d[p + 1] = Math.max(0, Math.min(255, 148 + grain));
+            d[p + 2] = Math.max(0, Math.min(255, 84 + grain));
+            d[p + 3] = 255;
+          } else {
+            // Quarteirões urbanos quentes do Morumbi
+            d[p] = Math.max(0, Math.min(255, 152 + sunShift * 0.4 + grain));
+            d[p + 1] = Math.max(0, Math.min(255, 156 + grain));
+            d[p + 2] = Math.max(0, Math.min(255, 126 + grain));
+            d[p + 3] = 255;
+          }
+        }
+      }
+      tCtx.putImageData(terrainImg, 0, 0);
+    }
+
+    function drawProp(p) {
+      const x = Math.round(p.x);
+      const y = Math.round(p.y);
+      const shadowDx = Math.round((state.sun - 0.5) * p.h * 0.65);
+      const shadowDy = Math.round(p.h * 0.22);
+
+      if (p.type === "stadium") {
+        ctx.fillStyle = "rgba(30,34,38,0.35)";
+        ctx.beginPath();
+        ctx.ellipse(x + 2, y + 2, p.w * 0.55, p.h * 0.55, -0.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#e6dfd3";
+        ctx.beginPath();
+        ctx.ellipse(x, y - 3, p.w * 0.52, p.h * 0.5, -0.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#4d8a4b";
+        ctx.beginPath();
+        ctx.ellipse(x, y - 3, p.w * 0.34, p.h * 0.32, -0.2, 0, Math.PI * 2);
+        ctx.fill();
+        return;
+      }
+
+      if (p.type === "estaiada") {
+        // Tabuleiro e mastro X azul/branco
+        ctx.fillStyle = "#5c6470";
+        ctx.fillRect(x - 32, y - 4, 64, 5);
+        ctx.strokeStyle = "#dce8f5";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(x - 8, y - 4);
+        ctx.lineTo(x, y - p.h);
+        ctx.lineTo(x + 8, y - 4);
+        ctx.stroke();
+        ctx.strokeStyle = "rgba(255,255,255,0.7)";
+        ctx.lineWidth = 0.8;
+        for (let i = -3; i <= 3; i++) {
+          ctx.beginPath();
+          ctx.moveTo(x, y - p.h + 8);
+          ctx.lineTo(x + i * 8, y - 2);
+          ctx.stroke();
+        }
+        return;
+      }
+
+      // Sombra
+      ctx.fillStyle = "rgba(32, 38, 34, 0.28)";
+      ctx.fillRect(x - Math.floor(p.w * 0.5) + shadowDx, y - 2 + shadowDy, p.w, Math.max(2, Math.floor(p.h * 0.25)));
+
+      if (p.type === "tree" || p.type === "ipe") {
+        ctx.fillStyle = "#674934";
+        ctx.fillRect(x - 1, y - 3, 2, 4);
+        if (p.type === "ipe") {
+          const ipeColors = ["#e5b84b", "#d978a8", "#f2cf66", "#c86b9a"];
+          ctx.fillStyle = ipeColors[p.tint % ipeColors.length];
+        } else {
+          const greens = ["#436b3b", "#578248", "#6d9654", "#385b33"];
+          ctx.fillStyle = greens[p.tint % greens.length];
+        }
+        ctx.beginPath();
+        ctx.arc(x, y - p.h * 0.55, p.w * 0.55, 0, Math.PI * 2);
+        ctx.fill();
+        return;
+      }
+
+      if (p.type === "condo") {
+        const glass = ["#8ab0c4", "#9fb8c4", "#769cb0", "#b3c7d1"];
+        ctx.fillStyle = glass[p.tint % glass.length];
+        ctx.fillRect(x - Math.floor(p.w / 2), y - p.h, p.w, p.h);
+        ctx.fillStyle = "rgba(255,255,255,0.28)";
+        ctx.fillRect(x - Math.floor(p.w / 2), y - p.h, 2, p.h);
+        ctx.fillStyle = "#2b3942";
+        for (let wy = y - p.h + 3; wy < y - 3; wy += 5) {
+          ctx.fillRect(x - Math.floor(p.w / 2) + 2, wy, p.w - 4, 2);
+        }
+        return;
+      }
+
+      // Mansão / residência
+      const walls = ["#efe3ce", "#e3d4bc", "#d8c7ab", "#f5ebd9"];
+      ctx.fillStyle = walls[p.tint % walls.length];
+      ctx.fillRect(x - Math.floor(p.w / 2), y - p.h, p.w, p.h);
+      const roofs = ["#b95a3b", "#4e6270", "#9e4d36", "#5e6f7a"];
+      ctx.fillStyle = roofs[p.tint % roofs.length];
+      ctx.fillRect(x - Math.floor(p.w / 2) - 1, y - p.h - 3, p.w + 2, 4);
+    }
+
+    function drawLabels() {
+      if (!state.showLabels) return;
+      ctx.save();
+      ctx.font = "bold 7px monospace";
+      ctx.textAlign = "center";
+      const tags = [
+        { x: 92, y: 374, text: "MORUMBI" },
+        { x: 256, y: 175, text: "ESTAIADA" },
+        { x: 118, y: 468, text: "BURLE MARX" },
+        { x: 274, y: 110, text: "RIO PINHEIROS" }
+      ];
+      for (const t of tags) {
+        const w = ctx.measureText(t.text).width + 6;
+        ctx.fillStyle = "rgba(18, 22, 28, 0.78)";
+        ctx.fillRect(t.x - w / 2, t.y - 7, w, 9);
+        ctx.fillStyle = "#f4e8d2";
+        ctx.fillText(t.text, t.x, t.y);
+      }
+      ctx.restore();
+    }
+
+    function render() {
+      state.time += 0.016;
+      rebuildTerrain();
+      ctx.drawImage(terrainCanvas, 0, 0);
+
+      // Barcos no Rio Pinheiros
+      ctx.fillStyle = "#f2ede4";
+      for (const b of state.boats) {
+        b.t = (b.t + b.speed * 0.016) % 1;
+        const by = 48 + b.t * (VH - 58);
+        const bx = riverXAtY(by);
+        ctx.fillRect(Math.round(bx), Math.round(by), 5, 2);
+      }
+
+      // Trânsito leve nas vias
+      for (const c of state.cars) {
+        c.t = (c.t + c.speed * 0.016 * c.dir + 1) % 1;
+        let cx, cy;
+        if (c.axis === "marginal") {
+          cy = 50 + c.t * (VH - 64);
+          cx = riverXAtY(cy) - 17;
+        } else {
+          cx = 20 + c.t * 220;
+          cy = 484 - c.t * 214;
+        }
+        ctx.fillStyle = c.dir > 0 ? "#ffd166" : "#ff6b6b";
+        ctx.fillRect(Math.round(cx), Math.round(cy), 3, 2);
+      }
+
+      const sorted = [...state.props].sort((a, b) => a.y - b.y);
+      for (const p of sorted) drawProp(p);
+
+      drawLabels();
+
+      if (state.pointer.inside) {
+        ctx.save();
+        ctx.strokeStyle = state.tool === "erase" ? "rgba(255,110,110,0.92)" : "rgba(255,255,255,0.92)";
+        ctx.lineWidth = 1.4;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.ellipse(state.pointer.x, state.pointer.y, state.brushRadius, state.brushRadius * 0.65, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      requestAnimationFrame(render);
+    }
+
+    function toVirtual(e) {
+      const rect = canvas.getBoundingClientRect();
+      return {
+        x: ((e.clientX - rect.left) / rect.width) * VW,
+        y: ((e.clientY - rect.top) / rect.height) * VH
+      };
+    }
+
+    canvas.addEventListener("pointermove", (e) => {
+      const pt = toVirtual(e);
+      state.pointer.x = pt.x;
+      state.pointer.y = pt.y;
+      state.pointer.inside = true;
+      if (state.pointer.down) {
+        paintAt(pt.x, pt.y, state.pointer.right ? "erase" : state.tool);
+        updateStats();
+      }
+    });
+
+    canvas.addEventListener("pointerdown", (e) => {
+      snapshot();
+      const pt = toVirtual(e);
+      state.pointer.x = pt.x;
+      state.pointer.y = pt.y;
+      state.pointer.down = true;
+      state.pointer.right = e.button === 2;
+      state.strokeBuilt = 0;
+      state.strokeActive = true;
+      paintAt(pt.x, pt.y, state.pointer.right ? "erase" : state.tool);
+      updateStats();
+    });
+
+    window.addEventListener("pointerup", () => {
+      if (state.strokeActive && state.strokeBuilt > 0) {
+        showToast(`${state.strokeBuilt} novos imóveis no Morumbi`);
+      }
+      state.pointer.down = false;
+      state.pointer.right = false;
+      state.strokeActive = false;
+    });
+
+    canvas.addEventListener("pointerleave", () => { state.pointer.inside = false; });
+    canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+
+    canvas.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      state.brushRadius = Math.max(10, Math.min(60, state.brushRadius + (e.deltaY > 0 ? -3 : 3)));
+      document.getElementById("brush-size").value = state.brushRadius;
+    }, { passive: false });
+
+    document.querySelectorAll("[data-tool]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll("[data-tool]").forEach(b => b.classList.remove("active"));
+        btn.classList.add("active");
+        state.tool = btn.dataset.tool;
+      });
+    });
+
+    document.getElementById("brush-size").addEventListener("input", (e) => {
+      state.brushRadius = Number(e.target.value);
+    });
+
+    document.getElementById("sun-angle").addEventListener("input", (e) => {
+      state.sun = Number(e.target.value) / 100;
+    });
+
+    document.getElementById("btn-labels").addEventListener("click", (e) => {
+      state.showLabels = !state.showLabels;
+      e.target.classList.toggle("active", state.showLabels);
+    });
+
+    document.getElementById("btn-undo").addEventListener("click", undo);
+    document.getElementById("btn-regen").addEventListener("click", () => {
+      generateMorumbi();
+      showToast("Mapa do Morumbi reiniciado");
+    });
+
+    document.getElementById("btn-sound").addEventListener("click", (e) => {
+      state.sound = !state.sound;
+      e.target.textContent = state.sound ? "Som: ON" : "Som: OFF";
+      e.target.classList.toggle("active", state.sound);
+    });
+
+    document.getElementById("btn-save").addEventListener("click", () => {
+      const link = document.createElement("a");
+      link.download = "townbrush-morumbi-sp.png";
+      link.href = canvas.toDataURL("image/png");
+      link.click();
+      showToast("PNG do Morumbi exportado");
+    });
+
+    generateMorumbi();
+    render();
+  </script>
+</body>
+</html>

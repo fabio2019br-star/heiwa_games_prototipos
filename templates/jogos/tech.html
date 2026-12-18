@@ -1,0 +1,679 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<title>BX3D-style Tile Deduplication Demo</title>
+<style>
+  :root { --bg:#111; --fg:#ddd; --accent:#6cf; --warn:#f96; }
+  * { box-sizing: border-box; }
+  body {
+    margin:0; padding:16px; background:var(--bg); color:var(--fg);
+    font-family: ui-monospace, Menlo, Consolas, monospace; font-size:13px;
+  }
+  h1 { font-size:15px; margin:0 0 12px; color:var(--accent); font-weight:600; }
+  .row { display:flex; gap:16px; flex-wrap:wrap; align-items:flex-start; }
+  .panel { background:#1a1a1a; border:1px solid #333; border-radius:6px; padding:10px; }
+  canvas { image-rendering: pixelated; display:block; background:#000; }
+  #stage { border:1px solid #444; }
+  .controls { display:flex; flex-direction:column; gap:8px; min-width:220px; }
+  .controls label { display:flex; justify-content:space-between; align-items:center; gap:8px; }
+  .controls input[type=range] { flex:1; }
+  button {
+    background:#222; color:var(--fg); border:1px solid #444; border-radius:4px;
+    padding:6px 10px; cursor:pointer; font-family:inherit; font-size:12px;
+  }
+  button:hover { background:#2a2a2a; border-color:var(--accent); }
+  button.active { background:var(--accent); color:#000; border-color:var(--accent); }
+  .metrics { line-height:1.6; }
+  .metrics b { color:var(--accent); }
+  .metrics .warn { color:var(--warn); }
+  #atlasWrap { max-height:420px; overflow:auto; }
+  .hint { color:#888; font-size:11px; margin-top:6px; }
+</style>
+</head>
+<body>
+
+<h1>◢ BX3D-style 3D falso — Tile Deduplication (HTML5 Canvas + JS)</h1>
+
+<div class="row">
+
+  <!-- ============ STAGE ============ -->
+  <div class="panel">
+    <canvas id="stage" width="256" height="256"></canvas>
+    <div class="hint">Frame atual (256×256 = 32×32 tiles de 8×8)</div>
+  </div>
+
+  <!-- ============ CONTROLS ============ -->
+  <div class="panel controls">
+    <div>
+      <button id="btnPlay" class="active">⏸ Pause</button>
+      <button id="btnGrid">Grid 8×8</button>
+      <button id="btnDirty">Dirty Tiles</button>
+    </div>
+
+    <label>Ângulo
+      <input type="range" id="rngAngle" min="0" max="359" value="0" step="1">
+      <span id="lblAngle">0°</span>
+    </label>
+
+    <label>Velocidade
+      <input type="range" id="rngSpeed" min="1" max="60" value="15" step="1">
+      <span id="lblSpeed">15°/s</span>
+    </label>
+
+    <div class="metrics">
+      <div>Frames pré-renderizados: <b id="mFrames">–</b></div>
+      <div>Tiles únicos no banco: <b id="mUnique">–</b></div>
+      <div>Tiles por frame: <b id="mPerFrame">–</b></div>
+      <div>Total exibido (1 frame): <b id="mShown">–</b></div>
+      <div>Taxa de compressão: <b id="mRatio">–</b></div>
+      <div>Dirty tiles (frame atual): <b id="mDirty" class="warn">–</b></div>
+    </div>
+
+    <div class="hint">
+      O pipeline 3D roda <b>uma vez</b> no início (offscreen).
+      Em tempo real só há <b>troca de índices</b> do banco de tiles.
+    </div>
+  </div>
+
+  <!-- ============ ATLAS ============ -->
+  <div class="panel">
+    <div style="margin-bottom:6px;">Atlas de tiles únicos</div>
+    <div id="atlasWrap"><canvas id="atlas" width="256" height="256"></canvas></div>
+  </div>
+
+</div>
+
+<script>
+"use strict";
+
+/* =========================================================================
+   CONFIGURAÇÃO GLOBAL
+   ========================================================================= */
+const CFG = {
+  FRAMES: 32,           // número de frames pré-renderizados (passo de 360/32 = 11.25°)
+  TILE: 8,              // tamanho do tile em pixels
+  STAGE_W: 256,
+  STAGE_H: 256,
+  // Paleta 8-bit estilo NES (4 cores base + dithering ordenado)
+  PALETTE: [
+    [ 16,  16,  32],   // 0: fundo escuro
+    [ 72,  72, 120],   // 1: sombra / azul escuro
+    [140, 160, 220],   // 2: azul médio (base)
+    [240, 240, 255],   // 3: luz / branco azulado
+  ],
+};
+
+const TILES_X = CFG.STAGE_W / CFG.TILE;  // 32
+const TILES_Y = CFG.STAGE_H / CFG.TILE;  // 32
+const TILES_PER_FRAME = TILES_X * TILES_Y; // 1024
+
+/* =========================================================================
+   BANCO DE TILES (deduplication)
+   -------------------------------------------------------------------------
+   Estrutura:
+     tileBank: Array<Uint8ClampedArray>  -> pixels RGBA (TILE*TILE*4) de cada
+                                            tile único armazenado.
+     tileMap:  Map<string, number>       -> assinatura (hash dos pixels) ->
+                                            índice no tileBank.
+     frameIndex: Array<Int32Array>       -> para cada frame pré-renderizado,
+                                            um array de TILES_PER_FRAME índices
+                                            apontando para tileBank.
+   A assinatura é uma string construída a partir dos bytes dos pixels
+   (rápido o suficiente para 32 frames × 1024 tiles = 32k tiles).
+   ========================================================================= */
+const tileBank = [];          // Array<Uint8ClampedArray>
+const tileMap  = new Map();   // Map<string, number>
+const frameIndex = [];        // Array<Int32Array> (len = FRAMES)
+
+/* =========================================================================
+   UTILITÁRIOS
+   ========================================================================= */
+function makeCanvas(w, h) {
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  return c;
+}
+
+// Hash simples dos pixels de um tile (16×16×4 = 256 bytes) para string.
+// Usamos apenas RGB (ignoramos alpha) para reduzir colisões e tamanho.
+function tileSignature(data, offset, tile) {
+  let s = '';
+  const step = 4 * tile; // bytes por linha do tile
+  for (let y = 0; y < tile; y++) {
+    for (let x = 0; x < tile; x++) {
+      const i = offset + y * step + x * 4;
+      // compacta em 3 chars base (0..255 -> 2 hex + separador)
+      s += String.fromCharCode(data[i]) +
+           String.fromCharCode(data[i+1]) +
+           String.fromCharCode(data[i+2]);
+    }
+  }
+  return s;
+}
+
+// Bayer 4×4 matrix para dithering ordenado (valores 0..15)
+const BAYER4 = [
+  [ 0,  8,  2, 10],
+  [12,  4, 14,  6],
+  [ 3, 11,  1,  9],
+  [15,  7, 13,  5],
+];
+
+// Quantiza uma cor [r,g,b] para a paleta com dithering ordenado.
+// (x,y) = posição global para o padrão de dither.
+function quantizeWithDither(r, g, b, x, y) {
+  // encontra a cor mais próxima da paleta e usa o dither para "misturar"
+  // entre as duas mais próximas. Simplificação: escolhemos a mais próxima
+  // e aplicamos um leve bias pelo dither para dar textura retrô.
+  let best = 0, bestD = Infinity;
+  for (let i = 0; i < CFG.PALETTE.length; i++) {
+    const p = CFG.PALETTE[i];
+    const dr = r - p[0], dg = g - p[1], db = b - p[2];
+    const d = dr*dr + dg*dg + db*db;
+    if (d < bestD) { bestD = d; best = i; }
+  }
+  // dither: se o pixel está "no meio" entre duas cores, alternamos
+  // conforme a matriz de Bayer. Para simplicidade, aplicamos um pequeno
+  // deslocamento de brilho antes de escolher — o efeito é visível.
+  const bayer = BAYER4[y & 3][x & 3] / 16; // 0..0.9375
+  // Ajuste de luminância: -0.5..+0.5 conforme bayer
+  const adj = (bayer - 0.5) * 40;
+  const rr = Math.max(0, Math.min(255, r + adj));
+  const gg = Math.max(0, Math.min(255, g + adj));
+  const bb = Math.max(0, Math.min(255, b + adj));
+  // reescolhe com ajuste
+  let best2 = 0, bestD2 = Infinity;
+  for (let i = 0; i < CFG.PALETTE.length; i++) {
+    const p = CFG.PALETTE[i];
+    const dr = rr - p[0], dg = gg - p[1], db = bb - p[2];
+    const d = dr*dr + dg*dg + db*db;
+    if (d < bestD2) { bestD2 = d; best2 = i; }
+  }
+  return CFG.PALETTE[best2];
+}
+
+/* =========================================================================
+   1) PIPELINE OFFLINE — renderiza um objeto 3D simples em N ângulos
+   -------------------------------------------------------------------------
+   Objeto: um "robô" composto por um cubo (corpo) + cabeça (cubo menor)
+   sobre uma base circular. Projeção perspectiva simples, iluminação
+   direcional com quantização + dithering.
+   ========================================================================= */
+
+// Vértices de um cubo unitário centrado na origem (lado 2, de -1 a 1)
+const CUBE_VERTS = [
+  [-1,-1,-1],[ 1,-1,-1],[ 1, 1,-1],[-1, 1,-1],
+  [-1,-1, 1],[ 1,-1, 1],[ 1, 1, 1],[-1, 1, 1],
+];
+const CUBE_FACES = [
+  [0,1,2,3], // frente (z=-1)
+  [5,4,7,6], // trás  (z=+1)
+  [4,0,3,7], // esquerda
+  [1,5,6,2], // direita
+  [3,2,6,7], // topo
+  [4,5,1,0], // base
+];
+// Normais aproximadas por face (para iluminação)
+const CUBE_NORMALS = [
+  [0,0,-1],[0,0,1],[-1,0,0],[1,0,0],[0,1,0],[0,-1,0],
+];
+
+// Rotaciona um ponto em torno do eixo Y (ângulo em radianos)
+function rotY(p, a) {
+  const c = Math.cos(a), s = Math.sin(a);
+  return [p[0]*c + p[2]*s, p[1], -p[0]*s + p[2]*c];
+}
+// Rotaciona em torno de X (leve inclinação para ver o topo)
+function rotX(p, a) {
+  const c = Math.cos(a), s = Math.sin(a);
+  return [p[0], p[1]*c - p[2]*s, p[1]*s + p[2]*c];
+}
+
+// Projeta ponto 3D para 2D (perspectiva simples)
+function project(p, cx, cy, fov, camZ) {
+  const z = p[2] + camZ;
+  const k = fov / z;
+  return [cx + p[0]*k, cy - p[1]*k, z];
+}
+
+// Iluminação direcional: retorna intensidade 0..1
+const LIGHT = (() => {
+  const l = [0.4, 0.8, -0.45];
+  const len = Math.hypot(l[0], l[1], l[2]);
+  return [l[0]/len, l[1]/len, l[2]/len];
+})();
+function shade(normal, baseColor) {
+  const dot = Math.max(0,
+    normal[0]*LIGHT[0] + normal[1]*LIGHT[1] + normal[2]*LIGHT[2]);
+  const amb = 0.35;
+  const k = amb + (1 - amb) * dot;
+  return [
+    Math.min(255, baseColor[0] * k),
+    Math.min(255, baseColor[1] * k),
+    Math.min(255, baseColor[2] * k),
+  ];
+}
+
+// Desenha um cubo (com iluminação por face) num canvas 2D, com rotação Y
+// e inclinação X fixa. Retorna nada; desenha direto no ctx.
+function drawCube(ctx, angleY, tiltX, scale, offsetY, color, cx, cy, fov, camZ) {
+  // transforma vértices
+  const verts = CUBE_VERTS.map(v => {
+    let p = [v[0]*scale, v[1]*scale, v[2]*scale];
+    p = rotX(p, tiltX);
+    p = rotY(p, angleY);
+    p[1] += offsetY; // desloca verticalmente
+    return p;
+  });
+  const proj = verts.map(p => project(p, cx, cy, fov, camZ));
+
+  // ordena faces por profundidade média (painter's algorithm)
+  const faceData = CUBE_FACES.map((f, fi) => {
+    const zAvg = (proj[f[0]][2] + proj[f[1]][2] + proj[f[2]][2] + proj[f[3]][2]) / 4;
+    // normal rotacionada
+    let n = CUBE_NORMALS[fi].slice();
+    n = rotX(n, tiltX);
+    n = rotY(n, angleY);
+    return { f, zAvg, n };
+  }).sort((a, b) => b.zAvg - a.zAvg); // mais longe primeiro
+
+  for (const { f, n } of faceData) {
+    const col = shade(n, color);
+    ctx.beginPath();
+    ctx.moveTo(proj[f[0]][0], proj[f[0]][1]);
+    for (let i = 1; i < 4; i++) ctx.lineTo(proj[f[i]][0], proj[f[i]][1]);
+    ctx.closePath();
+    ctx.fillStyle = `rgb(${col[0]|0},${col[1]|0},${col[2]|0})`;
+    ctx.fill();
+  }
+}
+
+// Desenha a base circular (disco) com iluminação
+function drawBase(ctx, angleY, cx, cy, fov, camZ) {
+  const R = 1.6;
+  const y = -1.25;
+  const segs = 48;
+  const pts = [];
+  for (let i = 0; i <= segs; i++) {
+    const a = (i / segs) * Math.PI * 2;
+    let p = [Math.cos(a)*R, y, Math.sin(a)*R];
+    p = rotY(p, angleY);
+    const pr = project(p, cx, cy, fov, camZ);
+    pts.push(pr);
+  }
+  // preenche o disco com cor base (escura) + dither será aplicado depois
+  ctx.beginPath();
+  ctx.moveTo(pts[0][0], pts[0][1]);
+  for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+  ctx.closePath();
+  ctx.fillStyle = 'rgb(72,72,120)';
+  ctx.fill();
+
+  // anel superior (borda) mais claro
+  ctx.beginPath();
+  for (let i = 0; i < segs; i++) {
+    const a1 = (i / segs) * Math.PI * 2;
+    const a2 = ((i+1) / segs) * Math.PI * 2;
+    let p1 = [Math.cos(a1)*R, y + 0.08, Math.sin(a1)*R];
+    let p2 = [Math.cos(a2)*R, y + 0.08, Math.sin(a2)*R];
+    p1 = rotY(p1, angleY); p2 = rotY(p2, angleY);
+    const q1 = project(p1, cx, cy, fov, camZ);
+    const q2 = project(p2, cx, cy, fov, camZ);
+    ctx.beginPath();
+    ctx.moveTo(q1[0], q1[1]);
+    ctx.lineTo(q2[0], q2[1]);
+    ctx.strokeStyle = 'rgb(140,160,220)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  }
+}
+
+// Renderiza um frame completo (objeto 3D) num canvas offscreen 256×256
+function renderFrame(angle) {
+  const c = makeCanvas(CFG.STAGE_W, CFG.STAGE_H);
+  const ctx = c.getContext('2d');
+  ctx.imageSmoothingEnabled = false;
+
+  // fundo
+  ctx.fillStyle = `rgb(${CFG.PALETTE[0].join(',')})`;
+  ctx.fillRect(0, 0, CFG.STAGE_W, CFG.STAGE_H);
+
+  const cx = CFG.STAGE_W / 2;
+  const cy = CFG.STAGE_H / 2 + 10;
+  const fov = 180;
+  const camZ = 6;
+  const tiltX = 0.35; // inclinação fixa para ver o topo
+
+  // base
+  drawBase(ctx, angle, cx, cy, fov, camZ);
+
+  // corpo (cubo grande)
+  drawCube(ctx, angle, tiltX, 0.9, 0.1, [140,160,220], cx, cy, fov, camZ);
+  // cabeça (cubo menor em cima)
+  drawCube(ctx, angle, tiltX, 0.55, 1.05, [200,210,240], cx, cy, fov, camZ);
+  // "olhos" (dois cubinhos na frente da cabeça) — só para dar charme
+  // (omitido para manter simples; o dithering já dá textura)
+
+  // Pós-processamento: quantização + dithering pixel a pixel
+  const img = ctx.getImageData(0, 0, CFG.STAGE_W, CFG.STAGE_H);
+  const d = img.data;
+  for (let y = 0; y < CFG.STAGE_H; y++) {
+    for (let x = 0; x < CFG.STAGE_W; x++) {
+      const i = (y * CFG.STAGE_W + x) * 4;
+      const q = quantizeWithDither(d[i], d[i+1], d[i+2], x, y);
+      d[i]   = q[0];
+      d[i+1] = q[1];
+      d[i+2] = q[2];
+      d[i+3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  return c;
+}
+
+/* =========================================================================
+   2) TILE DEDUPLICATION — divide cada frame em tiles 8×8 e deduplica
+   ========================================================================= */
+function buildTileBank() {
+  const offscreen = makeCanvas(CFG.STAGE_W, CFG.STAGE_H);
+  const octx = offscreen.getContext('2d');
+  octx.imageSmoothingEnabled = false;
+
+  for (let f = 0; f < CFG.FRAMES; f++) {
+    const angle = (f / CFG.FRAMES) * Math.PI * 2;
+    const frameCanvas = renderFrame(angle);
+
+    // copia para offscreen e lê pixels
+    octx.clearRect(0, 0, CFG.STAGE_W, CFG.STAGE_H);
+    octx.drawImage(frameCanvas, 0, 0);
+    const data = octx.getImageData(0, 0, CFG.STAGE_W, CFG.STAGE_H).data;
+
+    const idxArr = new Int32Array(TILES_PER_FRAME);
+    let k = 0;
+    for (let ty = 0; ty < TILES_Y; ty++) {
+      for (let tx = 0; tx < TILES_X; tx++) {
+        const px = tx * CFG.TILE;
+        const py = ty * CFG.TILE;
+        const offset = (py * CFG.STAGE_W + px) * 4;
+        const sig = tileSignature(data, offset, CFG.TILE);
+
+        let id = tileMap.get(sig);
+        if (id === undefined) {
+          // novo tile único: extrai os pixels para um buffer próprio
+          const buf = new Uint8ClampedArray(CFG.TILE * CFG.TILE * 4);
+          const rowBytes = CFG.TILE * 4;
+          const srcStride = CFG.STAGE_W * 4;
+          for (let y = 0; y < CFG.TILE; y++) {
+            const src = offset + y * srcStride;
+            const dst = y * rowBytes;
+            buf.set(data.subarray(src, src + rowBytes), dst);
+          }
+          id = tileBank.length;
+          tileBank.push(buf);
+          tileMap.set(sig, id);
+        }
+        idxArr[k++] = id;
+      }
+    }
+    frameIndex.push(idxArr);
+  }
+}
+
+/* =========================================================================
+   3) RENDERIZAÇÃO EM TEMPO REAL — monta o frame a partir dos índices
+   ========================================================================= */
+const stage = document.getElementById('stage');
+const sctx = stage.getContext('2d');
+sctx.imageSmoothingEnabled = false;
+
+// Cache de ImageData por tile único (para blit rápido via putImageData)
+// Como putImageData não respeita transformações, desenhamos tile a tile
+// usando um canvas temporário de 8×8 e drawImage — mas isso é lento.
+// Melhor: construir um ImageData do frame inteiro copiando bytes dos tiles.
+const frameBuf = new ImageData(CFG.STAGE_W, CFG.STAGE_H);
+const frameBytes = frameBuf.data;
+const tileRowBytes = CFG.TILE * 4;
+const frameStride = CFG.STAGE_W * 4;
+
+function blitFrame(frameIdx) {
+  // frameIdx: Int32Array com TILES_PER_FRAME índices
+  let k = 0;
+  for (let ty = 0; ty < TILES_Y; ty++) {
+    for (let tx = 0; tx < TILES_X; tx++) {
+      const tileId = frameIdx[k++];
+      const tile = tileBank[tileId];
+      const dstBase = ty * CFG.TILE * frameStride + tx * CFG.TILE * 4;
+      for (let y = 0; y < CFG.TILE; y++) {
+        const src = y * tileRowBytes;
+        const dst = dstBase + y * frameStride;
+        frameBytes.set(tile.subarray(src, src + tileRowBytes), dst);
+      }
+    }
+  }
+  sctx.putImageData(frameBuf, 0, 0);
+}
+
+/* =========================================================================
+   DIFF ENTRE FRAMES (dirty tiles)
+   -------------------------------------------------------------------------
+   Compara frameIndex[a] e frameIndex[b] posição a posição; conta quantos
+   índices diferem. Como cada índice aponta para um tile único, dois frames
+   têm o mesmo tile numa posição se e somente se os índices são iguais.
+   ========================================================================= */
+function diffFrames(a, b) {
+  const A = frameIndex[a], B = frameIndex[b];
+  let changed = 0;
+  for (let i = 0; i < TILES_PER_FRAME; i++) {
+    if (A[i] !== B[i]) changed++;
+  }
+  return changed;
+}
+
+// Retorna um Uint8Array (TILES_PER_FRAME) com 1 onde mudou
+function diffMask(a, b) {
+  const A = frameIndex[a], B = frameIndex[b];
+  const mask = new Uint8Array(TILES_PER_FRAME);
+  for (let i = 0; i < TILES_PER_FRAME; i++) {
+    if (A[i] !== B[i]) mask[i] = 1;
+  }
+  return mask;
+}
+
+/* =========================================================================
+   OVERLAYS DE DEBUG (grid + dirty tiles)
+   ========================================================================= */
+let showGrid = false;
+let showDirty = false;
+
+function drawGrid() {
+  sctx.strokeStyle = 'rgba(100,200,255,0.25)';
+  sctx.lineWidth = 1;
+  for (let x = 0; x <= TILES_X; x++) {
+    sctx.beginPath();
+    sctx.moveTo(x * CFG.TILE + 0.5, 0);
+    sctx.lineTo(x * CFG.TILE + 0.5, CFG.STAGE_H);
+    sctx.stroke();
+  }
+  for (let y = 0; y <= TILES_Y; y++) {
+    sctx.beginPath();
+    sctx.moveTo(0, y * CFG.TILE + 0.5);
+    sctx.lineTo(CFG.STAGE_W, y * CFG.TILE + 0.5);
+    sctx.stroke();
+  }
+}
+
+function drawDirty(mask) {
+  sctx.fillStyle = 'rgba(255,80,40,0.35)';
+  let k = 0;
+  for (let ty = 0; ty < TILES_Y; ty++) {
+    for (let tx = 0; tx < TILES_X; tx++) {
+      if (mask[k++]) {
+        sctx.fillRect(tx * CFG.TILE, ty * CFG.TILE, CFG.TILE, CFG.TILE);
+      }
+    }
+  }
+}
+
+/* =========================================================================
+   ATLAS DE TILES ÚNICOS
+   ========================================================================= */
+const atlasCanvas = document.getElementById('atlas');
+const actx = atlasCanvas.getContext('2d');
+actx.imageSmoothingEnabled = false;
+
+function buildAtlas() {
+  const cols = Math.ceil(Math.sqrt(tileBank.length));
+  const rows = Math.ceil(tileBank.length / cols);
+  const w = cols * CFG.TILE;
+  const h = rows * CFG.TILE;
+  atlasCanvas.width = w;
+  atlasCanvas.height = h;
+  actx.clearRect(0, 0, w, h);
+
+  // desenha cada tile único
+  for (let i = 0; i < tileBank.length; i++) {
+    const tx = (i % cols) * CFG.TILE;
+    const ty = Math.floor(i / cols) * CFG.TILE;
+    const tile = tileBank[i];
+    const img = new ImageData(new Uint8ClampedArray(tile), CFG.TILE, CFG.TILE);
+    actx.putImageData(img, tx, ty);
+  }
+  // grade fina
+  actx.strokeStyle = 'rgba(255,255,255,0.08)';
+  actx.lineWidth = 1;
+  for (let c = 0; c <= cols; c++) {
+    actx.beginPath();
+    actx.moveTo(c * CFG.TILE + 0.5, 0);
+    actx.lineTo(c * CFG.TILE + 0.5, h);
+    actx.stroke();
+  }
+  for (let r = 0; r <= rows; r++) {
+    actx.beginPath();
+    actx.moveTo(0, r * CFG.TILE + 0.5);
+    actx.lineTo(w, r * CFG.TILE + 0.5);
+    actx.stroke();
+  }
+}
+
+/* =========================================================================
+   LOOP DE ANIMAÇÃO E CONTROLES
+   ========================================================================= */
+let playing = true;
+let angleDeg = 0;       // ângulo atual em graus (0..359)
+let speedDeg = 15;      // graus por segundo
+let lastTime = performance.now();
+
+// Mapeia ângulo (0..359) para índice de frame pré-renderizado (0..FRAMES-1)
+function angleToFrame(deg) {
+  const step = 360 / CFG.FRAMES;
+  return Math.round(deg / step) % CFG.FRAMES;
+}
+
+const $ = id => document.getElementById(id);
+
+function updateMetrics(frameIdx, dirtyCount) {
+  $('mFrames').textContent = CFG.FRAMES;
+  $('mUnique').textContent = tileBank.length;
+  $('mPerFrame').textContent = TILES_PER_FRAME;
+  $('mShown').textContent = TILES_PER_FRAME;
+  const ratio = (tileBank.length / (CFG.FRAMES * TILES_PER_FRAME)) * 100;
+  // "compressão" = quantos % do total bruto foi eliminado
+  const saved = 100 - ratio;
+  $('mRatio').textContent =
+    `${saved.toFixed(1)}% (${tileBank.length} / ${CFG.FRAMES * TILES_PER_FRAME})`;
+  $('mDirty').textContent = `${dirtyCount} de ${TILES_PER_FRAME} tiles alterados`;
+}
+
+let currentFrame = 0;
+let prevFrame = -1;
+
+function renderCurrent() {
+  const f = angleToFrame(angleDeg);
+  if (f === currentFrame && prevFrame === f) {
+    // nada mudou; ainda assim redesenha overlays se necessário
+  }
+  blitFrame(frameIndex[f]);
+
+  // diff em relação ao frame anterior (para dirty tiles)
+  let dirtyCount = 0;
+  let mask = null;
+  if (prevFrame >= 0 && prevFrame !== f) {
+    mask = diffMask(prevFrame, f);
+    for (let i = 0; i < TILES_PER_FRAME; i++) dirtyCount += mask[i];
+  } else if (prevFrame === f) {
+    dirtyCount = 0;
+  }
+
+  if (showGrid) drawGrid();
+  if (showDirty && mask) drawDirty(mask);
+
+  updateMetrics(f, dirtyCount);
+
+  prevFrame = f;
+  currentFrame = f;
+}
+
+function loop(now) {
+  const dt = (now - lastTime) / 1000;
+  lastTime = now;
+
+  if (playing) {
+    angleDeg = (angleDeg + speedDeg * dt) % 360;
+    $('rngAngle').value = Math.round(angleDeg);
+    $('lblAngle').textContent = `${Math.round(angleDeg)}°`;
+  }
+
+  renderCurrent();
+  requestAnimationFrame(loop);
+}
+
+/* =========================================================================
+   EVENTOS DE UI
+   ========================================================================= */
+$('btnPlay').addEventListener('click', () => {
+  playing = !playing;
+  $('btnPlay').textContent = playing ? '⏸ Pause' : '▶ Play';
+  $('btnPlay').classList.toggle('active', playing);
+});
+
+$('btnGrid').addEventListener('click', () => {
+  showGrid = !showGrid;
+  $('btnGrid').classList.toggle('active', showGrid);
+});
+
+$('btnDirty').addEventListener('click', () => {
+  showDirty = !showDirty;
+  $('btnDirty').classList.toggle('active', showDirty);
+});
+
+$('rngAngle').addEventListener('input', e => {
+  angleDeg = parseFloat(e.target.value);
+  $('lblAngle').textContent = `${Math.round(angleDeg)}°`;
+});
+
+$('rngSpeed').addEventListener('input', e => {
+  speedDeg = parseFloat(e.target.value);
+  $('lblSpeed').textContent = `${speedDeg}°/s`;
+});
+
+/* =========================================================================
+   INICIALIZAÇÃO
+   ========================================================================= */
+function init() {
+  console.log('Pré-renderizando', CFG.FRAMES, 'frames...');
+  const t0 = performance.now();
+  buildTileBank();
+  const t1 = performance.now();
+  console.log(`Pré-render concluído em ${(t1-t0).toFixed(1)} ms`);
+  console.log(`Tiles únicos: ${tileBank.length} / ${CFG.FRAMES * TILES_PER_FRAME}`);
+  buildAtlas();
+  renderCurrent();
+  requestAnimationFrame(loop);
+}
+
+init();
+
+</script>
+</body>
+</html>

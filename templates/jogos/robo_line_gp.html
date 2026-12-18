@@ -1,0 +1,2027 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>RoboLine Micro GP — Seguidor de Linha</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;700;800&family=JetBrains+Mono:wght@600;800&display=swap" rel="stylesheet" />
+  <style>
+    * {
+      box-sizing: border-box;
+      user-select: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #14161d;
+      font-family: 'Inter', sans-serif;
+    }
+    .font-mono-tech {
+      font-family: 'JetBrains Mono', monospace;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+    }
+    .touch-pad-btn {
+      background: rgba(15, 20, 32, 0.78);
+      border: 2px solid rgba(250, 204, 21, 0.55);
+      backdrop-filter: blur(8px);
+      transition: transform 0.08s ease, background 0.08s ease;
+    }
+    .touch-pad-btn:active, .touch-pad-btn.active {
+      transform: scale(0.92);
+      background: rgba(250, 204, 21, 0.35);
+      border-color: #fde047;
+    }
+  </style>
+</head>
+<body class="relative w-full h-full text-slate-100">
+  <!-- Canvas Principal do Jogo -->
+  <canvas id="game-canvas"></canvas>
+  <div id="three-container" class="hidden fixed inset-0 w-full h-full z-0"></div>
+
+  <!-- HUD Superior -->
+  <header class="fixed top-0 inset-x-0 z-20 pointer-events-none p-2.5 sm:p-4 flex flex-wrap items-start justify-between gap-2">
+    <!-- Esquerda: Botão Menu + Telemetria Volta/Tempo -->
+    <div class="flex flex-wrap items-center gap-2 pointer-events-auto">
+      <a href="/" class="px-3 py-2 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-amber-400/50 text-amber-300 font-extrabold text-xs sm:text-sm tracking-wide shadow-lg backdrop-blur-md transition flex items-center gap-1.5">
+        <span>← MENU</span>
+      </a>
+
+      <div class="px-3 py-1.5 rounded-xl bg-slate-900/85 border border-slate-700/80 backdrop-blur-md shadow-lg flex items-center gap-3 sm:gap-4">
+        <div>
+          <div class="text-[10px] uppercase tracking-wider text-slate-400 font-bold">Volta</div>
+          <div id="hud-lap" class="font-mono-tech text-sm sm:text-base font-extrabold text-amber-400">1 / 3</div>
+        </div>
+        <div class="h-6 w-px bg-slate-700"></div>
+        <div>
+          <div class="text-[10px] uppercase tracking-wider text-slate-400 font-bold">Tempo</div>
+          <div id="hud-time" class="font-mono-tech text-sm sm:text-base font-extrabold text-cyan-300">00:00.0</div>
+        </div>
+        <div class="h-6 w-px bg-slate-700 hidden sm:block"></div>
+        <div class="hidden sm:block">
+          <div class="text-[10px] uppercase tracking-wider text-slate-400 font-bold">Melhor</div>
+          <div id="hud-best" class="font-mono-tech text-sm sm:text-base font-extrabold text-emerald-400">--:--.-</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Centro: Sensores Infravermelhos (IR) + Status Fita -->
+    <div class="px-3 py-1.5 rounded-xl bg-slate-900/85 border border-slate-700/80 backdrop-blur-md shadow-lg flex items-center gap-3 pointer-events-auto">
+      <div class="flex flex-col items-center">
+        <span class="text-[9px] uppercase tracking-widest text-slate-400 font-bold mb-1">Sensores IR</span>
+        <div class="flex items-center gap-2">
+          <div class="flex flex-col items-center">
+            <span id="ir-led-left" class="w-3.5 h-3.5 rounded-full bg-slate-700 border border-slate-500 transition-all"></span>
+            <span class="text-[9px] font-mono-tech text-slate-400 mt-0.5">ESQ</span>
+          </div>
+          <div class="flex flex-col items-center">
+            <span id="ir-led-center" class="w-3.5 h-3.5 rounded-full bg-emerald-400 shadow-[0_0_10px_#34d399] border border-emerald-200 transition-all"></span>
+            <span class="text-[9px] font-mono-tech text-slate-400 mt-0.5">CEN</span>
+          </div>
+          <div class="flex flex-col items-center">
+            <span id="ir-led-right" class="w-3.5 h-3.5 rounded-full bg-slate-700 border border-slate-500 transition-all"></span>
+            <span class="text-[9px] font-mono-tech text-slate-400 mt-0.5">DIR</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="h-7 w-px bg-slate-700"></div>
+
+      <div>
+        <div class="text-[9px] uppercase tracking-widest text-slate-400 font-bold">Aderência</div>
+        <div id="hud-track-status" class="text-xs sm:text-sm font-extrabold text-emerald-400">NA FITA PRETA</div>
+      </div>
+    </div>
+
+    <!-- Direita: Bateria Duracell + PID Assist + Som + Reiniciar -->
+    <div class="flex flex-wrap items-center gap-2 pointer-events-auto">
+      <div class="px-3 py-1.5 rounded-xl bg-slate-900/85 border border-slate-700/80 backdrop-blur-md shadow-lg min-w-[116px]">
+        <div class="flex items-center justify-between text-[10px] font-bold uppercase mb-1">
+          <span class="text-amber-400">Bateria 9V</span>
+          <span id="hud-battery-pct" class="font-mono-tech text-emerald-400">100%</span>
+        </div>
+        <div class="w-full h-2.5 rounded-full bg-slate-800 overflow-hidden p-0.5 border border-slate-700">
+          <div id="hud-battery-bar" class="h-full rounded-full bg-gradient-to-r from-amber-500 via-yellow-400 to-emerald-400 transition-all duration-100" style="width: 100%"></div>
+        </div>
+      </div>
+
+      <button id="btn-pid" class="px-3 py-2 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-cyan-400/50 text-cyan-300 font-extrabold text-xs tracking-wide shadow-lg backdrop-blur-md transition cursor-pointer" title="Ativar/Desativar Assistência PID na linha">
+        PID: OFF
+      </button>
+
+      <button id="btn-sound" class="px-3 py-2 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-slate-600 text-slate-200 font-extrabold text-xs shadow-lg backdrop-blur-md transition cursor-pointer" title="Ativar/Desativar Som">
+        🔊 SOM
+      </button>
+
+      <button id="btn-music" class="px-3 py-2 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-amber-400/50 text-amber-300 font-extrabold text-xs shadow-lg backdrop-blur-md transition cursor-pointer" title="Escolher / Alternar Música da Pasta static/audio">
+        🎵 MÚSICA: GORILAS.MP3
+      </button>
+
+      <button id="btn-mode-3d" class="px-3 py-2 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-emerald-400/60 text-emerald-300 font-extrabold text-xs tracking-wide shadow-lg backdrop-blur-md transition cursor-pointer" title="Alternar entre 3D Aérea, 3D Perseguição e 2D">
+        🛰️ 3D: AÉREA
+      </button>
+
+      <button id="btn-restart" class="px-3 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-xs tracking-wide shadow-lg transition cursor-pointer">
+        ↻ REINICIAR
+      </button>
+    </div>
+  </header>
+
+  <!-- Alerta Dinâmico no Centro Superior -->
+  <div id="banner-toast" class="fixed top-20 left-1/2 -translate-x-1/2 z-20 pointer-events-none opacity-0 transition-opacity duration-200">
+    <div id="banner-toast-text" class="px-4 py-1.5 rounded-full bg-slate-950/90 border border-amber-400/70 text-amber-300 font-extrabold text-xs sm:text-sm tracking-wider shadow-xl">
+      TURBO DURACELL ATIVADO!
+    </div>
+  </div>
+
+  <!-- Controles Touch na Tela (Celular / Tablet / Mouse) -->
+  <div class="fixed bottom-4 inset-x-4 z-20 pointer-events-none flex items-end justify-between md:opacity-75 hover:opacity-100 transition-opacity">
+    <!-- Direção Esquerda / Direita -->
+    <div class="flex items-center gap-3 pointer-events-auto">
+      <button id="touch-left" class="touch-pad-btn w-16 h-16 sm:w-20 sm:h-20 rounded-2xl flex items-center justify-center text-amber-300 text-2xl sm:text-3xl font-extrabold shadow-xl" aria-label="Virar à Esquerda">
+        ◀
+      </button>
+      <button id="touch-right" class="touch-pad-btn w-16 h-16 sm:w-20 sm:h-20 rounded-2xl flex items-center justify-center text-amber-300 text-2xl sm:text-3xl font-extrabold shadow-xl" aria-label="Virar à Direita">
+        ▶
+      </button>
+    </div>
+
+    <!-- Freio / Ré e Acelerador -->
+    <div class="flex items-center gap-3 pointer-events-auto">
+      <button id="touch-down" class="touch-pad-btn w-16 h-16 sm:w-20 sm:h-20 rounded-2xl flex flex-col items-center justify-center text-rose-300 font-extrabold shadow-xl" aria-label="Frear ou Ré">
+        <span class="text-xl sm:text-2xl leading-none">▼</span>
+        <span class="text-[10px] mt-1">FREIO</span>
+      </button>
+      <button id="touch-up" class="touch-pad-btn w-16 h-16 sm:w-20 sm:h-20 rounded-2xl flex flex-col items-center justify-center text-emerald-300 font-extrabold shadow-xl" aria-label="Acelerar">
+        <span class="text-xl sm:text-2xl leading-none">▲</span>
+        <span class="text-[10px] mt-1">ACELERAR</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- Modal Inicial / Fim de Corrida -->
+  <div id="game-modal" class="fixed inset-0 z-30 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="w-full max-w-lg rounded-3xl bg-slate-900 border-2 border-amber-400/70 p-6 sm:p-8 shadow-2xl text-center">
+      <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-400/15 border border-amber-400/40 text-amber-300 text-xs font-extrabold tracking-widest uppercase mb-3">
+        <span>🤖</span>
+        <span>Micro Machines • Bancada &amp; Sala</span>
+      </div>
+
+      <h1 id="modal-title" class="text-2xl sm:text-4xl font-extrabold text-white tracking-tight mb-2">
+        ROBOLINE MICRO GP
+      </h1>
+
+      <p id="modal-subtitle" class="text-slate-300 text-sm sm:text-base leading-relaxed mb-5">
+        Pilote seu robô seguidor de linha com rodas amarelas e pilhas Duracell pela trilha de fita isolante entre o <strong class="text-white">colchão</strong>, o <strong class="text-white">sofá com manta de tricô</strong>, <strong class="text-white">TVs</strong> e <strong class="text-white">componentes eletrônicos</strong>!
+      </p>
+
+      <!-- Dicas Rápidas -->
+      <div id="modal-instructions" class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-left text-xs bg-slate-950/70 border border-slate-800 rounded-2xl p-4 mb-6">
+        <div class="flex items-start gap-2">
+          <span class="text-amber-400 font-bold">🏁</span>
+          <span>Complete <strong>3 voltas</strong> seguindo a fita isolante preta no porcelanato.</span>
+        </div>
+        <div class="flex items-start gap-2">
+          <span class="text-emerald-400 font-bold">🔋</span>
+          <span>Colete <strong>pilhas laranja/preta</strong> para recarregar energia e ganhar Turbo.</span>
+        </div>
+        <div class="flex items-start gap-2">
+          <span class="text-rose-400 font-bold">⚡</span>
+          <span>Desvie de <strong>capacitores, resistores e jumpers</strong> caídos na pista.</span>
+        </div>
+        <div class="flex items-start gap-2">
+          <span class="text-cyan-400 font-bold">🎛️</span>
+          <span>Use <strong>W/A/S/D</strong>, setas ou toque na tela. Ative <strong>PID</strong> se quiser ajuda na curva!</span>
+        </div>
+      </div>
+
+      <!-- Placar Final (oculto no início) -->
+      <div id="modal-results" class="hidden grid-cols-2 gap-3 bg-slate-950/80 border border-slate-800 rounded-2xl p-4 mb-6 text-left text-sm">
+        <div>
+          <div class="text-xs text-slate-400">Tempo Total</div>
+          <div id="res-total-time" class="font-mono-tech text-lg font-extrabold text-cyan-300">00:00.0</div>
+        </div>
+        <div>
+          <div class="text-xs text-slate-400">Melhor Volta</div>
+          <div id="res-best-lap" class="font-mono-tech text-lg font-extrabold text-emerald-400">00:00.0</div>
+        </div>
+        <div>
+          <div class="text-xs text-slate-400">Precisão na Fita</div>
+          <div id="res-accuracy" class="font-mono-tech text-lg font-extrabold text-amber-400">100%</div>
+        </div>
+        <div>
+          <div class="text-xs text-slate-400">Bateria Restante</div>
+          <div id="res-battery" class="font-mono-tech text-lg font-extrabold text-white">100%</div>
+        </div>
+      </div>
+
+      <div class="flex flex-col sm:flex-row gap-3 justify-center">
+        <button id="btn-start-race" class="w-full py-3.5 px-6 rounded-2xl bg-gradient-to-r from-amber-400 via-yellow-400 to-emerald-400 hover:brightness-110 active:scale-[0.98] text-slate-950 font-extrabold text-base tracking-wide shadow-xl transition cursor-pointer">
+          ▶ INICIAR CORRIDA
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    /**
+     * ROBOLINE MICRO GP — Jogo Top-Down estilo Micro Machines
+     * Cenário inspirado na foto real: piso de porcelanato claro com rejunte,
+     * trilha de fita isolante preta, colchão à esquerda, sofá cinza claro com manta de tricô bege,
+     * TVs retrô/modernas, ferros de solda, multímetros, protoboards, controles remotos e componentes.
+     */
+    (function () {
+      "use strict";
+
+      const canvas = document.getElementById("game-canvas");
+      const ctx = canvas.getContext("2d");
+
+      // =========================================================================
+      // 1. SINTETIZADOR DE ÁUDIO WEB AUDIO API (MOTORES DC + SENSORES IR + TURBO)
+      // =========================================================================
+      class RobotAudioEngine {
+        constructor() {
+          this.ctx = null;
+          this.motorOsc = null;
+          this.motorGain = null;
+          this.muted = false;
+          this.started = false;
+          this.playlist = [
+            { label: "GORILAS.MP3", url: "/static/audio/gorilas.mp3" },
+            { label: "10.MP3", url: "/static/audio/10.mp3" },
+            { label: "GOOGLE.MP3", url: "/static/audio/google.mp3" },
+            { label: "GOOGLE2.MP3", url: "/static/audio/google2.mp3" }
+          ];
+          this.trackIndex = 0;
+          this.musicMuted = false;
+          this.bgm = new Audio(this.playlist[0].url);
+          this.bgm.loop = true;
+          this.bgm.volume = 0.35;
+        }
+
+        playMusic() {
+          if (this.musicMuted || this.muted) return;
+          this.bgm.play().catch(() => {});
+        }
+
+        pauseMusic() {
+          this.bgm.pause();
+        }
+
+        cycleMusic() {
+          this.init();
+          this.trackIndex = (this.trackIndex + 1) % (this.playlist.length + 1);
+          const btn = document.getElementById("btn-music");
+          if (this.trackIndex === this.playlist.length) {
+            this.musicMuted = true;
+            this.pauseMusic();
+            if (btn) btn.textContent = "🎵 MÚSICA: OFF";
+            showToast("🎵 MÚSICA DESLIGADA");
+            return;
+          }
+          this.musicMuted = false;
+          const item = this.playlist[this.trackIndex];
+          this.bgm.src = item.url;
+          this.bgm.load();
+          this.playMusic();
+          if (btn) btn.textContent = `🎵 MÚSICA: ${item.label}`;
+          showToast(`🎵 TOCANDO: ${item.label}`);
+        }
+
+        init() {
+          try {
+            if (!this.started) {
+              const AudioCtx = window.AudioContext || window.webkitAudioContext;
+              this.ctx = new AudioCtx();
+
+              // Zumbido contínuo dos motores DC amarelos com caixa de redução
+              this.motorOsc = this.ctx.createOscillator();
+              this.motorGain = this.ctx.createGain();
+              const filter = this.ctx.createBiquadFilter();
+              filter.type = "lowpass";
+              filter.frequency.value = 340;
+
+              this.motorOsc.type = "sawtooth";
+              this.motorOsc.frequency.value = 65;
+              this.motorGain.gain.value = 0.0001;
+
+              this.motorOsc.connect(filter);
+              filter.connect(this.motorGain);
+              this.motorGain.connect(this.ctx.destination);
+              this.motorOsc.start();
+              this.started = true;
+            }
+            if (this.ctx && this.ctx.state === "suspended") {
+              this.ctx.resume();
+            }
+          } catch (e) {
+            console.warn("Áudio não disponível:", e);
+          }
+        }
+
+        updateMotor(speedRatio, onTrack, isRunning) {
+          if (!this.started || !this.ctx || !this.motorOsc) return;
+          const now = this.ctx.currentTime;
+          if (this.muted || !isRunning) {
+            this.motorGain.gain.setTargetAtTime(0.0001, now, 0.05);
+            return;
+          }
+          const freq = 58 + Math.abs(speedRatio) * 135 + (onTrack ? 0 : 28);
+          const vol = Math.min(0.085, 0.015 + Math.abs(speedRatio) * 0.065);
+          this.motorOsc.frequency.setTargetAtTime(freq, now, 0.04);
+          this.motorGain.gain.setTargetAtTime(vol, now, 0.04);
+        }
+
+        playTone(freq, duration = 0.12, type = "sine", volume = 0.14, slideTo = null) {
+          if (!this.started || !this.ctx || this.muted) return;
+          try {
+            const now = this.ctx.currentTime;
+            const osc = this.ctx.createOscillator();
+            const gain = this.ctx.createGain();
+            osc.type = type;
+            osc.frequency.setValueAtTime(freq, now);
+            if (slideTo) {
+              osc.frequency.exponentialRampToValueAtTime(slideTo, now + duration);
+            }
+            gain.gain.setValueAtTime(0.001, now);
+            gain.gain.linearRampToValueAtTime(volume, now + 0.01);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+            osc.connect(gain);
+            gain.connect(this.ctx.destination);
+            osc.start(now);
+            osc.stop(now + duration + 0.02);
+          } catch (e) {}
+        }
+
+        playBatteryPickup() {
+          this.playTone(520, 0.09, "triangle", 0.18, 780);
+          setTimeout(() => this.playTone(780, 0.14, "triangle", 0.18, 1040), 75);
+        }
+
+        playObstacleHit() {
+          this.playTone(150, 0.18, "sawtooth", 0.2, 55);
+        }
+
+        playLapComplete(isFinal = false) {
+          const notes = isFinal ? [523.25, 659.25, 783.99, 1046.5] : [440, 554.37, 659.25];
+          notes.forEach((f, idx) => {
+            setTimeout(() => this.playTone(f, 0.16, "square", 0.13), idx * 90);
+          });
+        }
+      }
+
+      const audio = new RobotAudioEngine();
+
+      // =========================================================================
+      // MOTOR 3D OPCIONAL (THREE.JS) — ROBÔ, TRILHA DE FITA, PILHAS E SALA
+      // =========================================================================
+      class ThreeSceneEngine {
+        constructor() {
+          this.enabled = true;
+          this.initialized = false;
+          this.cameraMode = "AERIAL"; // "AERIAL" | "CHASE"
+          this.container = document.getElementById("three-container");
+          this.scene = null;
+          this.camera = null;
+          this.renderer = null;
+          this.robotGroup = null;
+          this.wheels = [];
+          this.irLeds = [];
+          this.turboRing = null;
+          this.tailCable = null;
+          this.batteryMeshes = [];
+          this.hazardMeshes = [];
+        }
+
+        toggleCameraMode() {
+          this.cameraMode = this.cameraMode === "CHASE" ? "AERIAL" : "CHASE";
+          showToast(this.cameraMode === "CHASE" ? "🎥 CÂMERA 3D: PERSEGUIÇÃO" : "🛰️ CÂMERA 3D: PANORÂMICA");
+          return this.cameraMode;
+        }
+
+        init() {
+          if (this.initialized || typeof THREE === "undefined") return;
+          this.initialized = true;
+
+          this.scene = new THREE.Scene();
+          this.scene.background = new THREE.Color(0x181b24);
+          this.scene.fog = new THREE.FogExp2(0x181b24, 0.00038);
+
+          const w = window.innerWidth;
+          const h = window.innerHeight;
+          this.camera = new THREE.PerspectiveCamera(54, w / h, 1, 6000);
+
+          this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+          this.renderer.setSize(w, h);
+          this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+          this.renderer.shadowMap.enabled = true;
+          this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+          this.container.innerHTML = "";
+          this.container.appendChild(this.renderer.domElement);
+
+          // Luz ambiente + luz direcional principal + luz de preenchimento
+          const hemi = new THREE.HemisphereLight(0xfffbeb, 0x334155, 1.0);
+          this.scene.add(hemi);
+
+          const dirLight = new THREE.DirectionalLight(0xffffff, 0.95);
+          dirLight.position.set(600, 1100, 800);
+          dirLight.castShadow = true;
+          dirLight.shadow.mapSize.width = 2048;
+          dirLight.shadow.mapSize.height = 2048;
+          dirLight.shadow.camera.near = 100;
+          dirLight.shadow.camera.far = 3600;
+          const d = 1600;
+          dirLight.shadow.camera.left = -d;
+          dirLight.shadow.camera.right = d;
+          dirLight.shadow.camera.top = d;
+          dirLight.shadow.camera.bottom = -d;
+          this.scene.add(dirLight);
+
+          // Piso de porcelanato claro com rejunte e brilho sutil
+          const tileCanvas = document.createElement("canvas");
+          tileCanvas.width = 256;
+          tileCanvas.height = 256;
+          const tctx = tileCanvas.getContext("2d");
+          tctx.fillStyle = "#dcdad3";
+          tctx.fillRect(0, 0, 256, 256);
+          tctx.fillStyle = "rgba(255,255,255,0.12)";
+          tctx.fillRect(8, 8, 240, 240);
+          tctx.strokeStyle = "#b5b1a7";
+          tctx.lineWidth = 6;
+          tctx.strokeRect(0, 0, 256, 256);
+          const floorTex = new THREE.CanvasTexture(tileCanvas);
+          floorTex.wrapS = THREE.RepeatWrapping;
+          floorTex.wrapT = THREE.RepeatWrapping;
+          floorTex.repeat.set(24, 24);
+
+          const floorMesh = new THREE.Mesh(
+            new THREE.PlaneGeometry(8200, 8200),
+            new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.42, metalness: 0.06 })
+          );
+          floorMesh.rotation.x = -Math.PI / 2;
+          floorMesh.position.set(900, 0, 450);
+          floorMesh.receiveShadow = true;
+          this.scene.add(floorMesh);
+
+          // Trilha 3D de fita isolante preta com leve relevo
+          const tapeMat = new THREE.MeshStandardMaterial({ color: 0x18191c, roughness: 0.32, metalness: 0.08 });
+          for (let i = 0; i < trackPoints.length; i++) {
+            const p1 = trackPoints[i];
+            const p2 = trackPoints[(i + 1) % trackPoints.length];
+            const dx = p2.x - p1.x;
+            const dy = p2.y - p1.y;
+            const len = Math.hypot(dx, dy);
+            if (len < 0.5) continue;
+            const seg = new THREE.Mesh(new THREE.BoxGeometry(len + 3, 2.2, TRACK_WIDTH), tapeMat);
+            seg.position.set((p1.x + p2.x) * 0.5, 1.1, (p1.y + p2.y) * 0.5);
+            seg.rotation.y = -Math.atan2(dy, dx);
+            seg.receiveShadow = true;
+            this.scene.add(seg);
+          }
+
+          // Linha / faixa de largada em T na pista
+          const startPt = trackPoints[0];
+          const startBar = new THREE.Mesh(
+            new THREE.BoxGeometry(18, 2.6, 130),
+            new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.4 })
+          );
+          startBar.position.set(startPt.x, 1.3, startPt.y + 45);
+          startBar.receiveShadow = true;
+          this.scene.add(startBar);
+
+          // Móveis e objetos detalhados 3D da sala
+          for (const f of FURNITURE) {
+            const cx = f.x + f.w * 0.5;
+            const cz = f.y + f.h * 0.5;
+            const grp = new THREE.Group();
+            grp.position.set(cx, 0, cz);
+
+            if (f.type === "mattress") {
+              const base = new THREE.Mesh(
+                new THREE.BoxGeometry(f.w, 65, f.h),
+                new THREE.MeshStandardMaterial({ color: 0x3f323b, roughness: 0.78 })
+              );
+              base.position.y = 32.5;
+              base.castShadow = true;
+              base.receiveShadow = true;
+              grp.add(base);
+
+              const top = new THREE.Mesh(
+                new THREE.BoxGeometry(f.w - 18, 32, f.h - 14),
+                new THREE.MeshStandardMaterial({ color: 0xeceae4, roughness: 0.65 })
+              );
+              top.position.set(-6, 80, 0);
+              top.castShadow = true;
+              top.receiveShadow = true;
+              grp.add(top);
+            } else if (f.type === "sofa") {
+              const seat = new THREE.Mesh(
+                new THREE.BoxGeometry(f.w, 68, f.h),
+                new THREE.MeshStandardMaterial({ color: 0xc7c5c0, roughness: 0.72 })
+              );
+              seat.position.y = 34;
+              seat.castShadow = true;
+              seat.receiveShadow = true;
+              grp.add(seat);
+
+              const backrest = new THREE.Mesh(
+                new THREE.BoxGeometry(95, 118, f.h),
+                new THREE.MeshStandardMaterial({ color: 0xb6b4ae, roughness: 0.72 })
+              );
+              backrest.position.set(f.w * 0.5 - 47.5, 59, 0);
+              backrest.castShadow = true;
+              backrest.receiveShadow = true;
+              grp.add(backrest);
+
+              // Manta de tricô bege sobre o sofá
+              const blanket = new THREE.Mesh(
+                new THREE.BoxGeometry(250, 12, 520),
+                new THREE.MeshStandardMaterial({ color: 0xdfd2bc, roughness: 0.85 })
+              );
+              blanket.position.set(-f.w * 0.5 + 115, 73, 120);
+              blanket.castShadow = true;
+              grp.add(blanket);
+            } else if (f.type === "tv" || f.type === "tv_retro") {
+              const frame = new THREE.Mesh(
+                new THREE.BoxGeometry(f.w, 135, f.h),
+                new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.45, metalness: 0.2 })
+              );
+              frame.position.y = 67.5;
+              frame.castShadow = true;
+              frame.receiveShadow = true;
+              grp.add(frame);
+
+              const screen = new THREE.Mesh(
+                new THREE.BoxGeometry(f.w - 24, 96, f.h - 20),
+                new THREE.MeshStandardMaterial({
+                  color: 0x2563eb,
+                  emissive: 0x1d4ed8,
+                  emissiveIntensity: 0.55,
+                  roughness: 0.2
+                })
+              );
+              screen.position.y = 72;
+              grp.add(screen);
+            } else if (f.type === "protoboard") {
+              const board = new THREE.Mesh(
+                new THREE.BoxGeometry(f.w, 22, f.h),
+                new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.4 })
+              );
+              board.position.y = 11;
+              board.castShadow = true;
+              board.receiveShadow = true;
+              grp.add(board);
+
+              const mcu = new THREE.Mesh(
+                new THREE.BoxGeometry(f.w - 90, 14, 140),
+                new THREE.MeshStandardMaterial({ color: 0x047857, roughness: 0.45 })
+              );
+              mcu.position.y = 26;
+              grp.add(mcu);
+            } else if (f.type === "multimeter") {
+              const body = new THREE.Mesh(
+                new THREE.BoxGeometry(f.w, 40, f.h),
+                new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.45 })
+              );
+              body.position.y = 20;
+              body.castShadow = true;
+              body.receiveShadow = true;
+              grp.add(body);
+
+              const lcd = new THREE.Mesh(
+                new THREE.BoxGeometry(f.w - 46, 6, 72),
+                new THREE.MeshStandardMaterial({ color: 0x1e293b, emissive: 0x365314, emissiveIntensity: 0.4 })
+              );
+              lcd.position.set(0, 42, -f.h * 0.25);
+              grp.add(lcd);
+            } else if (f.type === "remote") {
+              const body = new THREE.Mesh(
+                new THREE.BoxGeometry(f.w, 24, f.h),
+                new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.5 })
+              );
+              body.position.y = 12;
+              body.castShadow = true;
+              body.receiveShadow = true;
+              grp.add(body);
+            }
+
+            this.scene.add(grp);
+          }
+
+          // Robô seguidor de linha em 3D detalhado
+          this.robotGroup = new THREE.Group();
+          const chassis = new THREE.Mesh(
+            new THREE.BoxGeometry(46, 10, 34),
+            new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.28, transparent: true, opacity: 0.82 })
+          );
+          chassis.position.y = 15;
+          chassis.castShadow = true;
+          this.robotGroup.add(chassis);
+
+          // Módulo controlador verde no topo frontal
+          const ctrlModule = new THREE.Mesh(
+            new THREE.BoxGeometry(12, 6, 13),
+            new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.45 })
+          );
+          ctrlModule.position.set(15, 22, -7);
+          ctrlModule.castShadow = true;
+          this.robotGroup.add(ctrlModule);
+
+          // Duas pilhas Duracell laranja/preta no topo
+          const batOrangeMat = new THREE.MeshStandardMaterial({ color: 0xea580c, roughness: 0.38 });
+          const batBlackMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.5 });
+          [-7, 7].forEach((zOff) => {
+            const bodyCell = new THREE.Mesh(new THREE.CylinderGeometry(4.5, 4.5, 16, 16), batBlackMat);
+            bodyCell.rotation.z = Math.PI / 2;
+            bodyCell.position.set(-6, 25, zOff);
+            bodyCell.castShadow = true;
+            this.robotGroup.add(bodyCell);
+
+            const topCell = new THREE.Mesh(new THREE.CylinderGeometry(4.5, 4.5, 9, 16), batOrangeMat);
+            topCell.rotation.z = Math.PI / 2;
+            topCell.position.set(6.5, 25, zOff);
+            topCell.castShadow = true;
+            this.robotGroup.add(topCell);
+          });
+
+          // Rodas pretas com cubo/suporte amarelo esquerda e direita
+          const tireMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.65 });
+          const hubMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.35 });
+          this.wheels = [];
+          [-24, 24].forEach((zOff) => {
+            const wheelPivot = new THREE.Group();
+            wheelPivot.position.set(0, 13, zOff);
+
+            const tire = new THREE.Mesh(new THREE.CylinderGeometry(13, 13, 11, 22), tireMat);
+            tire.rotation.x = Math.PI / 2;
+            tire.castShadow = true;
+            wheelPivot.add(tire);
+
+            const hub = new THREE.Mesh(new THREE.CylinderGeometry(6.5, 6.5, 12, 16), hubMat);
+            hub.rotation.x = Math.PI / 2;
+            wheelPivot.add(hub);
+
+            this.robotGroup.add(wheelPivot);
+            this.wheels.push(wheelPivot);
+          });
+
+          // Barra frontal de 3 sensores IR com LEDs individuais
+          const irBar = new THREE.Mesh(
+            new THREE.BoxGeometry(6, 7, 30),
+            new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.5 })
+          );
+          irBar.position.set(25, 11, 0);
+          this.robotGroup.add(irBar);
+
+          this.irLeds = [];
+          [-11, 0, 11].forEach((zOff) => {
+            const ledMat = new THREE.MeshStandardMaterial({
+              color: 0x475569,
+              emissive: 0x22c55e,
+              emissiveIntensity: 0.0
+            });
+            const led = new THREE.Mesh(new THREE.SphereGeometry(2.6, 10, 10), ledMat);
+            led.position.set(28, 12, zOff);
+            this.robotGroup.add(led);
+            this.irLeds.push(ledMat);
+          });
+
+          // Cabo traseiro vermelho/preto
+          this.tailCable = new THREE.Mesh(
+            new THREE.CylinderGeometry(1.5, 1.5, 28, 8),
+            new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.6 })
+          );
+          this.tailCable.rotation.z = Math.PI / 2.3;
+          this.tailCable.position.set(-33, 10, 8);
+          this.robotGroup.add(this.tailCable);
+
+          // Anel visual de Turbo
+          this.turboRing = new THREE.Mesh(
+            new THREE.TorusGeometry(36, 1.8, 10, 32),
+            new THREE.MeshBasicMaterial({ color: 0xfacc15, transparent: true, opacity: 0.85 })
+          );
+          this.turboRing.rotation.x = Math.PI / 2;
+          this.turboRing.position.y = 14;
+          this.turboRing.visible = false;
+          this.robotGroup.add(this.turboRing);
+
+          this.scene.add(this.robotGroup);
+
+          // Pilhas colecionáveis 3D (corpo preto + topo laranja)
+          this.batteryMeshes = state.batteries.map((b) => {
+            const grp = new THREE.Group();
+            grp.position.set(b.x, 11, b.y);
+            const body = new THREE.Mesh(
+              new THREE.CylinderGeometry(6.5, 6.5, 16, 14),
+              new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.45 })
+            );
+            body.rotation.z = Math.PI / 2;
+            body.position.x = -5;
+            grp.add(body);
+
+            const cap = new THREE.Mesh(
+              new THREE.CylinderGeometry(6.5, 6.5, 10, 14),
+              new THREE.MeshStandardMaterial({ color: 0xf97316, emissive: 0xea580c, emissiveIntensity: 0.35, roughness: 0.35 })
+            );
+            cap.rotation.z = Math.PI / 2;
+            cap.position.x = 7.5;
+            grp.add(cap);
+
+            this.scene.add(grp);
+            return grp;
+          });
+
+          // Obstáculos 3D variados por tipo de componente
+          this.hazardMeshes = state.hazards.map((h) => {
+            let color = 0xef4444;
+            let geo = new THREE.BoxGeometry(18, 12, 12);
+            if (h.type === "resistor") { color = 0xfde68a; geo = new THREE.CylinderGeometry(5, 5, 22, 12); }
+            else if (h.type === "capacitor") { color = 0x1d4ed8; geo = new THREE.CylinderGeometry(9, 9, 18, 14); }
+            else if (h.type === "jumper") { color = 0xef4444; geo = new THREE.TorusGeometry(9, 3, 8, 16); }
+            else { color = 0x1e293b; geo = new THREE.BoxGeometry(22, 10, 15); }
+
+            const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color, roughness: 0.45 }));
+            m.position.set(h.x, 9, h.y);
+            m.rotation.y = -h.angle;
+            m.castShadow = true;
+            this.scene.add(m);
+            return m;
+          });
+
+          window.addEventListener("resize", () => {
+            if (!this.renderer || !this.camera) return;
+            this.camera.aspect = window.innerWidth / window.innerHeight;
+            this.camera.updateProjectionMatrix();
+            this.renderer.setSize(window.innerWidth, window.innerHeight);
+          });
+        }
+
+        setEnabled(val) {
+          this.enabled = val;
+          const c2d = document.getElementById("game-canvas");
+          if (this.enabled) {
+            this.init();
+            if (!this.initialized) {
+              this.enabled = false;
+              showToast("⚠️ THREE.JS NÃO CARREGOU — MANTENDO 2D");
+              return false;
+            }
+            c2d.classList.add("hidden");
+            this.container.classList.remove("hidden");
+            showToast("🧊 MODO 3D ATIVADO! (CLIQUE NOVAMENTE PARA CÂMERA)");
+            return true;
+          } else {
+            this.container.classList.add("hidden");
+            c2d.classList.remove("hidden");
+            showToast("🗺️ MODO 2D ATIVADO!");
+            return false;
+          }
+        }
+
+        syncAndRender() {
+          if (!this.enabled || !this.renderer || !this.robotGroup) return;
+
+          this.robotGroup.position.set(robot.x, 0, robot.y);
+          this.robotGroup.rotation.y = -robot.angle;
+          for (const w of this.wheels) {
+            w.rotation.z = -robot.wheelPhase;
+          }
+
+          if (this.tailCable) {
+            this.tailCable.rotation.x = Math.sin(robot.wheelPhase * 0.7) * 0.25;
+          }
+
+          if (this.turboRing) {
+            this.turboRing.visible = robot.turboTimer > 0;
+            if (robot.turboTimer > 0) {
+              this.turboRing.rotation.z += 0.12;
+            }
+          }
+
+          const sensorStates = [robot.sensors.left, robot.sensors.center, robot.sensors.right];
+          for (let i = 0; i < this.irLeds.length; i++) {
+            const active = sensorStates[i];
+            this.irLeds[i].color.setHex(active ? 0x22c55e : 0x475569);
+            this.irLeds[i].emissiveIntensity = active ? 0.9 : 0.0;
+          }
+
+          for (let i = 0; i < state.batteries.length; i++) {
+            const b = state.batteries[i];
+            const mesh = this.batteryMeshes[i];
+            if (mesh) {
+              mesh.visible = !b.collected;
+              mesh.position.y = 11 + Math.sin(performance.now() * 0.006 + i) * 3;
+              mesh.rotation.x += 0.03;
+            }
+          }
+
+          if (this.cameraMode === "CHASE") {
+            const camDist = 175;
+            const camHeight = 118;
+            const desiredX = robot.x - Math.cos(robot.angle) * camDist;
+            const desiredZ = robot.y - Math.sin(robot.angle) * camDist;
+            this.camera.position.lerp(new THREE.Vector3(desiredX, camHeight, desiredZ), 0.14);
+            this.camera.lookAt(
+              robot.x + Math.cos(robot.angle) * 70,
+              18,
+              robot.y + Math.sin(robot.angle) * 70
+            );
+          } else {
+            // Vista panorâmica elevada acompanhando o setor da sala
+            this.camera.position.lerp(new THREE.Vector3(robot.x + 220, 680, robot.y + 420), 0.08);
+            this.camera.lookAt(robot.x + 80, 10, robot.y + 60);
+          }
+
+          this.renderer.render(this.scene, this.camera);
+        }
+      }
+
+      const scene3D = new ThreeSceneEngine();
+
+      // =========================================================================
+      // 2. DEFINIÇÃO DO CIRCUITO DE FITA ISOLANTE PRETA E CENÁRIO DA SALA
+      // =========================================================================
+      // Coordenadas do mundo em pixels virtuais (escala 1:1 com porcelanato 360px)
+      const TILE_SIZE = 360;
+      const TRACK_WIDTH = 34; // Largura da fita isolante preta
+      const TOTAL_LAPS = 3;
+
+      // Pontos de controle formando um circuito fechado inspirado na curva da foto
+      // O trecho principal corre entre o colchão à esquerda (x ~ 220) e o sofá à direita (x ~ 820)
+      const WAYPOINTS = [
+        { x: 520, y: 1250 }, // Reta inicial (próximo à marca T de fita isolante da foto)
+        { x: 515, y: 920 },
+        { x: 500, y: 600 },
+        { x: 475, y: 310 },  // Curva sinuosa vista no fundo da foto
+        { x: 545, y: 120 },
+        { x: 465, y: -110 },
+        { x: 480, y: -390 },
+        { x: 640, y: -620 }, // Contorna a ponta do sofá e vai para a bancada eletrônica/TV
+        { x: 960, y: -680 },
+        { x: 1320, y: -600 },
+        { x: 1580, y: -360 }, // Passa perto da TV e do multímetro gigante
+        { x: 1640, y: 40 },
+        { x: 1560, y: 460 },
+        { x: 1610, y: 880 }, // Passa pelo ferro de solda e protoboard
+        { x: 1480, y: 1260 },
+        { x: 1180, y: 1440 }, // Passa pelo controle remoto e cabos jumper
+        { x: 820, y: 1460 },
+        { x: 545, y: 1410 }  // Retorno para a reta principal
+      ];
+
+      // Gera polilinha suavizada (Catmull-Rom) para a trilha de fita isolante
+      function buildSmoothTrack(points, subdivisions = 24) {
+        const dense = [];
+        const n = points.length;
+        for (let i = 0; i < n; i++) {
+          const p0 = points[(i - 1 + n) % n];
+          const p1 = points[i];
+          const p2 = points[(i + 1) % n];
+          const p3 = points[(i + 2) % n];
+
+          for (let step = 0; step < subdivisions; step++) {
+            const t = step / subdivisions;
+            const t2 = t * t;
+            const t3 = t2 * t;
+
+            const x = 0.5 * (
+              (2 * p1.x) +
+              (-p0.x + p2.x) * t +
+              (2 * p0.x - 5 * p1.x + 4 * p2.x - p3.x) * t2 +
+              (-p0.x + 3 * p1.x - 3 * p2.x + p3.x) * t3
+            );
+            const y = 0.5 * (
+              (2 * p1.y) +
+              (-p0.y + p2.y) * t +
+              (2 * p0.y - 5 * p1.y + 4 * p2.y - p3.y) * t2 +
+              (-p0.y + 3 * p1.y - 3 * p2.y + p3.y) * t3
+            );
+            dense.push({ x, y });
+          }
+        }
+        return dense;
+      }
+
+      const trackPoints = buildSmoothTrack(WAYPOINTS, 26);
+
+      // Obstáculos sólidos da sala (Sofá, Colchão, TVs, Bancada de Eletrônica)
+      const FURNITURE = [
+        // Colchão acolchoado encostado na lateral esquerda (como na foto)
+        { type: "mattress", x: -160, y: -520, w: 460, h: 2150, label: "COLCHÃO" },
+        // Sofá cinza claro com manta de tricô bege/rendada no meio da pista (como na foto)
+        { type: "sofa", x: 730, y: -260, w: 540, h: 1420, label: "SOFÁ" },
+        // TV LED / Monitor de Bancada no topo direito
+        { type: "tv", x: 1120, y: -980, w: 480, h: 140, label: "SMART TV 4K" },
+        // TV Retro / Osciloscópio na direita
+        { type: "tv_retro", x: 1840, y: 120, w: 220, h: 320, label: "MONITOR CRT" },
+        // Protoboard gigante com Arduino e LEDs
+        { type: "protoboard", x: 1790, y: 680, w: 240, h: 380, label: "PROTOBOARD" },
+        // Multímetro Digital Amarelo
+        { type: "multimeter", x: 1020, y: 1620, w: 220, h: 310, label: "MULTÍMETRO" },
+        // Controle Remoto da TV
+        { type: "remote", x: 650, y: 1640, w: 130, h: 290, label: "CONTROLE TV" }
+      ];
+
+      // =========================================================================
+      // 3. ESTADO DO JOGO E DO ROBÔ SEGUIDOR DE LINHA
+      // =========================================================================
+      const state = {
+        running: false,
+        finished: false,
+        pidAssist: false,
+        startTime: 0,
+        elapsedTime: 0,
+        lap: 1,
+        lapStartTime: 0,
+        bestLapTime: null,
+        maxProgressIdx: 0,
+        passedHalfway: false,
+        onTrackFrames: 0,
+        totalFrames: 0,
+        batteries: [],
+        hazards: [],
+        particles: [],
+        toastTimer: 0
+      };
+
+      const robot = {
+        x: 520,
+        y: 1220,
+        angle: -Math.PI / 2, // Apontando para cima (norte) como na foto
+        speed: 0,
+        maxSpeed: 390,
+        battery: 100,
+        turboTimer: 0,
+        stunTimer: 0,
+        wheelPhase: 0,
+        sensors: { left: false, center: true, right: false },
+        onLine: true
+      };
+
+      const input = {
+        up: false,
+        down: false,
+        left: false,
+        right: false
+      };
+
+      // =========================================================================
+      // 4. COLEÇÃO DE PILHAS DURACELL E COMPONENTES ELETRÔNICOS NA PISTA
+      // =========================================================================
+      function populateTrackItems() {
+        state.batteries = [];
+        state.hazards = [];
+
+        const total = trackPoints.length;
+        // Distribui 10 pilhas laranja/preta ao longo da trilha
+        for (let i = 1; i <= 10; i++) {
+          const idx = Math.floor((i / 11) * total);
+          const pt = trackPoints[idx];
+          const next = trackPoints[(idx + 1) % total];
+          const ang = Math.atan2(next.y - pt.y, next.x - pt.x);
+          const offset = (i % 2 === 0 ? 1 : -1) * 18;
+          state.batteries.push({
+            x: pt.x - Math.sin(ang) * offset,
+            y: pt.y + Math.cos(ang) * offset,
+            collected: false,
+            respawnTimer: 0
+          });
+        }
+
+        // Distribui 12 componentes eletrônicos (resistores, capacitores, jumpers) nas bordas da fita
+        const hazardTypes = ["resistor", "capacitor", "jumper", "chip"];
+        for (let i = 1; i <= 12; i++) {
+          const idx = Math.floor(((i + 0.45) / 13) * total);
+          const pt = trackPoints[idx];
+          const next = trackPoints[(idx + 1) % total];
+          const ang = Math.atan2(next.y - pt.y, next.x - pt.x);
+          const side = i % 2 === 0 ? 1 : -1;
+          const dist = 34 + (i % 3) * 12; // Fica nas bordas da fita para exigir precisão
+          state.hazards.push({
+            type: hazardTypes[i % hazardTypes.length],
+            x: pt.x - Math.sin(ang) * dist * side,
+            y: pt.y + Math.cos(ang) * dist * side,
+            angle: ang + (i * 0.7),
+            cooldown: 0
+          });
+        }
+      }
+
+      function showToast(msg) {
+        const el = document.getElementById("banner-toast");
+        const txt = document.getElementById("banner-toast-text");
+        txt.textContent = msg;
+        el.style.opacity = "1";
+        state.toastTimer = 2.0;
+      }
+
+      function formatTime(sec) {
+        if (sec == null || !isFinite(sec)) return "--:--.-";
+        const mins = Math.floor(sec / 60);
+        const rem = sec % 60;
+        const whole = Math.floor(rem);
+        const tenths = Math.floor((rem - whole) * 10);
+        return `${String(mins).padStart(2, "0")}:${String(whole).padStart(2, "0")}.${tenths}`;
+      }
+
+      // =========================================================================
+      // 5. DETECÇÃO DE LINHA (3 SENSORES IR) E COLISÃO COM MÓVEIS
+      // =========================================================================
+      function distanceToTrack(px, py) {
+        let minDistSq = Infinity;
+        let closestIdx = 0;
+        // Passo de 2 para performance e refinamento local
+        for (let i = 0; i < trackPoints.length; i += 2) {
+          const dx = px - trackPoints[i].x;
+          const dy = py - trackPoints[i].y;
+          const d2 = dx * dx + dy * dy;
+          if (d2 < minDistSq) {
+            minDistSq = d2;
+            closestIdx = i;
+          }
+        }
+        // Refina vizinhos imediatos
+        for (let j = -2; j <= 2; j++) {
+          const idx = (closestIdx + j + trackPoints.length) % trackPoints.length;
+          const dx = px - trackPoints[idx].x;
+          const dy = py - trackPoints[idx].y;
+          const d2 = dx * dx + dy * dy;
+          if (d2 < minDistSq) {
+            minDistSq = d2;
+            closestIdx = idx;
+          }
+        }
+        return { dist: Math.sqrt(minDistSq), idx: closestIdx };
+      }
+
+      function updateSensors() {
+        // Posição do nariz do robô (onde fica a barra de sensores IR)
+        const noseDist = 30;
+        const spread = 14;
+        const cos = Math.cos(robot.angle);
+        const sin = Math.sin(robot.angle);
+
+        const noseX = robot.x + cos * noseDist;
+        const noseY = robot.y + sin * noseDist;
+
+        const leftX = noseX - sin * spread;
+        const leftY = noseY + cos * spread;
+
+        const rightX = noseX + sin * spread;
+        const rightY = noseY - cos * spread;
+
+        const hitThreshold = TRACK_WIDTH * 0.62;
+        robot.sensors.center = distanceToTrack(noseX, noseY).dist <= hitThreshold;
+        robot.sensors.left = distanceToTrack(leftX, leftY).dist <= hitThreshold;
+        robot.sensors.right = distanceToTrack(rightX, rightY).dist <= hitThreshold;
+
+        const bodyTrack = distanceToTrack(robot.x, robot.y);
+        robot.onLine = bodyTrack.dist <= TRACK_WIDTH * 0.85 || robot.sensors.center || robot.sensors.left || robot.sensors.right;
+        return bodyTrack;
+      }
+
+      function resolveFurnitureCollisions() {
+        const r = 26;
+        for (const f of FURNITURE) {
+          const closestX = Math.max(f.x, Math.min(robot.x, f.x + f.w));
+          const closestY = Math.max(f.y, Math.min(robot.y, f.y + f.h));
+          const dx = robot.x - closestX;
+          const dy = robot.y - closestY;
+          const distSq = dx * dx + dy * dy;
+
+          if (distSq < r * r) {
+            const dist = Math.sqrt(distSq) || 0.001;
+            const overlap = r - dist;
+            robot.x += (dx / dist) * overlap;
+            robot.y += (dy / dist) * overlap;
+            robot.speed *= 0.65;
+          }
+        }
+      }
+
+      // =========================================================================
+      // 6. ATUALIZAÇÃO DE FÍSICA, PID E VOLTAS
+      // =========================================================================
+      function resetRace() {
+        audio.init();
+        audio.playMusic();
+        robot.x = 520;
+        robot.y = 1220;
+        robot.angle = -Math.PI / 2;
+        robot.speed = 0;
+        robot.battery = 100;
+        robot.turboTimer = 0;
+        robot.stunTimer = 0;
+
+        state.running = true;
+        state.finished = false;
+        state.startTime = performance.now();
+        state.elapsedTime = 0;
+        state.lap = 1;
+        state.lapStartTime = 0;
+        state.bestLapTime = null;
+        state.passedHalfway = false;
+        state.onTrackFrames = 0;
+        state.totalFrames = 0;
+        state.particles = [];
+
+        populateTrackItems();
+        document.getElementById("game-modal").classList.add("hidden");
+        updateHud();
+      }
+
+      function finishRace() {
+        state.running = false;
+        state.finished = true;
+        audio.updateMotor(0, true, false);
+        audio.playLapComplete(true);
+
+        const acc = state.totalFrames > 0
+          ? Math.round((state.onTrackFrames / state.totalFrames) * 100)
+          : 100;
+
+        document.getElementById("modal-title").textContent = "CORRIDA CONCLUÍDA! 🏆";
+        document.getElementById("modal-subtitle").textContent =
+          "O robô seguidor de linha completou as 3 voltas pela sala!";
+        document.getElementById("modal-instructions").classList.add("hidden");
+        const res = document.getElementById("modal-results");
+        res.classList.remove("hidden");
+        res.classList.add("grid");
+
+        document.getElementById("res-total-time").textContent = formatTime(state.elapsedTime);
+        document.getElementById("res-best-lap").textContent = formatTime(state.bestLapTime || state.elapsedTime / 3);
+        document.getElementById("res-accuracy").textContent = `${acc}%`;
+        document.getElementById("res-battery").textContent = `${Math.round(robot.battery)}%`;
+        document.getElementById("btn-start-race").textContent = "↻ CORRER NOVAMENTE";
+        document.getElementById("game-modal").classList.remove("hidden");
+      }
+
+      function update(dt) {
+        if (!state.running || state.finished) return;
+
+        state.elapsedTime = (performance.now() - state.startTime) / 1000;
+        state.totalFrames++;
+
+        if (state.toastTimer > 0) {
+          state.toastTimer -= dt;
+          if (state.toastTimer <= 0) {
+            document.getElementById("banner-toast").style.opacity = "0";
+          }
+        }
+
+        const trackInfo = updateSensors();
+        if (robot.onLine) state.onTrackFrames++;
+
+        // Timers de turbo e impacto
+        if (robot.turboTimer > 0) robot.turboTimer -= dt;
+        if (robot.stunTimer > 0) robot.stunTimer -= dt;
+
+        // Consumo de bateria (maior se sair da fita isolante preta)
+        const drainRate = robot.onLine ? 1.15 : 3.4;
+        robot.battery = Math.max(8, robot.battery - drainRate * dt);
+
+        // Velocidade máxima dinâmica
+        const batteryFactor = 0.65 + (robot.battery / 100) * 0.35;
+        const surfaceFactor = robot.onLine ? 1.0 : 0.66;
+        const turboFactor = robot.turboTimer > 0 ? 1.38 : 1.0;
+        const stunFactor = robot.stunTimer > 0 ? 0.45 : 1.0;
+        const effectiveMax = robot.maxSpeed * batteryFactor * surfaceFactor * turboFactor * stunFactor;
+
+        // Aceleração e Frenagem
+        const accel = 520;
+        const friction = 340;
+        if (input.up) {
+          robot.speed += accel * dt;
+        } else if (input.down) {
+          robot.speed -= accel * 1.15 * dt;
+        } else {
+          if (Math.abs(robot.speed) < friction * dt) {
+            robot.speed = 0;
+          } else {
+            robot.speed -= Math.sign(robot.speed) * friction * dt;
+          }
+        }
+
+        robot.speed = Math.max(-effectiveMax * 0.45, Math.min(effectiveMax, robot.speed));
+
+        // Direção diferencial (rodas amarelas esquerda e direita)
+        const turnRate = 3.35;
+        const dirSign = robot.speed >= -5 ? 1 : -1;
+        if (input.left) robot.angle -= turnRate * dt * dirSign;
+        if (input.right) robot.angle += turnRate * dt * dirSign;
+
+        // Assistência PID opcional (corrige suavemente em direção ao centro da fita)
+        if (state.pidAssist && Math.abs(robot.speed) > 30 && trackInfo.dist < 95) {
+          const targetPt = trackPoints[(trackInfo.idx + 8) % trackPoints.length];
+          const desiredAngle = Math.atan2(targetPt.y - robot.y, targetPt.x - robot.x);
+          let diff = desiredAngle - robot.angle;
+          while (diff > Math.PI) diff -= Math.PI * 2;
+          while (diff < -Math.PI) diff += Math.PI * 2;
+          robot.angle += diff * 4.2 * dt;
+        }
+
+        // Movimento do chassi
+        robot.x += Math.cos(robot.angle) * robot.speed * dt;
+        robot.y += Math.sin(robot.angle) * robot.speed * dt;
+        robot.wheelPhase += robot.speed * dt * 0.18;
+
+        resolveFurnitureCollisions();
+
+        // Partículas de faísca / rastro quando em turbo ou fora da fita
+        if (Math.abs(robot.speed) > 80 && (robot.turboTimer > 0 || !robot.onLine)) {
+          state.particles.push({
+            x: robot.x - Math.cos(robot.angle) * 24 + (Math.random() - 0.5) * 14,
+            y: robot.y - Math.sin(robot.angle) * 24 + (Math.random() - 0.5) * 14,
+            vx: (Math.random() - 0.5) * 35,
+            vy: (Math.random() - 0.5) * 35,
+            life: 0.35,
+            color: robot.turboTimer > 0 ? "#facc15" : "#94a3b8"
+          });
+        }
+
+        for (let i = state.particles.length - 1; i >= 0; i--) {
+          const p = state.particles[i];
+          p.x += p.vx * dt;
+          p.y += p.vy * dt;
+          p.life -= dt;
+          if (p.life <= 0) state.particles.splice(i, 1);
+        }
+
+        // Interação com Pilhas Duracell (Recarga + Turbo)
+        for (const b of state.batteries) {
+          if (b.collected) {
+            b.respawnTimer -= dt;
+            if (b.respawnTimer <= 0) b.collected = false;
+            continue;
+          }
+          const dx = robot.x - b.x;
+          const dy = robot.y - b.y;
+          if (dx * dx + dy * dy < 34 * 34) {
+            b.collected = true;
+            b.respawnTimer = 11;
+            robot.battery = Math.min(100, robot.battery + 28);
+            robot.turboTimer = 2.4;
+            audio.playBatteryPickup();
+            showToast("⚡ PILHA COLETADA! +ENERGIA & TURBO");
+          }
+        }
+
+        // Interação com Componentes Eletrônicos na pista
+        for (const h of state.hazards) {
+          if (h.cooldown > 0) {
+            h.cooldown -= dt;
+            continue;
+          }
+          const dx = robot.x - h.x;
+          const dy = robot.y - h.y;
+          if (dx * dx + dy * dy < 28 * 28) {
+            h.cooldown = 1.6;
+            robot.stunTimer = 0.85;
+            robot.speed *= 0.4;
+            robot.battery = Math.max(8, robot.battery - 7);
+            audio.playObstacleHit();
+            showToast("⚠️ COMPONENTE NA PISTA! DESVIE!");
+          }
+        }
+
+        // Contagem de voltas pelo progresso ao longo dos trackPoints
+        const progressRatio = trackInfo.idx / trackPoints.length;
+        if (progressRatio > 0.42 && progressRatio < 0.65) {
+          state.passedHalfway = true;
+        }
+        if (state.passedHalfway && (progressRatio > 0.94 || progressRatio < 0.06)) {
+          state.passedHalfway = false;
+          const lapDuration = state.elapsedTime - state.lapStartTime;
+          state.lapStartTime = state.elapsedTime;
+          if (!state.bestLapTime || lapDuration < state.bestLapTime) {
+            state.bestLapTime = lapDuration;
+          }
+
+          if (state.lap >= TOTAL_LAPS) {
+            finishRace();
+            return;
+          } else {
+            state.lap += 1;
+            audio.playLapComplete(false);
+            showToast(`🏁 VOLTA ${state.lap} DE ${TOTAL_LAPS}!`);
+          }
+        }
+
+        audio.updateMotor(robot.speed / robot.maxSpeed, robot.onLine, state.running);
+        updateHud();
+      }
+
+      // =========================================================================
+      // 7. ATUALIZAÇÃO DO HUD HTML
+      // =========================================================================
+      function updateHud() {
+        document.getElementById("hud-lap").textContent = `${state.lap} / ${TOTAL_LAPS}`;
+        document.getElementById("hud-time").textContent = formatTime(state.elapsedTime);
+        document.getElementById("hud-best").textContent = formatTime(state.bestLapTime);
+
+        const batPct = Math.round(robot.battery);
+        document.getElementById("hud-battery-pct").textContent = `${batPct}%`;
+        document.getElementById("hud-battery-bar").style.width = `${batPct}%`;
+
+        const statusEl = document.getElementById("hud-track-status");
+        if (robot.turboTimer > 0) {
+          statusEl.textContent = "TURBO ATIVO!";
+          statusEl.className = "text-xs sm:text-sm font-extrabold text-amber-400";
+        } else if (robot.onLine) {
+          statusEl.textContent = "NA FITA PRETA";
+          statusEl.className = "text-xs sm:text-sm font-extrabold text-emerald-400";
+        } else {
+          statusEl.textContent = "FORA DA TRILHA!";
+          statusEl.className = "text-xs sm:text-sm font-extrabold text-rose-400";
+        }
+
+        const setLed = (id, active) => {
+          const el = document.getElementById(id);
+          if (active) {
+            el.className = "w-3.5 h-3.5 rounded-full bg-emerald-400 shadow-[0_0_10px_#34d399] border border-emerald-200 transition-all";
+          } else {
+            el.className = "w-3.5 h-3.5 rounded-full bg-slate-700 border border-slate-500 transition-all";
+          }
+        };
+        setLed("ir-led-left", robot.sensors.left);
+        setLed("ir-led-center", robot.sensors.center);
+        setLed("ir-led-right", robot.sensors.right);
+      }
+
+      // =========================================================================
+      // 8. RENDERIZAÇÃO DO CENÁRIO DA SALA, FITA ISOLANTE E ROBÔ DA FOTO
+      // =========================================================================
+      function drawFloorTiles(camX, camY, viewW, viewH) {
+        // Porcelanato claro com leve brilho (como na foto)
+        ctx.fillStyle = "#dcdad3";
+        ctx.fillRect(camX, camY, viewW, viewH);
+
+        const startCol = Math.floor(camX / TILE_SIZE) - 1;
+        const endCol = Math.ceil((camX + viewW) / TILE_SIZE) + 1;
+        const startRow = Math.floor(camY / TILE_SIZE) - 1;
+        const endRow = Math.ceil((camY + viewH) / TILE_SIZE) + 1;
+
+        for (let r = startRow; r <= endRow; r++) {
+          for (let c = startCol; c <= endCol; c++) {
+            const tx = c * TILE_SIZE;
+            const ty = r * TILE_SIZE;
+
+            // Variação sutil de tonalidade por placa de porcelanato
+            const shade = (Math.abs(r + c) % 2 === 0) ? "#dfddd6" : "#d8d6cf";
+            ctx.fillStyle = shade;
+            ctx.fillRect(tx + 2, ty + 2, TILE_SIZE - 4, TILE_SIZE - 4);
+
+            // Reflexo diagonal suave da janela no porcelanato
+            const grad = ctx.createLinearGradient(tx, ty, tx + TILE_SIZE, ty + TILE_SIZE);
+            grad.addColorStop(0, "rgba(255,255,255,0.16)");
+            grad.addColorStop(0.5, "rgba(255,255,255,0.02)");
+            grad.addColorStop(1, "rgba(0,0,0,0.04)");
+            ctx.fillStyle = grad;
+            ctx.fillRect(tx + 2, ty + 2, TILE_SIZE - 4, TILE_SIZE - 4);
+          }
+        }
+
+        // Linhas de rejunte cinza-claro
+        ctx.strokeStyle = "#b8b4aa";
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        for (let c = startCol; c <= endCol; c++) {
+          const x = c * TILE_SIZE;
+          ctx.moveTo(x, camY);
+          ctx.lineTo(x, camY + viewH);
+        }
+        for (let r = startRow; r <= endRow; r++) {
+          const y = r * TILE_SIZE;
+          ctx.moveTo(camX, y);
+          ctx.lineTo(camX + viewW, y);
+        }
+        ctx.stroke();
+      }
+
+      function drawBlackTapeTrack() {
+        ctx.save();
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+
+        // Sombra sutil da fita isolante colada no piso
+        ctx.strokeStyle = "rgba(0,0,0,0.18)";
+        ctx.lineWidth = TRACK_WIDTH + 4;
+        ctx.beginPath();
+        trackPoints.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x + 2, p.y + 3) : ctx.lineTo(p.x + 2, p.y + 3)));
+        ctx.closePath();
+        ctx.stroke();
+
+        // Corpo principal da fita isolante preta fosca/acetinada
+        ctx.strokeStyle = "#18191c";
+        ctx.lineWidth = TRACK_WIDTH;
+        ctx.beginPath();
+        trackPoints.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+        ctx.closePath();
+        ctx.stroke();
+
+        // Brilho especular central da fita vinílica (igual ao reflexo da luz na foto)
+        ctx.strokeStyle = "rgba(255,255,255,0.13)";
+        ctx.lineWidth = 6;
+        ctx.beginPath();
+        trackPoints.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x - 3, p.y) : ctx.lineTo(p.x - 3, p.y)));
+        ctx.closePath();
+        ctx.stroke();
+
+        // Marca em "T" de largada/chegada feita com fita isolante (idêntica à foto!)
+        const startPt = trackPoints[0];
+        ctx.fillStyle = "#141518";
+        ctx.fillRect(startPt.x - 65, startPt.y + 35, 130, 22);
+
+        // Faixa quadriculada discreta de chegada
+        for (let i = 0; i < 10; i++) {
+          ctx.fillStyle = i % 2 === 0 ? "#f8fafc" : "#18191c";
+          ctx.fillRect(startPt.x - 60 + i * 12, startPt.y + 40, 12, 12);
+        }
+
+        ctx.restore();
+      }
+
+      function drawFurnitureAndProps() {
+        for (const f of FURNITURE) {
+          ctx.save();
+          if (f.type === "mattress") {
+            // Colchão acolchoado encostado na lateral esquerda (como na foto)
+            ctx.fillStyle = "rgba(0,0,0,0.24)";
+            ctx.fillRect(f.x + 12, f.y + 12, f.w, f.h);
+
+            // Lateral marrom/roxa escura texturizada
+            ctx.fillStyle = "#3f323b";
+            ctx.beginPath();
+            ctx.roundRect(f.x, f.y, f.w, f.h, 28);
+            ctx.fill();
+
+            // Tampo acolchoado branco/creme com matelassê
+            ctx.fillStyle = "#eceae4";
+            ctx.beginPath();
+            ctx.roundRect(f.x + 8, f.y + 8, f.w - 30, f.h - 16, 22);
+            ctx.fill();
+
+            // Costuras matelassê decorativas
+            ctx.strokeStyle = "#cbc6bc";
+            ctx.lineWidth = 2;
+            for (let y = f.y + 60; y < f.y + f.h - 40; y += 90) {
+              ctx.beginPath();
+              ctx.moveTo(f.x + 25, y);
+              ctx.lineTo(f.x + f.w - 50, y + 35);
+              ctx.lineTo(f.x + 25, y + 70);
+              ctx.stroke();
+            }
+          } else if (f.type === "sofa") {
+            // Sofá cinza claro com manta de tricô bege/rendada (como na foto)
+            ctx.fillStyle = "rgba(0,0,0,0.22)";
+            ctx.beginPath();
+            ctx.roundRect(f.x - 14, f.y + 14, f.w, f.h, 24);
+            ctx.fill();
+
+            // Base cinza claro do sofá
+            ctx.fillStyle = "#c7c5c0";
+            ctx.beginPath();
+            ctx.roundRect(f.x, f.y, f.w, f.h, 22);
+            ctx.fill();
+
+            // Divisórias das almofadas do sofá
+            ctx.strokeStyle = "#9e9c97";
+            ctx.lineWidth = 4;
+            ctx.beginPath();
+            ctx.moveTo(f.x + 130, f.y);
+            ctx.lineTo(f.x + 130, f.y + f.h);
+            ctx.moveTo(f.x, f.y + f.h * 0.5);
+            ctx.lineTo(f.x + f.w, f.y + f.h * 0.5);
+            ctx.stroke();
+
+            // Manta de tricô bege/rendada dobrada sobre o braço do sofá (igual à foto!)
+            const blanketY = f.y + 420;
+            const blanketH = 540;
+            ctx.fillStyle = "#dfd2bc";
+            ctx.beginPath();
+            ctx.roundRect(f.x - 12, blanketY, 270, blanketH, 16);
+            ctx.fill();
+
+            // Padrão losangular do tricô
+            ctx.strokeStyle = "#c2b297";
+            ctx.lineWidth = 2;
+            for (let by = blanketY + 24; by < blanketY + blanketH - 24; by += 36) {
+              for (let bx = f.x + 16; bx < f.x + 225; bx += 36) {
+                ctx.strokeRect(bx, by, 22, 22);
+              }
+            }
+
+            // Franjas da manta na borda inferior
+            ctx.strokeStyle = "#e8decb";
+            ctx.lineWidth = 3;
+            for (let fx = f.x - 4; fx < f.x + 250; fx += 9) {
+              ctx.beginPath();
+              ctx.moveTo(fx, blanketY + blanketH);
+              ctx.lineTo(fx - 3, blanketY + blanketH + 24);
+              ctx.stroke();
+            }
+
+            // Fios jumper verde/preto apoiados sobre a manta (detalhe fiel à foto!)
+            ctx.strokeStyle = "#15803d";
+            ctx.lineWidth = 5;
+            ctx.beginPath();
+            ctx.moveTo(f.x + 150, blanketY + 210);
+            ctx.lineTo(f.x + 245, blanketY + 255);
+            ctx.stroke();
+            ctx.strokeStyle = "#18181b";
+            ctx.beginPath();
+            ctx.moveTo(f.x + 148, blanketY + 235);
+            ctx.lineTo(f.x + 242, blanketY + 265);
+            ctx.stroke();
+          } else if (f.type === "tv" || f.type === "tv_retro") {
+            // TVs / Monitores na sala
+            ctx.fillStyle = "rgba(0,0,0,0.28)";
+            ctx.fillRect(f.x + 10, f.y + 10, f.w, f.h);
+            ctx.fillStyle = "#1e293b";
+            ctx.beginPath();
+            ctx.roundRect(f.x, f.y, f.w, f.h, 14);
+            ctx.fill();
+
+            // Tela com brilho azulado
+            const screenGrad = ctx.createLinearGradient(f.x, f.y, f.x + f.w, f.y + f.h);
+            screenGrad.addColorStop(0, "#0f172a");
+            screenGrad.addColorStop(0.5, "#1d4ed8");
+            screenGrad.addColorStop(1, "#0284c7");
+            ctx.fillStyle = screenGrad;
+            ctx.fillRect(f.x + 14, f.y + 14, f.w - 28, f.h - 28);
+
+            // LED standby vermelho
+            ctx.fillStyle = "#ef4444";
+            ctx.beginPath();
+            ctx.arc(f.x + f.w - 22, f.y + f.h - 10, 4, 0, Math.PI * 2);
+            ctx.fill();
+          } else if (f.type === "protoboard") {
+            // Protoboard branca com Arduino e barramentos vermelho/azul
+            ctx.fillStyle = "#f8fafc";
+            ctx.beginPath();
+            ctx.roundRect(f.x, f.y, f.w, f.h, 12);
+            ctx.fill();
+            ctx.strokeStyle = "#cbd5e1";
+            ctx.lineWidth = 3;
+            ctx.strokeRect(f.x, f.y, f.w, f.h);
+
+            ctx.fillStyle = "#ef4444";
+            ctx.fillRect(f.x + 16, f.y + 16, 6, f.h - 32);
+            ctx.fillStyle = "#3b82f6";
+            ctx.fillRect(f.x + f.w - 22, f.y + 16, 6, f.h - 32);
+
+            // Placa microcontroladora verde/azul encaixada
+            ctx.fillStyle = "#047857";
+            ctx.fillRect(f.x + 48, f.y + 60, f.w - 96, 150);
+          } else if (f.type === "multimeter") {
+            // Multímetro Digital Amarelo
+            ctx.fillStyle = "#eab308";
+            ctx.beginPath();
+            ctx.roundRect(f.x, f.y, f.w, f.h, 24);
+            ctx.fill();
+            ctx.fillStyle = "#1e293b";
+            ctx.fillRect(f.x + 26, f.y + 28, f.w - 52, 76);
+            ctx.fillStyle = "#a3e635";
+            ctx.font = "bold 24px monospace";
+            ctx.fillText("8.94 V", f.x + 44, f.y + 74);
+
+            // Seletor rotativo central
+            ctx.fillStyle = "#334155";
+            ctx.beginPath();
+            ctx.arc(f.x + f.w / 2, f.y + 190, 46, 0, Math.PI * 2);
+            ctx.fill();
+          } else if (f.type === "remote") {
+            // Controle Remoto da TV
+            ctx.fillStyle = "#18181b";
+            ctx.beginPath();
+            ctx.roundRect(f.x, f.y, f.w, f.h, 18);
+            ctx.fill();
+            ctx.fillStyle = "#ef4444";
+            ctx.beginPath();
+            ctx.arc(f.x + 32, f.y + 32, 9, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = "#52525b";
+            for (let row = 0; row < 5; row++) {
+              for (let col = 0; col < 3; col++) {
+                ctx.fillRect(f.x + 22 + col * 32, f.y + 65 + row * 34, 22, 18);
+              }
+            }
+          }
+          ctx.restore();
+        }
+      }
+
+      function drawTrackItems() {
+        // Pilhas Laranja/Preta Duracell colecionáveis
+        for (const b of state.batteries) {
+          if (b.collected) continue;
+          ctx.save();
+          ctx.translate(b.x, b.y);
+          const pulse = 1 + Math.sin(performance.now() * 0.008) * 0.08;
+          ctx.scale(pulse, pulse);
+
+          // Brilho dourado ao redor
+          ctx.fillStyle = "rgba(250, 204, 21, 0.25)";
+          ctx.beginPath();
+          ctx.arc(0, 0, 22, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Corpo preto da pilha
+          ctx.fillStyle = "#18181b";
+          ctx.fillRect(-14, -7, 28, 14);
+          // Topo cobre/laranja Duracell
+          ctx.fillStyle = "#ea580c";
+          ctx.fillRect(3, -7, 11, 14);
+          // Polo positivo
+          ctx.fillStyle = "#e2e8f0";
+          ctx.fillRect(14, -3, 3, 6);
+
+          ctx.restore();
+        }
+
+        // Componentes eletrônicos caídos na pista (obstáculos)
+        for (const h of state.hazards) {
+          ctx.save();
+          ctx.translate(h.x, h.y);
+          ctx.rotate(h.angle);
+
+          if (h.type === "resistor") {
+            // Terminais metálicos
+            ctx.strokeStyle = "#cbd5e1";
+            ctx.lineWidth = 2.5;
+            ctx.beginPath();
+            ctx.moveTo(-20, 0);
+            ctx.lineTo(20, 0);
+            ctx.stroke();
+            // Corpo bege com faixas coloridas
+            ctx.fillStyle = "#fde68a";
+            ctx.beginPath();
+            ctx.roundRect(-10, -5, 20, 10, 3);
+            ctx.fill();
+            ctx.fillStyle = "#dc2626";
+            ctx.fillRect(-6, -5, 3, 10);
+            ctx.fillStyle = "#7c3aed";
+            ctx.fillRect(0, -5, 3, 10);
+            ctx.fillStyle = "#d97706";
+            ctx.fillRect(5, -5, 2, 10);
+          } else if (h.type === "capacitor") {
+            // Capacitor eletrolítico cilíndrico azul/preto
+            ctx.fillStyle = "#1d4ed8";
+            ctx.beginPath();
+            ctx.arc(0, 0, 11, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = "#cbd5e1";
+            ctx.beginPath();
+            ctx.arc(0, 0, 7, 0, Math.PI * 2);
+            ctx.fill();
+          } else if (h.type === "jumper") {
+            // Cabo jumper colorido curvado
+            ctx.strokeStyle = "#ef4444";
+            ctx.lineWidth = 4;
+            ctx.beginPath();
+            ctx.moveTo(-16, -6);
+            ctx.quadraticCurveTo(0, 12, 16, -4);
+            ctx.stroke();
+            ctx.fillStyle = "#18181b";
+            ctx.fillRect(-20, -9, 6, 6);
+            ctx.fillRect(14, -7, 6, 6);
+          } else {
+            // Circuito Integrado (CI DIP-8 preto)
+            ctx.fillStyle = "#18181b";
+            ctx.fillRect(-12, -8, 24, 16);
+            ctx.fillStyle = "#94a3b8";
+            for (let p = -9; p <= 9; p += 6) {
+              ctx.fillRect(p - 1, -11, 2, 3);
+              ctx.fillRect(p - 1, 8, 2, 3);
+            }
+          }
+
+          ctx.restore();
+        }
+      }
+
+      function drawRobot() {
+        ctx.save();
+        ctx.translate(robot.x, robot.y);
+        ctx.rotate(robot.angle);
+
+        // Sombra do robô no porcelanato
+        ctx.fillStyle = "rgba(0, 0, 0, 0.28)";
+        ctx.beginPath();
+        ctx.roundRect(-24, -22, 52, 48, 10);
+        ctx.fill();
+
+        // Cabo P4 traseiro balançando (detalhe fiel à foto!)
+        const tailWag = Math.sin(robot.wheelPhase * 0.7) * 5;
+        ctx.strokeStyle = "#dc2626";
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(-20, 6);
+        ctx.quadraticCurveTo(-34, 14 + tailWag, -46, 18 + tailWag);
+        ctx.stroke();
+        // Conector P4 preto na ponta
+        ctx.fillStyle = "#18181b";
+        ctx.fillRect(-52, 15 + tailWag, 8, 5);
+        ctx.fillStyle = "#cbd5e1";
+        ctx.fillRect(-56, 16.5 + tailWag, 4, 2);
+
+        // Rodas Esquerda e Direita (Pneus pretos com banda de rodagem + cubos amarelos grandes!)
+        const drawWheel = (wy) => {
+          // Suporte motor DC amarelo interno
+          ctx.fillStyle = "#facc15";
+          ctx.fillRect(-10, wy > 0 ? wy - 12 : wy + 4, 20, 8);
+
+          // Pneu preto largo
+          ctx.fillStyle = "#18181b";
+          ctx.beginPath();
+          ctx.roundRect(-14, wy - 6, 28, 12, 3);
+          ctx.fill();
+
+          // Ranhuras animadas do pneu
+          ctx.strokeStyle = "#3f3f46";
+          ctx.lineWidth = 2;
+          const offset = ((robot.wheelPhase % 6) + 6) % 6;
+          for (let gx = -11 + offset; gx < 12; gx += 6) {
+            ctx.beginPath();
+            ctx.moveTo(gx, wy - 5);
+            ctx.lineTo(gx, wy + 5);
+            ctx.stroke();
+          }
+        };
+
+        drawWheel(-25); // Roda esquerda
+        drawWheel(25);  // Roda direita
+
+        // Chassi acrílico transparente / placa base
+        ctx.fillStyle = "rgba(226, 232, 240, 0.55)";
+        ctx.strokeStyle = "rgba(148, 163, 184, 0.9)";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.roundRect(-22, -17, 46, 34, 6);
+        ctx.fill();
+        ctx.stroke();
+
+        // Duas pilhas Duracell laranja/preta montadas lado a lado no topo (como na foto!)
+        const drawBatteryCell = (by) => {
+          ctx.fillStyle = "#18181b";
+          ctx.fillRect(-14, by, 24, 9);
+          ctx.fillStyle = "#ea580c"; // Laranja/cobre Duracell
+          ctx.fillRect(2, by, 8, 9);
+          ctx.fillStyle = "#e2e8f0";
+          ctx.fillRect(10, by + 2.5, 2, 4);
+        };
+        drawBatteryCell(-11);
+        drawBatteryCell(2);
+
+        // Placa Arduino / Módulo Verde na frente esquerda
+        ctx.fillStyle = "#15803d";
+        ctx.fillRect(12, -14, 11, 12);
+
+        // Barra frontal de 3 Sensores Infravermelhos (IR)
+        ctx.fillStyle = "#0f172a";
+        ctx.fillRect(23, -15, 6, 30);
+
+        // LEDs indicadores dos 3 sensores IR (acendem em verde/vermelho quando detectam a fita!)
+        const drawIrLed = (ly, active) => {
+          ctx.fillStyle = active ? "#22c55e" : "#475569";
+          ctx.beginPath();
+          ctx.arc(27, ly, 2.6, 0, Math.PI * 2);
+          ctx.fill();
+          if (active) {
+            ctx.fillStyle = "rgba(34, 197, 94, 0.45)";
+            ctx.beginPath();
+            ctx.arc(27, ly, 6.5, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        };
+        drawIrLed(-11, robot.sensors.left);
+        drawIrLed(0, robot.sensors.center);
+        drawIrLed(11, robot.sensors.right);
+
+        // Aura de Turbo se ativo
+        if (robot.turboTimer > 0) {
+          ctx.strokeStyle = "rgba(250, 204, 21, 0.75)";
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.arc(0, 0, 38 + Math.sin(performance.now() * 0.03) * 3, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+
+        ctx.restore();
+      }
+
+      function drawMinimap(viewW, viewH) {
+        const size = Math.min(132, viewW * 0.26);
+        const pad = 14;
+        const mx = viewW - size - pad;
+        const my = viewH - size - (viewW < 768 ? 105 : pad);
+
+        ctx.save();
+        ctx.fillStyle = "rgba(15, 23, 42, 0.78)";
+        ctx.strokeStyle = "rgba(250, 204, 21, 0.45)";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.roundRect(mx, my, size, size, 14);
+        ctx.fill();
+        ctx.stroke();
+
+        // Bounds do circuito: x [-200..2100], y [-1000..1950]
+        const mapX = (wx) => mx + 12 + ((wx + 200) / 2300) * (size - 24);
+        const mapY = (wy) => my + 12 + ((wy + 1000) / 2950) * (size - 24);
+
+        ctx.strokeStyle = "#94a3b8";
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        trackPoints.forEach((p, i) => {
+          if (i % 6 !== 0) return;
+          const px = mapX(p.x);
+          const py = mapY(p.y);
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        });
+        ctx.closePath();
+        ctx.stroke();
+
+        // Ponto amarelo do robô no minimapa
+        ctx.fillStyle = "#facc15";
+        ctx.beginPath();
+        ctx.arc(mapX(robot.x), mapY(robot.y), 4.2, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.restore();
+      }
+
+      function render() {
+        const dpr = window.devicePixelRatio || 1;
+        const rect = canvas.getBoundingClientRect();
+        if (canvas.width !== Math.floor(rect.width * dpr) || canvas.height !== Math.floor(rect.height * dpr)) {
+          canvas.width = Math.floor(rect.width * dpr);
+          canvas.height = Math.floor(rect.height * dpr);
+        }
+
+        const viewW = rect.width;
+        const viewH = rect.height;
+        const zoom = viewW < 640 ? 0.72 : 0.92;
+
+        ctx.save();
+        ctx.scale(dpr, dpr);
+
+        // Câmera centralizada no robô com leve antecipação na direção do movimento
+        const lookAheadX = Math.cos(robot.angle) * (robot.speed * 0.22);
+        const lookAheadY = Math.sin(robot.angle) * (robot.speed * 0.22);
+        const camX = robot.x + lookAheadX - viewW / (2 * zoom);
+        const camY = robot.y + lookAheadY - viewH / (2 * zoom);
+
+        ctx.save();
+        ctx.scale(zoom, zoom);
+        ctx.translate(-camX, -camY);
+
+        drawFloorTiles(camX, camY, viewW / zoom, viewH / zoom);
+        drawBlackTapeTrack();
+        drawFurnitureAndProps();
+        drawTrackItems();
+
+        // Partículas
+        for (const p of state.particles) {
+          ctx.fillStyle = p.color;
+          ctx.globalAlpha = Math.max(0, p.life * 2.5);
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, 4, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.globalAlpha = 1;
+
+        drawRobot();
+        ctx.restore();
+
+        drawMinimap(viewW, viewH);
+        ctx.restore();
+        if (scene3D.enabled) {
+          scene3D.syncAndRender();
+        }
+      }
+
+      // =========================================================================
+      // 9. LOOP PRINCIPAL E EVENTOS DE CONTROLE
+      // =========================================================================
+      let lastTime = 0;
+      function gameLoop(timestamp) {
+        if (!lastTime) lastTime = timestamp;
+        const dt = Math.min(0.05, (timestamp - lastTime) / 1000);
+        lastTime = timestamp;
+
+        update(dt);
+        render();
+        requestAnimationFrame(gameLoop);
+      }
+
+      // Teclado
+      window.addEventListener("keydown", (e) => {
+        if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"].includes(e.code)) {
+          e.preventDefault();
+        }
+        if (e.key === "w" || e.key === "W" || e.code === "ArrowUp") input.up = true;
+        if (e.key === "s" || e.key === "S" || e.code === "ArrowDown") input.down = true;
+        if (e.key === "a" || e.key === "A" || e.code === "ArrowLeft") input.left = true;
+        if (e.key === "d" || e.key === "D" || e.code === "ArrowRight") input.right = true;
+      });
+
+      window.addEventListener("keyup", (e) => {
+        if (e.key === "w" || e.key === "W" || e.code === "ArrowUp") input.up = false;
+        if (e.key === "s" || e.key === "S" || e.code === "ArrowDown") input.down = false;
+        if (e.key === "a" || e.key === "A" || e.code === "ArrowLeft") input.left = false;
+        if (e.key === "d" || e.key === "D" || e.code === "ArrowRight") input.right = false;
+      });
+
+      // Botões Touch / Mouse na tela
+      function bindHoldButton(id, key) {
+        const btn = document.getElementById(id);
+        const start = (e) => {
+          e.preventDefault();
+          audio.init();
+          input[key] = true;
+          btn.classList.add("active");
+        };
+        const end = (e) => {
+          e.preventDefault();
+          input[key] = false;
+          btn.classList.remove("active");
+        };
+        btn.addEventListener("touchstart", start, { passive: false });
+        btn.addEventListener("touchend", end, { passive: false });
+        btn.addEventListener("touchcancel", end, { passive: false });
+        btn.addEventListener("mousedown", start);
+        btn.addEventListener("mouseup", end);
+        btn.addEventListener("mouseleave", end);
+      }
+
+      bindHoldButton("touch-up", "up");
+      bindHoldButton("touch-down", "down");
+      bindHoldButton("touch-left", "left");
+      bindHoldButton("touch-right", "right");
+
+      // Botões HUD
+      document.getElementById("btn-start-race").addEventListener("click", resetRace);
+      document.getElementById("btn-restart").addEventListener("click", resetRace);
+
+      document.getElementById("btn-pid").addEventListener("click", (e) => {
+        audio.init();
+        state.pidAssist = !state.pidAssist;
+        e.target.textContent = state.pidAssist ? "PID: ON" : "PID: OFF";
+        e.target.classList.toggle("bg-cyan-500", state.pidAssist);
+        e.target.classList.toggle("text-slate-950", state.pidAssist);
+        showToast(state.pidAssist ? "🎛️ ASSISTÊNCIA PID ATIVADA" : "🎛️ MODO MANUAL ATIVADO");
+      });
+
+      document.getElementById("btn-sound").addEventListener("click", (e) => {
+        audio.init();
+        audio.muted = !audio.muted;
+        e.target.textContent = audio.muted ? "🔇 MUDO" : "🔊 SOM";
+        if (audio.muted) {
+          audio.pauseMusic();
+        } else {
+          audio.playMusic();
+        }
+      });
+
+      document.getElementById("btn-music").addEventListener("click", () => {
+        audio.cycleMusic();
+      });
+
+      document.getElementById("btn-mode-3d").addEventListener("click", (e) => {
+        audio.init();
+        if (!scene3D.enabled) {
+          scene3D.cameraMode = "AERIAL";
+          const active3d = scene3D.setEnabled(true);
+          e.target.textContent = active3d ? "🛰️ 3D: AÉREA" : "🗺️ MODO: 2D";
+        } else if (scene3D.cameraMode === "AERIAL") {
+          scene3D.toggleCameraMode();
+          e.target.textContent = "🧊 3D: CHASE";
+        } else {
+          scene3D.setEnabled(false);
+          e.target.textContent = "🗺️ MODO: 2D";
+        }
+      });
+
+      // Inicia renderização de fundo imediata com modo 3D visão aérea padrão
+      populateTrackItems();
+      scene3D.cameraMode = "AERIAL";
+      scene3D.setEnabled(true);
+      requestAnimationFrame(gameLoop);
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,1902 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Simulador de Voo 3D — Cidade &amp; Deteção</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+
+    * {
+      box-sizing: border-box;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #0b1020;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    }
+
+    #canvas-container {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    /* Camada de caixas e rótulos de deteção projetados em 2D */
+    #detection-layer {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      overflow: hidden;
+      z-index: 15;
+    }
+
+    .det-box {
+      position: absolute;
+      border-width: 2px;
+      border-style: solid;
+      border-radius: 6px;
+      transform: translate(-50%, -50%);
+      transition: border-color 0.12s ease;
+    }
+
+    .det-label {
+      position: absolute;
+      top: -20px;
+      left: -2px;
+      padding: 1px 6px;
+      font-size: 11px;
+      font-weight: 700;
+      line-height: 16px;
+      letter-spacing: 0.02em;
+      color: #ffffff;
+      border-radius: 4px 4px 4px 0;
+      white-space: nowrap;
+      text-shadow: 0 1px 2px rgba(0, 0, 0, 0.75);
+    }
+
+    .det-reticle {
+      position: fixed;
+      left: 50%;
+      top: 50%;
+      width: 28px;
+      height: 28px;
+      margin-left: -14px;
+      margin-top: -14px;
+      border: 2px solid rgba(255, 255, 255, 0.7);
+      border-radius: 9999px;
+      pointer-events: none;
+      z-index: 16;
+      box-shadow: 0 0 12px rgba(56, 189, 248, 0.45);
+    }
+
+    .det-reticle::after {
+      content: '';
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: 4px;
+      height: 4px;
+      margin-left: -2px;
+      margin-top: -2px;
+      border-radius: 9999px;
+      background: #38bdf8;
+    }
+
+    /* Barras horizontais estilo HUD superior esquerdo */
+    .hud-bar-track {
+      height: 10px;
+      border-radius: 9999px;
+      background: rgba(15, 23, 42, 0.72);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      overflow: hidden;
+      box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.6);
+    }
+
+    .hud-bar-fill {
+      height: 100%;
+      border-radius: 9999px;
+      transition: width 0.08s linear;
+    }
+
+    /* Botões táteis para ecrãs móveis / tablets */
+    .touch-btn {
+      width: 48px;
+      height: 48px;
+      border-radius: 12px;
+      background: rgba(15, 23, 42, 0.72);
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      color: #f8fafc;
+      font-weight: 700;
+      font-size: 14px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      backdrop-filter: blur(8px);
+      touch-action: none;
+    }
+
+    .touch-btn:active {
+      background: rgba(56, 189, 248, 0.35);
+      transform: scale(0.96);
+    }
+
+    /* Slider compacto de volume no HUD */
+    input[type="range"].audio-slider {
+      width: 68px;
+      height: 5px;
+      accent-color: #38bdf8;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <!-- Contentor principal do cenário 3D -->
+  <div id="canvas-container" role="application" aria-label="Simulador de voo 3D sobre a cidade"></div>
+
+  <!-- Mira central discreta -->
+  <div id="center-reticle" class="det-reticle" aria-hidden="true"></div>
+
+  <!-- Camada de deteção de objetos projetados no ecrã -->
+  <div id="detection-layer" aria-hidden="true"></div>
+
+  <!-- HUD Superior Esquerdo: Barras Horizontais e Estatísticas -->
+  <header class="fixed top-3 left-3 sm:top-4 sm:left-4 z-20 w-[calc(100%-1.5rem)] max-w-xs sm:max-w-sm pointer-events-none">
+    <div class="bg-slate-950/70 backdrop-blur-md border border-white/15 rounded-2xl p-3 sm:p-3.5 shadow-2xl space-y-2.5">
+      <div class="flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2">
+          <span class="inline-block w-2.5 h-2.5 rounded-full bg-sky-400 animate-pulse"></span>
+          <span class="text-xs font-bold tracking-wider uppercase text-sky-300">HUD de Voo</span>
+        </div>
+        <span id="score-badge" class="text-xs font-semibold px-2 py-0.5 rounded-full bg-amber-400/20 text-amber-300 border border-amber-300/30">
+          Alvos: 0
+        </span>
+      </div>
+
+      <!-- Barra 1: Energia / Propulsão -->
+      <div>
+        <div class="flex justify-between text-[11px] font-semibold text-slate-200 mb-1">
+          <span>ENERGIA</span>
+          <span id="energy-text">100%</span>
+        </div>
+        <div class="hud-bar-track">
+          <div id="energy-bar" class="hud-bar-fill bg-gradient-to-r from-sky-500 via-cyan-400 to-emerald-300" style="width: 100%;"></div>
+        </div>
+      </div>
+
+      <!-- Barra 2: Velocidade -->
+      <div>
+        <div class="flex justify-between text-[11px] font-semibold text-slate-200 mb-1">
+          <span>VELOCIDADE</span>
+          <span id="speed-text">0 km/h</span>
+        </div>
+        <div class="hud-bar-track">
+          <div id="speed-bar" class="hud-bar-fill bg-gradient-to-r from-rose-500 via-orange-400 to-amber-300" style="width: 15%;"></div>
+        </div>
+      </div>
+
+      <!-- Barra 3: Altitude -->
+      <div>
+        <div class="flex justify-between text-[11px] font-semibold text-slate-200 mb-1">
+          <span>ALTITUDE</span>
+          <span id="altitude-text">45 m</span>
+        </div>
+        <div class="hud-bar-track">
+          <div id="altitude-bar" class="hud-bar-fill bg-gradient-to-r from-indigo-500 via-violet-400 to-fuchsia-300" style="width: 25%;"></div>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- Botões de Controlo (Superior Direito) -->
+  <div class="fixed top-3 right-3 sm:top-4 sm:right-4 z-20 flex flex-wrap items-center justify-end gap-2">
+    <div class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-900/80 border border-white/15 backdrop-blur-md shadow-lg">
+      <label for="hero-select" class="text-xs font-semibold text-amber-300">Herói:</label>
+      <select
+        id="hero-select"
+        aria-label="Selecionar herói"
+        class="bg-slate-800/90 text-slate-100 text-[11px] font-semibold rounded-lg px-2 py-0.5 border border-white/15 focus:outline-none focus:border-amber-400 cursor-pointer"
+      >
+        <option value="superman">Superman</option>
+        <option value="ironman">Homem de Ferro</option>
+        <option value="thor">Thor</option>
+        <option value="wonderwoman">Mulher-Maravilha</option>
+        <option value="hawkeye">Gavião Arqueiro</option>
+        <option value="archangel">Arcanjo (X-Men)</option>
+      </select>
+    </div>
+    <div class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-900/80 border border-white/15 backdrop-blur-md shadow-lg">
+      <button
+        id="btn-toggle-audio"
+        type="button"
+        class="text-xs font-semibold text-sky-300 hover:text-sky-200 transition cursor-pointer"
+        title="Ligar ou desligar trilha sonora"
+      >
+        Som: ON
+      </button>
+      <select
+        id="audio-track-select"
+        aria-label="Selecionar música"
+        class="bg-slate-800/90 text-slate-100 text-[11px] font-medium rounded-lg px-1.5 py-0.5 border border-white/15 focus:outline-none focus:border-sky-400 cursor-pointer"
+      >
+        <option value="/audio/super.mp3">super.mp3 (auto)</option>
+        <option value="/audio/star.mp3">star.mp3</option>
+        <option value="/audio/kael.mp3">kael.mp3</option>
+        <option value="/audio/sheeva.mp3">sheeva.mp3</option>
+        <option value="/audio/10.mp3">10.mp3</option>
+        <option value="/audio/celta.mp3">celta.mp3</option>
+        <option value="/audio/gorilas.mp3">gorilas.mp3</option>
+        <option value="/audio/sw.mp3">sw.mp3</option>
+        <option value="/audio/west.mp3">west.mp3</option>
+        <option value="/audio/google.mp3">google.mp3</option>
+        <option value="/audio/google2.mp3">google2.mp3</option>
+      </select>
+      <input
+        id="audio-volume"
+        type="range"
+        min="0"
+        max="100"
+        value="55"
+        aria-label="Volume da trilha sonora"
+        class="audio-slider"
+      />
+    </div>
+    <button
+      id="btn-toggle-hud"
+      type="button"
+      class="px-3 py-2 rounded-xl text-xs font-semibold bg-slate-900/80 hover:bg-slate-800 text-slate-100 border border-white/15 backdrop-blur-md shadow-lg transition cursor-pointer"
+    >
+      Deteção: ATIVA
+    </button>
+    <button
+      id="btn-toggle-help"
+      type="button"
+      class="px-3 py-2 rounded-xl text-xs font-semibold bg-slate-900/80 hover:bg-slate-800 text-slate-100 border border-white/15 backdrop-blur-md shadow-lg transition cursor-pointer"
+    >
+      Instruções
+    </button>
+    <button
+      id="btn-restart"
+      type="button"
+      class="px-3 py-2 rounded-xl text-xs font-semibold bg-sky-500/90 hover:bg-sky-400 text-slate-950 font-bold border border-sky-200/40 backdrop-blur-md shadow-lg transition cursor-pointer"
+    >
+      Reiniciar
+    </button>
+  </div>
+
+  <!-- Caixa de Mensagem / Notificação Não-Bloqueante -->
+  <div
+    id="status-toast"
+    class="fixed bottom-24 sm:bottom-6 left-1/2 -translate-x-1/2 z-20 px-4 py-2 rounded-xl bg-slate-950/85 border border-sky-400/35 text-sky-200 text-xs sm:text-sm font-medium backdrop-blur-md shadow-xl opacity-0 pointer-events-none transition-opacity duration-300"
+    role="status"
+    aria-live="polite"
+  ></div>
+
+  <!-- Painel de Instruções (Pode ser recolhido/expandido) -->
+  <aside
+    id="help-panel"
+    class="fixed bottom-24 right-3 sm:bottom-6 sm:right-4 z-20 w-[calc(100%-1.5rem)] max-w-sm bg-slate-950/85 backdrop-blur-md border border-white/15 rounded-2xl p-4 text-slate-200 shadow-2xl transition-all duration-200"
+  >
+    <div class="flex items-center justify-between mb-2">
+      <h2 class="text-sm font-bold text-white">Como Voar e Explorar</h2>
+      <button id="btn-close-help" type="button" class="text-xs text-slate-400 hover:text-white px-1.5 py-0.5 cursor-pointer">✕</button>
+    </div>
+    <ul class="text-xs space-y-1.5 text-slate-300 leading-relaxed">
+      <li><strong class="text-sky-300">W A S D / Setas:</strong> Inclinar, virar e avançar/recuar no ar.</li>
+      <li><strong class="text-sky-300">Espaço:</strong> Subir altitude | <strong class="text-sky-300">Shift:</strong> Descer / Travar boost.</li>
+      <li><strong class="text-sky-300">F ou Clique / Boost:</strong> Impulso supersónico (consome energia, que recarrega sozinha).</li>
+      <li><strong class="text-sky-300">Arrastar com Rato / Toque:</strong> Ajustar o ângulo da câmara sem precisar de bloquear o cursor.</li>
+      <li><strong class="text-amber-300">Dica:</strong> Aproxime-se dos <span class="text-amber-300 font-semibold">alvos/drones/balões</span> detetados para os recolher e ganhar pontos!</li>
+    </ul>
+  </aside>
+
+  <!-- Controlos Táteis Simplificados para Ecrãs Táteis -->
+  <div id="touch-controls" class="fixed bottom-4 left-4 right-4 z-20 flex sm:hidden items-end justify-between pointer-events-none">
+    <div class="grid grid-cols-3 gap-1.5 pointer-events-auto">
+      <div></div>
+      <button type="button" data-key="KeyW" class="touch-btn">▲</button>
+      <div></div>
+      <button type="button" data-key="KeyA" class="touch-btn">◀</button>
+      <button type="button" data-key="KeyS" class="touch-btn">▼</button>
+      <button type="button" data-key="KeyD" class="touch-btn">▶</button>
+    </div>
+    <div class="flex flex-col gap-2 pointer-events-auto">
+      <button type="button" data-key="Space" class="touch-btn text-xs">SUBIR</button>
+      <button type="button" data-key="KeyF" class="touch-btn text-xs bg-sky-600/80">BOOST</button>
+      <button type="button" data-key="ShiftLeft" class="touch-btn text-xs">DESCER</button>
+    </div>
+  </div>
+
+  <script>
+    /**
+     * =========================================================================
+     * SIMULADOR DE VOO 3D SOBRE A CIDADE — ARQUITETURA E LÓGICA PRINCIPAL
+     * =========================================================================
+     */
+    (function () {
+      'use strict';
+
+      // --- Elementos do DOM ---
+      const container = document.getElementById('canvas-container');
+      const detectionLayer = document.getElementById('detection-layer');
+      const centerReticle = document.getElementById('center-reticle');
+
+      const energyBar = document.getElementById('energy-bar');
+      const energyText = document.getElementById('energy-text');
+      const speedBar = document.getElementById('speed-bar');
+      const speedText = document.getElementById('speed-text');
+      const altitudeBar = document.getElementById('altitude-bar');
+      const altitudeText = document.getElementById('altitude-text');
+      const scoreBadge = document.getElementById('score-badge');
+
+      const btnToggleHud = document.getElementById('btn-toggle-hud');
+      const btnToggleHelp = document.getElementById('btn-toggle-help');
+      const btnCloseHelp = document.getElementById('btn-close-help');
+      const btnRestart = document.getElementById('btn-restart');
+      const btnToggleAudio = document.getElementById('btn-toggle-audio');
+      const heroSelect = document.getElementById('hero-select');
+      const audioTrackSelect = document.getElementById('audio-track-select');
+      const audioVolumeSlider = document.getElementById('audio-volume');
+      const helpPanel = document.getElementById('help-panel');
+      const statusToast = document.getElementById('status-toast');
+
+      // --- Configuração e Estado do Jogo ---
+      const CONFIG = {
+        worldSize: 900,
+        minAltitude: 4.5,
+        maxAltitude: 260,
+        startPos: new THREE.Vector3(0, 58, 120),
+        startYaw: 0,
+        baseSpeed: 28,
+        maxSpeed: 56,
+        boostSpeed: 98,
+        turnSpeed: 1.85,
+        verticalSpeed: 34,
+        energyDrainBoost: 28,
+        energyRegen: 16,
+        maxDetectables: 18,
+        detectionRadius: 210,
+        audioUrl: '/audio/super.mp3',
+        fallbackAudioUrls: [
+          '/audio/star.mp3',
+          '/audio/kael.mp3',
+          '/audio/sheeva.mp3',
+          '/audio/10.mp3',
+          '/audio/celta.mp3',
+          '/audio/gorilas.mp3',
+          '/audio/sw.mp3',
+          '/audio/west.mp3',
+          '/audio/google.mp3',
+          '/audio/google2.mp3'
+        ]
+      };
+
+      const state = {
+        position: CONFIG.startPos.clone(),
+        velocity: new THREE.Vector3(),
+        yaw: CONFIG.startYaw,
+        pitch: 0,
+        roll: 0,
+        speed: CONFIG.baseSpeed,
+        energy: 100,
+        score: 0,
+        heroId: 'superman',
+        detectionEnabled: true,
+        audioEnabled: true,
+        audioVolume: 0.55,
+        audioUnlocked: false,
+        usingFallbackSynth: false,
+        camYawOffset: 0,
+        camPitchOffset: 0.14,
+        isDraggingCamera: false,
+        lastPointerX: 0,
+        lastPointerY: 0,
+        keys: {},
+        clock: new THREE.Clock(),
+        elapsedTime: 0
+      };
+
+      // --- Perfis Visuais dos Heróis ---
+      const HERO_PROFILES = {
+        superman: {
+          name: 'Superman',
+          suitPrimary: 0x1d4ed8,
+          suitSecondary: 0x1e3a8a,
+          accent: 0xdc2626,
+          trim: 0xfacc15,
+          capeColor: 0xb91c1c,
+          hasCape: true,
+          capeEmblem: true,
+          chestEmblem: true,
+          skin: 0xf1c27d,
+          hair: 0x111827,
+          metalness: 0.14,
+          roughness: 0.36,
+          trailPrimary: 0x38bdf8,
+          trailBoost: 0xef4444
+        },
+        ironman: {
+          name: 'Homem de Ferro',
+          suitPrimary: 0xb91c1c,
+          suitSecondary: 0xfacc15,
+          accent: 0xdc2626,
+          trim: 0xfde047,
+          capeColor: 0xb91c1c,
+          hasCape: false,
+          capeEmblem: false,
+          chestEmblem: false,
+          skin: 0xfacc15,
+          hair: 0xb91c1c,
+          metalness: 0.78,
+          roughness: 0.22,
+          trailPrimary: 0x38bdf8,
+          trailBoost: 0x7dd3fc
+        },
+        thor: {
+          name: 'Thor',
+          suitPrimary: 0x1e293b,
+          suitSecondary: 0x334155,
+          accent: 0x0f172a,
+          trim: 0x94a3b8,
+          capeColor: 0xb91c1c,
+          hasCape: true,
+          capeEmblem: false,
+          chestEmblem: false,
+          skin: 0xf1c27d,
+          hair: 0xfde047,
+          metalness: 0.42,
+          roughness: 0.34,
+          trailPrimary: 0x93c5fd,
+          trailBoost: 0xe0f2fe
+        },
+        wonderwoman: {
+          name: 'Mulher-Maravilha',
+          suitPrimary: 0xdc2626,
+          suitSecondary: 0x1d4ed8,
+          accent: 0x1e3a8a,
+          trim: 0xfacc15,
+          capeColor: 0xb91c1c,
+          hasCape: false,
+          capeEmblem: false,
+          chestEmblem: false,
+          skin: 0xeab676,
+          hair: 0x0f172a,
+          metalness: 0.35,
+          roughness: 0.32,
+          trailPrimary: 0xfacc15,
+          trailBoost: 0xfef08a
+        },
+        hawkeye: {
+          name: 'Gavião Arqueiro',
+          suitPrimary: 0x581c87,
+          suitSecondary: 0x1e1b4b,
+          accent: 0x3b0764,
+          trim: 0xa855f7,
+          capeColor: 0x581c87,
+          hasCape: false,
+          capeEmblem: false,
+          chestEmblem: false,
+          skin: 0xf1c27d,
+          hair: 0x78350f,
+          metalness: 0.2,
+          roughness: 0.45,
+          trailPrimary: 0xc084fc,
+          trailBoost: 0xf3e8ff
+        },
+        archangel: {
+          name: 'Arcanjo (X-Men)',
+          suitPrimary: 0x1e3a8a,
+          suitSecondary: 0xe11d48,
+          accent: 0xbe123c,
+          trim: 0xf43f5e,
+          capeColor: 0xbe123c,
+          hasCape: false,
+          capeEmblem: false,
+          chestEmblem: false,
+          skin: 0x38bdf8,
+          hair: 0xfef08a,
+          metalness: 0.55,
+          roughness: 0.28,
+          trailPrimary: 0xe2e8f0,
+          trailBoost: 0x38bdf8
+        }
+      };
+
+      // --- Variáveis Three.js e Objetos da Cena ---
+      let scene, camera, renderer;
+      let heroGroup, capeMesh, capeBasePositions, leftArm, rightArm, leftLeg, rightLeg;
+      let heroParts = {};
+      let trailParticles = [];
+      let buildings = [];
+      let dynamicTargets = [];
+      let detectionPool = [];
+      let toastTimeout = null;
+      let audioElement = null;
+      let synthCtx = null;
+      let synthTimer = null;
+      let synthGain = null;
+
+      // --- Utilitários de Interface ---
+      function showToast(message, durationMs = 2400) {
+        statusToast.textContent = message;
+        statusToast.style.opacity = '1';
+        if (toastTimeout) clearTimeout(toastTimeout);
+        toastTimeout = setTimeout(() => {
+          statusToast.style.opacity = '0';
+        }, durationMs);
+      }
+
+      // --- Sistema de Áudio (/audio/super.mp3 + Faixas da pasta /static/audio) ---
+      function stopFallbackSynth() {
+        if (synthTimer) {
+          clearInterval(synthTimer);
+          synthTimer = null;
+        }
+        if (synthGain && synthCtx) {
+          synthGain.gain.setTargetAtTime(0, synthCtx.currentTime, 0.03);
+        }
+      }
+
+      function setAudioTrack(url, autoFallback = false) {
+        if (!audioElement) return;
+        state.usingFallbackSynth = false;
+        stopFallbackSynth();
+        audioElement.pause();
+        audioElement.src = url;
+        audioElement.load();
+        if (audioTrackSelect && audioTrackSelect.value !== url) {
+          audioTrackSelect.value = url;
+        }
+        if (state.audioEnabled && state.audioUnlocked) {
+          audioElement.volume = state.audioVolume;
+          const playPromise = audioElement.play();
+          if (playPromise && typeof playPromise.catch === 'function') {
+            playPromise.catch(() => {
+              if (autoFallback && CONFIG.fallbackAudioUrls.length > 0) {
+                setAudioTrack(CONFIG.fallbackAudioUrls[0], false);
+              } else {
+                state.usingFallbackSynth = true;
+                startFallbackSynth();
+              }
+            });
+          }
+        }
+      }
+
+      function initAudioSystem() {
+        try {
+          audioElement = new Audio();
+          audioElement.loop = true;
+          audioElement.preload = 'auto';
+          audioElement.volume = state.audioVolume;
+
+          audioElement.addEventListener('error', () => {
+            if (audioElement.src && audioElement.src.endsWith('/audio/super.mp3') && CONFIG.fallbackAudioUrls.length > 0) {
+              setAudioTrack(CONFIG.fallbackAudioUrls[0], false);
+              return;
+            }
+            if (!state.usingFallbackSynth) {
+              state.usingFallbackSynth = true;
+              if (state.audioEnabled && state.audioUnlocked) {
+                startFallbackSynth();
+              }
+            }
+          });
+
+          setAudioTrack(CONFIG.audioUrl, true);
+        } catch (e) {
+          state.usingFallbackSynth = true;
+        }
+      }
+
+      function startFallbackSynth() {
+        if (!state.audioEnabled || synthTimer) return;
+        try {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          if (!AudioCtx) return;
+          if (!synthCtx) {
+            synthCtx = new AudioCtx();
+            synthGain = synthCtx.createGain();
+            synthGain.gain.value = state.audioVolume * 0.16;
+            synthGain.connect(synthCtx.destination);
+          }
+          if (synthCtx.state === 'suspended') {
+            synthCtx.resume();
+          }
+
+          // Tema heróico sintetizado em quintas e oitavas (fallback)
+          const notes = [261.63, 392.0, 523.25, 493.88, 392.0, 329.63, 392.0, 523.25];
+          let step = 0;
+
+          synthTimer = setInterval(() => {
+            if (!state.audioEnabled || !synthCtx) return;
+            const now = synthCtx.currentTime;
+            const osc = synthCtx.createOscillator();
+            const noteGain = synthCtx.createGain();
+            osc.type = 'triangle';
+            osc.frequency.setValueAtTime(notes[step % notes.length], now);
+
+            noteGain.gain.setValueAtTime(0.001, now);
+            noteGain.gain.exponentialRampToValueAtTime(Math.max(0.01, state.audioVolume * 0.2), now + 0.04);
+            noteGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.34);
+
+            osc.connect(noteGain);
+            noteGain.connect(synthGain);
+            osc.start(now);
+            osc.stop(now + 0.36);
+            step++;
+          }, 380);
+        } catch (err) {
+          // Silencia caso Web Audio não esteja disponível
+        }
+      }
+
+      function unlockAndPlayAudio() {
+        if (!state.audioEnabled) return;
+        state.audioUnlocked = true;
+
+        if (!state.usingFallbackSynth && audioElement) {
+          audioElement.volume = state.audioVolume;
+          const playPromise = audioElement.play();
+          if (playPromise && typeof playPromise.catch === 'function') {
+            playPromise.catch(() => {
+              if (audioElement.src && audioElement.src.endsWith('/audio/super.mp3') && CONFIG.fallbackAudioUrls.length > 0) {
+                setAudioTrack(CONFIG.fallbackAudioUrls[0], false);
+              } else {
+                state.usingFallbackSynth = true;
+                startFallbackSynth();
+              }
+            });
+          }
+        } else {
+          startFallbackSynth();
+        }
+      }
+
+      function applyAudioSettings() {
+        btnToggleAudio.textContent = state.audioEnabled ? 'Som: ON' : 'Som: OFF';
+        btnToggleAudio.className = state.audioEnabled
+          ? 'text-xs font-semibold text-sky-300 hover:text-sky-200 transition cursor-pointer'
+          : 'text-xs font-semibold text-slate-400 hover:text-slate-200 transition cursor-pointer';
+
+        if (audioElement) {
+          audioElement.volume = state.audioVolume;
+          if (!state.audioEnabled) {
+            audioElement.pause();
+          } else if (state.audioUnlocked && !state.usingFallbackSynth) {
+            audioElement.play().catch(() => {});
+          }
+        }
+
+        if (synthGain && synthCtx) {
+          synthGain.gain.setTargetAtTime(
+            state.audioEnabled ? state.audioVolume * 0.16 : 0,
+            synthCtx.currentTime,
+            0.05
+          );
+        }
+        if (state.audioEnabled && state.audioUnlocked && state.usingFallbackSynth) {
+          startFallbackSynth();
+        }
+      }
+
+      // --- Inicialização da Cena 3D ---
+      function initScene() {
+        scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x88b4dc);
+        scene.fog = new THREE.FogExp2(0x9ec2e4, 0.0021);
+
+        const width = container.clientWidth || window.innerWidth;
+        const height = container.clientHeight || window.innerHeight;
+
+        camera = new THREE.PerspectiveCamera(60, width / height, 0.5, 1400);
+
+        renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+        renderer.setSize(width, height);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        container.appendChild(renderer.domElement);
+
+        setupLighting();
+        buildSkyDome();
+        buildCityEnvironment();
+        buildHeroCharacter();
+        buildTrailSystem();
+        spawnDynamicTargets();
+        initDetectionOverlayPool();
+      }
+
+      // --- Iluminação Atmosférica ---
+      function setupLighting() {
+        const hemiLight = new THREE.HemisphereLight(0xdbeafe, 0x334155, 0.95);
+        hemiLight.position.set(0, 300, 0);
+        scene.add(hemiLight);
+
+        const dirLight = new THREE.DirectionalLight(0xfff7ed, 1.35);
+        dirLight.position.set(160, 280, 140);
+        dirLight.castShadow = true;
+        dirLight.shadow.mapSize.width = 2048;
+        dirLight.shadow.mapSize.height = 2048;
+        dirLight.shadow.camera.near = 20;
+        dirLight.shadow.camera.far = 750;
+        const d = 240;
+        dirLight.shadow.camera.left = -d;
+        dirLight.shadow.camera.right = d;
+        dirLight.shadow.camera.top = d;
+        dirLight.shadow.camera.bottom = -d;
+        scene.add(dirLight);
+      }
+
+      // --- Cúpula Celeste e Montanhas Distantes ---
+      function buildSkyDome() {
+        const skyGeo = new THREE.SphereGeometry(1100, 32, 20);
+        const skyMat = new THREE.ShaderMaterial({
+          side: THREE.BackSide,
+          uniforms: {
+            topColor: { value: new THREE.Color(0x2563eb) },
+            horizonColor: { value: new THREE.Color(0xcbd5e1) },
+            bottomColor: { value: new THREE.Color(0x64748b) }
+          },
+          vertexShader: `
+            varying vec3 vWorldPosition;
+            void main() {
+              vec4 worldPosition = modelMatrix * vec4(position, 1.0);
+              vWorldPosition = worldPosition.xyz;
+              gl_Position = projectionMatrix * viewMatrix * worldPosition;
+            }
+          `,
+          fragmentShader: `
+            uniform vec3 topColor;
+            uniform vec3 horizonColor;
+            uniform vec3 bottomColor;
+            varying vec3 vWorldPosition;
+            void main() {
+              float h = normalize(vWorldPosition).y;
+              vec3 col = mix(horizonColor, topColor, pow(max(h, 0.0), 0.65));
+              col = mix(col, bottomColor, pow(max(-h, 0.0), 0.5));
+              gl_FragColor = vec4(col, 1.0);
+            }
+          `
+        });
+        scene.add(new THREE.Mesh(skyGeo, skyMat));
+
+        const ridgeMat = new THREE.MeshStandardMaterial({
+          color: 0x475569,
+          roughness: 0.95,
+          metalness: 0.05
+        });
+        for (let i = 0; i < 28; i++) {
+          const angle = (i / 28) * Math.PI * 2;
+          const dist = 560 + (i % 3) * 45;
+          const radius = 85 + (i % 4) * 35;
+          const height = 110 + (i % 5) * 38;
+          const cone = new THREE.Mesh(new THREE.ConeGeometry(radius, height, 7), ridgeMat);
+          cone.position.set(Math.cos(angle) * dist, height * 0.45 - 10, Math.sin(angle) * dist);
+          cone.rotation.y = i * 0.7;
+          scene.add(cone);
+        }
+      }
+
+      // --- Geração Procedural da Cidade (Ruas, Água e Arranha-Céus) ---
+      function buildCityEnvironment() {
+        const seaGeo = new THREE.PlaneGeometry(3000, 3000);
+        const seaMat = new THREE.MeshStandardMaterial({
+          color: 0x1e3a5f,
+          roughness: 0.35,
+          metalness: 0.4
+        });
+        const sea = new THREE.Mesh(seaGeo, seaMat);
+        sea.rotation.x = -Math.PI / 2;
+        sea.position.y = -0.8;
+        scene.add(sea);
+
+        const groundGeo = new THREE.PlaneGeometry(CONFIG.worldSize * 1.15, CONFIG.worldSize * 1.15);
+        const groundMat = new THREE.MeshStandardMaterial({
+          color: 0x262b36,
+          roughness: 0.9
+        });
+        const ground = new THREE.Mesh(groundGeo, groundMat);
+        ground.rotation.x = -Math.PI / 2;
+        ground.receiveShadow = true;
+        scene.add(ground);
+
+        const windowTexture = createBuildingWindowTexture();
+        const buildingPalettes = [
+          { color: 0x64748b, label: 'book' },
+          { color: 0x475569, label: 'laptop' },
+          { color: 0x78716c, label: 'chair' },
+          { color: 0x52525b, label: 'book' },
+          { color: 0x334155, label: 'laptop' }
+        ];
+
+        const blockSpacing = 54;
+        const halfGrid = 7;
+        buildings = [];
+
+        for (let gx = -halfGrid; gx <= halfGrid; gx++) {
+          for (let gz = -halfGrid; gz <= halfGrid; gz++) {
+            if (Math.abs(gx) <= 1 && Math.abs(gz) <= 1) continue;
+
+            const centerX = gx * blockSpacing;
+            const centerZ = gz * blockSpacing;
+            const seed = Math.abs(gx * 31 + gz * 17);
+
+            const subCount = (seed % 2) + 1;
+            for (let s = 0; s < subCount; s++) {
+              const offsetX = subCount === 2 ? (s === 0 ? -9 : 9) : 0;
+              const offsetZ = subCount === 2 ? (s === 0 ? -6 : 6) : 0;
+              const w = subCount === 2 ? 15 + (seed % 5) : 24 + (seed % 10);
+              const d = subCount === 2 ? 15 + ((seed + 3) % 5) : 24 + ((seed + 2) % 10);
+              const distFromCenter = Math.hypot(gx, gz);
+              const heightBoost = Math.max(0.45, 1.35 - distFromCenter * 0.09);
+              const h = Math.round((24 + ((seed * 13 + s * 29) % 95)) * heightBoost);
+
+              const palette = buildingPalettes[(seed + s) % buildingPalettes.length];
+              const mat = new THREE.MeshStandardMaterial({
+                color: palette.color,
+                map: windowTexture,
+                roughness: 0.55,
+                metalness: 0.25
+              });
+
+              const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+              mesh.position.set(centerX + offsetX, h / 2, centerZ + offsetZ);
+              mesh.castShadow = true;
+              mesh.receiveShadow = true;
+              scene.add(mesh);
+
+              if (h > 75 && (seed + s) % 3 === 0) {
+                const spire = new THREE.Mesh(
+                  new THREE.CylinderGeometry(0.4, 1.2, 14, 8),
+                  new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.7, roughness: 0.2 })
+                );
+                spire.position.set(mesh.position.x, h + 7, mesh.position.z);
+                scene.add(spire);
+              }
+
+              buildings.push({
+                mesh,
+                minX: mesh.position.x - w / 2,
+                maxX: mesh.position.x + w / 2,
+                minZ: mesh.position.z - d / 2,
+                maxZ: mesh.position.z + d / 2,
+                height: h,
+                label: palette.label
+              });
+            }
+          }
+        }
+      }
+
+      function createBuildingWindowTexture() {
+        const canvas = document.createElement('canvas');
+        canvas.width = 128;
+        canvas.height = 256;
+        const ctx = canvas.getContext('2d');
+
+        ctx.fillStyle = '#3b4252';
+        ctx.fillRect(0, 0, 128, 256);
+
+        for (let y = 8; y < 248; y += 16) {
+          for (let x = 8; x < 120; x += 16) {
+            const lit = (x * 7 + y * 13) % 5 === 0;
+            ctx.fillStyle = lit ? '#fef08a' : '#1e293b';
+            ctx.fillRect(x, y, 10, 10);
+          }
+        }
+
+        const tex = new THREE.CanvasTexture(canvas);
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.RepeatWrapping;
+        tex.repeat.set(2, 4);
+        return tex;
+      }
+
+      // --- Textura do Emblema no Peito e na Capa ---
+      function createHeroEmblemTexture(isCapeBack) {
+        const canvas = document.createElement('canvas');
+        canvas.width = 128;
+        canvas.height = 128;
+        const ctx = canvas.getContext('2d');
+
+        ctx.clearRect(0, 0, 128, 128);
+
+        ctx.beginPath();
+        ctx.moveTo(64, 14);
+        ctx.lineTo(112, 42);
+        ctx.lineTo(64, 116);
+        ctx.lineTo(16, 42);
+        ctx.closePath();
+
+        ctx.fillStyle = '#facc15';
+        ctx.fill();
+        ctx.lineWidth = 8;
+        ctx.strokeStyle = isCapeBack ? '#7f1d1d' : '#dc2626';
+        ctx.stroke();
+
+        ctx.fillStyle = isCapeBack ? '#991b1b' : '#dc2626';
+        ctx.font = '900 54px Inter, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('S', 64, 64);
+
+        return new THREE.CanvasTexture(canvas);
+      }
+
+      // --- Personagem Voadora em Terceira Pessoa (Qualidade Aprimorada + Multi-Heróis) ---
+      function buildHeroCharacter() {
+        heroGroup = new THREE.Group();
+
+        const primaryMat = new THREE.MeshStandardMaterial({
+          color: 0x1d4ed8,
+          roughness: 0.36,
+          metalness: 0.14
+        });
+        const secondaryMat = new THREE.MeshStandardMaterial({
+          color: 0x1e3a8a,
+          roughness: 0.45,
+          metalness: 0.14
+        });
+        const accentMat = new THREE.MeshStandardMaterial({
+          color: 0xdc2626,
+          roughness: 0.38,
+          metalness: 0.12
+        });
+        const trimMat = new THREE.MeshStandardMaterial({
+          color: 0xfacc15,
+          roughness: 0.25,
+          metalness: 0.45
+        });
+        const skinMat = new THREE.MeshStandardMaterial({
+          color: 0xf1c27d,
+          roughness: 0.55
+        });
+        const hairMat = new THREE.MeshStandardMaterial({
+          color: 0x111827,
+          roughness: 0.7
+        });
+        const wingMetalMat = new THREE.MeshStandardMaterial({
+          color: 0xe2e8f0,
+          roughness: 0.18,
+          metalness: 0.88,
+          side: THREE.DoubleSide
+        });
+
+        // Tronco superior atlético
+        const upperChest = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.48, 1.05, 16), primaryMat);
+        upperChest.scale.set(1.18, 1.0, 0.74);
+        upperChest.position.set(0, 0.22, 0);
+        upperChest.castShadow = true;
+        heroGroup.add(upperChest);
+
+        // Ombros esculpidos
+        const shoulderGeo = new THREE.SphereGeometry(0.32, 14, 12);
+        const leftShoulder = new THREE.Mesh(shoulderGeo, primaryMat);
+        leftShoulder.position.set(-0.72, 0.58, 0);
+        heroGroup.add(leftShoulder);
+
+        const rightShoulder = new THREE.Mesh(shoulderGeo, primaryMat);
+        rightShoulder.position.set(0.72, 0.58, 0);
+        heroGroup.add(rightShoulder);
+
+        // Emblema no peito (Superman)
+        const chestEmblemMat = new THREE.MeshBasicMaterial({
+          map: createHeroEmblemTexture(false),
+          transparent: true
+        });
+        const chestEmblem = new THREE.Mesh(new THREE.PlaneGeometry(0.56, 0.56), chestEmblemMat);
+        chestEmblem.position.set(0, 0.34, -0.47);
+        chestEmblem.rotation.y = Math.PI;
+        heroGroup.add(chestEmblem);
+
+        // Reator Arc no peito (Homem de Ferro)
+        const arcReactor = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.16, 0.16, 0.08, 16),
+          new THREE.MeshBasicMaterial({ color: 0x7dd3fc })
+        );
+        arcReactor.rotation.x = Math.PI / 2;
+        arcReactor.position.set(0, 0.34, -0.46);
+        arcReactor.visible = false;
+        heroGroup.add(arcReactor);
+
+        // Discos metálicos no peito (Thor)
+        const thorDiscs = new THREE.Group();
+        for (let row = 0; row < 2; row++) {
+          for (let col = -1; col <= 1; col += 2) {
+            const disc = new THREE.Mesh(
+              new THREE.CylinderGeometry(0.11, 0.11, 0.05, 14),
+              new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 0.85, roughness: 0.2 })
+            );
+            disc.rotation.x = Math.PI / 2;
+            disc.position.set(col * 0.24, 0.42 - row * 0.28, -0.45);
+            thorDiscs.add(disc);
+          }
+        }
+        thorDiscs.visible = false;
+        heroGroup.add(thorDiscs);
+
+        // Águia dourada no peito (Mulher-Maravilha)
+        const wwEagle = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.14, 0.08), trimMat);
+        wwEagle.position.set(0, 0.46, -0.45);
+        wwEagle.visible = false;
+        heroGroup.add(wwEagle);
+
+        // Aljava com flechas nas costas (Gavião Arqueiro)
+        const quiverGroup = new THREE.Group();
+        const quiverBody = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.14, 0.11, 1.15, 10),
+          new THREE.MeshStandardMaterial({ color: 0x27272a, roughness: 0.6 })
+        );
+        quiverBody.position.set(0.15, 0.22, 0.42);
+        quiverBody.rotation.z = -0.35;
+        quiverGroup.add(quiverBody);
+        for (let a = -1; a <= 1; a++) {
+          const fletch = new THREE.Mesh(
+            new THREE.ConeGeometry(0.05, 0.16, 6),
+            new THREE.MeshBasicMaterial({ color: 0xa855f7 })
+          );
+          fletch.position.set(0.36 + a * 0.04, 0.82, 0.42 + a * 0.03);
+          fletch.rotation.z = -0.35;
+          quiverGroup.add(fletch);
+        }
+        quiverGroup.visible = false;
+        heroGroup.add(quiverGroup);
+
+        // Asas metálicas articuladas (Arcanjo dos X-Men)
+        const archangelWings = new THREE.Group();
+        archangelWings.position.set(0, 0.42, 0.36);
+        function createMetalWing(sideSign) {
+          const wingPivot = new THREE.Group();
+          wingPivot.position.set(sideSign * 0.22, 0, 0);
+
+          const mainBlade = new THREE.Mesh(new THREE.BoxGeometry(2.35, 0.72, 0.06), wingMetalMat);
+          mainBlade.position.set(sideSign * 1.18, 0.18, 0.12);
+          mainBlade.rotation.z = sideSign * 0.22;
+          wingPivot.add(mainBlade);
+
+          for (let f = 0; f < 5; f++) {
+            const feather = new THREE.Mesh(new THREE.BoxGeometry(0.26, 1.15 - f * 0.1, 0.04), wingMetalMat);
+            feather.position.set(sideSign * (0.45 + f * 0.42), -0.35 + f * 0.06, 0.15);
+            feather.rotation.z = sideSign * (0.18 + f * 0.06);
+            wingPivot.add(feather);
+          }
+          return wingPivot;
+        }
+        const leftWing = createMetalWing(-1);
+        const rightWing = createMetalWing(1);
+        archangelWings.add(leftWing, rightWing);
+        archangelWings.visible = false;
+        heroGroup.add(archangelWings);
+
+        // Abdómen e calção/saia
+        const abdomen = new THREE.Mesh(new THREE.CylinderGeometry(0.47, 0.44, 0.42, 14), secondaryMat);
+        abdomen.scale.set(1.12, 1.0, 0.74);
+        abdomen.position.set(0, -0.42, 0);
+        heroGroup.add(abdomen);
+
+        const trunks = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.42, 0.48, 14), accentMat);
+        trunks.scale.set(1.14, 1.0, 0.78);
+        trunks.position.set(0, -0.82, 0);
+        heroGroup.add(trunks);
+
+        // Cinto com fivela
+        const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.48, 0.13, 16), trimMat);
+        belt.scale.set(1.15, 1.0, 0.8);
+        belt.position.set(0, -0.58, 0);
+        heroGroup.add(belt);
+
+        const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.16, 0.08), trimMat);
+        buckle.position.set(0, -0.58, -0.39);
+        heroGroup.add(buckle);
+
+        // Pescoço, cabeça e cabelo/capacete
+        const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.22, 0.24, 12), skinMat);
+        neck.position.set(0, 0.82, -0.02);
+        heroGroup.add(neck);
+
+        const headGroup = new THREE.Group();
+        headGroup.position.set(0, 1.08, -0.04);
+
+        const head = new THREE.Mesh(new THREE.SphereGeometry(0.32, 18, 16), skinMat);
+        head.scale.set(0.92, 1.08, 0.96);
+        head.castShadow = true;
+        headGroup.add(head);
+
+        const hairCap = new THREE.Mesh(
+          new THREE.SphereGeometry(0.335, 18, 14, 0, Math.PI * 2, 0, Math.PI * 0.58),
+          hairMat
+        );
+        hairCap.rotation.x = 0.22;
+        hairCap.position.set(0, 0.03, 0.02);
+        headGroup.add(hairCap);
+
+        const curl = new THREE.Mesh(new THREE.TorusGeometry(0.06, 0.022, 8, 12, Math.PI * 1.2), hairMat);
+        curl.position.set(0.05, 0.14, -0.31);
+        curl.rotation.z = 0.6;
+        headGroup.add(curl);
+
+        // Visor / Olhos do Homem de Ferro
+        const ironVisor = new THREE.Mesh(
+          new THREE.BoxGeometry(0.38, 0.08, 0.1),
+          new THREE.MeshBasicMaterial({ color: 0xe0f2fe })
+        );
+        ironVisor.position.set(0, 0.04, -0.3);
+        ironVisor.visible = false;
+        headGroup.add(ironVisor);
+
+        // Tiara dourada (Mulher-Maravilha)
+        const wwTiara = new THREE.Mesh(new THREE.TorusGeometry(0.31, 0.028, 8, 20), trimMat);
+        wwTiara.rotation.x = Math.PI / 2;
+        wwTiara.position.set(0, 0.15, 0);
+        wwTiara.visible = false;
+        headGroup.add(wwTiara);
+
+        // Óculos táticos roxos (Gavião Arqueiro)
+        const hawkeyeGoggles = new THREE.Mesh(
+          new THREE.BoxGeometry(0.42, 0.11, 0.1),
+          new THREE.MeshBasicMaterial({ color: 0xc084fc })
+        );
+        hawkeyeGoggles.position.set(0, 0.04, -0.3);
+        hawkeyeGoggles.visible = false;
+        headGroup.add(hawkeyeGoggles);
+
+        heroGroup.add(headGroup);
+
+        // Braços articulados com acessórios de cada herói
+        function createArm(sideSign) {
+          const armPivot = new THREE.Group();
+          armPivot.position.set(sideSign * 0.76, 0.56, 0);
+
+          const upperArm = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.16, 0.62, 12), primaryMat);
+          upperArm.position.set(0, -0.28, 0);
+          armPivot.add(upperArm);
+
+          const forearm = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.13, 0.56, 12), secondaryMat);
+          forearm.position.set(0, -0.82, -0.04);
+          forearm.rotation.x = -0.14;
+          armPivot.add(forearm);
+
+          const fist = new THREE.Mesh(new THREE.SphereGeometry(0.15, 12, 10), skinMat);
+          fist.position.set(0, -1.12, -0.08);
+          armPivot.add(fist);
+
+          return armPivot;
+        }
+
+        leftArm = createArm(-1);
+        rightArm = createArm(1);
+
+        // Martelo Mjölnir na mão direita (Thor)
+        const mjolnirGroup = new THREE.Group();
+        mjolnirGroup.position.set(0, -1.18, -0.12);
+        const hammerHandle = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.045, 0.045, 0.52, 8),
+          new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.7 })
+        );
+        hammerHandle.rotation.x = Math.PI / 2;
+        mjolnirGroup.add(hammerHandle);
+        const hammerHead = new THREE.Mesh(
+          new THREE.BoxGeometry(0.32, 0.34, 0.54),
+          new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.85, roughness: 0.25 })
+        );
+        hammerHead.position.set(0, 0, -0.34);
+        mjolnirGroup.add(hammerHead);
+        mjolnirGroup.visible = false;
+        rightArm.add(mjolnirGroup);
+
+        // Arco recurvo na mão esquerda (Gavião Arqueiro)
+        const bowGroup = new THREE.Group();
+        bowGroup.position.set(0, -1.12, -0.16);
+        const bowArc = new THREE.Mesh(
+          new THREE.TorusGeometry(0.68, 0.032, 8, 20, Math.PI * 1.15),
+          new THREE.MeshStandardMaterial({ color: 0x18181b, metalness: 0.6, roughness: 0.3 })
+        );
+        bowArc.rotation.y = Math.PI / 2;
+        bowArc.rotation.z = -Math.PI * 0.57;
+        bowGroup.add(bowArc);
+        bowGroup.visible = false;
+        leftArm.add(bowGroup);
+
+        heroGroup.add(leftArm, rightArm);
+
+        // Pernas musculosas e botas
+        function createLeg(sideSign) {
+          const legPivot = new THREE.Group();
+          legPivot.position.set(sideSign * 0.27, -0.96, 0);
+
+          const thigh = new THREE.Mesh(new THREE.CylinderGeometry(0.23, 0.18, 0.78, 12), primaryMat);
+          thigh.position.set(0, -0.36, 0);
+          legPivot.add(thigh);
+
+          const boot = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.14, 0.82, 12), accentMat);
+          boot.position.set(0, -1.12, 0.02);
+          legPivot.add(boot);
+
+          const bootCuff = new THREE.Mesh(new THREE.TorusGeometry(0.175, 0.026, 8, 16), trimMat);
+          bootCuff.rotation.x = Math.PI / 2;
+          bootCuff.position.set(0, -0.73, 0.02);
+          legPivot.add(bootCuff);
+
+          const foot = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.16, 0.42), accentMat);
+          foot.position.set(0, -1.52, -0.08);
+          legPivot.add(foot);
+
+          return legPivot;
+        }
+
+        leftLeg = createLeg(-1);
+        rightLeg = createLeg(1);
+        heroGroup.add(leftLeg, rightLeg);
+
+        // Capa esvoaçante com malha subdividida
+        const capeGeo = new THREE.PlaneGeometry(1.55, 2.55, 10, 14);
+        capeGeo.translate(0, -1.275, 0);
+        capeBasePositions = Float32Array.from(capeGeo.attributes.position.array);
+
+        const capeMat = new THREE.MeshStandardMaterial({
+          color: 0xb91c1c,
+          roughness: 0.52,
+          side: THREE.DoubleSide
+        });
+        capeMesh = new THREE.Mesh(capeGeo, capeMat);
+        capeMesh.position.set(0, 0.66, 0.34);
+        capeMesh.rotation.x = 0.26;
+        capeMesh.castShadow = true;
+
+        const backEmblem = new THREE.Mesh(
+          new THREE.PlaneGeometry(0.62, 0.62),
+          new THREE.MeshBasicMaterial({ map: createHeroEmblemTexture(true), transparent: true })
+        );
+        backEmblem.position.set(0, -0.95, 0.03);
+        capeMesh.add(backEmblem);
+
+        heroGroup.add(capeMesh);
+
+        heroParts = {
+          primaryMat,
+          secondaryMat,
+          accentMat,
+          trimMat,
+          skinMat,
+          hairMat,
+          capeMat,
+          chestEmblem,
+          backEmblem,
+          curl,
+          arcReactor,
+          ironVisor,
+          thorDiscs,
+          mjolnirGroup,
+          wwEagle,
+          wwTiara,
+          quiverGroup,
+          bowGroup,
+          hawkeyeGoggles,
+          archangelWings,
+          leftWing,
+          rightWing
+        };
+
+        // Pose inicial de voo horizontal dinâmico
+        heroGroup.rotation.order = 'YXZ';
+        heroGroup.position.copy(state.position);
+        scene.add(heroGroup);
+      }
+
+      // --- Aplicar Skin / Herói Selecionado ---
+      function applyHeroSkin(heroId, notify = true) {
+        const profile = HERO_PROFILES[heroId] || HERO_PROFILES.superman;
+        state.heroId = heroId;
+
+        if (heroSelect && heroSelect.value !== heroId) {
+          heroSelect.value = heroId;
+        }
+
+        if (!heroParts.primaryMat) return;
+
+        heroParts.primaryMat.color.setHex(profile.suitPrimary);
+        heroParts.primaryMat.metalness = profile.metalness;
+        heroParts.primaryMat.roughness = profile.roughness;
+
+        heroParts.secondaryMat.color.setHex(profile.suitSecondary);
+        heroParts.secondaryMat.metalness = profile.metalness;
+        heroParts.secondaryMat.roughness = profile.roughness;
+
+        heroParts.accentMat.color.setHex(profile.accent);
+        heroParts.accentMat.metalness = profile.metalness;
+        heroParts.accentMat.roughness = profile.roughness;
+
+        heroParts.trimMat.color.setHex(profile.trim);
+        heroParts.skinMat.color.setHex(profile.skin);
+        heroParts.skinMat.metalness = heroId === 'ironman' ? 0.78 : 0.05;
+        heroParts.skinMat.roughness = heroId === 'ironman' ? 0.22 : 0.55;
+
+        heroParts.hairMat.color.setHex(profile.hair);
+        heroParts.hairMat.metalness = heroId === 'ironman' ? 0.78 : 0.08;
+        heroParts.hairMat.roughness = heroId === 'ironman' ? 0.22 : 0.65;
+
+        capeMesh.visible = profile.hasCape;
+        heroParts.capeMat.color.setHex(profile.capeColor);
+        heroParts.chestEmblem.visible = profile.chestEmblem;
+        heroParts.backEmblem.visible = profile.capeEmblem;
+        heroParts.curl.visible = heroId === 'superman';
+
+        heroParts.arcReactor.visible = heroId === 'ironman';
+        heroParts.ironVisor.visible = heroId === 'ironman';
+
+        heroParts.thorDiscs.visible = heroId === 'thor';
+        heroParts.mjolnirGroup.visible = heroId === 'thor';
+
+        heroParts.wwEagle.visible = heroId === 'wonderwoman';
+        heroParts.wwTiara.visible = heroId === 'wonderwoman';
+
+        heroParts.quiverGroup.visible = heroId === 'hawkeye';
+        heroParts.bowGroup.visible = heroId === 'hawkeye';
+        heroParts.hawkeyeGoggles.visible = heroId === 'hawkeye';
+
+        heroParts.archangelWings.visible = heroId === 'archangel';
+
+        if (notify) {
+          showToast(`Herói selecionado: ${profile.name}`, 1800);
+        }
+      }
+
+      // --- Partículas de Rasto de Velocidade ---
+      function buildTrailSystem() {
+        const pGeo = new THREE.SphereGeometry(0.24, 6, 6);
+        for (let i = 0; i < 28; i++) {
+          const pMat = new THREE.MeshBasicMaterial({
+            color: i % 2 === 0 ? 0x38bdf8 : 0xe0f2fe,
+            transparent: true,
+            opacity: 0
+          });
+          const p = new THREE.Mesh(pGeo, pMat);
+          p.visible = false;
+          scene.add(p);
+          trailParticles.push({ mesh: p, life: 0, maxLife: 0.45 });
+        }
+      }
+
+      let trailSpawnIndex = 0;
+      function emitTrailParticle(origin, isBoost) {
+        const profile = HERO_PROFILES[state.heroId] || HERO_PROFILES.superman;
+        const item = trailParticles[trailSpawnIndex % trailParticles.length];
+        trailSpawnIndex++;
+        item.mesh.position.copy(origin);
+        item.mesh.position.x += (Math.random() - 0.5) * 0.8;
+        item.mesh.position.y += (Math.random() - 0.5) * 0.8;
+        item.mesh.position.z += (Math.random() - 0.5) * 0.8;
+        item.mesh.material.color.setHex(isBoost ? profile.trailBoost : profile.trailPrimary);
+        item.mesh.scale.setScalar(isBoost ? 1.35 : 0.7);
+        item.life = item.maxLife;
+        item.mesh.visible = true;
+      }
+
+      // --- Alvos / Objetos Voadores Detetáveis (Kite, Bird, Drone, Balloon) ---
+      function spawnDynamicTargets() {
+        dynamicTargets.forEach((t) => scene.remove(t.group));
+        dynamicTargets = [];
+
+        const types = [
+          { label: 'kite', color: 0xe879f9, baseConf: 0.84, size: 2.8 },
+          { label: 'bird', color: 0xf97316, baseConf: 0.78, size: 2.2 },
+          { label: 'sports ball', color: 0xfacc15, baseConf: 0.88, size: 3.1 },
+          { label: 'aeroplane', color: 0x38bdf8, baseConf: 0.91, size: 3.8 }
+        ];
+
+        for (let i = 0; i < 16; i++) {
+          const spec = types[i % types.length];
+          const group = new THREE.Group();
+
+          const core = new THREE.Mesh(
+            new THREE.OctahedronGeometry(spec.size * 0.55, 1),
+            new THREE.MeshStandardMaterial({
+              color: spec.color,
+              emissive: spec.color,
+              emissiveIntensity: 0.35,
+              roughness: 0.3
+            })
+          );
+          group.add(core);
+
+          const ring = new THREE.Mesh(
+            new THREE.TorusGeometry(spec.size * 0.95, 0.14, 8, 24),
+            new THREE.MeshBasicMaterial({ color: 0xffffff })
+          );
+          ring.rotation.x = Math.PI * 0.35;
+          group.add(ring);
+
+          const angle = (i / 16) * Math.PI * 2;
+          const radius = 90 + (i % 4) * 65;
+          const alt = 38 + (i % 5) * 26;
+
+          group.position.set(Math.cos(angle) * radius, alt, Math.sin(angle) * radius);
+          scene.add(group);
+
+          dynamicTargets.push({
+            group,
+            ring,
+            label: spec.label,
+            baseConf: spec.baseConf,
+            orbitAngle: angle,
+            orbitRadius: radius,
+            orbitSpeed: (i % 2 === 0 ? 1 : -1) * (0.12 + (i % 3) * 0.05),
+            baseY: alt,
+            bobOffset: i * 1.1
+          });
+        }
+      }
+
+      // --- Pool de Caixas de Deteção 2D no HUD ---
+      function initDetectionOverlayPool() {
+        detectionLayer.innerHTML = '';
+        detectionPool = [];
+        for (let i = 0; i < CONFIG.maxDetectables; i++) {
+          const box = document.createElement('div');
+          box.className = 'det-box';
+          box.style.display = 'none';
+
+          const label = document.createElement('span');
+          label.className = 'det-label';
+          box.appendChild(label);
+
+          detectionLayer.appendChild(box);
+          detectionPool.push({ box, label });
+        }
+      }
+
+      // --- Animação da Capa Subdividida ---
+      function animateCapeVertices(dt, isBoosting) {
+        if (!capeMesh || !capeBasePositions) return;
+        const posAttr = capeMesh.geometry.attributes.position;
+        const arr = posAttr.array;
+        const speedNorm = Math.min(1.6, state.speed / CONFIG.baseSpeed);
+        const freq = isBoosting ? 18 : 11;
+        const amp = isBoosting ? 0.24 : 0.13;
+
+        for (let i = 0; i < arr.length; i += 3) {
+          const bx = capeBasePositions[i];
+          const by = capeBasePositions[i + 1];
+          const bz = capeBasePositions[i + 2];
+          const distFromNeck = Math.min(1, Math.abs(by) / 2.55);
+          const wave = Math.sin(state.elapsedTime * freq + by * 3.2 + bx * 2.1) * amp * distFromNeck * speedNorm;
+          const billow = distFromNeck * distFromNeck * (0.28 + speedNorm * 0.24);
+          arr[i] = bx * (1 + distFromNeck * 0.14);
+          arr[i + 1] = by;
+          arr[i + 2] = bz + billow + wave;
+        }
+        posAttr.needsUpdate = true;
+      }
+
+      // --- Atualização da Física de Voo ---
+      function updateFlight(dt) {
+        const k = state.keys;
+        const forwardInput = (k['KeyW'] || k['ArrowUp'] ? 1 : 0) - (k['KeyS'] || k['ArrowDown'] ? 1 : 0);
+        const turnInput = (k['KeyA'] || k['ArrowLeft'] ? 1 : 0) - (k['KeyD'] || k['ArrowRight'] ? 1 : 0);
+        const verticalInput = (k['Space'] ? 1 : 0) - (k['ShiftLeft'] || k['ShiftRight'] ? 1 : 0);
+        const wantsBoost = Boolean(k['KeyF']);
+
+        state.yaw += turnInput * CONFIG.turnSpeed * dt;
+
+        const isBoosting = wantsBoost && state.energy > 2;
+        if (isBoosting) {
+          state.energy = Math.max(0, state.energy - CONFIG.energyDrainBoost * dt);
+        } else {
+          state.energy = Math.min(100, state.energy + CONFIG.energyRegen * dt);
+        }
+
+        let targetSpeed = CONFIG.baseSpeed;
+        if (isBoosting) {
+          targetSpeed = CONFIG.boostSpeed;
+        } else if (forwardInput > 0) {
+          targetSpeed = CONFIG.maxSpeed;
+        } else if (forwardInput < 0) {
+          targetSpeed = 10;
+        }
+
+        state.speed += (targetSpeed - state.speed) * Math.min(1, dt * 4.5);
+
+        const forwardDir = new THREE.Vector3(-Math.sin(state.yaw), 0, -Math.cos(state.yaw));
+        state.position.addScaledVector(forwardDir, state.speed * dt);
+        state.position.y += verticalInput * CONFIG.verticalSpeed * dt;
+
+        state.position.y = Math.max(CONFIG.minAltitude, Math.min(CONFIG.maxAltitude, state.position.y));
+        const limit = CONFIG.worldSize * 0.55;
+        state.position.x = Math.max(-limit, Math.min(limit, state.position.x));
+        state.position.z = Math.max(-limit, Math.min(limit, state.position.z));
+
+        const heroRadius = 1.6;
+        for (let i = 0; i < buildings.length; i++) {
+          const b = buildings[i];
+          if (
+            state.position.y - 1.5 < b.height &&
+            state.position.x + heroRadius > b.minX &&
+            state.position.x - heroRadius < b.maxX &&
+            state.position.z + heroRadius > b.minZ &&
+            state.position.z - heroRadius < b.maxZ
+          ) {
+            const overlapLeft = Math.abs(state.position.x + heroRadius - b.minX);
+            const overlapRight = Math.abs(b.maxX - (state.position.x - heroRadius));
+            const overlapFront = Math.abs(state.position.z + heroRadius - b.minZ);
+            const overlapBack = Math.abs(b.maxZ - (state.position.z - heroRadius));
+            const minOverlap = Math.min(overlapLeft, overlapRight, overlapFront, overlapBack);
+
+            if (minOverlap === overlapLeft) state.position.x = b.minX - heroRadius;
+            else if (minOverlap === overlapRight) state.position.x = b.maxX + heroRadius;
+            else if (minOverlap === overlapFront) state.position.z = b.minZ - heroRadius;
+            else state.position.z = b.maxZ + heroRadius;
+          }
+        }
+
+        const targetPitch = -Math.PI * 0.44 + verticalInput * 0.28 - (isBoosting ? 0.08 : 0);
+        const targetRoll = turnInput * 0.58;
+        state.pitch += (targetPitch - state.pitch) * Math.min(1, dt * 7);
+        state.roll += (targetRoll - state.roll) * Math.min(1, dt * 7);
+
+        heroGroup.position.copy(state.position);
+        heroGroup.rotation.y = state.yaw;
+        heroGroup.rotation.x = state.pitch;
+        heroGroup.rotation.z = state.roll;
+
+        // Postura clássica de voo: braço direito estendido à frente, esquerdo junto ao corpo
+        rightArm.rotation.x = Math.PI * 0.94;
+        rightArm.rotation.z = -0.08;
+        leftArm.rotation.x = 0.14 + Math.sin(state.elapsedTime * 5) * 0.04;
+        leftArm.rotation.z = 0.14;
+
+        leftLeg.rotation.x = 0.08 + Math.sin(state.elapsedTime * 4) * 0.03;
+        rightLeg.rotation.x = -0.14 + Math.cos(state.elapsedTime * 4) * 0.03;
+
+        if (capeMesh.visible) {
+          capeMesh.rotation.x = 0.16 + Math.sin(state.elapsedTime * (isBoosting ? 18 : 10)) * 0.07;
+          animateCapeVertices(dt, isBoosting);
+        }
+
+        if (heroParts.archangelWings && heroParts.archangelWings.visible) {
+          const flapFreq = isBoosting ? 12 : 6.5;
+          const flapAmp = isBoosting ? 0.48 : 0.28;
+          const flap = Math.sin(state.elapsedTime * flapFreq) * flapAmp;
+          heroParts.leftWing.rotation.y = -0.25 - flap;
+          heroParts.rightWing.rotation.y = 0.25 + flap;
+        }
+
+        if (state.speed > 34 || isBoosting) {
+          emitTrailParticle(state.position, isBoosting);
+        }
+
+        for (let i = 0; i < trailParticles.length; i++) {
+          const p = trailParticles[i];
+          if (!p.mesh.visible) continue;
+          p.life -= dt;
+          if (p.life <= 0) {
+            p.mesh.visible = false;
+          } else {
+            p.mesh.material.opacity = (p.life / p.maxLife) * 0.55;
+            p.mesh.scale.multiplyScalar(0.97);
+          }
+        }
+
+        for (let i = dynamicTargets.length - 1; i >= 0; i--) {
+          const t = dynamicTargets[i];
+          t.orbitAngle += t.orbitSpeed * dt;
+          t.group.position.x = Math.cos(t.orbitAngle) * t.orbitRadius;
+          t.group.position.z = Math.sin(t.orbitAngle) * t.orbitRadius;
+          t.group.position.y = t.baseY + Math.sin(state.elapsedTime * 2 + t.bobOffset) * 4;
+          t.ring.rotation.y += dt * 1.8;
+
+          if (state.position.distanceTo(t.group.position) < 8.5) {
+            state.score += 1;
+            state.energy = Math.min(100, state.energy + 25);
+            scoreBadge.textContent = `Alvos: ${state.score}`;
+            showToast(`Alvo "${t.label}" intercetado! (+1 ponto & +25% energia)`);
+
+            t.orbitAngle += Math.PI * 0.75;
+            t.baseY = 35 + Math.random() * 110;
+            t.group.position.set(
+              Math.cos(t.orbitAngle) * t.orbitRadius,
+              t.baseY,
+              Math.sin(t.orbitAngle) * t.orbitRadius
+            );
+          }
+        }
+      }
+
+      // --- Câmara em Terceira Pessoa ---
+      function updateCamera(dt) {
+        const totalYaw = state.yaw + state.camYawOffset;
+        const dist = 12.5;
+        const heightOffset = 3.2 + Math.sin(state.camPitchOffset) * 6;
+
+        const desiredCamPos = new THREE.Vector3(
+          state.position.x + Math.sin(totalYaw) * dist,
+          Math.max(2.2, state.position.y + heightOffset),
+          state.position.z + Math.cos(totalYaw) * dist
+        );
+
+        camera.position.lerp(desiredCamPos, Math.min(1, dt * 8.5));
+
+        const lookTarget = new THREE.Vector3(
+          state.position.x - Math.sin(totalYaw) * 18,
+          state.position.y - state.camPitchOffset * 10,
+          state.position.z - Math.cos(totalYaw) * 18
+        );
+        camera.lookAt(lookTarget);
+      }
+
+      // --- Atualização das Barras Horizontais e Caixas de Deteção ---
+      function updateHudAndDetections() {
+        energyBar.style.width = `${Math.round(state.energy)}%`;
+        energyText.textContent = `${Math.round(state.energy)}%`;
+
+        const speedPct = Math.min(100, Math.round((state.speed / CONFIG.boostSpeed) * 100));
+        const kmh = Math.round(state.speed * 4.2);
+        speedBar.style.width = `${speedPct}%`;
+        speedText.textContent = `${kmh} km/h`;
+
+        const altPct = Math.min(100, Math.round((state.position.y / CONFIG.maxAltitude) * 100));
+        altitudeBar.style.width = `${altPct}%`;
+        altitudeText.textContent = `${Math.round(state.position.y)} m`;
+
+        if (!state.detectionEnabled) {
+          for (let i = 0; i < detectionPool.length; i++) {
+            detectionPool[i].box.style.display = 'none';
+          }
+          return;
+        }
+
+        const viewW = container.clientWidth || window.innerWidth;
+        const viewH = container.clientHeight || window.innerHeight;
+        let usedSlots = 0;
+
+        const candidates = [];
+
+        candidates.push({
+          worldPos: state.position.clone().add(new THREE.Vector3(0, 0.2, 0)),
+          label: 'person',
+          confidence: Math.min(99, Math.round(92 + Math.sin(state.elapsedTime * 3) * 5)),
+          color: '#e879f9',
+          boxW: 92,
+          boxH: 118
+        });
+
+        for (let i = 0; i < dynamicTargets.length; i++) {
+          const t = dynamicTargets[i];
+          const dist = camera.position.distanceTo(t.group.position);
+          if (dist < CONFIG.detectionRadius) {
+            const conf = Math.max(32, Math.min(97, Math.round((t.baseConf - dist / 650) * 100)));
+            const scale = Math.max(0.32, Math.min(1.3, 62 / Math.max(12, dist)));
+            candidates.push({
+              worldPos: t.group.position,
+              label: t.label,
+              confidence: conf,
+              color: t.label === 'aeroplane' || t.label === 'sports ball' ? '#facc15' : '#fb7185',
+              boxW: Math.round(74 * scale),
+              boxH: Math.round(68 * scale)
+            });
+          }
+        }
+
+        for (let i = 0; i < buildings.length && candidates.length < CONFIG.maxDetectables; i += 7) {
+          const b = buildings[i];
+          const topCenter = new THREE.Vector3((b.minX + b.maxX) * 0.5, b.height * 0.65, (b.minZ + b.maxZ) * 0.5);
+          const dist = camera.position.distanceTo(topCenter);
+          if (dist > 35 && dist < 175) {
+            const scale = Math.max(0.35, Math.min(1.1, 70 / dist));
+            candidates.push({
+              worldPos: topCenter,
+              label: b.label,
+              confidence: Math.max(28, Math.min(82, Math.round(85 - dist * 0.32))),
+              color: '#38bdf8',
+              boxW: Math.round(64 * scale),
+              boxH: Math.round(92 * scale)
+            });
+          }
+        }
+
+        const projected = new THREE.Vector3();
+        for (let i = 0; i < candidates.length && usedSlots < detectionPool.length; i++) {
+          const item = candidates[i];
+          projected.copy(item.worldPos).project(camera);
+
+          if (projected.z > 1) continue;
+
+          const screenX = (projected.x * 0.5 + 0.5) * viewW;
+          const screenY = (-projected.y * 0.5 + 0.5) * viewH;
+
+          if (screenX < -60 || screenX > viewW + 60 || screenY < -60 || screenY > viewH + 60) {
+            continue;
+          }
+
+          const slot = detectionPool[usedSlots++];
+          slot.box.style.display = 'block';
+          slot.box.style.left = `${screenX}px`;
+          slot.box.style.top = `${screenY}px`;
+          slot.box.style.width = `${item.boxW}px`;
+          slot.box.style.height = `${item.boxH}px`;
+          slot.box.style.borderColor = item.color;
+
+          slot.label.style.backgroundColor = item.color;
+          slot.label.style.color = item.color === '#facc15' || item.color === '#38bdf8' ? '#0f172a' : '#ffffff';
+          slot.label.textContent = `${item.label} (${item.confidence}%)`;
+        }
+
+        for (let i = usedSlots; i < detectionPool.length; i++) {
+          detectionPool[i].box.style.display = 'none';
+        }
+      }
+
+      // --- Reiniciar Estado do Voo ---
+      function resetSimulation() {
+        state.position.copy(CONFIG.startPos);
+        state.yaw = CONFIG.startYaw;
+        state.pitch = 0;
+        state.roll = 0;
+        state.speed = CONFIG.baseSpeed;
+        state.energy = 100;
+        state.camYawOffset = 0;
+        state.camPitchOffset = 0.14;
+        showToast('Posição de voo reiniciada sobre a cidade.');
+      }
+
+      // --- Eventos de Teclado, Rato, Toque e Interface ---
+      function bindEvents() {
+        window.addEventListener('keydown', (e) => {
+          unlockAndPlayAudio();
+          state.keys[e.code] = true;
+          if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
+            e.preventDefault();
+          }
+        });
+
+        window.addEventListener('keyup', (e) => {
+          state.keys[e.code] = false;
+        });
+
+        container.addEventListener('pointerdown', (e) => {
+          unlockAndPlayAudio();
+          state.isDraggingCamera = true;
+          state.lastPointerX = e.clientX;
+          state.lastPointerY = e.clientY;
+        });
+
+        window.addEventListener('pointermove', (e) => {
+          if (!state.isDraggingCamera) return;
+          const dx = e.clientX - state.lastPointerX;
+          const dy = e.clientY - state.lastPointerY;
+          state.lastPointerX = e.clientX;
+          state.lastPointerY = e.clientY;
+
+          state.camYawOffset -= dx * 0.0065;
+          state.camPitchOffset = Math.max(-0.45, Math.min(0.65, state.camPitchOffset + dy * 0.005));
+        });
+
+        window.addEventListener('pointerup', () => {
+          state.isDraggingCamera = false;
+        });
+
+        document.querySelectorAll('#touch-controls [data-key]').forEach((btn) => {
+          const code = btn.getAttribute('data-key');
+          btn.addEventListener('pointerdown', (e) => {
+            e.preventDefault();
+            unlockAndPlayAudio();
+            state.keys[code] = true;
+          });
+          btn.addEventListener('pointerup', (e) => {
+            e.preventDefault();
+            state.keys[code] = false;
+          });
+          btn.addEventListener('pointerleave', () => {
+            state.keys[code] = false;
+          });
+        });
+
+        heroSelect.addEventListener('change', (e) => {
+          unlockAndPlayAudio();
+          applyHeroSkin(e.target.value, true);
+        });
+
+        btnToggleAudio.addEventListener('click', () => {
+          state.audioEnabled = !state.audioEnabled;
+          applyAudioSettings();
+          if (state.audioEnabled) {
+            unlockAndPlayAudio();
+            showToast('Trilha sonora ativada.', 1500);
+          } else {
+            if (audioElement) audioElement.pause();
+            showToast('Trilha sonora desligada.', 1500);
+          }
+        });
+
+        audioTrackSelect.addEventListener('change', (e) => {
+          state.audioUnlocked = true;
+          state.audioEnabled = true;
+          applyAudioSettings();
+          setAudioTrack(e.target.value, false);
+          const label = e.target.options[e.target.selectedIndex].text;
+          showToast(`Tocando: ${label}`, 1600);
+        });
+
+        audioVolumeSlider.addEventListener('input', (e) => {
+          state.audioVolume = Math.max(0, Math.min(1, Number(e.target.value) / 100));
+          if (state.audioVolume > 0 && !state.audioEnabled) {
+            state.audioEnabled = true;
+          }
+          applyAudioSettings();
+        });
+
+        btnToggleHud.addEventListener('click', () => {
+          state.detectionEnabled = !state.detectionEnabled;
+          btnToggleHud.textContent = state.detectionEnabled ? 'Deteção: ATIVA' : 'Deteção: OCULTA';
+          centerReticle.style.display = state.detectionEnabled ? 'block' : 'none';
+          showToast(state.detectionEnabled ? 'Caixas de deteção ativadas.' : 'Caixas de deteção ocultadas.', 1600);
+        });
+
+        btnToggleHelp.addEventListener('click', () => {
+          helpPanel.classList.toggle('hidden');
+        });
+
+        btnCloseHelp.addEventListener('click', () => {
+          helpPanel.classList.add('hidden');
+        });
+
+        btnRestart.addEventListener('click', resetSimulation);
+
+        window.addEventListener('resize', () => {
+          if (!renderer || !camera) return;
+          const w = container.clientWidth || window.innerWidth;
+          const h = container.clientHeight || window.innerHeight;
+          camera.aspect = w / h;
+          camera.updateProjectionMatrix();
+          renderer.setSize(w, h);
+        });
+      }
+
+      // --- Ciclo Principal de Animação ---
+      function animate() {
+        requestAnimationFrame(animate);
+        const dt = Math.min(0.05, state.clock.getDelta());
+        state.elapsedTime += dt;
+
+        updateFlight(dt);
+        updateCamera(dt);
+        updateHudAndDetections();
+
+        renderer.render(scene, camera);
+      }
+
+      // Arranque seguro após carregamento completo da janela
+      window.addEventListener('load', () => {
+        try {
+          initAudioSystem();
+          initScene();
+          applyHeroSkin(state.heroId, false);
+          bindEvents();
+          showToast('Voo pronto! Usa WASD / Setas para voar e F para impulso.', 3200);
+          animate();
+        } catch (err) {
+          console.error('Erro ao iniciar o simulador 3D:', err);
+          showToast('Não foi possível iniciar o WebGL neste navegador.', 5000);
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

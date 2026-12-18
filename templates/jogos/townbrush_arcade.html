@@ -1,0 +1,636 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Townbrush — Cozy Landscape Builder</title>
+  <style>
+    :root {
+      --bg: #16181d;
+      --panel: rgba(24, 27, 33, 0.88);
+      --text: #f3efe6;
+      --muted: #b7b0a2;
+      --accent: #e09f5a;
+      --border: rgba(255, 255, 255, 0.14);
+    }
+    * { box-sizing: border-box; user-select: none; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      overflow: hidden;
+      height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    #stage {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    canvas {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      image-rendering: pixelated;
+      image-rendering: crisp-edges;
+      cursor: none;
+    }
+    .hud {
+      position: fixed;
+      inset: 16px;
+      pointer-events: none;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+    .hud-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 12px;
+    }
+    .panel {
+      pointer-events: auto;
+      background: var(--panel);
+      backdrop-filter: blur(8px);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 8px 12px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.35);
+    }
+    button, input[type="range"] {
+      pointer-events: auto;
+    }
+    button {
+      background: rgba(255,255,255,0.06);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 6px 10px;
+      font-family: inherit;
+      font-size: 12px;
+      cursor: pointer;
+      transition: transform 0.08s ease, background 0.15s ease, border-color 0.15s ease;
+    }
+    button:hover { background: rgba(255,255,255,0.13); }
+    button:active { transform: scale(0.96); }
+    button.active {
+      background: rgba(224, 159, 90, 0.22);
+      border-color: var(--accent);
+      color: #ffe3bf;
+    }
+    .stat {
+      font-size: 12px;
+      color: var(--muted);
+      padding: 0 4px;
+    }
+    .stat strong { color: var(--text); }
+    label {
+      font-size: 11px;
+      color: var(--muted);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    #toast {
+      position: fixed;
+      left: 50%;
+      bottom: 74px;
+      transform: translateX(-50%) translateY(8px);
+      background: rgba(20, 22, 27, 0.92);
+      border: 1px solid var(--border);
+      padding: 7px 14px;
+      border-radius: 999px;
+      font-size: 12px;
+      opacity: 0;
+      transition: opacity 0.2s ease, transform 0.2s ease;
+      pointer-events: none;
+    }
+    #toast.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+  </style>
+</head>
+<body>
+  <div id="stage">
+    <canvas id="game"></canvas>
+  </div>
+
+  <div class="hud">
+    <div class="hud-row">
+      <div class="panel">
+        <button id="tool-village" class="active" data-tool="village">Vila</button>
+        <button id="tool-tower" data-tool="tower">Torres</button>
+        <button id="tool-forest" data-tool="forest">Bosque</button>
+        <button id="tool-river" data-tool="river">Rio</button>
+        <button id="tool-meadow" data-tool="meadow">Campos</button>
+        <button id="tool-erase" data-tool="erase">Apagar</button>
+      </div>
+
+      <div class="panel">
+        <span class="stat">Edifícios: <strong id="count-buildings">0</strong></span>
+        <span class="stat">Árvores: <strong id="count-trees">0</strong></span>
+        <button id="btn-sound" class="active">Som: ON</button>
+        <button id="btn-undo">Desfazer</button>
+        <button id="btn-regen">Novo Vale</button>
+        <button id="btn-save">PNG</button>
+      </div>
+    </div>
+
+    <div class="hud-row">
+      <div class="panel">
+        <label>
+          Pincel
+          <input id="brush-size" type="range" min="14" max="54" value="28" />
+        </label>
+        <label>
+          Luz
+          <input id="sun-angle" type="range" min="0" max="100" value="35" />
+        </label>
+      </div>
+      <div class="panel">
+        <span class="stat">Arrasta para pintar · Roda: tamanho · Clique direito: apagar</span>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast">8 buildings built</div>
+
+  <script>
+    const VW = 320;
+    const VH = 568;
+    const canvas = document.getElementById("game");
+    const ctx = canvas.getContext("2d", { alpha: false });
+    canvas.width = VW;
+    canvas.height = VH;
+
+    const state = {
+      tool: "village",
+      brushRadius: 28,
+      sun: 0.35,
+      pointer: { x: VW * 0.5, y: VH * 0.5, inside: false, down: false, right: false },
+      strokeBuildings: 0,
+      strokeActive: false,
+      water: new Uint8Array(VW * VH),
+      meadow: new Uint8Array(VW * VH),
+      props: [],
+      history: [],
+      boats: [],
+      sheep: [],
+      time: 0,
+      sound: true
+    };
+
+    let audioCtx = null;
+    function playPlop(pitch = 320) {
+      if (!state.sound) return;
+      if (!audioCtx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return;
+        audioCtx = new AC();
+      }
+      if (audioCtx.state === "suspended") audioCtx.resume();
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(pitch, audioCtx.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(pitch * 1.35, audioCtx.currentTime + 0.06);
+      gain.gain.setValueAtTime(0.03, audioCtx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.0008, audioCtx.currentTime + 0.09);
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start();
+      osc.stop(audioCtx.currentTime + 0.1);
+    }
+
+    function showToast(msg) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.classList.add("show");
+      clearTimeout(showToast._t);
+      showToast._t = setTimeout(() => el.classList.remove("show"), 1600);
+    }
+
+    function hash2(x, y) {
+      let n = Math.imul(x, 374761393) + Math.imul(y, 668265263);
+      n = (n ^ (n >>> 13)) * 1274126177;
+      return ((n ^ (n >>> 16)) >>> 0) / 4294967295;
+    }
+
+    function generateValley(seedOffset = Math.random() * 100) {
+      state.props = [];
+      state.history = [];
+      state.water.fill(0);
+      state.meadow.fill(0);
+
+      for (let y = 0; y < VH; y++) {
+        for (let x = 0; x < VW; x++) {
+          const idx = y * VW + x;
+          const nx = x / VW;
+          const ny = y / VH;
+          const riverCenter = 0.56 + Math.sin(ny * 5.2 + seedOffset) * 0.19 + Math.cos(ny * 2.1) * 0.06;
+          const distRiver = Math.abs(nx - riverCenter);
+          if (distRiver < 0.095 + Math.sin(ny * 12 + x * 0.03) * 0.015) {
+            state.water[idx] = 1;
+          }
+          const fieldNoise = Math.sin(nx * 9 + seedOffset) * Math.cos(ny * 7 - seedOffset);
+          if (!state.water[idx] && fieldNoise > 0.35 && ny > 0.12) {
+            state.meadow[idx] = 1;
+          }
+        }
+      }
+
+      for (let i = 0; i < 65; i++) {
+        const x = 16 + Math.floor(Math.random() * (VW - 32));
+        const y = 70 + Math.floor(Math.random() * (VH - 95));
+        if (!isWater(x, y)) {
+          state.props.push({
+            x, y,
+            type: Math.random() < 0.72 ? "tree" : "house",
+            w: 7 + Math.floor(Math.random() * 7),
+            h: 8 + Math.floor(Math.random() * 11),
+            tint: Math.floor(Math.random() * 4),
+            seed: Math.random() * 1000
+          });
+        }
+      }
+
+      state.boats = Array.from({ length: 5 }, (_, i) => ({
+        t: i * 0.2 + Math.random() * 0.1,
+        speed: 0.012 + Math.random() * 0.008,
+        offset: (Math.random() - 0.5) * 14
+      }));
+
+      state.sheep = Array.from({ length: 14 }, () => ({
+        x: 30 + Math.random() * (VW - 60),
+        y: 120 + Math.random() * (VH - 160),
+        dir: Math.random() < 0.5 ? -1 : 1,
+        timer: Math.random() * 4
+      }));
+
+      updateStats();
+    }
+
+    function isWater(x, y) {
+      const ix = Math.max(0, Math.min(VW - 1, Math.floor(x)));
+      const iy = Math.max(0, Math.min(VH - 1, Math.floor(y)));
+      return state.water[iy * VW + ix] === 1;
+    }
+
+    function snapshot() {
+      state.history.push({
+        water: new Uint8Array(state.water),
+        meadow: new Uint8Array(state.meadow),
+        props: state.props.map(p => ({ ...p }))
+      });
+      if (state.history.length > 25) state.history.shift();
+    }
+
+    function undo() {
+      const prev = state.history.pop();
+      if (!prev) return;
+      state.water = prev.water;
+      state.meadow = prev.meadow;
+      state.props = prev.props;
+      updateStats();
+      showToast("Ação desfeita");
+    }
+
+    function paintAt(x, y, tool) {
+      const r = state.brushRadius;
+      const r2 = r * r;
+
+      if (tool === "river") {
+        for (let dy = -r; dy <= r; dy++) {
+          for (let dx = -r; dx <= r; dx++) {
+            if (dx * dx + dy * dy <= r2) {
+              const px = Math.floor(x + dx);
+              const py = Math.floor(y + dy);
+              if (px >= 0 && px < VW && py >= 0 && py < VH) {
+                state.water[py * VW + px] = 1;
+                state.meadow[py * VW + px] = 0;
+              }
+            }
+          }
+        }
+        state.props = state.props.filter(p => !isWater(p.x, p.y));
+        return;
+      }
+
+      if (tool === "meadow") {
+        for (let dy = -r; dy <= r; dy++) {
+          for (let dx = -r; dx <= r; dx++) {
+            if (dx * dx + dy * dy <= r2) {
+              const px = Math.floor(x + dx);
+              const py = Math.floor(y + dy);
+              if (px >= 0 && px < VW && py >= 0 && py < VH) {
+                state.water[py * VW + px] = 0;
+                state.meadow[py * VW + px] = 1;
+              }
+            }
+          }
+        }
+        return;
+      }
+
+      if (tool === "erase") {
+        const before = state.props.length;
+        state.props = state.props.filter(p => (p.x - x) ** 2 + (p.y - y) ** 2 > r2);
+        if (state.props.length !== before) playPlop(210);
+        return;
+      }
+
+      const attempts = Math.max(2, Math.floor(r * 0.28));
+      for (let i = 0; i < attempts; i++) {
+        const ang = Math.random() * Math.PI * 2;
+        const dist = Math.sqrt(Math.random()) * r * 0.85;
+        const px = x + Math.cos(ang) * dist;
+        const py = y + Math.sin(ang) * dist;
+        if (px < 8 || px > VW - 8 || py < 46 || py > VH - 8) continue;
+        if (isWater(px, py)) continue;
+
+        const minSep = tool === "tower" ? 13 : 6.5;
+        const tooClose = state.props.some(p => (p.x - px) ** 2 + (p.y - py) ** 2 < minSep * minSep);
+        if (tooClose) continue;
+
+        let type = "tree";
+        let w = 8, h = 10;
+        if (tool === "village") {
+          type = Math.random() < 0.65 ? "house" : "tree";
+          w = type === "house" ? 9 + Math.floor(Math.random() * 7) : 7 + Math.floor(Math.random() * 5);
+          h = type === "house" ? 8 + Math.floor(Math.random() * 8) : 9 + Math.floor(Math.random() * 6);
+        } else if (tool === "tower") {
+          type = "tower";
+          w = 7 + Math.floor(Math.random() * 4);
+          h = 22 + Math.floor(Math.random() * 20);
+        } else if (tool === "forest") {
+          type = Math.random() < 0.88 ? "tree" : "cypress";
+          w = type === "cypress" ? 5 : 8 + Math.floor(Math.random() * 5);
+          h = type === "cypress" ? 16 + Math.floor(Math.random() * 8) : 9 + Math.floor(Math.random() * 6);
+        }
+
+        state.props.push({
+          x: Math.round(px),
+          y: Math.round(py),
+          type,
+          w,
+          h,
+          tint: Math.floor(Math.random() * 4),
+          seed: Math.random() * 1000
+        });
+
+        if (type === "house" || type === "tower") {
+          state.strokeBuildings++;
+        }
+        playPlop(290 + Math.random() * 190);
+      }
+    }
+
+    function updateStats() {
+      const buildings = state.props.filter(p => p.type === "house" || p.type === "tower").length;
+      const trees = state.props.length - buildings;
+      document.getElementById("count-buildings").textContent = buildings;
+      document.getElementById("count-trees").textContent = trees;
+    }
+
+    const terrainCanvas = document.createElement("canvas");
+    terrainCanvas.width = VW;
+    terrainCanvas.height = VH;
+    const tCtx = terrainCanvas.getContext("2d");
+    const terrainImg = tCtx.createImageData(VW, VH);
+
+    function rebuildTerrain() {
+      const d = terrainImg.data;
+      const sunShift = (state.sun - 0.5) * 28;
+      for (let y = 0; y < VH; y++) {
+        for (let x = 0; x < VW; x++) {
+          const idx = y * VW + x;
+          const p = idx * 4;
+          const grain = (hash2(x, y) - 0.5) * 14;
+
+          if (y < 38) {
+            const t = y / 38;
+            d[p] = 178 + t * 34;
+            d[p + 1] = 198 + t * 18;
+            d[p + 2] = 186 + t * 8;
+            d[p + 3] = 255;
+          } else if (state.water[idx]) {
+            const ripple = Math.sin(x * 0.18 + state.time * 2.1 + y * 0.08) * 7;
+            d[p] = Math.max(0, Math.min(255, 86 + ripple + grain));
+            d[p + 1] = Math.max(0, Math.min(255, 134 + ripple + grain));
+            d[p + 2] = Math.max(0, Math.min(255, 152 + ripple + grain));
+            d[p + 3] = 255;
+          } else if (state.meadow[idx]) {
+            d[p] = Math.max(0, Math.min(255, 204 + sunShift * 0.5 + grain));
+            d[p + 1] = Math.max(0, Math.min(255, 173 + grain));
+            d[p + 2] = Math.max(0, Math.min(255, 92 + grain));
+            d[p + 3] = 255;
+          } else {
+            const bank = (state.water[idx - 1] || state.water[idx + 1] || state.water[idx - VW] || state.water[idx + VW]) ? 16 : 0;
+            d[p] = Math.max(0, Math.min(255, 128 + bank + sunShift * 0.4 + grain));
+            d[p + 1] = Math.max(0, Math.min(255, 150 + bank * 0.7 + grain));
+            d[p + 2] = Math.max(0, Math.min(255, 92 + grain));
+            d[p + 3] = 255;
+          }
+        }
+      }
+      tCtx.putImageData(terrainImg, 0, 0);
+    }
+
+    function drawProp(p) {
+      const x = Math.round(p.x);
+      const y = Math.round(p.y);
+      const shadowDx = Math.round((state.sun - 0.5) * p.h * 0.75);
+      const shadowDy = Math.round(p.h * 0.25);
+
+      ctx.fillStyle = "rgba(38, 46, 36, 0.28)";
+      ctx.fillRect(x - Math.floor(p.w * 0.5) + shadowDx, y - 2 + shadowDy, p.w, Math.max(3, Math.floor(p.h * 0.35)));
+
+      if (p.type === "tree" || p.type === "cypress") {
+        ctx.fillStyle = "#6e4e37";
+        ctx.fillRect(x - 1, y - 3, 2, 4);
+
+        const greens = ["#466b3c", "#588147", "#6f9652", "#3a5c34"];
+        ctx.fillStyle = greens[p.tint % greens.length];
+        if (p.type === "cypress") {
+          ctx.fillRect(x - 2, y - p.h, 5, p.h - 2);
+          ctx.fillStyle = "#88ab60";
+          ctx.fillRect(x - 2, y - p.h, 2, p.h - 3);
+        } else {
+          ctx.beginPath();
+          ctx.arc(x, y - p.h * 0.55, p.w * 0.58, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = "#8cb063";
+          ctx.beginPath();
+          ctx.arc(x - 1.5, y - p.h * 0.65, p.w * 0.34, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        return;
+      }
+
+      const walls = ["#e9d6b8", "#dfd0b7", "#d9c29e", "#ecdcc4"];
+      ctx.fillStyle = walls[p.tint % walls.length];
+      ctx.fillRect(x - Math.floor(p.w / 2), y - p.h, p.w, p.h);
+
+      ctx.fillStyle = "rgba(75, 58, 48, 0.22)";
+      ctx.fillRect(x + Math.floor(p.w / 2) - 3, y - p.h, 3, p.h);
+
+      const roofs = ["#c65d3b", "#b34d32", "#d1714b", "#9e4b34"];
+      ctx.fillStyle = p.type === "tower" ? "#c9b38c" : roofs[p.tint % roofs.length];
+      const roofH = p.type === "tower" ? 4 : 5;
+      ctx.fillRect(x - Math.floor(p.w / 2) - 1, y - p.h - roofH + 2, p.w + 2, roofH);
+
+      ctx.fillStyle = "#3e3532";
+      for (let wy = y - p.h + 4; wy < y - 3; wy += 6) {
+        ctx.fillRect(x - 2, wy, 2, 2);
+        if (p.w >= 11) ctx.fillRect(x + 2, wy, 2, 2);
+      }
+    }
+
+    function render() {
+      state.time += 0.016;
+      rebuildTerrain();
+      ctx.drawImage(terrainCanvas, 0, 0);
+
+      ctx.fillStyle = "#f4efe6";
+      for (const b of state.boats) {
+        b.t = (b.t + b.speed * 0.016) % 1;
+        const by = 46 + b.t * (VH - 60);
+        const bx = (0.56 + Math.sin(by / VH * 5.2) * 0.19) * VW + b.offset * 0.35;
+        ctx.fillRect(Math.round(bx), Math.round(by), 5, 2);
+      }
+
+      ctx.fillStyle = "#f5f2eb";
+      for (const s of state.sheep) {
+        s.timer -= 0.016;
+        if (s.timer <= 0) {
+          s.timer = 1.8 + Math.random() * 3.5;
+          s.dir = Math.random() < 0.25 ? -s.dir : s.dir;
+        }
+        const nx = s.x + s.dir * 0.08;
+        if (!isWater(nx, s.y)) s.x = Math.max(8, Math.min(VW - 8, nx));
+        ctx.fillRect(Math.round(s.x), Math.round(s.y), 3, 2);
+      }
+
+      const sorted = [...state.props].sort((a, b) => a.y - b.y);
+      for (const p of sorted) drawProp(p);
+
+      if (state.pointer.inside) {
+        ctx.save();
+        ctx.strokeStyle = state.tool === "erase" ? "rgba(255,110,110,0.9)" : "rgba(255,255,255,0.92)";
+        ctx.lineWidth = 1.4;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.ellipse(state.pointer.x, state.pointer.y, state.brushRadius, state.brushRadius * 0.65, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      requestAnimationFrame(render);
+    }
+
+    function toVirtual(e) {
+      const rect = canvas.getBoundingClientRect();
+      return {
+        x: ((e.clientX - rect.left) / rect.width) * VW,
+        y: ((e.clientY - rect.top) / rect.height) * VH
+      };
+    }
+
+    canvas.addEventListener("pointermove", (e) => {
+      const pt = toVirtual(e);
+      state.pointer.x = pt.x;
+      state.pointer.y = pt.y;
+      state.pointer.inside = true;
+
+      if (state.pointer.down) {
+        paintAt(pt.x, pt.y, state.pointer.right ? "erase" : state.tool);
+        updateStats();
+      }
+    });
+
+    canvas.addEventListener("pointerdown", (e) => {
+      snapshot();
+      const pt = toVirtual(e);
+      state.pointer.x = pt.x;
+      state.pointer.y = pt.y;
+      state.pointer.down = true;
+      state.pointer.right = e.button === 2;
+      state.strokeBuildings = 0;
+      state.strokeActive = true;
+      paintAt(pt.x, pt.y, state.pointer.right ? "erase" : state.tool);
+      updateStats();
+    });
+
+    window.addEventListener("pointerup", () => {
+      if (state.strokeActive && state.strokeBuildings > 0) {
+        showToast(`${state.strokeBuildings} buildings built`);
+      }
+      state.pointer.down = false;
+      state.pointer.right = false;
+      state.strokeActive = false;
+    });
+
+    canvas.addEventListener("pointerleave", () => {
+      state.pointer.inside = false;
+    });
+
+    canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+
+    canvas.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      state.brushRadius = Math.max(12, Math.min(64, state.brushRadius + (e.deltaY > 0 ? -3 : 3)));
+      document.getElementById("brush-size").value = state.brushRadius;
+    }, { passive: false });
+
+    document.querySelectorAll("[data-tool]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll("[data-tool]").forEach(b => b.classList.remove("active"));
+        btn.classList.add("active");
+        state.tool = btn.dataset.tool;
+      });
+    });
+
+    document.getElementById("brush-size").addEventListener("input", (e) => {
+      state.brushRadius = Number(e.target.value);
+    });
+
+    document.getElementById("sun-angle").addEventListener("input", (e) => {
+      state.sun = Number(e.target.value) / 100;
+    });
+
+    document.getElementById("btn-undo").addEventListener("click", undo);
+    document.getElementById("btn-regen").addEventListener("click", () => {
+      generateValley();
+      showToast("Novo vale gerado");
+    });
+
+    document.getElementById("btn-sound").addEventListener("click", (e) => {
+      state.sound = !state.sound;
+      e.target.textContent = state.sound ? "Som: ON" : "Som: OFF";
+      e.target.classList.toggle("active", state.sound);
+    });
+
+    document.getElementById("btn-save").addEventListener("click", () => {
+      const link = document.createElement("a");
+      link.download = "townbrush-vale.png";
+      link.href = canvas.toDataURL("image/png");
+      link.click();
+      showToast("PNG exportado");
+    });
+
+    generateValley(1.4);
+    render();
+  </script>
+</body>
+</html>

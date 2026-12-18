@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Protótipo Masmorra — Estilo Prince of Persia</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #090a0f;
+      color: #e6e8ef;
+      font-family: system-ui, -apple-system, sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      gap: 12px;
+      padding: 16px;
+    }
+    canvas {
+      border: 2px solid #3a4052;
+      background: #050608;
+      box-shadow: 0 12px 40px rgba(0, 0, 0, 0.75);
+      max-width: 100%;
+      height: auto;
+    }
+    .hud {
+      font-size: 13px;
+      color: #b7bfd4;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+      justify-content: center;
+    }
+    kbd {
+      background: #1a1e29;
+      border: 1px solid #3e465c;
+      border-radius: 4px;
+      padding: 1px 6px;
+      font-size: 12px;
+      color: #fff;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="game" width="960" height="540"></canvas>
+  <div class="hud">
+    <span><kbd>A</kbd>/<kbd>D</kbd> ou <kbd>←</kbd>/<kbd>→</kbd> Mover</span>
+    <span><kbd>Shift</kbd> Passo cauteloso / Agarrar</span>
+    <span><kbd>W</kbd>/<kbd>Espaço</kbd> Saltar</span>
+    <span><kbd>J</kbd>/<kbd>Z</kbd> Espada</span>
+    <span><kbd>R</kbd> Reiniciar</span>
+    <span id="status">Estado: A explorar</span>
+  </div>
+
+  <script>
+    const canvas = document.getElementById("game");
+    const ctx = canvas.getContext("2d");
+    const statusEl = document.getElementById("status");
+
+    const TILE = 48;
+    // Lenda: '#' bloco, 'P' pilar, 'S' espinhos, 'E' saída, 'T' tocha
+    const MAP = [
+      "####################",
+      "#T........#........#",
+      "#....###..#..E.....#",
+      "#........P#..###...#",
+      "####..#...#........#",
+      "#.....#...####..S..#",
+      "#..S..#......#.....#",
+      "#.....####...#..P..#",
+      "#..P.........#.....#",
+      "####..S..##..#..####",
+      "#........#.........#",
+      "####################"
+    ];
+
+    const keys = {};
+    window.addEventListener("keydown", (e) => {
+      keys[e.code] = true;
+      if (e.code === "KeyR") resetPlayer();
+    });
+    window.addEventListener("keyup", (e) => { keys[e.code] = false; });
+
+    const torches = [];
+    const spikes = [];
+    let exitRect = null;
+
+    for (let r = 0; r < MAP.length; r++) {
+      for (let c = 0; c < MAP[r].length; c++) {
+        const ch = MAP[r][c];
+        const x = c * TILE;
+        const y = r * TILE;
+        if (ch === "T") torches.push({ x: x + TILE / 2, y: y + TILE / 2, phase: r * 1.7 + c });
+        if (ch === "S") spikes.push({ x: x + 4, y: y + TILE - 12, w: TILE - 8, h: 12 });
+        if (ch === "E") exitRect = { x: x + 6, y: y + 4, w: TILE - 12, h: TILE - 4 };
+      }
+    }
+
+    const player = {
+      x: TILE * 1.5,
+      y: TILE * 9.5,
+      w: 22,
+      h: 40,
+      vx: 0,
+      vy: 0,
+      facing: 1,
+      grounded: false,
+      hanging: false,
+      alive: true,
+      won: false,
+      slashTimer: 0,
+      hp: 3
+    };
+
+    function resetPlayer() {
+      player.x = TILE * 1.5;
+      player.y = TILE * 9.5;
+      player.vx = 0;
+      player.vy = 0;
+      player.facing = 1;
+      player.grounded = false;
+      player.hanging = false;
+      player.alive = true;
+      player.won = false;
+      player.slashTimer = 0;
+      player.hp = 3;
+      statusEl.textContent = "Estado: A explorar";
+    }
+
+    function isSolid(col, row) {
+      if (row < 0 || row >= MAP.length || col < 0 || col >= MAP[0].length) return true;
+      return MAP[row][col] === "#";
+    }
+
+    function collidesSolid(x, y, w, h) {
+      const c0 = Math.floor(x / TILE);
+      const c1 = Math.floor((x + w - 0.01) / TILE);
+      const r0 = Math.floor(y / TILE);
+      const r1 = Math.floor((y + h - 0.01) / TILE);
+      for (let r = r0; r <= r1; r++) {
+        for (let c = c0; c <= c1; c++) {
+          if (isSolid(c, r)) return true;
+        }
+      }
+      return false;
+    }
+
+    function overlaps(a, b) {
+      return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+    }
+
+    function update(dt) {
+      if (!player.alive || player.won) return;
+
+      const left = keys["ArrowLeft"] || keys["KeyA"];
+      const right = keys["ArrowRight"] || keys["KeyD"];
+      const jump = keys["Space"] || keys["ArrowUp"] || keys["KeyW"];
+      const careful = keys["ShiftLeft"] || keys["ShiftRight"];
+      const slash = keys["KeyJ"] || keys["KeyZ"];
+
+      if (slash && player.slashTimer <= 0) {
+        player.slashTimer = 0.22;
+      }
+      if (player.slashTimer > 0) player.slashTimer -= dt;
+
+      if (player.hanging) {
+        player.vx = 0;
+        player.vy = 0;
+        if (jump) {
+          player.y -= TILE * 0.85;
+          player.hanging = false;
+          player.grounded = true;
+        } else if (keys["ArrowDown"] || keys["KeyS"]) {
+          player.hanging = false;
+        }
+      } else {
+        const speed = careful ? 95 : 195;
+        if (left && !right) { player.vx = -speed; player.facing = -1; }
+        else if (right && !left) { player.vx = speed; player.facing = 1; }
+        else { player.vx = 0; }
+
+        if (jump && player.grounded) {
+          player.vy = -420;
+          player.grounded = false;
+        }
+
+        player.vy = Math.min(player.vy + 1080 * dt, 680);
+
+        // Movimento horizontal
+        const nextX = player.x + player.vx * dt;
+        if (!collidesSolid(nextX, player.y, player.w, player.h)) {
+          player.x = nextX;
+        } else {
+          // Tenta agarrar beirada se estiver em queda e a segurar Shift
+          const edgeCol = player.facing === 1
+            ? Math.floor((player.x + player.w + 4) / TILE)
+            : Math.floor((player.x - 4) / TILE);
+          const topRow = Math.floor(player.y / TILE);
+          if (careful && player.vy > 0 && isSolid(edgeCol, topRow) && !isSolid(edgeCol, topRow - 1)) {
+            player.hanging = true;
+            player.vy = 0;
+          }
+        }
+
+        // Movimento vertical
+        const nextY = player.y + player.vy * dt;
+        if (!collidesSolid(player.x, nextY, player.w, player.h)) {
+          player.y = nextY;
+          player.grounded = false;
+        } else {
+          if (player.vy > 0) player.grounded = true;
+          player.vy = 0;
+        }
+      }
+
+      for (const s of spikes) {
+        if (overlaps(player, s)) {
+          player.alive = false;
+          statusEl.textContent = "Estado: Armadilha! Prima R para reiniciar";
+          return;
+        }
+      }
+
+      if (exitRect && overlaps(player, exitRect)) {
+        player.won = true;
+        statusEl.textContent = "Estado: Saída alcançada! Prima R para jogar de novo";
+      }
+    }
+
+    function drawDungeon(time) {
+      ctx.fillStyle = "#050608";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      for (let r = 0; r < MAP.length; r++) {
+        for (let c = 0; c < MAP[r].length; c++) {
+          const ch = MAP[r][c];
+          const x = c * TILE;
+          const y = r * TILE;
+
+          if (ch === "#") {
+            ctx.fillStyle = "#5b6475";
+            ctx.fillRect(x, y, TILE, TILE);
+            ctx.strokeStyle = "#3a404d";
+            ctx.lineWidth = 2;
+            ctx.strokeRect(x + 1, y + 1, TILE - 2, TILE - 2);
+            // Tijolo central
+            ctx.strokeStyle = "#768196";
+            ctx.beginPath();
+            ctx.moveTo(x, y + TILE / 2);
+            ctx.lineTo(x + TILE, y + TILE / 2);
+            ctx.stroke();
+          } else if (ch === "P") {
+            ctx.fillStyle = "#8a94a8";
+            ctx.fillRect(x + 16, y, 16, TILE);
+            ctx.fillStyle = "#b8c2d6";
+            ctx.fillRect(x + 18, y, 4, TILE);
+          }
+        }
+      }
+
+      if (exitRect) {
+        ctx.fillStyle = "#0f5132";
+        ctx.fillRect(exitRect.x, exitRect.y, exitRect.w, exitRect.h);
+        ctx.strokeStyle = "#20c997";
+        ctx.lineWidth = 3;
+        ctx.strokeRect(exitRect.x, exitRect.y, exitRect.w, exitRect.h);
+      }
+
+      for (const s of spikes) {
+        ctx.fillStyle = "#cfd6e6";
+        for (let sx = s.x; sx < s.x + s.w; sx += 10) {
+          ctx.beginPath();
+          ctx.moveTo(sx, s.y + s.h);
+          ctx.lineTo(sx + 5, s.y);
+          ctx.lineTo(sx + 10, s.y + s.h);
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
+
+      for (const t of torches) {
+        const flicker = Math.sin(time * 0.015 + t.phase) * 4;
+        const grad = ctx.createRadialGradient(t.x, t.y, 2, t.x, t.y, 58 + flicker);
+        grad.addColorStop(0, "rgba(255, 196, 77, 0.42)");
+        grad.addColorStop(1, "rgba(255, 120, 0, 0)");
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(t.x, t.y, 58 + flicker, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = "#ffbe3b";
+        ctx.beginPath();
+        ctx.arc(t.x, t.y + flicker * 0.25, 5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Personagem
+      ctx.fillStyle = player.alive ? "#f4f6fb" : "#a83232";
+      ctx.fillRect(player.x, player.y, player.w, player.h);
+      ctx.fillStyle = "#246bfd";
+      ctx.fillRect(player.x + 2, player.y + 18, player.w - 4, 8);
+
+      // Golpe de espada
+      if (player.slashTimer > 0) {
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        const sx = player.facing === 1 ? player.x + player.w : player.x;
+        ctx.moveTo(sx, player.y + 20);
+        ctx.lineTo(sx + player.facing * 26, player.y + 14);
+        ctx.stroke();
+      }
+    }
+
+    let last = performance.now();
+    function loop(now) {
+      const dt = Math.min((now - last) / 1000, 0.05);
+      last = now;
+      update(dt);
+      drawDungeon(now);
+      requestAnimationFrame(loop);
+    }
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>
