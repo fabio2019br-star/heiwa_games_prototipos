@@ -1,0 +1,627 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Pense Bem 3D — Tectoy Clássico</title>
+  <style>
+    :root {
+      --bg-top: #1c2233;
+      --bg-bot: #0e111a;
+      --panel: rgba(20, 25, 38, 0.88);
+      --border: rgba(255, 112, 67, 0.35);
+      --amber: #ff3d2e;
+      --gold: #ffca28;
+      --green: #69f0ae;
+      --text: #f3f6ff;
+      --muted: #9aa7c7;
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      background: radial-gradient(circle at 50% 25%, var(--bg-top), var(--bg-bot) 75%);
+      color: var(--text);
+    }
+
+    #canvas-wrap {
+      position: fixed;
+      inset: 0;
+      cursor: grab;
+    }
+    #canvas-wrap:active { cursor: grabbing; }
+
+    .hud-top {
+      position: fixed;
+      top: 14px;
+      left: 14px;
+      right: 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      pointer-events: none;
+      z-index: 10;
+      flex-wrap: wrap;
+    }
+
+    .panel {
+      pointer-events: auto;
+      background: var(--panel);
+      backdrop-filter: blur(10px);
+      border: 1px solid var(--border);
+      border-radius: 15px;
+      padding: 9px 14px;
+      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45);
+    }
+
+    .brand h1 {
+      margin: 0;
+      font-size: 1.08rem;
+      letter-spacing: 0.6px;
+      color: var(--gold);
+    }
+
+    .brand small {
+      color: var(--muted);
+      font-size: 0.76rem;
+    }
+
+    .stats {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .pill {
+      padding: 7px 13px;
+      border-radius: 999px;
+      font-size: 0.85rem;
+      font-weight: 700;
+    }
+
+    .pill strong { color: var(--green); }
+
+    .hud-bottom {
+      position: fixed;
+      bottom: 14px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: min(880px, calc(100% - 24px));
+      padding: 12px 15px;
+      border-radius: 20px;
+      z-index: 10;
+    }
+
+    .bar-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .msg {
+      font-size: 0.9rem;
+      font-weight: 700;
+      color: var(--gold);
+    }
+
+    .btns {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    button {
+      border: none;
+      border-radius: 11px;
+      padding: 8px 12px;
+      font-weight: 800;
+      font-size: 0.82rem;
+      cursor: pointer;
+      color: #fff;
+      background: rgba(255, 255, 255, 0.14);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      transition: transform 0.08s ease, filter 0.12s ease;
+    }
+
+    button:hover { filter: brightness(1.1); }
+    button:active { transform: translateY(1px); }
+    button.active-mode {
+      background: #e53935;
+      border-color: var(--gold);
+    }
+
+    .hint {
+      margin-top: 7px;
+      font-size: 0.75rem;
+      color: var(--muted);
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+  <div id="canvas-wrap"></div>
+
+  <div class="hud-top">
+    <div class="panel brand">
+      <div>
+        <h1>PENSE BEM 3D — TECTOY</h1>
+        <small>Clique nas teclas 3D ou use o teclado • Arraste para orbitar • R reseta câmera</small>
+      </div>
+    </div>
+    <div class="stats">
+      <div class="panel pill">Acertos: <strong id="score">0</strong></div>
+      <div class="panel pill">Sequência: <strong id="streak">0</strong></div>
+      <div class="panel pill">Modo: <strong id="mode-label">Matemática</strong></div>
+    </div>
+  </div>
+
+  <div class="hud-bottom panel">
+    <div class="bar-row">
+      <div class="msg" id="msg">Resolva a conta no visor LED e pressione ENTER (ou clique em =).</div>
+      <div class="btns">
+        <button class="active-mode" data-mode="math">Matemática</button>
+        <button data-mode="logic">Lógica A/B/C/D</button>
+        <button id="new-q">Nova Questão</button>
+        <button id="sound-btn">Som: ON</button>
+      </div>
+    </div>
+    <div class="hint">Teclado: <strong>0–9</strong>, <strong>Backspace</strong> (CE), <strong>Enter</strong> (=), <strong>A/B/C/D</strong> (Lógica), <strong>R</strong> (câmera)</div>
+  </div>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/"
+      }
+    }
+  </script>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+
+    // ================= ÁUDIO RETRO (WEB AUDIO) =================
+    const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    let soundOn = true;
+
+    function beep(freq, dur = 0.06, type = 'square', vol = 0.05, delay = 0) {
+      if (!soundOn) return;
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+      const t = audioCtx.currentTime + delay;
+      const osc = audioCtx.createOscillator();
+      const g = audioCtx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, t);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(vol, t + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      osc.connect(g);
+      g.connect(audioCtx.destination);
+      osc.start(t);
+      osc.stop(t + dur + 0.02);
+    }
+
+    const playKey = () => beep(780, 0.045, 'square', 0.04);
+    const playOk = () => { beep(660, 0.08, 'triangle', 0.08, 0); beep(990, 0.14, 'triangle', 0.08, 0.08); };
+    const playErr = () => { beep(240, 0.14, 'sawtooth', 0.06, 0); beep(170, 0.18, 'sawtooth', 0.06, 0.11); };
+
+    // ================= CENA 3D =================
+    const wrap = document.getElementById('canvas-wrap');
+    const scene = new THREE.Scene();
+    scene.fog = new THREE.FogExp2(0x121624, 0.032);
+
+    const camera = new THREE.PerspectiveCamera(40, window.innerWidth / window.innerHeight, 0.1, 100);
+    const defaultCam = new THREE.Vector3(0.9, 5.2, 8.8);
+    camera.position.copy(defaultCam);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.15;
+    wrap.appendChild(renderer.domElement);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.target.set(0, 1.0, 0.3);
+    controls.minDistance = 4.8;
+    controls.maxDistance = 15;
+    controls.maxPolarAngle = Math.PI * 0.49;
+
+    scene.add(new THREE.HemisphereLight(0xdbe8ff, 0x262936, 1.15));
+    const keyLight = new THREE.DirectionalLight(0xfff4e0, 2.2);
+    keyLight.position.set(5, 9, 6);
+    keyLight.castShadow = true;
+    keyLight.shadow.mapSize.set(2048, 2048);
+    keyLight.shadow.bias = -0.0005;
+    scene.add(keyLight);
+
+    const rim = new THREE.PointLight(0x64b5f6, 2.5, 16);
+    rim.position.set(-5, 3.5, -3);
+    scene.add(rim);
+
+    // Mesa
+    const desk = new THREE.Mesh(
+      new THREE.CylinderGeometry(9.5, 9.8, 0.35, 64),
+      new THREE.MeshStandardMaterial({ color: 0x293042, roughness: 0.65, metalness: 0.1 })
+    );
+    desk.position.y = -0.18;
+    desk.receiveShadow = true;
+    scene.add(desk);
+
+    // ================= GABINETE PENSE BEM =================
+    const unit = new THREE.Group();
+    scene.add(unit);
+
+    const beigeMat = new THREE.MeshStandardMaterial({ color: 0xd9d5cb, roughness: 0.45, metalness: 0.04 });
+    const darkBeigeMat = new THREE.MeshStandardMaterial({ color: 0x9b968c, roughness: 0.55, metalness: 0.05 });
+    const bezelMat = new THREE.MeshStandardMaterial({ color: 0x17181d, roughness: 0.35, metalness: 0.15 });
+
+    // Base inferior
+    const base = new THREE.Mesh(new RoundedBoxGeometry(6.4, 0.42, 4.9, 4, 0.08), darkBeigeMat);
+    base.position.set(0, 0.21, 0.15);
+    base.castShadow = true;
+    base.receiveShadow = true;
+    unit.add(base);
+
+    // Corpo do teclado (frente)
+    const deck = new THREE.Mesh(new RoundedBoxGeometry(6.2, 0.65, 3.25, 4, 0.08), beigeMat);
+    deck.position.set(0, 0.65, 0.95);
+    deck.castShadow = true;
+    deck.receiveShadow = true;
+    unit.add(deck);
+
+    // Torre superior (visor)
+    const tower = new THREE.Mesh(new RoundedBoxGeometry(6.2, 2.05, 1.85, 5, 0.1), beigeMat);
+    tower.position.set(0, 1.38, -1.25);
+    tower.castShadow = true;
+    tower.receiveShadow = true;
+    unit.add(tower);
+
+    // Moldura preta do visor
+    const screenBezel = new THREE.Mesh(new RoundedBoxGeometry(5.55, 1.25, 0.22, 3, 0.05), bezelMat);
+    screenBezel.position.set(-0.22, 1.62, -0.32);
+    unit.add(screenBezel);
+
+    // Canvas do visor LED vermelho (7 segmentos)
+    const ledCanvas = document.createElement('canvas');
+    ledCanvas.width = 1024;
+    ledCanvas.height = 256;
+    const ledCtx = ledCanvas.getContext('2d');
+    const ledTex = new THREE.CanvasTexture(ledCanvas);
+    ledTex.colorSpace = THREE.SRGBColorSpace;
+
+    const ledScreen = new THREE.Mesh(
+      new THREE.PlaneGeometry(5.15, 0.96),
+      new THREE.MeshBasicMaterial({ map: ledTex })
+    );
+    ledScreen.position.set(-0.22, 1.65, -0.2);
+    unit.add(ledScreen);
+
+    // LEDs indicadores coloridos na base do visor
+    const ledColors = [0xff5252, 0xffeb3b, 0x42a5f5, 0x66bb6a];
+    const ledMeshes = ledColors.map((hex, i) => {
+      const m = new THREE.Mesh(
+        new THREE.BoxGeometry(0.28, 0.09, 0.08),
+        new THREE.MeshBasicMaterial({ color: hex })
+      );
+      m.position.set(1.55 + i * 0.36, 1.24, -0.2);
+      unit.add(m);
+      return m;
+    });
+
+    // ================= TECLAS 3D INTERATIVAS =================
+    function makeKeyTexture(label, bgHex, fgHex = '#ffffff', sub = '') {
+      const c = document.createElement('canvas');
+      c.width = 256;
+      c.height = 192;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = bgHex;
+      ctx.fillRect(0, 0, c.width, c.height);
+      ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+      ctx.lineWidth = 8;
+      ctx.strokeRect(6, 6, c.width - 12, c.height - 12);
+      ctx.fillStyle = fgHex;
+      ctx.font = '900 76px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, c.width / 2, sub ? 78 : 98);
+      if (sub) {
+        ctx.font = '800 32px system-ui, sans-serif';
+        ctx.fillText(sub, c.width / 2, 148);
+      }
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      return tex;
+    }
+
+    const keyMeshes = [];
+    function addKey(opts) {
+      const { x, z, w = 0.72, d = 0.56, h = 0.24, color, label, fg = '#fff', sub = '', action } = opts;
+      const topMat = new THREE.MeshStandardMaterial({
+        map: makeKeyTexture(label, color, fg, sub),
+        roughness: 0.35
+      });
+      const sideMat = new THREE.MeshStandardMaterial({ color, roughness: 0.45 });
+      const mats = [sideMat, sideMat, topMat, sideMat, sideMat, sideMat];
+
+      const mesh = new THREE.Mesh(new RoundedBoxGeometry(w, h, d, 3, 0.04), mats);
+      const baseY = 1.04;
+      mesh.position.set(x, baseY, z);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      mesh.userData = { action, baseY, press: 0 };
+      unit.add(mesh);
+      keyMeshes.push(mesh);
+      return mesh;
+    }
+
+    // Fileira superior: A, B, C, D coloridas
+    const abcd = [
+      { l: 'A', c: '#e53935' },
+      { l: 'B', c: '#fdd835', fg: '#1c1808' },
+      { l: 'C', c: '#3949ab' },
+      { l: 'D', c: '#2e7d32' }
+    ];
+    abcd.forEach((k, i) => {
+      addKey({
+        x: -2.15 + i * 1.05,
+        z: 0.1,
+        w: 0.94,
+        d: 0.72,
+        color: k.c,
+        label: k.l,
+        fg: k.fg || '#fff',
+        action: { type: 'choice', value: k.l }
+      });
+    });
+
+    // Teclas numéricas 0–9
+    for (let n = 0; n <= 9; n++) {
+      const col = n % 5;
+      const row = Math.floor(n / 5);
+      addKey({
+        x: -2.1 + col * 0.78,
+        z: 1.05 + row * 0.58,
+        w: 0.68,
+        d: 0.46,
+        color: '#455a64',
+        label: String(n),
+        action: { type: 'digit', value: String(n) }
+      });
+    }
+
+    // Teclas de função à direita
+    addKey({ x: 2.15, z: 0.1, w: 1.25, d: 0.66, color: '#fb8c00', label: 'CE', sub: 'LIMPAR', action: { type: 'clear' } });
+    addKey({ x: 2.15, z: 1.05, w: 1.25, d: 0.52, color: '#1e88e5', label: '⌫', sub: 'APAGAR', action: { type: 'back' } });
+    addKey({ x: 2.15, z: 1.66, w: 1.25, d: 0.58, color: '#2e7d32', label: '=', sub: 'RESPONDER', action: { type: 'submit' } });
+
+    // ================= LÓGICA DO JOGO =================
+    let mode = 'math'; // 'math' | 'logic'
+    let score = 0;
+    let streak = 0;
+    let inputStr = '';
+    let feedback = '';
+    let feedbackTimer = 0;
+    let question = null;
+
+    const logicQuestions = [
+      { prompt: '2+2=4', ans: 'A', hint: 'A: Verdade' },
+      { prompt: '3X5=20', ans: 'B', hint: 'B: Erro' },
+      { prompt: '9-4=5', ans: 'A', hint: 'A: Certo' },
+      { prompt: '8+7=15', ans: 'A', hint: 'A: Correto' },
+      { prompt: '6X2=10', ans: 'C', hint: 'C: Falso' }
+    ];
+
+    function newQuestion() {
+      inputStr = '';
+      feedback = '';
+      if (mode === 'math') {
+        const ops = ['+', '-', '×'];
+        const op = ops[Math.floor(Math.random() * ops.length)];
+        let a = Math.floor(Math.random() * 25) + 5;
+        let b = Math.floor(Math.random() * 12) + 2;
+        if (op === '-' && b > a) [a, b] = [b, a];
+        if (op === '×') { a = Math.floor(Math.random() * 9) + 2; b = Math.floor(Math.random() * 9) + 2; }
+        const ans = op === '+' ? a + b : op === '-' ? a - b : a * b;
+        question = { display: `${a}${op}${b}=`, answer: String(ans) };
+        document.getElementById('msg').textContent = 'Resolva a conta no visor LED e pressione ENTER (ou clique em =).';
+      } else {
+        const q = logicQuestions[Math.floor(Math.random() * logicQuestions.length)];
+        question = { display: q.prompt, answer: q.ans };
+        document.getElementById('msg').textContent = `Escolha a opção correta (A, B, C ou D) — ${q.hint}.`;
+      }
+      drawLED();
+    }
+
+    function drawLED() {
+      ledCtx.fillStyle = '#140505';
+      ledCtx.fillRect(0, 0, ledCanvas.width, ledCanvas.height);
+
+      // Grade sutil
+      ledCtx.strokeStyle = 'rgba(255,60,40,0.08)';
+      ledCtx.lineWidth = 2;
+      for (let x = 0; x < ledCanvas.width; x += 32) {
+        ledCtx.beginPath(); ledCtx.moveTo(x, 0); ledCtx.lineTo(x, ledCanvas.height); ledCtx.stroke();
+      }
+
+      const shown = feedback || `${question.display}${inputStr || '?'}`;
+      ledCtx.save();
+      ledCtx.font = '900 112px "Courier New", monospace';
+      ledCtx.textAlign = 'center';
+      ledCtx.textBaseline = 'middle';
+      ledCtx.shadowColor = feedback.includes('OK') ? '#69f0ae' : '#ff3d2e';
+      ledCtx.shadowBlur = 24;
+      ledCtx.fillStyle = feedback.includes('OK') ? '#69f0ae' : feedback.includes('ERR') ? '#ff5252' : '#ff3d2e';
+      ledCtx.fillText(shown, ledCanvas.width / 2, ledCanvas.height / 2 + 6);
+      ledCtx.restore();
+
+      ledTex.needsUpdate = true;
+    }
+
+    function updateHUD() {
+      document.getElementById('score').textContent = score;
+      document.getElementById('streak').textContent = streak;
+      document.getElementById('mode-label').textContent = mode === 'math' ? 'Matemática' : 'Lógica';
+    }
+
+    function triggerAction(action, mesh) {
+      if (mesh) mesh.userData.press = 1.0;
+      if (!action) return;
+
+      if (action.type === 'digit' && mode === 'math') {
+        if (inputStr.length < 4) inputStr += action.value;
+        playKey();
+        drawLED();
+      } else if (action.type === 'choice' && mode === 'logic') {
+        inputStr = action.value;
+        playKey();
+        submitAnswer();
+      } else if (action.type === 'back') {
+        inputStr = inputStr.slice(0, -1);
+        playKey();
+        drawLED();
+      } else if (action.type === 'clear') {
+        inputStr = '';
+        playKey();
+        drawLED();
+      } else if (action.type === 'submit') {
+        submitAnswer();
+      }
+    }
+
+    function submitAnswer() {
+      if (!inputStr) return;
+      if (inputStr.toUpperCase() === question.answer) {
+        score += 10;
+        streak++;
+        feedback = 'CERTO! OK';
+        feedbackTimer = 1.0;
+        playOk();
+        document.getElementById('msg').textContent = `Mandou bem! +10 pontos (sequência: ${streak}).`;
+      } else {
+        streak = 0;
+        feedback = `ERR=${question.answer}`;
+        feedbackTimer = 1.25;
+        playErr();
+        document.getElementById('msg').textContent = `Quase! Resposta certa: ${question.answer}.`;
+      }
+      updateHUD();
+      drawLED();
+      setTimeout(() => {
+        if (feedbackTimer <= 0.1) newQuestion();
+      }, 950);
+    }
+
+    // Raycast para clique nas teclas 3D
+    const raycaster = new THREE.Raycaster();
+    const pointer = new THREE.Vector2();
+    let downPos = { x: 0, y: 0 };
+
+    wrap.addEventListener('pointerdown', (e) => { downPos = { x: e.clientX, y: e.clientY }; });
+    wrap.addEventListener('pointermove', (e) => {
+      pointer.x = (e.clientX / window.innerWidth) * 2 - 1;
+      pointer.y = -(e.clientY / window.innerHeight) * 2 + 1;
+      raycaster.setFromCamera(pointer, camera);
+      const hits = raycaster.intersectObjects(keyMeshes, false);
+      wrap.style.cursor = hits.length ? 'pointer' : 'grab';
+    });
+    wrap.addEventListener('pointerup', (e) => {
+      if (Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y) > 6) return;
+      pointer.x = (e.clientX / window.innerWidth) * 2 - 1;
+      pointer.y = -(e.clientY / window.innerHeight) * 2 + 1;
+      raycaster.setFromCamera(pointer, camera);
+      const hits = raycaster.intersectObjects(keyMeshes, false);
+      if (hits.length) {
+        const m = hits[0].object;
+        triggerAction(m.userData.action, m);
+      }
+    });
+
+    // Teclado físico
+    window.addEventListener('keydown', (e) => {
+      if (e.key >= '0' && e.key <= '9') {
+        const m = keyMeshes.find((k) => k.userData.action?.type === 'digit' && k.userData.action.value === e.key);
+        triggerAction({ type: 'digit', value: e.key }, m);
+      } else if (['a', 'b', 'c', 'd', 'A', 'B', 'C', 'D'].includes(e.key)) {
+        const val = e.key.toUpperCase();
+        const m = keyMeshes.find((k) => k.userData.action?.type === 'choice' && k.userData.action.value === val);
+        triggerAction({ type: 'choice', value: val }, m);
+      } else if (e.key === 'Backspace') {
+        const m = keyMeshes.find((k) => k.userData.action?.type === 'back');
+        triggerAction({ type: 'back' }, m);
+      } else if (e.key === 'Enter') {
+        const m = keyMeshes.find((k) => k.userData.action?.type === 'submit');
+        triggerAction({ type: 'submit' }, m);
+      } else if (e.key.toLowerCase() === 'r') {
+        camera.position.copy(defaultCam);
+        controls.target.set(0, 1.0, 0.3);
+      }
+    });
+
+    document.querySelectorAll('[data-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        mode = btn.dataset.mode;
+        document.querySelectorAll('[data-mode]').forEach((b) => b.classList.toggle('active-mode', b === btn));
+        updateHUD();
+        newQuestion();
+      });
+    });
+
+    document.getElementById('new-q').addEventListener('click', newQuestion);
+    document.getElementById('sound-btn').addEventListener('click', (e) => {
+      soundOn = !soundOn;
+      e.target.textContent = soundOn ? 'Som: ON' : 'Som: OFF';
+    });
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    // ================= LOOP =================
+    const clock = new THREE.Clock();
+    function animate() {
+      requestAnimationFrame(animate);
+      const dt = Math.min(clock.getDelta(), 0.05);
+      const t = clock.elapsedTime;
+
+      if (feedbackTimer > 0) {
+        feedbackTimer -= dt;
+        if (feedbackTimer <= 0) newQuestion();
+      }
+
+      keyMeshes.forEach((m) => {
+        m.userData.press = Math.max(0, m.userData.press - dt * 6);
+        const targetY = m.userData.baseY - m.userData.press * 0.1;
+        m.position.y += (targetY - m.position.y) * Math.min(1, dt * 20);
+      });
+
+      ledMeshes.forEach((l, i) => {
+        const pulse = 0.7 + 0.3 * Math.sin(t * 5 + i);
+        l.scale.setScalar(pulse);
+      });
+
+      controls.update();
+      renderer.render(scene, camera);
+    }
+
+    updateHUD();
+    newQuestion();
+    animate();
+  </script>
+</body>
+</html>

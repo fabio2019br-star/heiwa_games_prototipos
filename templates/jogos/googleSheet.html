@@ -1,0 +1,818 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sheets Studio — Editor de Planilhas</title>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --surface: #ffffff;
+      --surface-2: #f1f5f9;
+      --border: #dadce0;
+      --grid: #e2e8f0;
+      --text: #1f2937;
+      --muted: #64748b;
+      --accent: #0f9d58;
+      --sel: #1a73e8;
+      --sel-bg: rgba(26, 115, 232, 0.11);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      height: 100vh;
+      display: grid;
+      grid-template-rows: auto auto auto 1fr auto;
+      background: var(--bg);
+      color: var(--text);
+      font-family: "Google Sans", Roboto, system-ui, -apple-system, sans-serif;
+      overflow: hidden;
+    }
+
+    /* Header / Menus */
+    .topbar {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 6px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .title-group { display: flex; align-items: center; gap: 10px; }
+    .logo {
+      width: 28px; height: 28px; border-radius: 6px;
+      background: var(--accent); color: #fff; font-weight: 800;
+      display: grid; place-items: center; font-size: 0.95rem;
+    }
+    #docTitle {
+      border: 1px solid transparent; border-radius: 6px;
+      padding: 4px 8px; font-size: 1rem; font-weight: 600; background: transparent;
+    }
+    #docTitle:focus { outline: none; border-color: var(--sel); background: #fff; }
+    .save-state { font-size: 0.76rem; color: var(--muted); }
+
+    /* Toolbar */
+    .toolbar {
+      background: var(--surface-2);
+      border-bottom: 1px solid var(--border);
+      padding: 5px 10px;
+      display: flex; align-items: center; gap: 4px; flex-wrap: wrap;
+    }
+    button, label.btn, select.tool-sel {
+      background: var(--surface); color: var(--text);
+      border: 1px solid transparent; border-radius: 5px;
+      padding: 5px 8px; font-size: 0.8rem; cursor: pointer;
+      display: inline-flex; align-items: center; gap: 4px;
+    }
+    button:hover, label.btn:hover, select.tool-sel:hover { border-color: #cbd5e1; background: #fff; }
+    button.active { background: #e8f0fe; color: var(--sel); border-color: #aecbfa; }
+    .sep { width: 1px; height: 20px; background: var(--border); margin: 0 4px; }
+    input[type="color"] { width: 26px; height: 24px; border: 0; padding: 0; background: transparent; cursor: pointer; }
+
+    /* Formula bar */
+    .fxbar {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 5px 10px;
+      display: grid; grid-template-columns: 96px 28px 1fr; gap: 6px; align-items: center;
+    }
+    .name-box {
+      border: 1px solid var(--border); border-radius: 5px; padding: 5px 8px;
+      font-family: ui-monospace, Consolas, monospace; font-size: 0.82rem; font-weight: 700;
+      text-align: center; background: var(--surface-2);
+    }
+    .fx-lbl { text-align: center; font-style: italic; font-weight: 700; color: var(--muted); }
+    #fxInput {
+      width: 100%; border: 1px solid var(--border); border-radius: 5px;
+      padding: 5px 10px; font-family: ui-monospace, Consolas, monospace; font-size: 0.85rem; outline: none;
+    }
+    #fxInput:focus { border-color: var(--sel); }
+
+    /* Workspace + optional chart drawer */
+    .workspace { display: flex; min-height: 0; overflow: hidden; }
+    .grid-wrap { flex: 1; overflow: auto; background: var(--surface); position: relative; }
+
+    table { border-collapse: collapse; table-layout: fixed; font-size: 0.84rem; }
+    th, td {
+      border: 1px solid var(--grid);
+      height: 27px; min-width: 108px; width: 108px; padding: 0; position: relative;
+    }
+    th.corner {
+      width: 50px; min-width: 50px; position: sticky; top: 0; left: 0; z-index: 4;
+      background: var(--surface-2); border-right: 1px solid var(--border); border-bottom: 1px solid var(--border);
+    }
+    th.col-hdr {
+      position: sticky; top: 0; z-index: 3; background: var(--surface-2); color: #334155;
+      font-size: 0.75rem; font-weight: 700; user-select: none;
+    }
+    .col-resizer {
+      position: absolute; top: 0; right: 0; width: 5px; height: 100%; cursor: col-resize;
+    }
+    .col-resizer:hover { background: var(--sel); }
+    th.row-hdr {
+      width: 50px; min-width: 50px; position: sticky; left: 0; z-index: 3;
+      background: var(--surface-2); color: #334155; font-size: 0.75rem; font-weight: 700;
+      text-align: center; user-select: none;
+    }
+    .cell {
+      width: 100%; height: 100%; padding: 3px 6px;
+      display: flex; align-items: center; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+      cursor: cell;
+    }
+    td.in-range { background: var(--sel-bg); }
+    td.active-cell { outline: 2px solid var(--sel); outline-offset: -2px; background: #fff; z-index: 2; }
+    .fill-handle {
+      position: absolute; right: -3px; bottom: -3px; width: 7px; height: 7px;
+      background: var(--sel); border: 1px solid #fff; cursor: crosshair; z-index: 6;
+    }
+    .cell-editor {
+      position: absolute; inset: 0; width: 100%; height: 100%;
+      border: 2px solid var(--sel); outline: none; padding: 3px 6px;
+      font-family: ui-monospace, Consolas, monospace; font-size: 0.84rem; z-index: 10; background: #fff;
+    }
+
+    .chart-drawer {
+      width: 340px; border-left: 1px solid var(--border); background: var(--surface);
+      padding: 12px; display: none; flex-direction: column; gap: 10px;
+    }
+    .chart-drawer.open { display: flex; }
+    canvas#chartCanvas { width: 100%; height: 220px; border: 1px solid var(--grid); border-radius: 8px; }
+
+    /* Sheets bar */
+    .sheetbar {
+      background: var(--surface-2); border-top: 1px solid var(--border);
+      padding: 4px 10px; display: flex; align-items: center; gap: 6px; overflow-x: auto;
+    }
+    .sheet-tab {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 6px;
+      padding: 4px 12px; font-size: 0.78rem; cursor: pointer;
+    }
+    .sheet-tab.active {
+      background: #e6f4ea; color: var(--accent); border-color: var(--accent); font-weight: 700;
+    }
+    .stats { margin-left: auto; font-size: 0.75rem; color: var(--muted); white-space: nowrap; }
+
+    /* Find/Replace bar */
+    .findbar {
+      display: none; position: fixed; top: 96px; right: 18px; z-index: 30;
+      background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
+      padding: 8px; box-shadow: 0 8px 24px rgba(0,0,0,0.12); gap: 6px; align-items: center;
+    }
+    .findbar.open { display: flex; }
+    .findbar input { border: 1px solid var(--border); border-radius: 5px; padding: 4px 8px; font-size: 0.8rem; width: 130px; }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="title-group">
+      <div class="logo">S</div>
+      <input id="docTitle" value="Planilha sem título" />
+      <span id="saveState" class="save-state">Salvo localmente</span>
+    </div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;">
+      <button id="btnFind">Buscar</button>
+      <button id="btnChart">Gráfico</button>
+      <button id="btnCsv">CSV</button>
+      <button id="btnJson">JSON</button>
+      <label class="btn">Importar <input id="fileImport" type="file" accept=".json,.csv" hidden /></label>
+    </div>
+  </header>
+
+  <div class="toolbar">
+    <button id="btnUndo" title="Desfazer (Ctrl+Z)">↶</button>
+    <button id="btnRedo" title="Refazer (Ctrl+Y)">↷</button>
+    <div class="sep"></div>
+    <button id="btnBold" title="Negrito"><b>B</b></button>
+    <button id="btnItalic" title="Itálico"><i>I</i></button>
+    <button id="btnAlignLeft">≡L</button>
+    <button id="btnAlignRight">≡R</button>
+    <span title="Cor do texto" style="display:inline-flex;align-items:center;font-size:0.75rem;">A<input id="colText" type="color" value="#1f2937" /></span>
+    <span title="Preenchimento" style="display:inline-flex;align-items:center;font-size:0.75rem;">BG<input id="colBg" type="color" value="#ffffff" /></span>
+    <div class="sep"></div>
+    <select id="numFmt" class="tool-sel">
+      <option value="auto">Formato: Auto</option>
+      <option value="currency">Moeda (R$)</option>
+      <option value="number">Número (0.00)</option>
+    </select>
+    <button id="btnSortAsc">Sort ↑</button>
+    <button id="btnSortDesc">Sort ↓</button>
+    <button id="btnClear">Limpar</button>
+  </div>
+
+  <div class="fxbar">
+    <div id="nameBox" class="name-box">A1</div>
+    <div class="fx-lbl">fx</div>
+    <input id="fxInput" placeholder="Digite valor ou fórmula (=SUM(A1:A5), =IF(...), =Planilha2!A1)" />
+  </div>
+
+  <div id="findbar" class="findbar">
+    <input id="findQ" placeholder="Localizar..." />
+    <input id="repQ" placeholder="Substituir..." />
+    <button id="btnRepAll">Substituir tudo</button>
+    <button id="btnCloseFind">✕</button>
+  </div>
+
+  <div class="workspace">
+    <div class="grid-wrap" id="gridWrap">
+      <table id="grid"></table>
+    </div>
+    <aside id="chartDrawer" class="chart-drawer">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <strong>Gráfico (seleção numérica)</strong>
+        <button id="btnCloseChart">✕</button>
+      </div>
+      <canvas id="chartCanvas" width="310" height="220"></canvas>
+      <span style="font-size:0.75rem;color:var(--muted);">Selecione um intervalo com rótulos e valores (ex.: A1:B5) e clique em Gráfico.</span>
+    </aside>
+  </div>
+
+  <div class="sheetbar">
+    <div id="sheetTabs" style="display:flex;gap:6px;align-items:center;"></div>
+    <button id="btnAddSheet">+ Aba</button>
+    <div id="stats" class="stats"></div>
+  </div>
+
+  <script>
+    const COLS = 26, ROWS = 50;
+    const STORAGE_KEY = 'sheets_studio_v1';
+    const colName = (c) => String.fromCharCode(65 + c);
+    const toRef = (r, c) => `${colName(c)}${r + 1}`;
+    const parseRef = (s) => {
+      const m = /^([A-Z])(\d+)$/i.exec(s.trim());
+      if (!m) return null;
+      const c = m[1].toUpperCase().charCodeAt(0) - 65;
+      const r = parseInt(m[2], 10) - 1;
+      return (r >= 0 && r < ROWS && c >= 0 && c < COLS) ? { r, c } : null;
+    };
+
+    const makeSeed = () => ({
+      title: 'Orçamento & Inventário',
+      activeSheet: 'Planilha1',
+      sheets: {
+        Planilha1: {
+          colWidths: {},
+          cells: {
+            A1: { raw: 'Item', bold: true, bg: '#e6f4ea' },
+            B1: { raw: 'Qtd', bold: true, bg: '#e6f4ea', align: 'right' },
+            C1: { raw: 'Unitário', bold: true, bg: '#e6f4ea', align: 'right', fmt: 'currency' },
+            D1: { raw: 'Subtotal', bold: true, bg: '#e6f4ea', align: 'right', fmt: 'currency' },
+            A2: { raw: 'Compaq Armada' }, B2: { raw: '4', align: 'right' }, C2: { raw: '1850', align: 'right', fmt: 'currency' }, D2: { raw: '=B2*C2', align: 'right', fmt: 'currency' },
+            A3: { raw: 'Switch Cisco' },  B3: { raw: '2', align: 'right' }, C3: { raw: '4200', align: 'right', fmt: 'currency' }, D3: { raw: '=B3*C3', align: 'right', fmt: 'currency' },
+            A4: { raw: 'Drone RTK' },     B4: { raw: '1', align: 'right' }, C4: { raw: '19500', align: 'right', fmt: 'currency' }, D4: { raw: '=B4*C4', align: 'right', fmt: 'currency' },
+            A5: { raw: 'Total', bold: true }, D5: { raw: '=SUM(D2:D4)', bold: true, bg: '#e8f0fe', align: 'right', fmt: 'currency' }
+          }
+        }
+      }
+    });
+
+    let wb = makeSeed();
+    let active = { r: 0, c: 0 };
+    let selRange = { r1: 0, c1: 0, r2: 0, c2: 0 };
+    let editing = null;
+    let clipboard = null; // { mode: 'copy'|'cut', r1, c1, r2, c2, data }
+    let undoStack = [], redoStack = [];
+    let dragMode = null; // 'select' | 'fill' | 'resize'
+    let resizeCol = null, resizeStartX = 0, resizeStartW = 108;
+
+    const $ = (id) => document.getElementById(id);
+    const curSheet = () => wb.sheets[wb.activeSheet];
+    const normRange = (rng) => ({
+      r1: Math.min(rng.r1, rng.r2), r2: Math.max(rng.r1, rng.r2),
+      c1: Math.min(rng.c1, rng.c2), c2: Math.max(rng.c1, rng.c2)
+    });
+
+    function pushUndo() {
+      undoStack.push(JSON.stringify(wb));
+      if (undoStack.length > 50) undoStack.shift();
+      redoStack = [];
+    }
+
+    function save() {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(wb));
+      $('saveState').textContent = 'Salvo ' + new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+    }
+
+    function load() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) wb = JSON.parse(raw);
+      } catch {}
+    }
+
+    // ===== Motor de fórmulas =====
+    function evalCell(sheetName, ref, visiting = new Set(), cache = new Map()) {
+      const key = `${sheetName}!${ref}`;
+      if (cache.has(key)) return cache.get(key);
+      const sheet = wb.sheets[sheetName];
+      const cell = sheet?.cells?.[ref];
+      if (!cell || cell.raw === undefined || cell.raw === '') return '';
+      const raw = String(cell.raw);
+      if (!raw.startsWith('=')) {
+        const n = Number(raw.replace(',', '.'));
+        const v = raw.trim() !== '' && Number.isFinite(n) ? n : raw;
+        cache.set(key, v);
+        return v;
+      }
+      if (visiting.has(key)) return '#CIRC!';
+      visiting.add(key);
+
+      try {
+        let expr = raw.slice(1).trim();
+        const getNums = (argsStr) => argsStr.split(',').flatMap(part => {
+          part = part.trim();
+          let targetSheet = sheetName, rangePart = part;
+          if (part.includes('!')) {
+            const [s, r] = part.split('!');
+            targetSheet = s.replace(/^'|'$/g, '');
+            rangePart = r;
+          }
+          if (rangePart.includes(':')) {
+            const [a, b] = rangePart.split(':').map(parseRef);
+            if (!a || !b) return [];
+            const out = [];
+            for (let r = Math.min(a.r, b.r); r <= Math.max(a.r, b.r); r++) {
+              for (let c = Math.min(a.c, b.c); c <= Math.max(a.c, b.c); c++) {
+                const v = evalCell(targetSheet, toRef(r, c), visiting, cache);
+                if (typeof v === 'number' && Number.isFinite(v)) out.push(v);
+              }
+            }
+            return out;
+          }
+          const v = evalExpr(targetSheet, rangePart, visiting, cache);
+          return typeof v === 'number' && Number.isFinite(v) ? [v] : [];
+        });
+
+        expr = expr.replace(/\bSUM\(([^)]+)\)/gi, (_, a) => getNums(a).reduce((s, x) => s + x, 0));
+        expr = expr.replace(/\bAVERAGE\(([^)]+)\)/gi, (_, a) => { const arr = getNums(a); return arr.length ? arr.reduce((s, x) => s + x, 0) / arr.length : 0; });
+        expr = expr.replace(/\bMIN\(([^)]+)\)/gi, (_, a) => { const arr = getNums(a); return arr.length ? Math.min(...arr) : 0; });
+        expr = expr.replace(/\bMAX\(([^)]+)\)/gi, (_, a) => { const arr = getNums(a); return arr.length ? Math.max(...arr) : 0; });
+        expr = expr.replace(/\bCOUNT\(([^)]+)\)/gi, (_, a) => getNums(a).length);
+        expr = expr.replace(/\bROUND\(([^,]+),([^)]+)\)/gi, (_, x, d) => {
+          const xv = Number(evalExpr(sheetName, x, visiting, cache));
+          const dv = Number(evalExpr(sheetName, d, visiting, cache));
+          return Number(xv.toFixed(Math.max(0, Math.min(10, dv))));
+        });
+        expr = expr.replace(/\bIF\(([^,]+),([^,]+),([^)]+)\)/gi, (_, cond, t, f) => {
+          const ok = Boolean(evalExpr(sheetName, cond, visiting, cache));
+          const res = evalExpr(sheetName, ok ? t : f, visiting, cache);
+          return typeof res === 'string' ? JSON.stringify(res) : res;
+        });
+
+        const val = evalExpr(sheetName, expr, visiting, cache);
+        cache.set(key, val);
+        return val;
+      } catch {
+        cache.set(key, '#ERR!');
+        return '#ERR!';
+      } finally {
+        visiting.delete(key);
+      }
+    }
+
+    function evalExpr(sheetName, expr, visiting, cache) {
+      const replaced = expr
+        .replace(/\b([A-Za-z0-9_]+)!([A-Z]\d+)\b/g, (_, s, ref) => {
+          const v = evalCell(s, ref.toUpperCase(), visiting, cache);
+          return typeof v === 'string' && !/^#/.test(v) ? JSON.stringify(v) : (v === '' ? '0' : String(v));
+        })
+        .replace(/\b([A-Z]\d+)\b/gi, (m) => {
+          const v = evalCell(sheetName, m.toUpperCase(), visiting, cache);
+          return typeof v === 'string' && !/^#/.test(v) ? JSON.stringify(v) : (v === '' ? '0' : String(v));
+        })
+        .replace(/\^/g, '**');
+      if (/(window|document|eval|Function|fetch|import)/i.test(replaced)) return '#ERR!';
+      return Function(`"use strict"; return (${replaced});`)();
+    }
+
+    function formatValue(val, fmt) {
+      if (val === '' || val === undefined) return '';
+      if (typeof val === 'number' && Number.isFinite(val)) {
+        if (fmt === 'currency') return val.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+        if (fmt === 'number') return val.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        return String(Number(val.toPrecision(12)));
+      }
+      return String(val);
+    }
+
+    function shiftFormula(raw, dr, dc) {
+      if (!raw || !String(raw).startsWith('=')) return raw;
+      return String(raw).replace(/\b([A-Z])(\d+)\b/gi, (_, col, row) => {
+        const nc = col.toUpperCase().charCodeAt(0) - 65 + dc;
+        const nr = parseInt(row, 10) - 1 + dr;
+        if (nr < 0 || nr >= ROWS || nc < 0 || nc >= COLS) return '#REF!';
+        return toRef(nr, nc);
+      });
+    }
+
+    // ===== Render =====
+    function render() {
+      $('docTitle').value = wb.title || 'Planilha';
+      const sheet = curSheet();
+      const cache = new Map();
+      const rng = normRange(selRange);
+
+      let html = '<thead><tr><th class="corner"></th>';
+      for (let c = 0; c < COLS; c++) {
+        const w = sheet.colWidths?.[c] || 108;
+        html += `<th class="col-hdr" style="width:${w}px;min-width:${w}px;">${colName(c)}<div class="col-resizer" data-c="${c}"></div></th>`;
+      }
+      html += '</tr></thead><tbody>';
+
+      for (let r = 0; r < ROWS; r++) {
+        html += `<tr><th class="row-hdr">${r + 1}</th>`;
+        for (let c = 0; c < COLS; c++) {
+          const ref = toRef(r, c);
+          const cell = sheet.cells[ref] || {};
+          const rawVal = evalCell(wb.activeSheet, ref, new Set(), cache);
+          const shown = formatValue(rawVal, cell.fmt);
+          const isActive = active.r === r && active.c === c;
+          const inRange = r >= rng.r1 && r <= rng.r2 && c >= rng.c1 && c <= rng.c2;
+
+          const style = [
+            cell.bg ? `background:${cell.bg}` : '',
+            cell.color ? `color:${cell.color}` : '',
+            cell.bold ? 'font-weight:700' : '',
+            cell.italic ? 'font-style:italic' : '',
+            cell.align ? `justify-content:${cell.align === 'right' ? 'flex-end' : 'flex-start'}` : ''
+          ].filter(Boolean).join(';');
+
+          html += `<td data-r="${r}" data-c="${c}" class="${inRange ? 'in-range' : ''} ${isActive ? 'active-cell' : ''}">`;
+          html += `<div class="cell" style="${style}">${esc(shown)}</div>`;
+          if (isActive && !editing) html += `<div class="fill-handle" data-fill="1"></div>`;
+          if (editing && editing.r === r && editing.c === c) {
+            html += `<input class="cell-editor" value="${esc(cell.raw ?? '')}" />`;
+          }
+          html += '</td>';
+        }
+        html += '</tr>';
+      }
+      html += '</tbody>';
+      $('grid').innerHTML = html;
+
+      const curRef = toRef(active.r, active.c);
+      const curCell = sheet.cells[curRef] || {};
+      $('nameBox').textContent = curRef;
+      $('fxInput').value = curCell.raw ?? '';
+      $('btnBold').classList.toggle('active', Boolean(curCell.bold));
+      $('btnItalic').classList.toggle('active', Boolean(curCell.italic));
+      $('numFmt').value = curCell.fmt || 'auto';
+
+      const ed = $('grid').querySelector('.cell-editor');
+      if (ed) {
+        ed.focus();
+        ed.setSelectionRange(ed.value.length, ed.value.length);
+        ed.onkeydown = (e) => {
+          if (e.key === 'Enter') { commitEdit(ed.value); moveActive(1, 0); }
+          if (e.key === 'Escape') { editing = null; render(); }
+        };
+        ed.onblur = () => commitEdit(ed.value);
+      }
+
+      // Abas
+      $('sheetTabs').innerHTML = Object.keys(wb.sheets).map(n =>
+        `<button class="sheet-tab ${n === wb.activeSheet ? 'active' : ''}" data-s="${esc(n)}">${esc(n)}</button>`
+      ).join('');
+      $('sheetTabs').querySelectorAll('.sheet-tab').forEach(b => {
+        b.onclick = () => { wb.activeSheet = b.dataset.s; editing = null; save(); render(); };
+        b.ondblclick = () => {
+          const next = prompt('Renomear aba:', b.dataset.s);
+          if (!next || next === b.dataset.s || wb.sheets[next]) return;
+          pushUndo();
+          wb.sheets[next] = wb.sheets[b.dataset.s];
+          delete wb.sheets[b.dataset.s];
+          wb.activeSheet = next;
+          save(); render();
+        };
+      });
+
+      // Estatísticas da seleção
+      const nums = [];
+      for (let r = rng.r1; r <= rng.r2; r++) {
+        for (let c = rng.c1; c <= rng.c2; c++) {
+          const v = evalCell(wb.activeSheet, toRef(r, c), new Set(), cache);
+          if (typeof v === 'number' && Number.isFinite(v)) nums.push(v);
+        }
+      }
+      if (nums.length) {
+        const sum = nums.reduce((a, b) => a + b, 0);
+        const avg = sum / nums.length;
+        $('stats').textContent = `Count: ${nums.length} · Sum: ${sum.toLocaleString('pt-BR')} · Avg: ${avg.toLocaleString('pt-BR', { maximumFractionDigits: 2 })}`;
+      } else {
+        $('stats').textContent = `${toRef(rng.r1, rng.c1)}:${toRef(rng.r2, rng.c2)}`;
+      }
+    }
+
+    function commitEdit(raw) {
+      if (!editing) return;
+      pushUndo();
+      const ref = toRef(editing.r, editing.c);
+      const sheet = curSheet();
+      const prev = sheet.cells[ref] || {};
+      if (raw === '' && !prev.bold && !prev.italic && !prev.bg && !prev.color && !prev.align && !prev.fmt) {
+        delete sheet.cells[ref];
+      } else {
+        sheet.cells[ref] = { ...prev, raw };
+      }
+      editing = null;
+      save(); render();
+    }
+
+    function moveActive(dr, dc) {
+      active.r = Math.max(0, Math.min(ROWS - 1, active.r + dr));
+      active.c = Math.max(0, Math.min(COLS - 1, active.c + dc));
+      selRange = { r1: active.r, c1: active.c, r2: active.r, c2: active.c };
+      render();
+    }
+
+    function applyStyleToRange(patchFn) {
+      pushUndo();
+      const rng = normRange(selRange);
+      const sheet = curSheet();
+      for (let r = rng.r1; r <= rng.r2; r++) {
+        for (let c = rng.c1; c <= rng.c2; c++) {
+          const ref = toRef(r, c);
+          sheet.cells[ref] = patchFn({ ...(sheet.cells[ref] || {}) });
+        }
+      }
+      save(); render();
+    }
+
+    function drawChart() {
+      const rng = normRange(selRange);
+      const sheet = curSheet();
+      const cache = new Map();
+      const items = [];
+      for (let r = rng.r1; r <= rng.r2; r++) {
+        const lbl = String(evalCell(wb.activeSheet, toRef(r, rng.c1), new Set(), cache) || `R${r + 1}`);
+        const val = Number(evalCell(wb.activeSheet, toRef(r, rng.c2), new Set(), cache));
+        if (Number.isFinite(val)) items.push({ lbl, val });
+      }
+      const canvas = $('chartCanvas');
+      const ctx = canvas.getContext('2d');
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      if (!items.length) return;
+      const max = Math.max(...items.map(i => Math.abs(i.val)), 1);
+      const bw = Math.max(16, (canvas.width - 40) / items.length - 8);
+      items.slice(0, 12).forEach((it, idx) => {
+        const bh = (Math.abs(it.val) / max) * (canvas.height - 55);
+        const x = 24 + idx * (bw + 8);
+        const y = canvas.height - 28 - bh;
+        ctx.fillStyle = '#1a73e8';
+        ctx.fillRect(x, y, bw, bh);
+        ctx.fillStyle = '#334155';
+        ctx.font = '10px system-ui';
+        ctx.fillText(it.lbl.slice(0, 7), x, canvas.height - 10);
+      });
+    }
+
+    function esc(s) {
+      return String(s ?? '').replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));
+    }
+
+    // Eventos de grade
+    $('grid').addEventListener('mousedown', (e) => {
+      const res = e.target.closest('.col-resizer');
+      if (res) {
+        resizeCol = Number(res.dataset.c);
+        resizeStartX = e.clientX;
+        resizeStartW = curSheet().colWidths?.[resizeCol] || 108;
+        dragMode = 'resize';
+        return;
+      }
+      const td = e.target.closest('td[data-r]');
+      if (!td) return;
+      const r = Number(td.dataset.r), c = Number(td.dataset.c);
+      if (editing && (editing.r !== r || editing.c !== c)) {
+        const ed = $('grid').querySelector('.cell-editor');
+        if (ed) commitEdit(ed.value);
+      }
+      if (e.target.dataset.fill) {
+        dragMode = 'fill';
+        return;
+      }
+      active = { r, c };
+      if (e.shiftKey) {
+        selRange.r2 = r; selRange.c2 = c;
+      } else {
+        selRange = { r1: r, c1: c, r2: r, c2: c };
+      }
+      dragMode = 'select';
+      render();
+    });
+
+    window.addEventListener('mousemove', (e) => {
+      if (!dragMode) return;
+      if (dragMode === 'resize' && resizeCol !== null) {
+        const w = Math.max(56, resizeStartW + (e.clientX - resizeStartX));
+        curSheet().colWidths = { ...(curSheet().colWidths || {}), [resizeCol]: w };
+        render();
+        return;
+      }
+      const td = document.elementFromPoint(e.clientX, e.clientY)?.closest?.('td[data-r]');
+      if (!td) return;
+      const r = Number(td.dataset.r), c = Number(td.dataset.c);
+      selRange.r2 = r; selRange.c2 = c;
+      render();
+    });
+
+    window.addEventListener('mouseup', () => {
+      if (dragMode === 'fill') {
+        pushUndo();
+        const rng = normRange(selRange);
+        const src = curSheet().cells[toRef(active.r, active.c)];
+        if (src) {
+          for (let r = rng.r1; r <= rng.r2; r++) {
+            for (let c = rng.c1; c <= rng.c2; c++) {
+              if (r === active.r && c === active.c) continue;
+              curSheet().cells[toRef(r, c)] = { ...src, raw: shiftFormula(src.raw, r - active.r, c - active.c) };
+            }
+          }
+          save(); render();
+        }
+      }
+      dragMode = null; resizeCol = null;
+    });
+
+    $('grid').addEventListener('dblclick', (e) => {
+      const td = e.target.closest('td[data-r]');
+      if (!td) return;
+      editing = { r: Number(td.dataset.r), c: Number(td.dataset.c) };
+      render();
+    });
+
+    $('fxInput').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        pushUndo();
+        const ref = toRef(active.r, active.c);
+        curSheet().cells[ref] = { ...(curSheet().cells[ref] || {}), raw: e.target.value };
+        save(); render();
+      }
+    });
+
+    $('docTitle').onchange = (e) => { wb.title = e.target.value.trim() || 'Planilha'; save(); };
+
+    // Atalhos
+    window.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+        if (!undoStack.length) return;
+        redoStack.push(JSON.stringify(wb));
+        wb = JSON.parse(undoStack.pop());
+        save(); render(); return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
+        if (!redoStack.length) return;
+        undoStack.push(JSON.stringify(wb));
+        wb = JSON.parse(redoStack.pop());
+        save(); render(); return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+        e.preventDefault(); $('findbar').classList.add('open'); $('findQ').focus(); return;
+      }
+      if (document.activeElement.tagName === 'INPUT') return;
+
+      const rng = normRange(selRange);
+      if ((e.ctrlKey || e.metaKey) && ['c', 'x'].includes(e.key.toLowerCase())) {
+        const data = [];
+        for (let r = rng.r1; r <= rng.r2; r++) {
+          const row = [];
+          for (let c = rng.c1; c <= rng.c2; c++) {
+            const ref = toRef(r, c);
+            row.push(structuredClone(curSheet().cells[ref] || null));
+            if (e.key.toLowerCase() === 'x') delete curSheet().cells[ref];
+          }
+          data.push(row);
+        }
+        clipboard = { r1: rng.r1, c1: rng.c1, data };
+        save(); render();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v' && clipboard) {
+        pushUndo();
+        clipboard.data.forEach((row, dr) => row.forEach((cell, dc) => {
+          if (!cell) return;
+          const r = active.r + dr, c = active.c + dc;
+          if (r < ROWS && c < COLS) {
+            curSheet().cells[toRef(r, c)] = { ...cell, raw: shiftFormula(cell.raw, r - clipboard.r1, c - clipboard.c1) };
+          }
+        }));
+        save(); render();
+      } else if (e.key === 'ArrowDown') { e.preventDefault(); moveActive(1, 0); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); moveActive(-1, 0); }
+      else if (e.key === 'ArrowRight' || e.key === 'Tab') { e.preventDefault(); moveActive(0, 1); }
+      else if (e.key === 'ArrowLeft') { e.preventDefault(); moveActive(0, -1); }
+      else if (e.key === 'Enter') { e.preventDefault(); editing = { ...active }; render(); }
+      else if (e.key === 'Delete' || e.key === 'Backspace') {
+        pushUndo();
+        for (let r = rng.r1; r <= rng.r2; r++) for (let c = rng.c1; c <= rng.c2; c++) delete curSheet().cells[toRef(r, c)];
+        save(); render();
+      }
+    });
+
+    // Toolbar
+    $('btnUndo').onclick = () => { if (undoStack.length) { redoStack.push(JSON.stringify(wb)); wb = JSON.parse(undoStack.pop()); save(); render(); } };
+    $('btnRedo').onclick = () => { if (redoStack.length) { undoStack.push(JSON.stringify(wb)); wb = JSON.parse(redoStack.pop()); save(); render(); } };
+    $('btnBold').onclick = () => applyStyleToRange(c => ({ ...c, bold: !c.bold }));
+    $('btnItalic').onclick = () => applyStyleToRange(c => ({ ...c, italic: !c.italic }));
+    $('btnAlignLeft').onclick = () => applyStyleToRange(c => ({ ...c, align: 'left' }));
+    $('btnAlignRight').onclick = () => applyStyleToRange(c => ({ ...c, align: 'right' }));
+    $('colText').onchange = (e) => applyStyleToRange(c => ({ ...c, color: e.target.value }));
+    $('colBg').onchange = (e) => applyStyleToRange(c => ({ ...c, bg: e.target.value }));
+    $('numFmt').onchange = (e) => applyStyleToRange(c => ({ ...c, fmt: e.target.value }));
+    $('btnClear').onclick = () => applyStyleToRange(() => ({}));
+
+    function sortByActiveCol(dir) {
+      pushUndo();
+      const c = active.c;
+      const rows = [];
+      for (let r = 1; r < ROWS; r++) {
+        const rowMap = {};
+        let hasAny = false;
+        for (let k = 0; k < COLS; k++) {
+          const cell = curSheet().cells[toRef(r, k)];
+          if (cell) { rowMap[k] = cell; hasAny = true; }
+        }
+        if (hasAny) rows.push(rowMap);
+      }
+      rows.sort((a, b) => {
+        const va = a[c]?.raw ?? '', vb = b[c]?.raw ?? '';
+        const na = Number(va), nb = Number(vb);
+        if (!Number.isNaN(na) && !Number.isNaN(nb)) return (na - nb) * dir;
+        return String(va).localeCompare(String(vb)) * dir;
+      });
+      for (let r = 1; r < ROWS; r++) for (let k = 0; k < COLS; k++) delete curSheet().cells[toRef(r, k)];
+      rows.forEach((rowMap, idx) => Object.entries(rowMap).forEach(([k, cell]) => { curSheet().cells[toRef(idx + 1, Number(k))] = cell; }));
+      save(); render();
+    }
+    $('btnSortAsc').onclick = () => sortByActiveCol(1);
+    $('btnSortDesc').onclick = () => sortByActiveCol(-1);
+
+    $('btnAddSheet').onclick = () => {
+      const name = `Planilha${Object.keys(wb.sheets).length + 1}`;
+      pushUndo(); wb.sheets[name] = { colWidths: {}, cells: {} }; wb.activeSheet = name; save(); render();
+    };
+
+    $('btnFind').onclick = () => $('findbar').classList.toggle('open');
+    $('btnCloseFind').onclick = () => $('findbar').classList.remove('open');
+    $('btnRepAll').onclick = () => {
+      const q = $('findQ').value, rep = $('repQ').value;
+      if (!q) return;
+      pushUndo();
+      Object.values(curSheet().cells).forEach(cell => {
+        if (typeof cell.raw === 'string') cell.raw = cell.raw.split(q).join(rep);
+      });
+      save(); render();
+    };
+
+    $('btnChart').onclick = () => { $('chartDrawer').classList.toggle('open'); drawChart(); };
+    $('btnCloseChart').onclick = () => $('chartDrawer').classList.remove('open');
+
+    $('btnCsv').onclick = () => {
+      const cache = new Map();
+      const lines = [];
+      for (let r = 0; r < ROWS; r++) {
+        const line = [];
+        for (let c = 0; c < COLS; c++) {
+          const v = String(evalCell(wb.activeSheet, toRef(r, c), new Set(), cache) ?? '');
+          line.push(`"${v.replace(/"/g, '""')}"`);
+        }
+        lines.push(line.join(';'));
+      }
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8' }));
+      a.download = `${wb.title || 'planilha'}.csv`;
+      a.click();
+    };
+    $('btnJson').onclick = () => {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([JSON.stringify(wb, null, 2)], { type: 'application/json' }));
+      a.download = `${wb.title || 'planilha'}.json`;
+      a.click();
+    };
+    $('fileImport').onchange = async (e) => {
+      const f = e.target.files?.[0];
+      if (!f) return;
+      const txt = await f.text();
+      if (f.name.endsWith('.json')) {
+        const d = JSON.parse(txt);
+        if (d?.sheets) { pushUndo(); wb = d; save(); render(); }
+      } else {
+        pushUndo();
+        const cells = {};
+        txt.split(/\r?\n/).forEach((line, r) => {
+          if (r >= ROWS) return;
+          line.split(/[;,]/).forEach((val, c) => {
+            if (c >= COLS) return;
+            const clean = val.replace(/^"|"$/g, '').replace(/""/g, '"').trim();
+            if (clean !== '') cells[toRef(r, c)] = { raw: clean };
+          });
+        });
+        wb.sheets[wb.activeSheet].cells = cells;
+        save(); render();
+      }
+    };
+
+    load();
+    render();
+  </script>
+</body>
+</html>

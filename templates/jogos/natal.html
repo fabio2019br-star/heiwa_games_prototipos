@@ -1,0 +1,562 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Natal em Família 3D — Jogo de Montagem</title>
+  <style>
+    :root {
+      --panel: rgba(14, 23, 38, 0.86);
+      --border: rgba(255, 255, 255, 0.16);
+      --text: #f8fafc;
+      --muted: #cbd5e1;
+      --gold: #fbbf24;
+      --green: #22c55e;
+      --red: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      height: 100vh;
+      overflow: hidden;
+      background: #090e17;
+      color: var(--text);
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    }
+    #stage { position: fixed; inset: 0; cursor: crosshair; }
+
+    .topbar {
+      position: fixed; top: 12px; left: 12px; right: 12px; z-index: 10;
+      display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;
+      pointer-events: none;
+    }
+    .pill {
+      pointer-events: auto;
+      background: var(--panel); border: 1px solid var(--border);
+      backdrop-filter: blur(10px); border-radius: 999px;
+      padding: 7px 14px; font-size: 0.84rem; font-weight: 700;
+      display: flex; align-items: center; gap: 8px;
+    }
+    .gold { color: var(--gold); }
+
+    .cams {
+      position: fixed; top: 62px; left: 12px; z-index: 10;
+      display: flex; flex-direction: column; gap: 6px;
+    }
+    .cams button {
+      background: var(--panel); color: var(--text); border: 1px solid var(--border);
+      border-radius: 10px; padding: 7px 11px; font-size: 0.78rem; font-weight: 700;
+      cursor: pointer; text-align: left;
+    }
+    .cams button.active { border-color: var(--gold); color: var(--gold); }
+
+    .hint {
+      position: fixed; right: 12px; top: 62px; z-index: 10;
+      background: var(--panel); border: 1px solid var(--border);
+      border-radius: 12px; padding: 10px 12px; font-size: 0.76rem; color: var(--muted);
+      max-width: 260px; line-height: 1.45;
+    }
+
+    .hud {
+      position: fixed; left: 12px; bottom: 12px; right: 12px; z-index: 10;
+      display: flex; justify-content: space-between; align-items: flex-end; gap: 10px; flex-wrap: wrap;
+      pointer-events: none;
+    }
+    .tray, .actions {
+      pointer-events: auto;
+      background: var(--panel); border: 1px solid var(--border);
+      backdrop-filter: blur(10px); border-radius: 16px;
+      padding: 9px 12px; display: flex; gap: 7px; flex-wrap: wrap; align-items: center;
+    }
+    .orn-btn {
+      background: rgba(30, 41, 59, 0.92); color: var(--text);
+      border: 1px solid var(--border); border-radius: 11px;
+      padding: 7px 10px; font-size: 0.78rem; font-weight: 700; cursor: pointer;
+      display: flex; align-items: center; gap: 6px;
+    }
+    .orn-btn.active { border-color: var(--gold); box-shadow: 0 0 0 2px rgba(251,191,36,0.35); background: rgba(251,191,36,0.16); }
+    .dot { width: 11px; height: 11px; border-radius: 50%; display: inline-block; }
+
+    button.act {
+      background: rgba(30, 41, 59, 0.95); color: var(--text);
+      border: 1px solid var(--border); border-radius: 10px;
+      padding: 8px 11px; font-size: 0.79rem; font-weight: 700; cursor: pointer;
+    }
+    button.act:hover { border-color: var(--gold); }
+    button.act.primary { background: var(--green); color: #052e16; border-color: var(--green); }
+  </style>
+</head>
+<body>
+  <div id="stage"></div>
+
+  <div class="topbar">
+    <div class="pill">🏠 Natal em Família 3D · <span id="statusTxt">Monte os enfeites na árvore!</span></div>
+    <div class="pill">
+      <span>Enfeites: <b id="countTxt">0</b></span>
+      <span>·</span>
+      <span class="gold">Harmonia: <b id="scoreTxt">0%</b></span>
+    </div>
+  </div>
+
+  <div class="cams" id="cams">
+    <button data-cam="room" class="active">🏠 Sala Completa</button>
+    <button data-cam="tree">🎄 Árvore</button>
+    <button data-cam="fire">🔥 Lareira &amp; Noel</button>
+    <button data-cam="dinner">🍽️ Ceia &amp; Família</button>
+  </div>
+
+  <div class="hint">
+    <b>Controles:</b><br />
+    • Clique na árvore para pendurar o enfeite selecionado.<br />
+    • Botão direito (ou <i>Remover</i>) tira um enfeite.<br />
+    • Arraste para orbitar · Scroll para zoom.
+  </div>
+
+  <div class="hud">
+    <div class="tray" id="tray"></div>
+    <div class="actions">
+      <button class="act" id="btnRemove">🗑️ Remover</button>
+      <button class="act" id="btnLights">💡 Luzes: ON</button>
+      <button class="act" id="btnAuto">✨ Auto-Decorar</button>
+      <button class="act" id="btnClear">Limpar</button>
+      <button class="act primary" id="btnFinish">🎁 Concluir</button>
+    </div>
+  </div>
+
+  <script type="importmap">
+    { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js" } }
+  </script>
+  <script type="module">
+    import * as THREE from 'three';
+
+    const ORNAMENTS = [
+      { id: 'red',    label: 'Bola Vermelha', color: 0xef4444, kind: 'ball', pts: 12 },
+      { id: 'gold',   label: 'Bola Dourada',  color: 0xf59e0b, kind: 'ball', pts: 14 },
+      { id: 'blue',   label: 'Bola Azul',     color: 0x3b82f6, kind: 'ball', pts: 12 },
+      { id: 'bell',   label: 'Sino',          color: 0xfde047, kind: 'bell', pts: 16 },
+      { id: 'candy',  label: 'Bengala',       color: 0xf8fafc, kind: 'candy', pts: 15 },
+      { id: 'gift',   label: 'Mini Presente', color: 0xec4899, kind: 'gift', pts: 18 }
+    ];
+
+    let selectedId = ORNAMENTS[0].id;
+    let removeMode = false;
+    let lightsOn = true;
+    const placed = [];
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(innerWidth, innerHeight);
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.shadowMap.enabled = true;
+    document.getElementById('stage').appendChild(renderer.domElement);
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0b1220);
+
+    const camera = new THREE.PerspectiveCamera(48, innerWidth / innerHeight, 0.1, 120);
+    const CAM_PRESETS = {
+      room:   { pos: [0, 3.8, 12.2], target: [0, 2.2, -0.5] },
+      tree:   { pos: [-3.2, 3.5, 6.6], target: [-3.2, 2.7, -1.2] },
+      fire:   { pos: [2.8, 2.7, 7.2], target: [2.6, 1.9, -4.4] },
+      dinner: { pos: [0.4, 3.1, 7.5], target: [0.2, 1.2, 2.2] }
+    };
+    let camTargetPos = new THREE.Vector3(...CAM_PRESETS.room.pos);
+    let camTargetLook = new THREE.Vector3(...CAM_PRESETS.room.target);
+    let currentLook = camTargetLook.clone();
+    let orbitYaw = 0, orbitPitch = 0;
+
+    // Iluminação aconchegante
+    scene.add(new THREE.HemisphereLight(0xdbeafe, 0x3b2314, 0.72));
+    const warmRoom = new THREE.PointLight(0xffb36b, 2.4, 24);
+    warmRoom.position.set(0, 5.2, 0);
+    scene.add(warmRoom);
+
+    const fireLight = new THREE.PointLight(0xff6a1a, 4.2, 14);
+    fireLight.position.set(2.6, 1.3, -3.7);
+    fireLight.castShadow = true;
+    scene.add(fireLight);
+
+    // ===== Sala =====
+    const floor = new THREE.Mesh(
+      new THREE.BoxGeometry(16, 0.3, 14),
+      new THREE.MeshStandardMaterial({ color: 0x5c3820, roughness: 0.75 })
+    );
+    floor.position.y = -0.15;
+    floor.receiveShadow = true;
+    scene.add(floor);
+
+    const rug = new THREE.Mesh(
+      new THREE.CylinderGeometry(4.4, 4.4, 0.04, 36),
+      new THREE.MeshStandardMaterial({ color: 0x7f1d1d, roughness: 0.9 })
+    );
+    rug.position.set(-1.2, 0.02, -0.6);
+    rug.receiveShadow = true;
+    scene.add(rug);
+
+    const wallMat = new THREE.MeshStandardMaterial({ color: 0x2b1d17, roughness: 0.92 });
+    const backWall = new THREE.Mesh(new THREE.BoxGeometry(16, 7.5, 0.3), wallMat);
+    backWall.position.set(0, 3.6, -5.2);
+    backWall.receiveShadow = true;
+    scene.add(backWall);
+
+    const leftWall = new THREE.Mesh(new THREE.BoxGeometry(0.3, 7.5, 14), wallMat);
+    leftWall.position.set(-7.8, 3.6, 1.5);
+    scene.add(leftWall);
+
+    const rightWall = new THREE.Mesh(new THREE.BoxGeometry(0.3, 7.5, 14), wallMat);
+    rightWall.position.set(7.8, 3.6, 1.5);
+    scene.add(rightWall);
+
+    // Janela com céu nevado
+    const winGlass = new THREE.Mesh(
+      new THREE.PlaneGeometry(3.2, 2.5),
+      new THREE.MeshBasicMaterial({ color: 0x1e3a5f })
+    );
+    winGlass.position.set(-3.2, 4.3, -5.02);
+    scene.add(winGlass);
+
+    // ===== Lareira + Meias =====
+    const fireGroup = new THREE.Group();
+    fireGroup.position.set(2.6, 0, -4.4);
+    const brickMat = new THREE.MeshStandardMaterial({ color: 0x7c2d12, roughness: 0.85 });
+    const hearth = new THREE.Mesh(new THREE.BoxGeometry(3.6, 2.4, 1.2), brickMat);
+    hearth.position.y = 1.2;
+    hearth.castShadow = true;
+    fireGroup.add(hearth);
+
+    const mantel = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.28, 1.45), new THREE.MeshStandardMaterial({ color: 0x451a03 }));
+    mantel.position.y = 2.52;
+    fireGroup.add(mantel);
+
+    const firebox = new THREE.Mesh(new THREE.BoxGeometry(1.9, 1.35, 0.7), new THREE.MeshBasicMaterial({ color: 0x120906 }));
+    firebox.position.set(0, 0.75, 0.3);
+    fireGroup.add(firebox);
+
+    const flames = [];
+    for (let i = 0; i < 6; i++) {
+      const fl = new THREE.Mesh(
+        new THREE.ConeGeometry(0.24, 0.75, 8),
+        new THREE.MeshBasicMaterial({ color: i % 2 === 0 ? 0xff7b00 : 0xffd000 })
+      );
+      fl.position.set((i - 2.5) * 0.24, 0.65, 0.45);
+      fireGroup.add(fl);
+      flames.push(fl);
+    }
+
+    // Meias de Natal na lareira
+    [0xef4444, 0x16a34a, 0x3b82f6].forEach((col, i) => {
+      const sock = new THREE.Mesh(
+        new THREE.BoxGeometry(0.28, 0.52, 0.22),
+        new THREE.MeshStandardMaterial({ color: col })
+      );
+      sock.position.set(-0.9 + i * 0.9, 2.12, 0.68);
+      fireGroup.add(sock);
+    });
+    scene.add(fireGroup);
+
+    // ===== Árvore de Natal (interativa) =====
+    const treeGroup = new THREE.Group();
+    treeGroup.position.set(-3.2, 0, -1.2);
+    scene.add(treeGroup);
+
+    const trunk = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.36, 0.48, 1.0, 12),
+      new THREE.MeshStandardMaterial({ color: 0x4a2c18 })
+    );
+    trunk.position.y = 0.5;
+    treeGroup.add(trunk);
+
+    const foliageMeshes = [];
+    [
+      { r: 2.25, h: 1.85, y: 1.65 },
+      { r: 1.75, h: 1.65, y: 2.85 },
+      { r: 1.25, h: 1.45, y: 3.9 },
+      { r: 0.78, h: 1.15, y: 4.8 }
+    ].forEach(t => {
+      const cone = new THREE.Mesh(
+        new THREE.ConeGeometry(t.r, t.h, 22),
+        new THREE.MeshStandardMaterial({ color: 0x14532d, roughness: 0.78 })
+      );
+      cone.position.y = t.y;
+      cone.castShadow = true;
+      cone.receiveShadow = true;
+      treeGroup.add(cone);
+      foliageMeshes.push(cone);
+    });
+
+    const star = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.45, 0),
+      new THREE.MeshStandardMaterial({ color: 0xfde047, emissive: 0xf59e0b, emissiveIntensity: 1.1 })
+    );
+    star.position.y = 5.65;
+    treeGroup.add(star);
+
+    const bulbGroup = new THREE.Group();
+    const bulbMats = [];
+    const bulbCols = [0xff4d4d, 0xffd166, 0x38bdf8, 0x86efac];
+    for (let i = 0; i < 32; i++) {
+      const t = i / 32;
+      const ang = t * Math.PI * 10;
+      const y = 1.0 + t * 4.2;
+      const r = (2.18 - t * 1.65) * 0.98;
+      const mat = new THREE.MeshStandardMaterial({ color: bulbCols[i % 4], emissive: bulbCols[i % 4], emissiveIntensity: 1.5 });
+      bulbMats.push(mat);
+      const b = new THREE.Mesh(new THREE.SphereGeometry(0.08, 8, 8), mat);
+      b.position.set(Math.cos(ang) * r, y, Math.sin(ang) * r);
+      bulbGroup.add(b);
+    }
+    treeGroup.add(bulbGroup);
+
+    // Presentes embaixo da árvore
+    [[0.9, 0.55, 0.7, 0xe11d48, 0.8, 0.9], [-0.9, 0.45, 0.6, 0x0284c7, -0.7, 1.1], [0.1, 0.4, 0.5, 0xeab308, 0.1, 1.5]].forEach(([w,h,d,col,x,z]) => {
+      const g = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshStandardMaterial({ color: col }));
+      g.position.set(x, h / 2, z);
+      g.castShadow = true;
+      treeGroup.add(g);
+    });
+
+    // ===== Ceia de Natal =====
+    const tableGroup = new THREE.Group();
+    tableGroup.position.set(0.2, 0, 2.4);
+    const top = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.14, 2.0), new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.8 }));
+    top.position.y = 1.05;
+    top.castShadow = true;
+    tableGroup.add(top);
+
+    const runner = new THREE.Mesh(new THREE.BoxGeometry(4.42, 0.16, 0.52), new THREE.MeshStandardMaterial({ color: 0xb91c1c }));
+    runner.position.y = 1.05;
+    tableGroup.add(runner);
+
+    [[-1.8, -0.8], [1.8, -0.8], [-1.8, 0.8], [1.8, 0.8]].forEach(([x, z]) => {
+      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 1.05, 8), new THREE.MeshStandardMaterial({ color: 0x3b2314 }));
+      leg.position.set(x, 0.52, z);
+      tableGroup.add(leg);
+    });
+
+    // Assado / travessa central
+    const platter = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.5, 0.1, 20), new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.6 }));
+    platter.position.set(0, 1.16, 0);
+    tableGroup.add(platter);
+    const roast = new THREE.Mesh(new THREE.SphereGeometry(0.42, 16, 12), new THREE.MeshStandardMaterial({ color: 0x9a3412, roughness: 0.65 }));
+    roast.scale.set(1.3, 0.72, 1.0);
+    roast.position.set(0, 1.32, 0);
+    tableGroup.add(roast);
+
+    // Velas da ceia
+    [-1.1, 1.1].forEach(x => {
+      const candle = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.42, 10), new THREE.MeshStandardMaterial({ color: 0xfef3c7 }));
+      candle.position.set(x, 1.32, 0);
+      tableGroup.add(candle);
+      const flame = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.16, 8), new THREE.MeshBasicMaterial({ color: 0xffb703 }));
+      flame.position.set(x, 1.6, 0);
+      tableGroup.add(flame);
+    });
+    scene.add(tableGroup);
+
+    // ===== Família + Papai Noel =====
+    function makePerson(coatColor, pantsColor, hatColor = null) {
+      const g = new THREE.Group();
+      const legs = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.18, 0.85, 10), new THREE.MeshStandardMaterial({ color: pantsColor }));
+      legs.position.y = 0.42;
+      const body = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.32, 0.95, 12), new THREE.MeshStandardMaterial({ color: coatColor }));
+      body.position.y = 1.25;
+      body.castShadow = true;
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.24, 14, 14), new THREE.MeshStandardMaterial({ color: 0xf1c27d }));
+      head.position.y = 1.96;
+      g.add(legs, body, head);
+      if (hatColor) {
+        const hat = new THREE.Mesh(new THREE.ConeGeometry(0.26, 0.52, 14), new THREE.MeshStandardMaterial({ color: hatColor }));
+        hat.position.y = 2.34;
+        const pom = new THREE.Mesh(new THREE.SphereGeometry(0.07, 8, 8), new THREE.MeshStandardMaterial({ color: 0xffffff }));
+        pom.position.y = 2.6;
+        g.add(hat, pom);
+      }
+      return g;
+    }
+
+    const santa = makePerson(0xdc2626, 0x991b1b, 0xdc2626);
+    santa.position.set(1.2, 0, -2.5);
+    santa.rotation.y = -0.5;
+    scene.add(santa);
+
+    const parentA = makePerson(0x2563eb, 0x1e293b);
+    parentA.position.set(-1.3, 0, 1.0);
+    parentA.rotation.y = 0.4;
+    scene.add(parentA);
+
+    const parentB = makePerson(0x9333ea, 0x334155);
+    parentB.position.set(2.3, 0, 1.2);
+    parentB.rotation.y = -0.6;
+    scene.add(parentB);
+
+    const child = makePerson(0x16a34a, 0x1e3a8a);
+    child.scale.setScalar(0.75);
+    child.position.set(-0.3, 0, 0.8);
+    scene.add(child);
+
+    // ===== Neve visível pela janela =====
+    const snowCount = 240;
+    const snowGeo = new THREE.BufferGeometry();
+    const snowPos = new Float32Array(snowCount * 3);
+    for (let i = 0; i < snowCount; i++) {
+      snowPos[i * 3] = -5.0 + Math.random() * 3.8;
+      snowPos[i * 3 + 1] = Math.random() * 6.5;
+      snowPos[i * 3 + 2] = -6.4 + Math.random() * 1.1;
+    }
+    snowGeo.setAttribute('position', new THREE.BufferAttribute(snowPos, 3));
+    scene.add(new THREE.Points(snowGeo, new THREE.PointsMaterial({ color: 0xffffff, size: 0.08 })));
+
+    // ===== UI & Jogo =====
+    const tray = document.getElementById('tray');
+    function renderTray() {
+      tray.innerHTML = ORNAMENTS.map(o => `
+        <button class="orn-btn ${!removeMode && o.id === selectedId ? 'active' : ''}" data-id="${o.id}">
+          <span class="dot" style="background:#${o.color.toString(16).padStart(6, '0')}"></span>
+          ${o.label}
+        </button>
+      `).join('');
+      tray.querySelectorAll('.orn-btn').forEach(b => {
+        b.onclick = () => { removeMode = false; selectedId = b.dataset.id; syncRemoveBtn(); renderTray(); };
+      });
+    }
+    function syncRemoveBtn() {
+      const btn = document.getElementById('btnRemove');
+      btn.style.borderColor = removeMode ? '#ef4444' : '';
+      btn.style.background = removeMode ? 'rgba(239,68,68,0.22)' : '';
+    }
+    function updateHUD() {
+      document.getElementById('countTxt').textContent = placed.length;
+      const score = Math.min(100, placed.reduce((s, x) => s + x.pts, 0));
+      document.getElementById('scoreTxt').textContent = `${score}%`;
+      if (score >= 100) document.getElementById('statusTxt').textContent = 'Árvore completa! Feliz Natal!';
+    }
+    function makeOrnMesh(def) {
+      let geo;
+      if (def.kind === 'gift') geo = new THREE.BoxGeometry(0.32, 0.32, 0.32);
+      else if (def.kind === 'bell') geo = new THREE.ConeGeometry(0.19, 0.32, 12);
+      else if (def.kind === 'candy') geo = new THREE.TorusGeometry(0.16, 0.06, 8, 16, Math.PI * 1.3);
+      else geo = new THREE.SphereGeometry(0.18, 14, 14);
+      const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: def.color, metalness: 0.4, roughness: 0.3 }));
+      m.castShadow = true;
+      return m;
+    }
+    function placeOrnament(worldPt, normal) {
+      const def = ORNAMENTS.find(o => o.id === selectedId) || ORNAMENTS[0];
+      const mesh = makeOrnMesh(def);
+      const localPt = treeGroup.worldToLocal(worldPt.clone());
+      if (normal) localPt.addScaledVector(normal, 0.12);
+      mesh.position.copy(localPt);
+      treeGroup.add(mesh);
+      placed.push({ mesh, pts: def.pts });
+      updateHUD();
+    }
+
+    // Câmeras
+    document.querySelectorAll('#cams button').forEach(btn => {
+      btn.onclick = () => {
+        document.querySelectorAll('#cams button').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        const p = CAM_PRESETS[btn.dataset.cam];
+        camTargetPos.set(...p.pos);
+        camTargetLook.set(...p.target);
+        orbitYaw = 0; orbitPitch = 0;
+      };
+    });
+
+    // Raycast & órbita
+    const raycaster = new THREE.Raycaster();
+    const pointer = new THREE.Vector2();
+    let dragging = false, lx = 0, ly = 0, dx = 0, dy = 0;
+
+    renderer.domElement.addEventListener('pointerdown', (e) => { dragging = true; dx = lx = e.clientX; dy = ly = e.clientY; });
+    window.addEventListener('pointermove', (e) => {
+      if (!dragging) return;
+      orbitYaw -= (e.clientX - lx) * 0.005;
+      orbitPitch = THREE.MathUtils.clamp(orbitPitch + (e.clientY - ly) * 0.004, -0.35, 0.55);
+      lx = e.clientX; ly = e.clientY;
+    });
+    window.addEventListener('pointerup', (e) => {
+      if (!dragging) return;
+      dragging = false;
+      if (Math.hypot(e.clientX - dx, e.clientY - dy) > 6) return;
+
+      const r = renderer.domElement.getBoundingClientRect();
+      pointer.x = ((e.clientX - r.left) / r.width) * 2 - 1;
+      pointer.y = -((e.clientY - r.top) / r.height) * 2 + 1;
+      raycaster.setFromCamera(pointer, camera);
+
+      const hitOrn = raycaster.intersectObjects(placed.map(p => p.mesh), false)[0];
+      if (e.button === 2 || removeMode) {
+        if (hitOrn) {
+          const idx = placed.findIndex(p => p.mesh === hitOrn.object);
+          if (idx >= 0) { treeGroup.remove(placed[idx].mesh); placed.splice(idx, 1); updateHUD(); }
+        }
+        return;
+      }
+      const hitTree = raycaster.intersectObjects(foliageMeshes, false)[0];
+      if (hitTree) placeOrnament(hitTree.point, hitTree.face?.normal);
+    });
+    renderer.domElement.addEventListener('contextmenu', (e) => e.preventDefault());
+
+    document.getElementById('btnRemove').onclick = () => { removeMode = !removeMode; syncRemoveBtn(); renderTray(); };
+    document.getElementById('btnLights').onclick = (e) => {
+      lightsOn = !lightsOn; bulbGroup.visible = lightsOn;
+      e.currentTarget.textContent = `💡 Luzes: ${lightsOn ? 'ON' : 'OFF'}`;
+    };
+    document.getElementById('btnAuto').onclick = () => {
+      for (let i = 0; i < 12; i++) {
+        const y = 1.4 + Math.random() * 3.4;
+        const rad = 0.8 + (5.2 - y) * 0.34;
+        const ang = Math.random() * Math.PI * 2;
+        placeOrnament(treeGroup.localToWorld(new THREE.Vector3(Math.cos(ang) * rad, y, Math.sin(ang) * rad)), null);
+      }
+    };
+    document.getElementById('btnClear').onclick = () => {
+      while (placed.length) treeGroup.remove(placed.pop().mesh);
+      document.getElementById('statusTxt').textContent = 'Monte os enfeites na árvore!';
+      updateHUD();
+    };
+    document.getElementById('btnFinish').onclick = () => {
+      document.getElementById('statusTxt').textContent =
+        placed.length >= 6 ? '🎄 Ceia pronta e árvore iluminada!' : 'Pendure ao menos 6 enfeites!';
+    };
+
+    window.addEventListener('resize', () => {
+      camera.aspect = innerWidth / innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(innerWidth, innerHeight);
+    });
+
+    const clock = new THREE.Clock();
+    function animate() {
+      requestAnimationFrame(animate);
+      const t = clock.getElapsedTime();
+
+      const offset = camTargetPos.clone().sub(camTargetLook);
+      offset.applyAxisAngle(new THREE.Vector3(0, 1, 0), orbitYaw);
+      offset.y += orbitPitch * 3.2;
+      camera.position.lerp(camTargetLook.clone().add(offset), 0.08);
+      currentLook.lerp(camTargetLook, 0.08);
+      camera.lookAt(currentLook);
+
+      star.rotation.y = t * 1.4;
+      fireLight.intensity = 3.6 + Math.sin(t * 14) * 0.7 + Math.cos(t * 23) * 0.35;
+      flames.forEach((f, i) => { f.scale.y = 0.75 + 0.45 * Math.sin(t * 12 + i * 1.4); });
+      if (lightsOn) bulbMats.forEach((m, i) => { m.emissiveIntensity = 0.8 + 0.9 * Math.sin(t * 4 + i); });
+
+      const pos = snowGeo.attributes.position;
+      for (let i = 0; i < snowCount; i++) {
+        let y = pos.getY(i) - 0.018;
+        if (y < 0.2) y = 6.5;
+        pos.setY(i, y);
+      }
+      pos.needsUpdate = true;
+
+      renderer.render(scene, camera);
+    }
+
+    renderTray();
+    updateHUD();
+    animate();
+  </script>
+</body>
+</html>

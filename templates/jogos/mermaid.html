@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mermaid Studio — Editor & Gerador</title>
+  <style>
+    :root {
+      --bg: #121417;
+      --panel: #191c22;
+      --panel-2: #20242c;
+      --border: #2d333f;
+      --text: #e6edf3;
+      --muted: #8b949e;
+      --accent: #3b82f6;
+      --danger: #f87171;
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      overflow: hidden;
+    }
+
+    .app {
+      display: grid;
+      grid-template-rows: 48px 1fr;
+      height: 100vh;
+    }
+
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 14px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .brand { font-weight: 700; font-size: 0.92rem; }
+
+    .controls {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    select, button {
+      background: var(--panel-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 10px;
+      font-size: 0.8rem;
+      cursor: pointer;
+    }
+    button:hover { border-color: #4b5563; }
+    button.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+      font-weight: 600;
+    }
+
+    .workspace {
+      display: grid;
+      grid-template-columns: 44% 1fr;
+      min-height: 0;
+    }
+
+    .editor-pane {
+      display: flex;
+      flex-direction: column;
+      border-right: 1px solid var(--border);
+      min-height: 0;
+    }
+
+    textarea#code {
+      flex: 1;
+      width: 100%;
+      border: 0;
+      outline: none;
+      resize: none;
+      padding: 14px;
+      background: #0d1015;
+      color: #e6edf3;
+      font-family: "JetBrains Mono", ui-monospace, Consolas, monospace;
+      font-size: 13.5px;
+      line-height: 1.55;
+      tab-size: 2;
+    }
+
+    .error-bar {
+      display: none;
+      padding: 8px 12px;
+      background: rgba(248, 113, 113, 0.14);
+      border-top: 1px solid rgba(248, 113, 113, 0.4);
+      color: var(--danger);
+      font-family: ui-monospace, Consolas, monospace;
+      font-size: 0.76rem;
+      white-space: pre-wrap;
+    }
+    .error-bar.active { display: block; }
+
+    .preview-pane {
+      position: relative;
+      background: #f8fafc;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .preview-toolbar {
+      position: absolute;
+      top: 10px;
+      right: 10px;
+      z-index: 5;
+      display: flex;
+      gap: 6px;
+      background: rgba(25, 28, 34, 0.88);
+      padding: 5px;
+      border-radius: 8px;
+      backdrop-filter: blur(6px);
+    }
+
+    .canvas-wrap {
+      flex: 1;
+      width: 100%;
+      height: 100%;
+      display: grid;
+      place-items: center;
+      overflow: hidden;
+      cursor: grab;
+    }
+    .canvas-wrap.dragging { cursor: grabbing; }
+
+    #diagramStage {
+      transform-origin: center center;
+      transition: transform 0.05s linear;
+      padding: 24px;
+    }
+
+    @media (max-width: 860px) {
+      .workspace { grid-template-columns: 1fr; grid-template-rows: 45% 55%; }
+      .editor-pane { border-right: 0; border-bottom: 1px solid var(--border); }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">🧜‍♀️ Mermaid Studio</div>
+      <div class="controls">
+        <select id="templateSelect" title="Templates">
+          <option value="flowchart">Fluxograma</option>
+          <option value="sequence">Sequência</option>
+          <option value="er">ER / Banco</option>
+          <option value="gantt">Gantt</option>
+          <option value="mindmap">Mapa Mental</option>
+        </select>
+        <select id="themeSelect" title="Tema">
+          <option value="default">Tema: Default</option>
+          <option value="dark">Tema: Dark</option>
+          <option value="forest">Tema: Forest</option>
+          <option value="neutral">Tema: Neutral</option>
+        </select>
+        <button id="btnRender" class="primary">Renderizar</button>
+        <button id="btnCopyCode">Copiar código</button>
+        <button id="btnSvg">Baixar SVG</button>
+        <button id="btnPng">Baixar PNG</button>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <section class="editor-pane">
+        <textarea id="code" spellcheck="false"></textarea>
+        <div id="errorBar" class="error-bar"></div>
+      </section>
+
+      <section class="preview-pane">
+        <div class="preview-toolbar">
+          <button id="btnZoomOut">-</button>
+          <button id="btnZoomReset">100%</button>
+          <button id="btnZoomIn">+</button>
+        </div>
+        <div id="canvasWrap" class="canvas-wrap">
+          <div id="diagramStage"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script type="module">
+    import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs';
+
+    const TEMPLATES = {
+      flowchart: `flowchart TD
+  A([Início]) --> B{Usuário autenticado?}
+  B -- Sim --> C[Carregar Dashboard]
+  B -- Não --> D[Redirecionar para Login]
+  C --> E[(Consultar API)]
+  E --> F[Renderizar Tela]`,
+
+      sequence: `sequenceDiagram
+  autonumber
+  actor U as Usuário
+  participant FE as Frontend
+  participant API as Backend
+  participant DB as Banco
+
+  U->>FE: Envia formulário
+  FE->>API: POST /login
+  API->>DB: Valida credenciais
+  DB-->>API: OK
+  API-->>FE: JWT Token
+  FE-->>U: Acesso liberado`,
+
+      er: `erDiagram
+  USUARIO ||--o{ PEDIDO : realiza
+  PEDIDO ||--|{ ITEM_PEDIDO : contem
+  PRODUTO ||--o{ ITEM_PEDIDO : aparece
+  USUARIO {
+    int id PK
+    string email
+    string nome
+  }
+  PEDIDO {
+    int id PK
+    date criado_em
+    decimal total
+  }`,
+
+      gantt: `gantt
+  title Roadmap do Produto
+  dateFormat YYYY-MM-DD
+  section Descoberta
+    Pesquisa e requisitos :done, a1, 2026-01-05, 10d
+  section Implementação
+    Editor & Parser       :active, a2, 2026-01-15, 14d
+    Exportação SVG/PNG   :a3, after a2, 7d`,
+
+      mindmap: `mindmap
+  root((Arquitetura Web))
+    Frontend
+      HTML / CSS
+      Estado Reativo
+      Canvas / SVG
+    Backend
+      API REST
+      Auth JWT
+    Qualidade
+      Testes E2E
+      CI/CD`
+    };
+
+    const codeEl = document.getElementById('code');
+    const stageEl = document.getElementById('diagramStage');
+    const errorBar = document.getElementById('errorBar');
+    const canvasWrap = document.getElementById('canvasWrap');
+    const templateSelect = document.getElementById('templateSelect');
+    const themeSelect = document.getElementById('themeSelect');
+
+    let zoom = 1;
+    let pan = { x: 0, y: 0 };
+    let isDragging = false;
+    let dragStart = { x: 0, y: 0 };
+    let renderCounter = 0;
+    let timer = null;
+
+    function applyTransform() {
+      stageEl.style.transform = `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`;
+      document.getElementById('btnZoomReset').textContent = `${Math.round(zoom * 100)}%`;
+    }
+
+    async function renderDiagram() {
+      const definition = codeEl.value.trim();
+      if (!definition) {
+        stageEl.innerHTML = '';
+        errorBar.classList.remove('active');
+        return;
+      }
+
+      mermaid.initialize({
+        startOnLoad: false,
+        theme: themeSelect.value,
+        securityLevel: 'loose'
+      });
+
+      try {
+        await mermaid.parse(definition);
+        const id = `mermaid-svg-${++renderCounter}`;
+        const { svg } = await mermaid.render(id, definition);
+        stageEl.innerHTML = svg;
+        errorBar.classList.remove('active');
+        errorBar.textContent = '';
+      } catch (err) {
+        errorBar.textContent = err?.message || String(err);
+        errorBar.classList.add('active');
+      }
+    }
+
+    function scheduleRender() {
+      clearTimeout(timer);
+      timer = setTimeout(renderDiagram, 220);
+    }
+
+    codeEl.addEventListener('input', scheduleRender);
+    themeSelect.addEventListener('change', renderDiagram);
+    document.getElementById('btnRender').addEventListener('click', renderDiagram);
+
+    templateSelect.addEventListener('change', () => {
+      codeEl.value = TEMPLATES[templateSelect.value] || '';
+      zoom = 1;
+      pan = { x: 0, y: 0 };
+      applyTransform();
+      renderDiagram();
+    });
+
+    document.getElementById('btnCopyCode').addEventListener('click', async () => {
+      await navigator.clipboard?.writeText(codeEl.value);
+    });
+
+    document.getElementById('btnSvg').addEventListener('click', () => {
+      const svg = stageEl.querySelector('svg');
+      if (!svg) return;
+      const blob = new Blob([svg.outerHTML], { type: 'image/svg+xml;charset=utf-8' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'diagrama.svg';
+      a.click();
+    });
+
+    document.getElementById('btnPng').addEventListener('click', () => {
+      const svg = stageEl.querySelector('svg');
+      if (!svg) return;
+      const rect = svg.getBoundingClientRect();
+      const xml = new XMLSerializer().serializeToString(svg);
+      const url = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(xml);
+      const img = new Image();
+      img.onload = () => {
+        const scale = 2;
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(rect.width * scale));
+        canvas.height = Math.max(1, Math.round(rect.height * scale));
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const a = document.createElement('a');
+        a.href = canvas.toDataURL('image/png');
+        a.download = 'diagrama.png';
+        a.click();
+      };
+      img.src = url;
+    });
+
+    // Zoom & Pan
+    document.getElementById('btnZoomIn').onclick = () => { zoom = Math.min(3, zoom + 0.15); applyTransform(); };
+    document.getElementById('btnZoomOut').onclick = () => { zoom = Math.max(0.3, zoom - 0.15); applyTransform(); };
+    document.getElementById('btnZoomReset').onclick = () => { zoom = 1; pan = { x: 0, y: 0 }; applyTransform(); };
+
+    canvasWrap.addEventListener('mousedown', (e) => {
+      isDragging = true;
+      canvasWrap.classList.add('dragging');
+      dragStart = { x: e.clientX - pan.x, y: e.clientY - pan.y };
+    });
+    window.addEventListener('mousemove', (e) => {
+      if (!isDragging) return;
+      pan = { x: e.clientX - dragStart.x, y: e.clientY - dragStart.y };
+      applyTransform();
+    });
+    window.addEventListener('mouseup', () => {
+      isDragging = false;
+      canvasWrap.classList.remove('dragging');
+    });
+
+    codeEl.value = TEMPLATES.flowchart;
+    applyTransform();
+    renderDiagram();
+  </script>
+</body>
+</html>

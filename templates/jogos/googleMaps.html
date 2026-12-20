@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Street View + Google Places</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; height: 100vh; display: grid; grid-template-rows: auto 1fr; background: #0b1120; color: #f8fafc; font-family: system-ui, sans-serif; }
+    header { display: flex; gap: 8px; padding: 10px 14px; background: #111827; border-bottom: 1px solid #334155; flex-wrap: wrap; align-items: center; }
+    input, button, select { background: #1e293b; color: #f8fafc; border: 1px solid #475569; border-radius: 8px; padding: 7px 10px; font-size: 0.85rem; }
+    button.primary { background: #38bdf8; color: #061220; border-color: #38bdf8; font-weight: 700; cursor: pointer; }
+    #view { position: relative; width: 100%; height: 100%; }
+    #pano, #fallback { position: absolute; inset: 0; width: 100%; height: 100%; }
+    .info { position: fixed; left: 14px; bottom: 14px; z-index: 10; background: rgba(15,23,42,0.9); border: 1px solid #334155; border-radius: 10px; padding: 10px 14px; font-size: 0.84rem; max-width: 420px; }
+  </style>
+</head>
+<body>
+  <header>
+    <input id="apiKey" type="password" placeholder="Google Maps API Key (opcional)" style="width:240px;" />
+    <select id="preset">
+      <option value="-25.4258,-49.3106|Parque Barigui">Parque Barigui (Curitiba)</option>
+      <option value="-25.4411,-49.2394|Jardim Botânico Municipal de Curitiba">Jardim Botânico (Curitiba)</option>
+      <option value="-25.4322,-49.2740|Rua XV de Novembro">Rua XV de Novembro (Curitiba)</option>
+      <option value="-23.5614,-46.6559|Avenida Paulista">Avenida Paulista (São Paulo)</option>
+    </select>
+    <input id="addr" placeholder="Ou digite um endereço / local..." style="flex:1;min-width:180px;" />
+    <button id="btnGo" class="primary">Carregar</button>
+  </header>
+
+  <div id="view">
+    <div id="pano"></div>
+    <canvas id="fallback" width="1280" height="720"></canvas>
+  </div>
+  <div class="info" id="info">Modo fallback ativo (sem API Key). Insira uma chave com Street View habilitado para panoramas reais.</div>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    let mapsLoadedKey = '';
+    let panorama = null;
+
+    function drawFallback(label, lat, lng) {
+      $('pano').style.display = 'none';
+      const c = $('fallback');
+      c.style.display = 'block';
+      const ctx = c.getContext('2d');
+      const g = ctx.createLinearGradient(0, 0, 0, c.height);
+      g.addColorStop(0, '#0f172a');
+      g.addColorStop(0.58, '#1d4ed8');
+      g.addColorStop(0.58, '#1e293b');
+      g.addColorStop(1, '#090d16');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, c.width, c.height);
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = 'bold 28px system-ui';
+      ctx.fillText(label, 36, 70);
+      ctx.font = '16px ui-monospace, monospace';
+      ctx.fillStyle = '#bae6fd';
+      ctx.fillText(`Coords: ${lat.toFixed(4)}, ${lng.toFixed(4)}`, 36, 102);
+    }
+
+    function loadGoogleMaps(key, cb) {
+      if (window.google?.maps && mapsLoadedKey === key) return cb();
+      mapsLoadedKey = key;
+      const s = document.createElement('script');
+      s.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(key)}&libraries=places`;
+      s.async = true;
+      s.onload = cb;
+      s.onerror = () => { $('info').textContent = 'Falha ao carregar Google Maps JS API.'; };
+      document.head.appendChild(s);
+    }
+
+    function openStreetView(lat, lng, label) {
+      const key = $('apiKey').value.trim();
+      if (!key) return drawFallback(label, lat, lng);
+
+      loadGoogleMaps(key, () => {
+        $('fallback').style.display = 'none';
+        $('pano').style.display = 'block';
+        const pos = { lat, lng };
+        const sv = new google.maps.StreetViewService();
+        sv.getPanorama({ location: pos, radius: 100 }, (data, status) => {
+          if (status === 'OK') {
+            if (!panorama) {
+              panorama = new google.maps.StreetViewPanorama($('pano'), {
+                position: data.location.latLng,
+                pov: { heading: 165, pitch: 0 },
+                zoom: 1
+              });
+            } else {
+              panorama.setPano(data.location.pano);
+              panorama.setPov({ heading: 165, pitch: 0 });
+            }
+            $('info').textContent = `${label} — ${data.location.description || ''}`;
+          } else {
+            drawFallback(`${label} (sem cobertura Street View próxima)`, lat, lng);
+          }
+        });
+      });
+    }
+
+    $('btnGo').onclick = () => {
+      const query = $('addr').value.trim();
+      const key = $('apiKey').value.trim();
+      if (query && key) {
+        loadGoogleMaps(key, () => {
+          const geocoder = new google.maps.Geocoder();
+          geocoder.geocode({ address: query }, (res, status) => {
+            if (status === 'OK' && res[0]) {
+              const loc = res[0].geometry.location;
+              openStreetView(loc.lat(), loc.lng(), res[0].formatted_address);
+            }
+          });
+        });
+        return;
+      }
+      const [coords, label] = $('preset').value.split('|');
+      const [lat, lng] = coords.split(',').map(Number);
+      openStreetView(lat, lng, label);
+    };
+
+    const [coords, label] = $('preset').value.split('|');
+    const [lat, lng] = coords.split(',').map(Number);
+    drawFallback(label, lat, lng);
+  </script>
+</body>
+</html>

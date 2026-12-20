@@ -1,0 +1,700 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Ludo Kids 3D — Dado com Pontos</title>
+  <style>
+    :root {
+      --bg-top: #7dd3fc;
+      --bg-bot: #fef08a;
+      --panel: rgba(20, 32, 54, 0.84);
+      --border: rgba(255, 255, 255, 0.25);
+      --gold: #ffd166;
+      --text: #ffffff;
+      --muted: #dbeafe;
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      font-family: "Fredoka", "Nunito", system-ui, -apple-system, sans-serif;
+      background: linear-gradient(180deg, var(--bg-top), var(--bg-bot));
+      color: var(--text);
+    }
+
+    #canvas-wrap {
+      position: fixed;
+      inset: 0;
+      cursor: grab;
+    }
+    #canvas-wrap:active { cursor: grabbing; }
+
+    .hud-top {
+      position: fixed;
+      top: 14px;
+      left: 14px;
+      right: 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      pointer-events: none;
+      z-index: 10;
+      flex-wrap: wrap;
+    }
+
+    .panel {
+      pointer-events: auto;
+      background: var(--panel);
+      backdrop-filter: blur(12px);
+      border: 2px solid var(--border);
+      border-radius: 20px;
+      padding: 10px 16px;
+      box-shadow: 0 14px 32px rgba(15, 23, 42, 0.28);
+    }
+
+    .brand h1 {
+      margin: 0;
+      font-size: 1.15rem;
+      color: var(--gold);
+      letter-spacing: 0.4px;
+    }
+    .brand small { color: var(--muted); font-size: 0.78rem; }
+
+    .controls { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+
+    select, button {
+      border: none;
+      border-radius: 13px;
+      padding: 9px 13px;
+      font-weight: 800;
+      font-size: 0.84rem;
+      cursor: pointer;
+      color: #fff;
+      background: rgba(255, 255, 255, 0.16);
+      border: 1.5px solid rgba(255, 255, 255, 0.26);
+      transition: transform 0.1s ease, filter 0.12s ease;
+    }
+    select option { color: #0f172a; background: #fff; }
+    button:hover:not(:disabled) { filter: brightness(1.12); }
+    button:active:not(:disabled) { transform: translateY(1px); }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+
+    .btn-roll {
+      background: linear-gradient(135deg, #ff9f1c, #ffd166);
+      color: #1e1303;
+      border-color: #fff7d6;
+    }
+
+    .hud-bottom {
+      position: fixed;
+      bottom: 14px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: min(980px, calc(100% - 24px));
+      padding: 12px 18px;
+      border-radius: 22px;
+      z-index: 10;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .turn-info { display: flex; align-items: center; gap: 10px; }
+    .dot { width: 18px; height: 18px; border-radius: 50%; border: 2px solid #fff; }
+    .msg { font-size: 0.92rem; font-weight: 800; color: var(--gold); }
+    .dice-badge {
+      background: #fff;
+      color: #0f172a;
+      border-radius: 12px;
+      padding: 5px 12px;
+      font-weight: 900;
+      font-size: 0.95rem;
+    }
+  </style>
+</head>
+<body>
+  <div id="canvas-wrap"></div>
+
+  <div class="hud-top">
+    <div class="panel brand">
+      <h1>LUDO KIDS 3D</h1>
+      <small>Dado com pontos pretos nítidos • Clique no peão brilhante para andar</small>
+    </div>
+    <div class="panel controls">
+      <select id="modeSelect">
+        <option value="ai3">1 Jogador vs 3 IA</option>
+        <option value="ai1">2 Jogadores vs 2 IA</option>
+        <option value="local4">4 Jogadores (Amigos)</option>
+        <option value="local2">2 Jogadores (Vermelho vs Amarelo)</option>
+      </select>
+      <button class="btn-roll" id="rollBtn">Rolar Dado (Espaço)</button>
+      <button id="camBtn">Câmera: Parque</button>
+      <button id="soundBtn">Som: ON</button>
+      <button id="resetBtn">Novo Jogo</button>
+    </div>
+  </div>
+
+  <div class="hud-bottom panel">
+    <div class="turn-info">
+      <span class="dot" id="turnDot"></span>
+      <div>
+        <div class="msg" id="msg">Vez do Vermelho — role o dado!</div>
+        <small id="scoreTxt" style="color:var(--muted);">Placar: 0/4 • 0/4 • 0/4 • 0/4</small>
+      </div>
+    </div>
+    <div class="dice-badge" id="diceBadge">Dado: –</div>
+  </div>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/"
+      }
+    }
+  </script>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    const audioCtx = AudioCtx ? new AudioCtx() : null;
+    let soundOn = true;
+    function beep(freq, dur = 0.1, type = 'triangle', vol = 0.08) {
+      if (!soundOn || !audioCtx) return;
+      if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+      const t = audioCtx.currentTime;
+      const osc = audioCtx.createOscillator();
+      const g = audioCtx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, t);
+      g.gain.setValueAtTime(vol, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+      osc.connect(g);
+      g.connect(audioCtx.destination);
+      osc.start(t);
+      osc.stop(t + dur + 0.02);
+    }
+
+    const COLORS = {
+      red:    { name: 'Vermelho', hex: 0xef4444, css: '#ef4444', startIndex: 0 },
+      green:  { name: 'Verde',    hex: 0x22c55e, css: '#22c55e', startIndex: 13 },
+      yellow: { name: 'Amarelo',  hex: 0xfacc15, css: '#facc15', startIndex: 26 },
+      blue:   { name: 'Azul',     hex: 0x3b82f6, css: '#3b82f6', startIndex: 39 }
+    };
+    const ORDER = ['red', 'green', 'yellow', 'blue'];
+
+    const OUTER_TRACK = [
+      [6,1],[6,2],[6,3],[6,4],[6,5],
+      [5,6],[4,6],[3,6],[2,6],[1,6],[0,6],
+      [0,7],[0,8],
+      [1,8],[2,8],[3,8],[4,8],[5,8],
+      [6,9],[6,10],[6,11],[6,12],[6,13],[6,14],
+      [7,14],[8,14],
+      [8,13],[8,12],[8,11],[8,10],[8,9],
+      [9,8],[10,8],[11,8],[12,8],[13,8],[14,8],
+      [14,7],[14,6],
+      [13,6],[12,6],[11,6],[10,6],[9,6],
+      [8,5],[8,4],[8,3],[8,2],[8,1],[8,0],
+      [7,0],[6,0]
+    ];
+
+    const HOME_STRETCH = {
+      red:    [[7,1],[7,2],[7,3],[7,4],[7,5]],
+      green:  [[1,7],[2,7],[3,7],[4,7],[5,7]],
+      yellow: [[7,13],[7,12],[7,11],[7,10],[7,9]],
+      blue:   [[13,7],[12,7],[11,7],[10,7],[9,7]]
+    };
+
+    const BASE_SLOTS = {
+      red:    [[1.7,1.7],[1.7,3.3],[3.3,1.7],[3.3,3.3]],
+      green:  [[1.7,10.7],[1.7,12.3],[3.3,10.7],[3.3,12.3]],
+      yellow: [[10.7,10.7],[10.7,12.3],[12.3,10.7],[12.3,12.3]],
+      blue:   [[10.7,1.7],[10.7,3.3],[12.3,1.7],[12.3,3.3]]
+    };
+
+    const SAFE_INDICES = new Set([0, 8, 13, 21, 26, 34, 39, 47]);
+    const FINISH_STEP = 56;
+
+    const wrap = document.getElementById('canvas-wrap');
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x9be7ff);
+    scene.fog = new THREE.FogExp2(0xb8ecff, 0.0085);
+
+    const camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.1, 220);
+    camera.position.set(0, 18.5, 19.5);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.15;
+    wrap.appendChild(renderer.domElement);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.maxPolarAngle = Math.PI * 0.46;
+    controls.minDistance = 9;
+    controls.maxDistance = 38;
+    controls.target.set(0, 0.3, 0);
+
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x86efac, 1.35));
+    const sun = new THREE.DirectionalLight(0xfffbeb, 2.2);
+    sun.position.set(14, 24, 14);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048);
+    scene.add(sun);
+
+    const ground = new THREE.Mesh(
+      new THREE.CircleGeometry(95, 48),
+      new THREE.MeshStandardMaterial({ color: 0x6ee7b7, roughness: 0.92 })
+    );
+    ground.rotation.x = -Math.PI / 2;
+    ground.position.y = -0.55;
+    ground.receiveShadow = true;
+    scene.add(ground);
+
+    const treeColors = [0x34d399, 0x4ade80, 0xa3e635];
+    [[-15, -12], [15, -13], [-16, 11], [16, 12], [-22, 0], [22, -2], [0, -20]].forEach(([x, z], i) => {
+      const tree = new THREE.Group();
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.65, 2.6, 10), new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.9 }));
+      trunk.position.y = 0.75; trunk.castShadow = true; tree.add(trunk);
+      const crownMat = new THREE.MeshStandardMaterial({ color: treeColors[i % treeColors.length], roughness: 0.7 });
+      [[0, 2.6, 0, 1.6], [-0.9, 2.2, 0.4, 1.1], [0.9, 2.2, -0.3, 1.1]].forEach(([cx, cy, cz, r]) => {
+        const puff = new THREE.Mesh(new THREE.DodecahedronGeometry(r, 1), crownMat);
+        puff.position.set(cx, cy, cz); puff.castShadow = true; tree.add(puff);
+      });
+      tree.position.set(x, 0, z);
+      scene.add(tree);
+    });
+
+    const clouds = [];
+    for (let i = 0; i < 8; i++) {
+      const cloud = new THREE.Group();
+      const cMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95 });
+      for (let j = 0; j < 3; j++) {
+        const m = new THREE.Mesh(new THREE.SphereGeometry(1.4 - j * 0.22, 12, 12), cMat);
+        m.position.set((j - 1) * 1.25, (j % 2) * 0.25, 0);
+        cloud.add(m);
+      }
+      const ang = (i / 8) * Math.PI * 2;
+      cloud.position.set(Math.cos(ang) * 24, 10 + (i % 3) * 2.4, Math.sin(ang) * 24);
+      scene.add(cloud);
+      clouds.push(cloud);
+    }
+
+    const balloons = [];
+    [0xef4444, 0xfacc15, 0x3b82f6, 0xec4899, 0x22c55e].forEach((col, i) => {
+      const b = new THREE.Mesh(new THREE.SphereGeometry(0.65, 16, 16), new THREE.MeshStandardMaterial({ color: col, roughness: 0.25 }));
+      b.scale.set(1, 1.22, 1);
+      const a = i * 1.25;
+      b.position.set(Math.cos(a) * 12.8, 3.2 + (i % 2) * 1.1, Math.sin(a) * 12.8);
+      scene.add(b);
+      balloons.push({ mesh: b, baseY: b.position.y, phase: i * 1.3 });
+    });
+
+    const boardGroup = new THREE.Group();
+    scene.add(boardGroup);
+
+    const BOARD_SIZE = 15;
+    const CELL = 0.96;
+    const totalW = BOARD_SIZE * CELL;
+
+    function gridToWorld(r, c, y = 0.14) {
+      return new THREE.Vector3((c - 7) * CELL, y, (r - 7) * CELL);
+    }
+
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(totalW + 1.2, 0.65, totalW + 1.2), new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.45 }));
+    frame.position.y = -0.25; frame.receiveShadow = true; boardGroup.add(frame);
+
+    const basePlate = new THREE.Mesh(new THREE.BoxGeometry(totalW + 0.25, 0.2, totalW + 0.25), new THREE.MeshStandardMaterial({ color: 0xfffbeb, roughness: 0.7 }));
+    basePlate.position.y = 0.02; basePlate.receiveShadow = true; boardGroup.add(basePlate);
+
+    const tileGeo = new THREE.BoxGeometry(CELL * 0.92, 0.12, CELL * 0.92);
+    const whiteMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.6 });
+    for (let r = 0; r < 15; r++) {
+      for (let c = 0; c < 15; c++) {
+        const inBase = (r < 6 && c < 6) || (r < 6 && c > 8) || (r > 8 && c > 8) || (r > 8 && c < 6);
+        const inCenter = r >= 6 && r <= 8 && c >= 6 && c <= 8;
+        if (inBase || inCenter) continue;
+        const t = new THREE.Mesh(tileGeo, whiteMat);
+        t.position.copy(gridToWorld(r, c, 0.12)); t.receiveShadow = true; boardGroup.add(t);
+      }
+    }
+
+    [
+      { color: 'red',    r: 2.5, c: 2.5 },
+      { color: 'green',  r: 2.5, c: 11.5 },
+      { color: 'yellow', r: 11.5, c: 11.5 },
+      { color: 'blue',   r: 11.5, c: 2.5 }
+    ].forEach(({ color, r, c }) => {
+      const cfg = COLORS[color];
+      const mat = new THREE.MeshStandardMaterial({ color: cfg.hex, roughness: 0.4 });
+      const baseBox = new THREE.Mesh(new THREE.BoxGeometry(CELL * 5.8, 0.24, CELL * 5.8), mat);
+      baseBox.position.copy(gridToWorld(r, c, 0.16)); baseBox.receiveShadow = true; boardGroup.add(baseBox);
+
+      const innerPad = new THREE.Mesh(new THREE.BoxGeometry(CELL * 4.1, 0.08, CELL * 4.1), new THREE.MeshStandardMaterial({ color: 0xfffdf5, roughness: 0.6 }));
+      innerPad.position.copy(gridToWorld(r, c, 0.28)); boardGroup.add(innerPad);
+
+      const [sr, sc] = OUTER_TRACK[cfg.startIndex];
+      const startTile = new THREE.Mesh(tileGeo, mat);
+      startTile.position.copy(gridToWorld(sr, sc, 0.14)); boardGroup.add(startTile);
+
+      HOME_STRETCH[color].forEach(([hr, hc]) => {
+        const hTile = new THREE.Mesh(tileGeo, mat);
+        hTile.position.copy(gridToWorld(hr, hc, 0.14)); boardGroup.add(hTile);
+      });
+    });
+
+    SAFE_INDICES.forEach((idx) => {
+      const [r, c] = OUTER_TRACK[idx];
+      const star = new THREE.Mesh(new THREE.OctahedronGeometry(0.28, 0), new THREE.MeshStandardMaterial({ color: 0xfef08a, emissive: 0xf59e0b, emissiveIntensity: 0.45 }));
+      star.position.copy(gridToWorld(r, c, 0.34)); boardGroup.add(star);
+    });
+
+    const centerHub = new THREE.Mesh(new THREE.CylinderGeometry(CELL * 1.45, CELL * 1.6, 0.35, 4), new THREE.MeshStandardMaterial({ color: 0xfbbf24, metalness: 0.25, roughness: 0.35 }));
+    centerHub.rotation.y = Math.PI / 4; centerHub.position.set(0, 0.22, 0); boardGroup.add(centerHub);
+
+    // ================= DADO 3D COM PONTOS PRETOS NÍTIDOS =================
+    const PIP_COORDS = {
+      1: [[0.5, 0.5]],
+      2: [[0.28, 0.28], [0.72, 0.72]],
+      3: [[0.26, 0.26], [0.5, 0.5], [0.74, 0.74]],
+      4: [[0.28, 0.28], [0.72, 0.28], [0.28, 0.72], [0.72, 0.72]],
+      5: [[0.26, 0.26], [0.74, 0.26], [0.5, 0.5], [0.26, 0.74], [0.74, 0.74]],
+      6: [[0.28, 0.24], [0.72, 0.24], [0.28, 0.5], [0.72, 0.5], [0.28, 0.76], [0.72, 0.76]]
+    };
+
+    function makeDiceFaceTexture(value) {
+      const c = document.createElement('canvas');
+      c.width = 256;
+      c.height = 256;
+      const ctx = c.getContext('2d');
+
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, 256, 256);
+
+      ctx.strokeStyle = '#cbd5e1';
+      ctx.lineWidth = 14;
+      ctx.strokeRect(7, 7, 242, 242);
+
+      const dotColor = value === 1 || value === 6 ? '#dc2626' : '#0f172a';
+      ctx.fillStyle = dotColor;
+      for (const [px, py] of PIP_COORDS[value]) {
+        ctx.beginPath();
+        ctx.arc(px * 256, py * 256, value === 1 ? 30 : 22, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      return tex;
+    }
+
+    // Ordem das faces do BoxGeometry: +X, -X, +Y (topo), -Y (fundo), +Z, -Z
+    const diceMaterials = [
+      new THREE.MeshStandardMaterial({ map: makeDiceFaceTexture(3), roughness: 0.3 }),
+      new THREE.MeshStandardMaterial({ map: makeDiceFaceTexture(4), roughness: 0.3 }),
+      new THREE.MeshStandardMaterial({ map: makeDiceFaceTexture(1), roughness: 0.3 }),
+      new THREE.MeshStandardMaterial({ map: makeDiceFaceTexture(6), roughness: 0.3 }),
+      new THREE.MeshStandardMaterial({ map: makeDiceFaceTexture(2), roughness: 0.3 }),
+      new THREE.MeshStandardMaterial({ map: makeDiceFaceTexture(5), roughness: 0.3 })
+    ];
+
+    const FACE_ROTATIONS = {
+      1: new THREE.Euler(0, 0, 0),
+      2: new THREE.Euler(-Math.PI / 2, 0, 0),
+      3: new THREE.Euler(0, 0, Math.PI / 2),
+      4: new THREE.Euler(0, 0, -Math.PI / 2),
+      5: new THREE.Euler(Math.PI / 2, 0, 0),
+      6: new THREE.Euler(Math.PI, 0, 0)
+    };
+
+    const dice3D = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.5, 1.5), diceMaterials);
+    dice3D.position.set(0, 1.65, 0);
+    dice3D.castShadow = true;
+    boardGroup.add(dice3D);
+    let diceTargetQuat = new THREE.Quaternion().setFromEuler(FACE_ROTATIONS[1]);
+
+    // ================= PEÕES 3D =================
+    const pawnMeshes = new Map();
+    const raycaster = new THREE.Raycaster();
+    const pointer = new THREE.Vector2();
+
+    function createPawnMesh(color) {
+      const g = new THREE.Group();
+      const mat = new THREE.MeshStandardMaterial({ color: COLORS[color].hex, roughness: 0.3, metalness: 0.1 });
+      const base = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.42, 0.22, 18), mat);
+      base.position.y = 0.11; base.castShadow = true; g.add(base);
+      const body = new THREE.Mesh(new THREE.ConeGeometry(0.3, 0.72, 18), mat);
+      body.position.y = 0.52; body.castShadow = true; g.add(body);
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.24, 16, 16), mat);
+      head.position.y = 0.92; head.castShadow = true; g.add(head);
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.48, 0.06, 10, 24), new THREE.MeshBasicMaterial({ color: 0xffffff }));
+      ring.rotation.x = Math.PI / 2; ring.position.y = 0.08; ring.visible = false; g.add(ring);
+      g.userData.ring = ring;
+      return g;
+    }
+
+    let state = null;
+
+    function createGame(mode = 'ai3') {
+      for (const m of pawnMeshes.values()) boardGroup.remove(m);
+      pawnMeshes.clear();
+
+      const activeColors = mode === 'local2' ? ['red', 'yellow'] : ORDER.slice();
+      const aiSet = new Set();
+      if (mode === 'ai3') ['green', 'yellow', 'blue'].forEach((c) => aiSet.add(c));
+      if (mode === 'ai1') ['yellow', 'blue'].forEach((c) => aiSet.add(c));
+
+      const pawns = [];
+      for (const color of activeColors) {
+        for (let i = 0; i < 4; i++) {
+          const p = { id: `${color}-${i}`, color, index: i, step: -1 };
+          pawns.push(p);
+          const mesh = createPawnMesh(color);
+          mesh.userData.pawnId = p.id;
+          boardGroup.add(mesh);
+          pawnMeshes.set(p.id, mesh);
+        }
+      }
+
+      state = {
+        mode, activeColors, aiSet, pawns,
+        turnIdx: 0, dice: null, phase: 'roll',
+        sixes: 0, movableIds: new Set(), rollingDice: false, anim: null
+      };
+      syncPawnPositions();
+      updateHUD('Vez do Vermelho — role o dado!');
+      scheduleAI();
+    }
+
+    const currentColor = () => state.activeColors[state.turnIdx];
+    const globalIdx = (color, step) => (step < 0 || step >= 51 ? null : (COLORS[color].startIndex + step) % 52);
+
+    function pawnGrid(pawn) {
+      if (pawn.step === -1) return BASE_SLOTS[pawn.color][pawn.index];
+      if (pawn.step < 51) return OUTER_TRACK[globalIdx(pawn.color, pawn.step)];
+      if (pawn.step < FINISH_STEP) return HOME_STRETCH[pawn.color][pawn.step - 51];
+      const endMap = { red: [7, 6.2], green: [6.2, 7], yellow: [7, 7.8], blue: [7.8, 7] };
+      return endMap[pawn.color];
+    }
+
+    function canMove(pawn, d) {
+      if (!d) return false;
+      if (pawn.step === -1) return d === 6;
+      if (pawn.step === FINISH_STEP) return false;
+      return pawn.step + d <= FINISH_STEP;
+    }
+
+    function syncPawnPositions() {
+      const groups = new Map();
+      for (const p of state.pawns) {
+        const g = pawnGrid(p);
+        const key = `${g[0].toFixed(1)},${g[1].toFixed(1)}`;
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push({ p, g });
+      }
+      for (const items of groups.values()) {
+        items.forEach(({ p, g }, i) => {
+          const mesh = pawnMeshes.get(p.id);
+          const spread = items.length > 1 ? 0.22 : 0;
+          const a = (i * Math.PI * 2) / items.length;
+          const target = gridToWorld(g[0] + Math.sin(a) * spread, g[1] + Math.cos(a) * spread, 0.24);
+          if (!state.anim || state.anim.pawnId !== p.id) mesh.position.lerp(target, 0.22);
+          mesh.userData.ring.visible = state.movableIds.has(p.id);
+        });
+      }
+    }
+
+    function nextTurn(keep) {
+      if (!keep) { state.turnIdx = (state.turnIdx + 1) % state.activeColors.length; state.sixes = 0; }
+      state.dice = null; state.movableIds.clear(); state.phase = 'roll';
+      updateHUD(`Vez de ${COLORS[currentColor()].name} — role o dado!`);
+      scheduleAI();
+    }
+
+    function rollDice() {
+      if (!state || state.phase !== 'roll') return;
+      state.phase = 'anim'; state.rollingDice = true;
+      document.getElementById('rollBtn').disabled = true;
+      beep(340, 0.08, 'square', 0.04);
+
+      let ticks = 0;
+      const iv = setInterval(() => {
+        ticks++;
+        const preview = 1 + Math.floor(Math.random() * 6);
+        document.getElementById('diceBadge').textContent = `Dado: ${preview}`;
+        if (ticks >= 8) {
+          clearInterval(iv);
+          state.rollingDice = false;
+          const val = 1 + Math.floor(Math.random() * 6);
+          state.dice = val;
+          diceTargetQuat.setFromEuler(FACE_ROTATIONS[val]);
+          document.getElementById('diceBadge').textContent = `Dado: ${val}`;
+          resolveDice(val);
+        }
+      }, 70);
+    }
+
+    function resolveDice(val) {
+      const color = currentColor();
+      const name = COLORS[color].name;
+      state.sixes = val === 6 ? state.sixes + 1 : 0;
+      if (state.sixes === 3) {
+        updateHUD(`${name} tirou três 6 seguidos! Passa a vez.`);
+        setTimeout(() => nextTurn(false), 750);
+        return;
+      }
+      const movable = state.pawns.filter((p) => p.color === color && canMove(p, val));
+      if (!movable.length) {
+        updateHUD(`${name} tirou ${val} — sem peão para mover.`);
+        setTimeout(() => nextTurn(false), 700);
+        return;
+      }
+      state.movableIds = new Set(movable.map((p) => p.id));
+      state.phase = 'choose';
+      updateHUD(`${name} tirou ${val}! Clique num peão brilhante.`);
+      scheduleAI();
+    }
+
+    function executeMove(pawnId) {
+      if (state.phase !== 'choose' || !state.movableIds.has(pawnId)) return;
+      const pawn = state.pawns.find((p) => p.id === pawnId);
+      const targetStep = pawn.step === -1 ? 0 : pawn.step + state.dice;
+      const fromPos = gridToWorld(...pawnGrid(pawn), 0.24);
+      const toPos = gridToWorld(...pawnGrid({ ...pawn, step: targetStep }), 0.24);
+      state.movableIds.clear(); state.phase = 'anim';
+      beep(620, 0.1, 'triangle', 0.08);
+      state.anim = { pawnId, fromPos, toPos, t: 0, targetStep };
+    }
+
+    function finishAnim() {
+      const { pawnId, targetStep } = state.anim;
+      const pawn = state.pawns.find((p) => p.id === pawnId);
+      pawn.step = targetStep; state.anim = null;
+
+      let captured = false;
+      const gIdx = globalIdx(pawn.color, pawn.step);
+      if (gIdx !== null && !SAFE_INDICES.has(gIdx)) {
+        const enemies = state.pawns.filter((o) => o.color !== pawn.color && globalIdx(o.color, o.step) === gIdx);
+        if (enemies.length) { enemies.forEach((e) => { e.step = -1; }); captured = true; beep(190, 0.2, 'sawtooth', 0.09); }
+      }
+      if (pawn.step === FINISH_STEP) beep(880, 0.18, 'sine', 0.1);
+
+      const done = state.pawns.filter((p) => p.color === pawn.color && p.step === FINISH_STEP).length;
+      if (done === 4) { state.phase = 'gameover'; updateHUD(`🏆 ${COLORS[pawn.color].name} venceu! Clique em Novo Jogo.`); return; }
+
+      const bonus = state.dice === 6 || captured;
+      updateHUD(captured ? `Captura! ${COLORS[pawn.color].name} joga de novo.` : bonus ? `Tirou 6! ${COLORS[pawn.color].name} joga de novo.` : `${COLORS[pawn.color].name} andou ${state.dice}.`);
+      setTimeout(() => nextTurn(bonus), 320);
+    }
+
+    function scheduleAI() {
+      if (!state || state.phase === 'gameover') return;
+      const color = currentColor();
+      if (!state.aiSet.has(color)) return;
+      if (state.phase === 'roll') {
+        setTimeout(() => { if (state.phase === 'roll' && state.aiSet.has(currentColor())) rollDice(); }, 550);
+      } else if (state.phase === 'choose') {
+        setTimeout(() => {
+          if (state.phase !== 'choose' || !state.aiSet.has(currentColor())) return;
+          const movable = state.pawns.filter((p) => state.movableIds.has(p.id));
+          let best = movable[0], bestScore = -999;
+          for (const p of movable) {
+            let s = p.step === -1 ? 70 : (p.step + state.dice) * 0.6;
+            if (p.step + state.dice === FINISH_STEP) s += 100;
+            if (s > bestScore) { bestScore = s; best = p; }
+          }
+          executeMove(best.id);
+        }, 480);
+      }
+    }
+
+    function updateHUD(text) {
+      const c = currentColor();
+      document.getElementById('turnDot').style.background = COLORS[c].css;
+      document.getElementById('msg').textContent = text;
+      document.getElementById('rollBtn').disabled = state.phase !== 'roll' || state.aiSet.has(c);
+      const scores = ORDER.map((col) => `${COLORS[col].name[0]}:${state.pawns.filter((p) => p.color === col && p.step === FINISH_STEP).length}/4`);
+      document.getElementById('scoreTxt').textContent = 'Placar: ' + scores.join(' • ');
+    }
+
+    renderer.domElement.addEventListener('pointerdown', (e) => {
+      if (!state || state.phase !== 'choose' || state.aiSet.has(currentColor())) return;
+      const rect = renderer.domElement.getBoundingClientRect();
+      pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+      raycaster.setFromCamera(pointer, camera);
+      const hits = raycaster.intersectObjects(Array.from(pawnMeshes.values()), true);
+      for (const h of hits) {
+        let obj = h.object;
+        while (obj && !obj.userData.pawnId) obj = obj.parent;
+        if (obj && state.movableIds.has(obj.userData.pawnId)) { executeMove(obj.userData.pawnId); break; }
+      }
+    });
+
+    let camMode = 0;
+    document.getElementById('camBtn').addEventListener('click', (e) => {
+      camMode = (camMode + 1) % 2;
+      if (camMode === 0) { camera.position.set(0, 18.5, 19.5); e.target.textContent = 'Câmera: Parque'; }
+      else { camera.position.set(0, 26, 0.01); e.target.textContent = 'Câmera: Topo'; }
+    });
+    document.getElementById('rollBtn').addEventListener('click', rollDice);
+    document.getElementById('resetBtn').addEventListener('click', () => createGame(document.getElementById('modeSelect').value));
+    document.getElementById('modeSelect').addEventListener('change', (e) => createGame(e.target.value));
+    document.getElementById('soundBtn').addEventListener('click', (e) => { soundOn = !soundOn; e.target.textContent = soundOn ? 'Som: ON' : 'Som: OFF'; });
+    window.addEventListener('keydown', (e) => { if (e.code === 'Space') { e.preventDefault(); rollDice(); } });
+    window.addEventListener('resize', () => { camera.aspect = window.innerWidth / window.innerHeight; camera.updateProjectionMatrix(); renderer.setSize(window.innerWidth, window.innerHeight); });
+
+    const clock = new THREE.Clock();
+    function animate() {
+      requestAnimationFrame(animate);
+      const dt = Math.min(clock.getDelta(), 0.05);
+      const t = clock.elapsedTime;
+
+      clouds.forEach((cl, i) => { cl.position.x += Math.cos(t * 0.06 + i) * 0.008; });
+      balloons.forEach((b) => { b.mesh.position.y = b.baseY + Math.sin(t * 1.8 + b.phase) * 0.35; });
+
+      if (state && state.rollingDice) {
+        dice3D.rotation.x += dt * 16;
+        dice3D.rotation.y += dt * 14;
+        dice3D.position.y = 2.0 + Math.abs(Math.sin(t * 14)) * 0.65;
+      } else {
+        dice3D.quaternion.slerp(diceTargetQuat, Math.min(1, dt * 12));
+        dice3D.position.y = 1.62 + Math.sin(t * 2.5) * 0.06;
+      }
+
+      if (state && state.anim) {
+        state.anim.t = Math.min(1, state.anim.t + dt * 3.6);
+        const e = 1 - Math.pow(1 - state.anim.t, 3);
+        const mesh = pawnMeshes.get(state.anim.pawnId);
+        mesh.position.lerpVectors(state.anim.fromPos, state.anim.toPos, e);
+        mesh.position.y += Math.sin(state.anim.t * Math.PI) * 1.15;
+        if (state.anim.t >= 1) finishAnim();
+      } else if (state) {
+        syncPawnPositions();
+        for (const [id, mesh] of pawnMeshes.entries()) {
+          if (state.movableIds.has(id)) mesh.position.y = 0.24 + Math.abs(Math.sin(t * 5)) * 0.22;
+        }
+      }
+
+      controls.update();
+      renderer.render(scene, camera);
+    }
+
+    createGame('ai3');
+    animate();
+  </script>
+</body>
+</html>

@@ -1,0 +1,573 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Parquinho em Família 3D HD — Cachorros & Futebol</title>
+  <style>
+    :root {
+      --panel: rgba(15, 23, 42, 0.84);
+      --border: rgba(255, 224, 102, 0.45);
+      --gold: #ffe066;
+      --cyan: #67e8f9;
+      --text: #f8fafc;
+      --muted: #cbd5e1;
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      background: linear-gradient(180deg, #38bdf8, #bae6fd 65%, #fef08a);
+      color: var(--text);
+    }
+
+    #canvas-wrap {
+      position: fixed;
+      inset: 0;
+      cursor: grab;
+    }
+    #canvas-wrap:active { cursor: grabbing; }
+
+    .hud-top {
+      position: fixed;
+      top: 12px;
+      left: 12px;
+      right: 12px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      pointer-events: none;
+      flex-wrap: wrap;
+      z-index: 10;
+    }
+
+    .panel {
+      pointer-events: auto;
+      background: var(--panel);
+      backdrop-filter: blur(12px);
+      border: 1.5px solid var(--border);
+      border-radius: 18px;
+      padding: 10px 16px;
+      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.28);
+    }
+
+    .brand h1 {
+      margin: 0;
+      font-size: 1.12rem;
+      color: var(--gold);
+      letter-spacing: 0.4px;
+    }
+    .brand small { color: var(--muted); font-size: 0.78rem; }
+
+    .hud-bottom {
+      position: fixed;
+      bottom: 12px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: min(1100px, calc(100% - 24px));
+      padding: 12px 16px;
+      border-radius: 22px;
+      z-index: 10;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .msg { font-size: 0.9rem; font-weight: 700; color: var(--gold); }
+    .btns { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+
+    button {
+      border: none;
+      border-radius: 12px;
+      padding: 8px 13px;
+      font-weight: 800;
+      font-size: 0.82rem;
+      cursor: pointer;
+      color: #fff;
+      background: rgba(255, 255, 255, 0.16);
+      border: 1px solid rgba(255, 255, 255, 0.26);
+      transition: transform 0.08s ease, filter 0.12s ease;
+    }
+    button:hover { filter: brightness(1.12); }
+    button:active { transform: translateY(1px); }
+
+    .btn-gold {
+      background: linear-gradient(135deg, #f59e0b, #fde047);
+      color: #1c1303;
+      border-color: #fef9c3;
+    }
+  </style>
+</head>
+<body>
+  <div id="canvas-wrap"></div>
+
+  <div class="hud-top">
+    <div class="panel brand">
+      <h1>PARQUINHO EM FAMÍLIA 3D HD</h1>
+      <small>Arraste para girar • Scroll para zoom • Cachorros & futebol no gramado</small>
+    </div>
+    <div class="panel">
+      <strong style="color:var(--cyan)">Chutes: <span id="kickCount">0</span> • Sol • Árvores • Cães</strong>
+    </div>
+  </div>
+
+  <div class="hud-bottom panel">
+    <div class="msg" id="msg">Meninos jogando bola com os cachorros enquanto a família aproveita o sol!</div>
+    <div class="btns">
+      <button class="btn-gold" id="kickBtn">Chutar Bola (Espaço)</button>
+      <button id="cheerBtn">Animar Família</button>
+      <button id="camPark">Câmera: Geral</button>
+      <button id="camBall">Futebol & Cães</button>
+      <button id="camSlide">Escorregador</button>
+      <button id="camSeesaw">Gangorra</button>
+      <button id="soundBtn">Som: ON</button>
+    </div>
+  </div>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/"
+      }
+    }
+  </script>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    const audioCtx = AudioCtx ? new AudioCtx() : null;
+    let soundOn = true;
+    function chime(freq, dur = 0.12, type = 'sine', vol = 0.06) {
+      if (!soundOn || !audioCtx) return;
+      if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+      const t = audioCtx.currentTime;
+      const osc = audioCtx.createOscillator();
+      const g = audioCtx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, t);
+      g.gain.setValueAtTime(vol, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+      osc.connect(g);
+      g.connect(audioCtx.destination);
+      osc.start(t);
+      osc.stop(t + dur + 0.02);
+    }
+
+    function makeGrassTexture() {
+      const c = document.createElement('canvas');
+      c.width = 512;
+      c.height = 512;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#4ade80';
+      ctx.fillRect(0, 0, 512, 512);
+      for (let i = 0; i < 4500; i++) {
+        const x = Math.random() * 512;
+        const y = Math.random() * 512;
+        ctx.fillStyle = i % 3 === 0 ? 'rgba(22,163,74,0.35)' : i % 3 === 1 ? 'rgba(134,239,172,0.3)' : 'rgba(163,230,53,0.22)';
+        ctx.fillRect(x, y, 2, 7);
+      }
+      const tex = new THREE.CanvasTexture(c);
+      tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(16, 16);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      return tex;
+    }
+
+    function makeSoccerBallTexture() {
+      const c = document.createElement('canvas');
+      c.width = 256;
+      c.height = 256;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, 256, 256);
+      ctx.fillStyle = '#0f172a';
+      const patches = [[128, 128, 34], [55, 68, 22], [202, 68, 22], [68, 200, 22], [190, 200, 22]];
+      patches.forEach(([x, y, r]) => {
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.fill();
+      });
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      return tex;
+    }
+
+    const wrap = document.getElementById('canvas-wrap');
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x7dd3fc);
+    scene.fog = new THREE.FogExp2(0xdff4ff, 0.0055);
+
+    const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 350);
+    camera.position.set(0, 14, 31);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.18;
+    wrap.appendChild(renderer.domElement);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.maxPolarAngle = Math.PI * 0.47;
+    controls.minDistance = 7;
+    controls.maxDistance = 68;
+    controls.target.set(0, 1.4, 0);
+
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x86efac, 1.55));
+    const sunLight = new THREE.DirectionalLight(0xfffbeb, 2.5);
+    sunLight.position.set(24, 36, 20);
+    sunLight.castShadow = true;
+    sunLight.shadow.mapSize.set(2048, 2048);
+    sunLight.shadow.bias = -0.0005;
+    scene.add(sunLight);
+
+    // Sol
+    const sunGroup = new THREE.Group();
+    const sunCore = new THREE.Mesh(new THREE.SphereGeometry(3.8, 28, 28), new THREE.MeshBasicMaterial({ color: 0xfde047 }));
+    sunGroup.add(sunCore);
+    for (let i = 0; i < 12; i++) {
+      const ray = new THREE.Mesh(new THREE.BoxGeometry(0.45, 2.2, 0.2), new THREE.MeshBasicMaterial({ color: 0xfacc15 }));
+      const a = (i / 12) * Math.PI * 2;
+      ray.position.set(Math.cos(a) * 5.6, Math.sin(a) * 5.6, 0);
+      ray.rotation.z = a - Math.PI / 2;
+      sunGroup.add(ray);
+    }
+    sunGroup.position.set(26, 26, -34);
+    scene.add(sunGroup);
+
+    // Nuvens
+    const clouds = [];
+    for (let i = 0; i < 9; i++) {
+      const cg = new THREE.Group();
+      const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95 });
+      for (let k = 0; k < 3; k++) {
+        const p = new THREE.Mesh(new THREE.SphereGeometry(1.9 - k * 0.28, 14, 14), mat);
+        p.position.set((k - 1) * 1.75, (k % 2) * 0.35, 0);
+        cg.add(p);
+      }
+      cg.position.set(-34 + i * 9.5, 16 + (i % 3) * 3.2, -18 - (i % 4) * 7);
+      scene.add(cg);
+      clouds.push(cg);
+    }
+
+    // Gramado HD e área de areia
+    const ground = new THREE.Mesh(
+      new THREE.CircleGeometry(105, 64),
+      new THREE.MeshStandardMaterial({ map: makeGrassTexture(), roughness: 0.9 })
+    );
+    ground.rotation.x = -Math.PI / 2;
+    ground.receiveShadow = true;
+    scene.add(ground);
+
+    const sandPad = new THREE.Mesh(
+      new THREE.CylinderGeometry(16.5, 17.6, 0.14, 48),
+      new THREE.MeshStandardMaterial({ color: 0xfde68a, roughness: 0.95 })
+    );
+    sandPad.position.y = 0.05;
+    sandPad.receiveShadow = true;
+    scene.add(sandPad);
+
+    // Árvores
+    const crownPalette = [0x22c55e, 0x16a34a, 0x84cc16];
+    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x854d0e, roughness: 0.9 });
+    [[-16, -11], [16, -12], [-19, 8], [18, 9], [-9, -19], [10, -20], [0, -23], [-25, -2], [25, -3]].forEach(([x, z], i) => {
+      const tree = new THREE.Group();
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.72, 3.8, 10), trunkMat);
+      trunk.position.y = 1.9; trunk.castShadow = true; tree.add(trunk);
+      const cMat = new THREE.MeshStandardMaterial({ color: crownPalette[i % crownPalette.length], roughness: 0.78 });
+      [[0, 4.9, 0, 2.3], [-1.3, 4.2, 0.5, 1.5], [1.3, 4.3, -0.4, 1.6]].forEach(([cx, cy, cz, r]) => {
+        const puff = new THREE.Mesh(new THREE.DodecahedronGeometry(r, 1), cMat);
+        puff.position.set(cx, cy, cz); puff.castShadow = true; tree.add(puff);
+      });
+      tree.position.set(x, 0, z);
+      scene.add(tree);
+    });
+
+    // Escorregador
+    const slideGroup = new THREE.Group();
+    slideGroup.position.set(-8.2, 0, -3.2);
+    slideGroup.rotation.y = 0.45;
+    scene.add(slideGroup);
+
+    const towerMat = new THREE.MeshStandardMaterial({ color: 0x2563eb, roughness: 0.35 });
+    const slideMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.22 });
+    const platform = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.28, 2.4), towerMat);
+    platform.position.set(0, 3.6, 0); platform.castShadow = true; slideGroup.add(platform);
+    [[-1.1, -1.0], [1.1, -1.0], [-1.1, 1.0], [1.1, 1.0]].forEach(([lx, lz]) => {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 3.6, 12), towerMat);
+      post.position.set(lx, 1.8, lz); post.castShadow = true; slideGroup.add(post);
+    });
+    for (let s = 0; s < 6; s++) {
+      const step = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.12, 0.35), slideMat);
+      step.position.set(0, 0.55 + s * 0.55, -1.55 - s * 0.24); step.castShadow = true; slideGroup.add(step);
+    }
+    const chute = new THREE.Mesh(new THREE.BoxGeometry(1.95, 0.22, 6.4), slideMat);
+    chute.position.set(0, 1.95, 3.45); chute.rotation.x = 0.54; chute.castShadow = true; slideGroup.add(chute);
+
+    // Trepa-trepa
+    const climberGroup = new THREE.Group();
+    climberGroup.position.set(7.6, 0, -3.8);
+    scene.add(climberGroup);
+    const barColors = [0xef4444, 0xf97316, 0x22c55e, 0x06b6d4, 0xa855f7];
+    for (let r = 0; r < 4; r++) {
+      const y = 0.8 + r * 1.15;
+      const radius = 3.2 - r * 0.52;
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(radius, 0.11, 12, 28), new THREE.MeshStandardMaterial({ color: barColors[r % barColors.length], roughness: 0.3 }));
+      ring.rotation.x = Math.PI / 2; ring.position.y = y; ring.castShadow = true; climberGroup.add(ring);
+      for (let s = 0; s < 8; s++) {
+        const a = (s / 8) * Math.PI * 2;
+        const strut = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 1.25, 8), new THREE.MeshStandardMaterial({ color: barColors[(r + s) % barColors.length], roughness: 0.38 }));
+        strut.position.set(Math.cos(a) * radius, y + 0.55, Math.sin(a) * radius);
+        strut.rotation.z = -Math.cos(a) * 0.35; strut.rotation.x = Math.sin(a) * 0.35;
+        climberGroup.add(strut);
+      }
+    }
+
+    // Gangorra
+    const seesawGroup = new THREE.Group();
+    seesawGroup.position.set(-4.5, 0, 5.8);
+    scene.add(seesawGroup);
+    const fulcrum = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.55, 1.5, 14), new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.55 }));
+    fulcrum.position.y = 0.75; fulcrum.castShadow = true; seesawGroup.add(fulcrum);
+    const plankPivot = new THREE.Group();
+    plankPivot.position.y = 1.48;
+    seesawGroup.add(plankPivot);
+    const plank = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.22, 0.62), new THREE.MeshStandardMaterial({ color: 0xec4899, roughness: 0.35 }));
+    plank.castShadow = true; plankPivot.add(plank);
+    [-3.1, 3.1].forEach((sx) => {
+      const seat = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.14, 0.8), new THREE.MeshStandardMaterial({ color: 0xfacc15 }));
+      seat.position.set(sx, 0.14, 0); plankPivot.add(seat);
+    });
+
+    // Pessoas
+    function makePerson({ shirt, pants, hair, scale = 1, isWoman = false }) {
+      const g = new THREE.Group();
+      const shirtMat = new THREE.MeshStandardMaterial({ color: shirt, roughness: 0.6 });
+      const pantsMat = new THREE.MeshStandardMaterial({ color: pants, roughness: 0.72 });
+      const skinMat  = new THREE.MeshStandardMaterial({ color: 0xf1c27d, roughness: 0.58 });
+      const hairMat  = new THREE.MeshStandardMaterial({ color: hair, roughness: 0.82 });
+
+      const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.36, 1.05, 14), shirtMat);
+      torso.position.y = 1.2; torso.castShadow = true; g.add(torso);
+
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.29, 16, 16), skinMat);
+      head.position.y = 2.02; head.castShadow = true; g.add(head);
+
+      const hairMesh = new THREE.Mesh(new THREE.SphereGeometry(0.31, 16, 16), hairMat);
+      hairMesh.position.set(0, 2.1, -0.05); hairMesh.scale.set(1, 0.78, 1); g.add(hairMesh);
+      if (isWoman) {
+        const bun = new THREE.Mesh(new THREE.SphereGeometry(0.18, 12, 12), hairMat);
+        bun.position.set(0, 2.28, -0.25); g.add(bun);
+      }
+
+      const legL = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.75, 10), pantsMat);
+      legL.position.set(-0.15, 0.38, 0); legL.castShadow = true; g.add(legL);
+      const legR = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.75, 10), pantsMat);
+      legR.position.set(0.15, 0.38, 0); legR.castShadow = true; g.add(legR);
+
+      const armL = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.68, 10), shirtMat);
+      armL.position.set(-0.42, 1.32, 0); armL.rotation.z = 0.25; g.add(armL);
+      const armR = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.68, 10), shirtMat);
+      armR.position.set(0.42, 1.32, 0); armR.rotation.z = -0.25; g.add(armR);
+
+      g.scale.setScalar(scale);
+      g.userData = { armL, armR, legL, legR };
+      return g;
+    }
+
+    const dad = makePerson({ shirt: 0x2563eb, pants: 0x1e293b, hair: 0x3f2305, scale: 1.05 });
+    dad.position.set(-1.5, 0, -0.5); dad.rotation.y = 0.55; scene.add(dad);
+
+    const mom = makePerson({ shirt: 0xec4899, pants: 0x334155, hair: 0x1f1209, scale: 1.0, isWoman: true });
+    mom.position.set(1.5, 0, -0.6); mom.rotation.y = -0.65; scene.add(mom);
+
+    const kidSeesawL = makePerson({ shirt: 0xf97316, pants: 0x0f172a, hair: 0x451a03, scale: 0.68 });
+    kidSeesawL.position.set(-3.1, 0.18, 0); plankPivot.add(kidSeesawL);
+    const kidSeesawR = makePerson({ shirt: 0x10b981, pants: 0x1e3a8a, hair: 0x291507, scale: 0.68, isWoman: true });
+    kidSeesawR.position.set(3.1, 0.18, 0); plankPivot.add(kidSeesawR);
+
+    const kidSlide = makePerson({ shirt: 0xfacc15, pants: 0xef4444, hair: 0x3f2305, scale: 0.66 });
+    scene.add(kidSlide);
+
+    const kidClimber = makePerson({ shirt: 0x8b5cf6, pants: 0x0f172a, hair: 0x1e1b4b, scale: 0.64 });
+    kidClimber.position.set(7.6, 1.4, -3.8); scene.add(kidClimber);
+
+    // Dois meninos jogando futebol
+    const boy1 = makePerson({ shirt: 0x0ea5e9, pants: 0x0f172a, hair: 0x291507, scale: 0.78 });
+    const boy2 = makePerson({ shirt: 0xef4444, pants: 0x1e293b, hair: 0x451a03, scale: 0.78 });
+    scene.add(boy1, boy2);
+
+    // Bola de futebol
+    const ball = new THREE.Mesh(
+      new THREE.SphereGeometry(0.45, 20, 20),
+      new THREE.MeshStandardMaterial({ map: makeSoccerBallTexture(), roughness: 0.35 })
+    );
+    ball.castShadow = true;
+    scene.add(ball);
+
+    const ballState = {
+      pos: new THREE.Vector3(6.5, 0.45, 7.8),
+      vel: new THREE.Vector3(-4.2, 3.2, 2.1),
+      kicks: 0
+    };
+
+    // Cachorros 3D
+    function makeDog(furColor, earColor) {
+      const g = new THREE.Group();
+      const furMat = new THREE.MeshStandardMaterial({ color: furColor, roughness: 0.75 });
+      const earMat = new THREE.MeshStandardMaterial({ color: earColor, roughness: 0.85 });
+
+      const body = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.48, 1.15), furMat);
+      body.position.y = 0.56; body.castShadow = true; g.add(body);
+
+      const head = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.46, 0.52), furMat);
+      head.position.set(0, 0.92, 0.58); head.castShadow = true; g.add(head);
+
+      const earL = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.34, 0.22), earMat);
+      earL.position.set(-0.28, 0.86, 0.58); g.add(earL);
+      const earR = earL.clone(); earR.position.x = 0.28; g.add(earR);
+
+      const tail = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 0.55, 8), furMat);
+      tail.position.set(0, 0.85, -0.65); tail.rotation.x = -0.6; g.add(tail);
+
+      const legs = [];
+      [[-0.22, 0.24, 0.4], [0.22, 0.24, 0.4], [-0.22, 0.24, -0.4], [0.22, 0.24, -0.4]].forEach(([lx, ly, lz]) => {
+        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.08, 0.48, 8), furMat);
+        leg.position.set(lx, ly, lz); leg.castShadow = true; g.add(leg);
+        legs.push(leg);
+      });
+      g.userData = { tail, legs };
+      return g;
+    }
+
+    const dog1 = makeDog(0xd97706, 0x78350f);
+    const dog2 = makeDog(0xf8fafc, 0x334155);
+    scene.add(dog1, dog2);
+
+    let cheerBoost = 0;
+    function kickBall() {
+      const toCenter = new THREE.Vector3((Math.random() - 0.5) * 10, 5.2, 5 + (Math.random() - 0.5) * 8).sub(ballState.pos);
+      toCenter.y = 4.6;
+      ballState.vel.copy(toCenter.normalize().multiplyScalar(11.5));
+      ballState.vel.y = 5.4;
+      ballState.kicks++;
+      document.getElementById('kickCount').textContent = ballState.kicks;
+      document.getElementById('msg').textContent = 'Golaço no parquinho! Os cachorros correm atrás!';
+      chime(420, 0.09, 'triangle', 0.08);
+    }
+
+    document.getElementById('kickBtn').onclick = kickBall;
+    document.getElementById('cheerBtn').onclick = () => {
+      cheerBoost = 2.8;
+      document.getElementById('msg').textContent = 'A família toda comemorando no sol!';
+      chime(587, 0.12, 'triangle', 0.08);
+      chime(784, 0.18, 'sine', 0.08);
+    };
+    document.getElementById('camPark').onclick   = () => { camera.position.set(0, 14, 31); controls.target.set(0, 1.4, 0); };
+    document.getElementById('camBall').onclick   = () => { camera.position.set(13, 8.5, 19); controls.target.set(6.5, 1.0, 8.5); };
+    document.getElementById('camSlide').onclick  = () => { camera.position.set(-15, 8.5, 9); controls.target.set(-8.2, 2.2, -1.5); };
+    document.getElementById('camSeesaw').onclick = () => { camera.position.set(-4.5, 5.5, 15); controls.target.set(-4.5, 1.8, 5.8); };
+    document.getElementById('soundBtn').onclick  = (e) => { soundOn = !soundOn; e.target.textContent = soundOn ? 'Som: ON' : 'Som: OFF'; };
+
+    window.addEventListener('keydown', (e) => { if (e.code === 'Space') { e.preventDefault(); kickBall(); } });
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    const clock = new THREE.Clock();
+    function animate() {
+      requestAnimationFrame(animate);
+      const dt = Math.min(clock.getDelta(), 0.05);
+      const t = clock.elapsedTime;
+      cheerBoost = Math.max(0, cheerBoost - dt);
+
+      sunGroup.rotation.z += dt * 0.18;
+      clouds.forEach((cl, i) => { cl.position.x += dt * (0.9 + (i % 3) * 0.35); if (cl.position.x > 46) cl.position.x = -46; });
+
+      plankPivot.rotation.z = Math.sin(t * 1.9) * 0.28;
+
+      const wave = Math.sin(t * (3.5 + cheerBoost * 3)) * (0.35 + cheerBoost * 0.25);
+      dad.userData.armR.rotation.z = -0.8 - wave;
+      mom.userData.armL.rotation.z = 0.8 + wave;
+      dad.position.y = Math.abs(Math.sin(t * 6)) * cheerBoost * 0.18;
+      mom.position.y = Math.abs(Math.cos(t * 6)) * cheerBoost * 0.18;
+
+      const slideCycle = (t * 0.28) % 1;
+      const slideWorld = new THREE.Vector3(0, 3.65 - slideCycle * 3.3, -0.3 + slideCycle * 6.5);
+      slideWorld.applyAxisAngle(new THREE.Vector3(0, 1, 0), 0.45);
+      slideWorld.add(slideGroup.position);
+      kidSlide.position.copy(slideWorld);
+      kidSlide.rotation.set(0.48, 0.45, 0);
+
+      kidClimber.position.y = 1.3 + Math.abs(Math.sin(t * 2.2)) * 1.4;
+      kidClimber.rotation.y = t * 0.7;
+
+      // Física da bola
+      ballState.vel.y -= 13.5 * dt;
+      ballState.pos.addScaledVector(ballState.vel, dt);
+      if (ballState.pos.y < 0.45) {
+        ballState.pos.y = 0.45;
+        ballState.vel.y = Math.abs(ballState.vel.y) * 0.58;
+        ballState.vel.x *= 0.94;
+        ballState.vel.z *= 0.94;
+      }
+      const distFromCenter = Math.hypot(ballState.pos.x - 5.5, ballState.pos.z - 8.5);
+      if (distFromCenter > 9.5) {
+        const ang = Math.atan2(ballState.pos.z - 8.5, ballState.pos.x - 5.5);
+        ballState.pos.x = 5.5 + Math.cos(ang) * 9.5;
+        ballState.pos.z = 8.5 + Math.sin(ang) * 9.5;
+        ballState.vel.x *= -0.7;
+        ballState.vel.z *= -0.7;
+      }
+      ball.position.copy(ballState.pos);
+      ball.rotation.x += ballState.vel.z * dt * 0.45;
+      ball.rotation.z -= ballState.vel.x * dt * 0.45;
+
+      // Meninos correndo atrás da bola
+      const b1Target = ballState.pos.clone().add(new THREE.Vector3(-1.8, -0.45, -1.2));
+      const b2Target = ballState.pos.clone().add(new THREE.Vector3(1.9, -0.45, 1.3));
+      boy1.position.lerp(b1Target, Math.min(1, dt * 2.2));
+      boy2.position.lerp(b2Target, Math.min(1, dt * 2.0));
+      boy1.lookAt(ball.position.x, 0, ball.position.z);
+      boy2.lookAt(ball.position.x, 0, ball.position.z);
+      boy1.userData.legL.rotation.x = Math.sin(t * 10) * 0.55;
+      boy1.userData.legR.rotation.x = -Math.sin(t * 10) * 0.55;
+      boy2.userData.legL.rotation.x = Math.cos(t * 10) * 0.55;
+      boy2.userData.legR.rotation.x = -Math.cos(t * 10) * 0.55;
+
+      // Cachorros correndo e abanando o rabo
+      const d1Target = ballState.pos.clone().add(new THREE.Vector3(-2.6, -0.45, 2.2));
+      const d2Target = ballState.pos.clone().add(new THREE.Vector3(2.8, -0.45, -2.0));
+      dog1.position.lerp(d1Target, Math.min(1, dt * 2.8));
+      dog2.position.lerp(d2Target, Math.min(1, dt * 2.5));
+      dog1.lookAt(ball.position.x, 0, ball.position.z);
+      dog2.lookAt(ball.position.x, 0, ball.position.z);
+      dog1.userData.tail.rotation.z = Math.sin(t * 18) * 0.6;
+      dog2.userData.tail.rotation.z = Math.cos(t * 18) * 0.6;
+      dog1.userData.legs.forEach((leg, i) => { leg.rotation.x = Math.sin(t * 14 + i * 1.6) * 0.5; });
+      dog2.userData.legs.forEach((leg, i) => { leg.rotation.x = Math.cos(t * 14 + i * 1.6) * 0.5; });
+
+      controls.update();
+      renderer.render(scene, camera);
+    }
+
+    animate();
+  </script>
+</body>
+</html>
