@@ -1,0 +1,580 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GGJ 2014 3D — RORSCHACH (Visão do Cérebro)</title>
+  <style>
+    :root {
+      --bg: #050608;
+      --panel: rgba(10, 12, 16, 0.86);
+      --line: rgba(244, 244, 245, 0.16);
+      --ink: #f4f4f5;
+      --muted: #9ca3af;
+      --warn: #f59e0b;
+      --ok: #22c55e;
+    }
+
+    * { box-sizing: border-box; user-select: none; }
+
+    html, body {
+      margin: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+
+    #view {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+      cursor: grab;
+    }
+    #view:active { cursor: grabbing; }
+
+    .hud-top {
+      position: fixed;
+      top: 14px;
+      left: 14px;
+      right: 14px;
+      z-index: 10;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      padding: 10px 14px;
+      background: var(--panel);
+      border: 1px solid var(--line);
+      backdrop-filter: blur(8px);
+      font-size: 12px;
+    }
+
+    .modes { display: flex; gap: 6px; flex-wrap: wrap; }
+
+    button {
+      background: #111318;
+      color: var(--ink);
+      border: 1px solid var(--line);
+      padding: 6px 10px;
+      font-family: inherit;
+      font-size: 11px;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      cursor: pointer;
+    }
+    button.active {
+      background: var(--ink);
+      color: #050608;
+      border-color: var(--ink);
+      font-weight: 700;
+    }
+
+    .hud-bottom {
+      position: fixed;
+      left: 14px;
+      right: 14px;
+      bottom: 14px;
+      z-index: 10;
+      display: grid;
+      grid-template-columns: 1.4fr 1fr auto;
+      gap: 14px;
+      align-items: center;
+      padding: 12px 14px;
+      background: var(--panel);
+      border: 1px solid var(--line);
+      backdrop-filter: blur(8px);
+      font-size: 12px;
+    }
+
+    .quote { color: var(--ink); line-height: 1.45; }
+    .quote small { display: block; color: var(--muted); margin-top: 4px; }
+
+    .seals { display: flex; gap: 8px; flex-wrap: wrap; }
+    .seal {
+      padding: 5px 8px;
+      border: 1px solid var(--line);
+      color: var(--muted);
+      font-size: 11px;
+    }
+    .seal.locked {
+      border-color: var(--ok);
+      color: var(--ok);
+    }
+
+    .toast {
+      position: fixed;
+      top: 66px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 15;
+      padding: 7px 14px;
+      background: rgba(10, 12, 16, 0.94);
+      border: 1px solid var(--warn);
+      color: var(--warn);
+      font-size: 11px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      opacity: 0;
+      transition: opacity 0.25s ease;
+      pointer-events: none;
+    }
+    .toast.show { opacity: 1; }
+
+    @media (max-width: 820px) {
+      .hud-bottom { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <canvas id="view"></canvas>
+
+  <div class="toast" id="toast"></div>
+
+  <div class="hud-top">
+    <div><strong>GGJ 2014</strong> · CORTEX // <em>Visão de Cérebro Humano</em></div>
+    <div class="modes">
+      <button type="button" data-mode="0" class="active">[1] Ceticismo</button>
+      <button type="button" data-mode="1">[2] Culpa</button>
+      <button type="button" data-mode="2">[3] Paranoia</button>
+      <button type="button" id="btnAudio">Áudio: ON</button>
+      <button type="button" id="btnReset">Reset</button>
+    </div>
+  </div>
+
+  <div class="hud-bottom">
+    <div class="quote" id="transcript">
+      Carregando leitura cortical...
+      <small>Arraste para rotacionar o córtex · Clique ou Espaço para selar o foco</small>
+    </div>
+    <div class="seals" id="seals"></div>
+    <div id="statusTag">CORTEX V1/V4 · 0/3 SELADOS</div>
+  </div>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/"
+      }
+    }
+  </script>
+  <script type="module">
+    import * as THREE from 'three';
+    import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+    import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+    import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+    import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+    import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+
+    const MODES = [
+      {
+        id: 0,
+        name: 'Ceticismo',
+        line: '“V1 estável: sinal de borda sem carga afetiva. Apenas geometria residual.”',
+        fog: 0x07090d,
+        light: 0xd1d5db,
+        accent: new THREE.Color(0x9ca3af),
+        pulseSpeed: 1.8,
+        aberration: 0.0018,
+        noiseAmp: 0.22,
+        filterHz: 540,
+        droneHz: 65.41,
+      },
+      {
+        id: 1,
+        name: 'Culpa',
+        line: '“Ínsula ativa: o sulco replica o peso de uma omissão. Memória reescrita.”',
+        fog: 0x130c08,
+        light: 0xf59e0b,
+        accent: new THREE.Color(0xf59e0b),
+        pulseSpeed: 3.4,
+        aberration: 0.0042,
+        noiseAmp: 0.45,
+        filterHz: 1180,
+        droneHz: 73.42,
+      },
+      {
+        id: 2,
+        name: 'Paranoia',
+        line: '“Amígdala em disparo: cada dobra parece vigilância. O ponto cego pulsa.”',
+        fog: 0x150609,
+        light: 0xef4444,
+        accent: new THREE.Color(0xef4444),
+        pulseSpeed: 6.2,
+        aberration: 0.0085,
+        noiseAmp: 0.72,
+        filterHz: 2650,
+        droneHz: 55.0,
+      },
+    ];
+
+    const SEALS = [
+      { id: 'S1', label: 'LOBO-01 · V1', reqMode: 0, yaw: 0.0, pitch: 0.0, tol: 0.36 },
+      { id: 'S2', label: 'LOBO-02 · ÍNSULA', reqMode: 1, yaw: 1.55, pitch: 0.32, tol: 0.38 },
+      { id: 'S3', label: 'LOBO-03 · AMÍGDALA', reqMode: 2, yaw: -1.45, pitch: -0.32, tol: 0.38 },
+    ];
+
+    const canvas = document.getElementById('view');
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.08;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x050608);
+    scene.fog = new THREE.FogExp2(MODES[0].fog, 0.042);
+
+    const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 120);
+    camera.position.set(0, 0.3, 8.8);
+
+    // Shader de visão cortical (divisão hemisférica, aberração cromática periférica, vinheta e escotoma)
+    const CortexVisionShader = {
+      uniforms: {
+        tDiffuse: { value: null },
+        uTime: { value: 0 },
+        uAberration: { value: 0.0018 },
+        uNoiseAmp: { value: 0.22 },
+        uTint: { value: new THREE.Color(0x9ca3af) },
+      },
+      vertexShader: `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform sampler2D tDiffuse;
+        uniform float uTime;
+        uniform float uAberration;
+        uniform float uNoiseAmp;
+        uniform vec3 uTint;
+        varying vec2 vUv;
+
+        float hash(vec2 p) {
+          return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+        }
+
+        void main() {
+          vec2 p = vUv - 0.5;
+          float r = length(p);
+
+          // Distorção radial de campo visual humano
+          vec2 dir = r > 0.0001 ? p / r : vec2(0.0);
+          float warp = r * r * uAberration * 26.0;
+          vec2 uvR = vUv + dir * (warp + uAberration);
+          vec2 uvG = vUv + dir * warp;
+          vec2 uvB = vUv - dir * (warp + uAberration);
+
+          float cr = texture2D(tDiffuse, uvR).r;
+          float cg = texture2D(tDiffuse, uvG).g;
+          float cb = texture2D(tDiffuse, uvB).b;
+          vec3 col = vec3(cr, cg, cb);
+
+          // Fissura inter-hemisférica sutil no centro do campo
+          float fissure = smoothstep(0.006, 0.0, abs(p.x)) * (0.35 + 0.25 * sin(uTime * 3.0 + p.y * 18.0));
+          col *= (1.0 - fissure * 0.45);
+
+          // Ondulação cortical / ruído de disparo neural
+          float grain = (hash(vUv * 420.0 + uTime * 17.0) - 0.5) * 0.08 * (0.4 + uNoiseAmp);
+          float wave = 0.5 + 0.5 * sin(r * 26.0 - uTime * 4.2);
+          col += uTint * wave * 0.06 * uNoiseAmp + grain;
+
+          // Vinheta anatômica
+          float vig = smoothstep(0.82, 0.28, r);
+          col *= mix(0.28, 1.08, vig);
+
+          gl_FragColor = vec4(max(col, 0.0), 1.0);
+        }
+      `,
+    };
+
+    const composer = new EffectComposer(renderer);
+    composer.addPass(new RenderPass(scene, camera));
+    const bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.42, 0.45, 0.72);
+    composer.addPass(bloom);
+    const cortexPass = new ShaderPass(CortexVisionShader);
+    composer.addPass(cortexPass);
+    composer.addPass(new OutputPass());
+
+    // Iluminação
+    scene.add(new THREE.AmbientLight(0x3f3f46, 0.75));
+    const keyLight = new THREE.SpotLight(0xe5e7eb, 42, 36, Math.PI / 4, 0.65, 1.35);
+    keyLight.position.set(5, 8, 7);
+    scene.add(keyLight);
+    const rimLight = new THREE.PointLight(0x9ca3af, 14, 24, 1.5);
+    rimLight.position.set(-6, -3, -4);
+    scene.add(rimLight);
+
+    // Córtex humano procedural (dois hemisférios com sulcos/giros deslocados)
+    const brainGroup = new THREE.Group();
+    const brainMat = new THREE.MeshStandardMaterial({
+      color: 0x27272a,
+      roughness: 0.48,
+      metalness: 0.35,
+      emissive: 0x111827,
+      emissiveIntensity: 0.45,
+    });
+
+    const hemispheres = [-1, 1].map((side) => {
+      const geo = new THREE.SphereGeometry(1.75, 64, 48);
+      geo.scale(0.72, 0.88, 1.28);
+      const pos = geo.attributes.position;
+      const orig = new Float32Array(pos.array);
+
+      for (let i = 0; i < pos.count; i++) {
+        const i3 = i * 3;
+        const x = orig[i3], y = orig[i3 + 1], z = orig[i3 + 2];
+        // Sulcos e giros (dobras corticais)
+        const gyri =
+          Math.sin(x * 5.2 + z * 3.1) *
+          Math.cos(y * 4.8 - z * 2.4) *
+          Math.sin((x + y + z) * 3.7);
+        const fold = 1.0 + gyri * 0.14;
+        pos.array[i3] = x * fold;
+        pos.array[i3 + 1] = y * fold;
+        pos.array[i3 + 2] = z * fold;
+      }
+      geo.computeVertexNormals();
+
+      const mesh = new THREE.Mesh(geo, brainMat);
+      mesh.position.x = side * 0.92;
+      brainGroup.add(mesh);
+      return { mesh, geo, orig };
+    });
+
+    // Feixes sinápticos (linhas orbitais pulsantes ao redor do córtex)
+    const synapseCount = 180;
+    const synPositions = new Float32Array(synapseCount * 3);
+    for (let i = 0; i < synapseCount; i++) {
+      const u = Math.random() * Math.PI * 2;
+      const v = Math.acos(2 * Math.random() - 1);
+      const r = 2.65 + Math.random() * 0.45;
+      synPositions[i * 3] = r * Math.sin(v) * Math.cos(u);
+      synPositions[i * 3 + 1] = r * Math.cos(v) * 0.85;
+      synPositions[i * 3 + 2] = r * Math.sin(v) * Math.sin(u) * 1.15;
+    }
+    const synGeo = new THREE.BufferGeometry();
+    synGeo.setAttribute('position', new THREE.BufferAttribute(synPositions, 3));
+    const synPoints = new THREE.Points(
+      synGeo,
+      new THREE.PointsMaterial({ color: 0xe5e7eb, size: 0.08, transparent: true, opacity: 0.72 })
+    );
+    brainGroup.add(synPoints);
+    scene.add(brainGroup);
+
+    // Marcadores de selos (V1, Ínsula, Amígdala)
+    const sealMarkers = SEALS.map((s) => {
+      const m = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.24, 0),
+        new THREE.MeshBasicMaterial({ color: 0x6b7280 })
+      );
+      const v = new THREE.Vector3(0, 0, 3.35).applyEuler(new THREE.Euler(s.pitch, s.yaw, 0, 'YXZ'));
+      m.position.copy(v);
+      scene.add(m);
+      return { seal: s, mesh: m, locked: false };
+    });
+
+    // Áudio diegético
+    let audioCtx = null, droneOsc = null, droneFilter = null, audioOn = true;
+    function initAudio() {
+      if (audioCtx || !audioOn) return;
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      audioCtx = new AC();
+      droneOsc = audioCtx.createOscillator();
+      droneFilter = audioCtx.createBiquadFilter();
+      const gain = audioCtx.createGain();
+      droneOsc.type = 'sawtooth';
+      droneOsc.frequency.value = MODES[0].droneHz;
+      droneFilter.type = 'lowpass';
+      droneFilter.frequency.value = MODES[0].filterHz;
+      gain.gain.value = 0.032;
+      droneOsc.connect(droneFilter);
+      droneFilter.connect(gain);
+      gain.connect(audioCtx.destination);
+      droneOsc.start();
+    }
+
+    function playLockCue() {
+      if (!audioOn) return;
+      initAudio();
+      if (!audioCtx) return;
+      const now = audioCtx.currentTime;
+      const o = audioCtx.createOscillator();
+      const g = audioCtx.createGain();
+      o.type = 'triangle';
+      o.frequency.setValueAtTime(520, now);
+      o.frequency.exponentialRampToValueAtTime(880, now + 0.16);
+      g.gain.setValueAtTime(0.06, now);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.22);
+      o.connect(g); g.connect(audioCtx.destination);
+      o.start(now); o.stop(now + 0.24);
+    }
+
+    // Estado e UI
+    let modeIdx = 0;
+    let yaw = 0.55, pitch = 0.18;
+    let dragging = false, lastX = 0, lastY = 0, moved = 0;
+    let elapsed = 0;
+
+    const transcriptEl = document.getElementById('transcript');
+    const sealsEl = document.getElementById('seals');
+    const statusTagEl = document.getElementById('statusTag');
+    const toastEl = document.getElementById('toast');
+    const modeButtons = [...document.querySelectorAll('[data-mode]')];
+
+    function showToast(msg) {
+      toastEl.textContent = msg;
+      toastEl.classList.add('show');
+      clearTimeout(showToast._t);
+      showToast._t = setTimeout(() => toastEl.classList.remove('show'), 1600);
+    }
+
+    function renderSealsUI() {
+      sealsEl.innerHTML = sealMarkers.map(({ seal, locked }) =>
+        `<div class="seal ${locked ? 'locked' : ''}">${locked ? '✓ ' : ''}${seal.label} [${MODES[seal.reqMode].name}]</div>`
+      ).join('');
+      const count = sealMarkers.filter(x => x.locked).length;
+      statusTagEl.textContent = count === sealMarkers.length
+        ? 'CORTEX ALINHADO · 3/3'
+        : `CORTEX V1/V4 · ${count}/3 SELADOS`;
+    }
+
+    function setMode(idx) {
+      modeIdx = idx;
+      const m = MODES[idx];
+      modeButtons.forEach((b, i) => b.classList.toggle('active', i === idx));
+      transcriptEl.childNodes[0].textContent = m.line;
+      scene.fog.color.setHex(m.fog);
+      keyLight.color.setHex(m.light);
+      rimLight.color.copy(m.accent);
+      synPoints.material.color.copy(m.accent);
+      cortexPass.uniforms.uAberration.value = m.aberration;
+      cortexPass.uniforms.uNoiseAmp.value = m.noiseAmp;
+      cortexPass.uniforms.uTint.value.copy(m.accent);
+      if (droneOsc && droneFilter && audioCtx) {
+        const now = audioCtx.currentTime;
+        droneOsc.frequency.setTargetAtTime(m.droneHz, now, 0.12);
+        droneFilter.frequency.setTargetAtTime(m.filterHz, now, 0.12);
+      }
+      initAudio();
+    }
+
+    function angleDiff(a, b) {
+      let d = (a - b) % (Math.PI * 2);
+      if (d > Math.PI) d -= Math.PI * 2;
+      if (d < -Math.PI) d += Math.PI * 2;
+      return Math.abs(d);
+    }
+
+    function trySealEvidence() {
+      let hit = false;
+      for (const item of sealMarkers) {
+        if (item.locked) continue;
+        const s = item.seal;
+        if (s.reqMode === modeIdx && angleDiff(yaw, s.yaw) < s.tol && Math.abs(pitch - s.pitch) < s.tol) {
+          item.locked = true;
+          item.mesh.material.color.setHex(0x22c55e);
+          hit = true;
+          playLockCue();
+          showToast(`${s.label} selado sob ${MODES[modeIdx].name}`);
+        }
+      }
+      if (!hit) {
+        const pending = sealMarkers.find(x => !x.locked);
+        if (pending) {
+          showToast(`Alinhe em ${MODES[pending.seal.reqMode].name} (yaw ${pending.seal.yaw.toFixed(1)}, pitch ${pending.seal.pitch.toFixed(1)})`);
+        }
+      }
+      renderSealsUI();
+    }
+
+    modeButtons.forEach((btn) => btn.addEventListener('click', () => setMode(+btn.dataset.mode)));
+
+    document.getElementById('btnAudio').addEventListener('click', (e) => {
+      audioOn = !audioOn;
+      e.target.textContent = audioOn ? 'Áudio: ON' : 'Áudio: OFF';
+      if (audioOn) initAudio();
+      else if (audioCtx) { audioCtx.close(); audioCtx = null; droneOsc = null; }
+    });
+
+    document.getElementById('btnReset').addEventListener('click', () => {
+      yaw = 0.55; pitch = 0.18;
+      sealMarkers.forEach(x => { x.locked = false; x.mesh.material.color.setHex(0x6b7280); });
+      setMode(0);
+      renderSealsUI();
+    });
+
+    window.addEventListener('keydown', (e) => {
+      if (e.key === '1') setMode(0);
+      if (e.key === '2') setMode(1);
+      if (e.key === '3') setMode(2);
+      if (e.key === ' ') { e.preventDefault(); trySealEvidence(); }
+    });
+
+    canvas.addEventListener('pointerdown', (e) => {
+      dragging = true; lastX = e.clientX; lastY = e.clientY; moved = 0; initAudio();
+    });
+    window.addEventListener('pointerup', () => {
+      if (dragging && moved < 6) trySealEvidence();
+      dragging = false;
+    });
+    window.addEventListener('pointermove', (e) => {
+      if (!dragging) return;
+      const dx = e.clientX - lastX, dy = e.clientY - lastY;
+      lastX = e.clientX; lastY = e.clientY;
+      moved += Math.hypot(dx, dy);
+      yaw += dx * 0.006;
+      pitch = Math.max(-1.05, Math.min(1.05, pitch + dy * 0.005));
+    });
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      composer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    let last = performance.now();
+    function animate(now) {
+      const dt = Math.min(0.05, (now - last) / 1000);
+      last = now;
+      elapsed += dt;
+
+      const m = MODES[modeIdx];
+      cortexPass.uniforms.uTime.value = elapsed;
+
+      // Respiração cortical sutil nos dois hemisférios
+      const breath = 1.0 + Math.sin(elapsed * m.pulseSpeed) * 0.035;
+      hemispheres.forEach(({ mesh }, idx) => {
+        mesh.scale.set(0.72 * breath, 0.88 * breath, 1.28 * breath);
+        mesh.rotation.z = Math.sin(elapsed * 0.9 + idx) * 0.03;
+      });
+      synPoints.rotation.y = elapsed * 0.14 * m.pulseSpeed * 0.4;
+
+      brainGroup.rotation.set(pitch, yaw, 0, 'YXZ');
+
+      sealMarkers.forEach(({ seal, mesh, locked }) => {
+        const match = seal.reqMode === modeIdx;
+        const s = locked ? 1.25 : match ? 1.15 + Math.sin(elapsed * 8) * 0.2 : 0.75;
+        mesh.scale.setScalar(s);
+        if (!locked) mesh.material.color.setHex(match ? m.accent.getHex() : 0x4b5563);
+      });
+
+      composer.render();
+      requestAnimationFrame(animate);
+    }
+
+    setMode(0);
+    renderSealsUI();
+    requestAnimationFrame(animate);
+  </script>
+</body>
+</html>

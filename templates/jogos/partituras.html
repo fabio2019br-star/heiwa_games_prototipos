@@ -1,0 +1,459 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sistema de Partituras — HTML Studio</title>
+  <style>
+    :root {
+      --bg: #0b101b;
+      --panel: #131b2e;
+      --border: #2c3e63;
+      --ink: #eef4ff;
+      --muted: #93a7c9;
+      --accent: #38bdf8;
+      --staff: #cbd5e1;
+      --note: #f8fafc;
+      --active: #facc15;
+    }
+
+    body.minimal {
+      --bg: #f6f7f9;
+      --panel: #ffffff;
+      --border: #d1d5db;
+      --ink: #111827;
+      --muted: #6b7280;
+      --accent: #111827;
+      --staff: #111827;
+      --note: #111827;
+      --active: #0284c7;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: "Inter", "Segoe UI", system-ui, sans-serif;
+      padding: 14px;
+      display: grid;
+      place-items: center;
+    }
+
+    .app {
+      width: min(1140px, 100%);
+      background: var(--panel);
+      border: 1.5px solid var(--border);
+      border-radius: 16px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      box-shadow: 0 20px 45px rgba(0, 0, 0, 0.35);
+    }
+
+    .top {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .title {
+      font-weight: 900;
+      font-size: 17px;
+      letter-spacing: 0.03em;
+    }
+
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+    }
+
+    select, input[type="number"], input[type="text"], button {
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 700;
+      border-radius: 9px;
+      border: 1.5px solid var(--border);
+      background: rgba(9, 13, 24, 0.75);
+      color: var(--ink);
+      padding: 6px 10px;
+    }
+
+    body.minimal select,
+    body.minimal input,
+    body.minimal button {
+      background: #fff;
+    }
+
+    button { cursor: pointer; }
+    button.primary { background: #0284c7; border-color: #38bdf8; color: #fff; }
+    button.warn { background: #b45309; border-color: #fbbf24; color: #fff; }
+    body.minimal button.primary,
+    body.minimal button.warn { background: #111827; border-color: #111827; color: #fff; }
+
+    .score-wrap {
+      background: #ffffff;
+      color: #0f172a;
+      border: 2px solid var(--border);
+      border-radius: 12px;
+      padding: 10px;
+      overflow-x: auto;
+    }
+
+    svg#scoreSvg {
+      display: block;
+      min-width: 920px;
+      width: 100%;
+      height: auto;
+      cursor: crosshair;
+      user-select: none;
+    }
+
+    .editor-row {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 8px;
+    }
+
+    .hint {
+      font-size: 12px;
+      color: var(--muted);
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    @media print {
+      body { background: #fff; padding: 0; }
+      .app { border: none; box-shadow: none; background: #fff; width: 100%; }
+      .top, .editor-row, .hint { display: none !important; }
+      .score-wrap { border: none; padding: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="top">
+      <div class="title">🎼 Sistema de Partituras</div>
+      <div class="toolbar">
+        <select id="presetSelect" onchange="loadPreset(this.value)">
+          <option value="frere">Frère Jacques</option>
+          <option value="ode">Ode à Alegria</option>
+          <option value="asa">Escala / Arpejo</option>
+          <option value="bossa">Levada Modal (Jazz/Samba)</option>
+        </select>
+
+        <select id="durSelect" title="Duração da nova nota">
+          <option value="1">Semínima (1)</option>
+          <option value="0.5">Colcheia (1/2)</option>
+          <option value="2">Mínima (2)</option>
+          <option value="4">Semibreve (4)</option>
+        </select>
+
+        <select id="instSelect" title="Timbre">
+          <option value="piano">Piano</option>
+          <option value="guitar">Violão / Corda</option>
+        </select>
+
+        <label style="font-size:12px;font-weight:700;">
+          BPM <input id="bpmInput" type="number" min="40" max="220" value="100" style="width:68px;" />
+        </label>
+
+        <button type="button" class="primary" id="btnPlay" onclick="togglePlay()">▶ Tocar</button>
+        <button type="button" onclick="stopPlay()">■ Parar</button>
+        <button type="button" class="warn" onclick="undoNote()">↩ Desfazer</button>
+        <button type="button" onclick="clearScore()">Limpar</button>
+        <button type="button" onclick="exportJson()">Exportar JSON</button>
+        <button type="button" onclick="window.print()">Imprimir</button>
+        <button type="button" onclick="toggleMinimal()">◻ Minimalista</button>
+      </div>
+    </div>
+
+    <div class="score-wrap">
+      <svg id="scoreSvg" viewBox="0 0 1060 270" aria-label="Partitura"></svg>
+    </div>
+
+    <div class="editor-row">
+      <input id="abcInput" type="text" placeholder="Ex.: C4 D4 E4 C4 | E4 F4 G4 | G4 A4 G4 F4 E4 C4" />
+      <button type="button" onclick="applyTextScore()">Aplicar Texto</button>
+    </div>
+
+    <div class="hint">
+      <span>Clique na pauta para adicionar notas · Clique numa nota existente para remover</span>
+      <span id="statusText">Pronto</span>
+    </div>
+  </div>
+
+  <script>
+    // Posição vertical na pauta (0 = linha inferior E4, 8 = linha superior F5)
+    const DIATONIC = [
+      { name: "C4", step: -2, midi: 60 },
+      { name: "D4", step: -1, midi: 62 },
+      { name: "E4", step: 0,  midi: 64 },
+      { name: "F4", step: 1,  midi: 65 },
+      { name: "G4", step: 2,  midi: 67 },
+      { name: "A4", step: 3,  midi: 69 },
+      { name: "B4", step: 4,  midi: 71 },
+      { name: "C5", step: 5,  midi: 72 },
+      { name: "D5", step: 6,  midi: 74 },
+      { name: "E5", step: 7,  midi: 76 },
+      { name: "F5", step: 8,  midi: 77 },
+      { name: "G5", step: 9,  midi: 79 }
+    ];
+
+    const PRESETS = {
+      frere: [
+        { n: "C4", d: 1 }, { n: "D4", d: 1 }, { n: "E4", d: 1 }, { n: "C4", d: 1 },
+        { n: "C4", d: 1 }, { n: "D4", d: 1 }, { n: "E4", d: 1 }, { n: "C4", d: 1 },
+        { n: "E4", d: 1 }, { n: "F4", d: 1 }, { n: "G4", d: 2 },
+        { n: "E4", d: 1 }, { n: "F4", d: 1 }, { n: "G4", d: 2 }
+      ],
+      ode: [
+        { n: "E4", d: 1 }, { n: "E4", d: 1 }, { n: "F4", d: 1 }, { n: "G4", d: 1 },
+        { n: "G4", d: 1 }, { n: "F4", d: 1 }, { n: "E4", d: 1 }, { n: "D4", d: 1 },
+        { n: "C4", d: 1 }, { n: "C4", d: 1 }, { n: "D4", d: 1 }, { n: "E4", d: 1 },
+        { n: "E4", d: 1.5 }, { n: "D4", d: 0.5 }, { n: "D4", d: 2 }
+      ],
+      asa: [
+        { n: "C4", d: 1 }, { n: "D4", d: 1 }, { n: "E4", d: 1 }, { n: "F4", d: 1 },
+        { n: "G4", d: 1 }, { n: "A4", d: 1 }, { n: "B4", d: 1 }, { n: "C5", d: 2 }
+      ],
+      bossa: [
+        { n: "E4", d: 0.5 }, { n: "G4", d: 0.5 }, { n: "B4", d: 1 }, { n: "A4", d: 0.5 }, { n: "G4", d: 1.5 },
+        { n: "D4", d: 0.5 }, { n: "F4", d: 0.5 }, { n: "A4", d: 1 }, { n: "G4", d: 0.5 }, { n: "F4", d: 1.5 }
+      ]
+    };
+
+    const STAFF_TOP = 80;
+    const LINE_GAP = 14; // espaço entre linhas (meio passo = 7px)
+    const START_X = 115;
+    const STEP_X = 56;
+
+    let notes = structuredClone(PRESETS.frere);
+    let playIdx = -1;
+    let playing = false;
+    let timer = null;
+    let audioCtx = null;
+
+    const svg = document.getElementById("scoreSvg");
+
+    function stepToY(step) {
+      // step 0 = linha 5 (inferior: STAFF_TOP + 4 * LINE_GAP)
+      return STAFF_TOP + 4 * LINE_GAP - step * (LINE_GAP / 2);
+    }
+
+    function yToStep(y) {
+      const raw = (STAFF_TOP + 4 * LINE_GAP - y) / (LINE_GAP / 2);
+      return Math.max(-2, Math.min(9, Math.round(raw)));
+    }
+
+    function renderScore() {
+      const width = Math.max(1060, START_X + notes.length * STEP_X + 90);
+      svg.setAttribute("viewBox", `0 0 ${width} 270`);
+      const parts = [];
+
+      // 5 linhas da pauta
+      for (let l = 0; l < 5; l++) {
+        const y = STAFF_TOP + l * LINE_GAP;
+        parts.push(`<line x1="28" y1="${y}" x2="${width - 24}" y2="${y}" stroke="#1e293b" stroke-width="1.6" />`);
+      }
+
+      // Clave de Sol estilizada
+      parts.push(`<text x="40" y="${STAFF_TOP + 58}" font-size="74" font-family="Georgia, serif" fill="#0f172a">𝄞</text>`);
+
+      // Compassos (a cada 4 tempos)
+      let beatAcc = 0;
+      notes.forEach((nt, i) => {
+        const info = DIATONIC.find(d => d.name === nt.n) || DIATONIC[2];
+        const x = START_X + i * STEP_X;
+        const y = stepToY(info.step);
+        const isCurrent = i === playIdx;
+        const color = isCurrent ? "#d97706" : "#0f172a";
+
+        // Barra de compasso visual
+        if (beatAcc > 0 && Math.abs(beatAcc % 4) < 0.01) {
+          parts.push(`<line x1="${x - 24}" y1="${STAFF_TOP}" x2="${x - 24}" y2="${STAFF_TOP + 4 * LINE_GAP}" stroke="#475569" stroke-width="1.4" />`);
+        }
+        beatAcc += nt.d;
+
+        // Linhas suplementares (Dó4 e Lá5/Sol5)
+        if (info.step <= -2) {
+          parts.push(`<line x1="${x - 16}" y1="${stepToY(-2)}" x2="${x + 16}" y2="${stepToY(-2)}" stroke="#0f172a" stroke-width="1.6" />`);
+        }
+        if (info.step >= 8) {
+          parts.push(`<line x1="${x - 16}" y1="${stepToY(8)}" x2="${x + 16}" y2="${stepToY(8)}" stroke="#0f172a" stroke-width="1.6" />`);
+        }
+
+        // Cabeça da nota
+        const hollow = nt.d >= 2;
+        parts.push(`
+          <g class="note-hit" data-idx="${i}" style="cursor:pointer;">
+            <ellipse cx="${x}" cy="${y}" rx="9.5" ry="6.8" transform="rotate(-18 ${x} ${y})"
+              fill="${hollow ? "#ffffff" : color}" stroke="${color}" stroke-width="2.4" />
+            ${nt.d < 4 ? `<line x1="${x + 8.5}" y1="${y}" x2="${x + 8.5}" y2="${y - 42}" stroke="${color}" stroke-width="2" />` : ""}
+            ${nt.d <= 0.5 ? `<path d="M ${x + 8.5} ${y - 42} Q ${x + 22} ${y - 32} ${x + 16} ${y - 18}" fill="none" stroke="${color}" stroke-width="2.2" />` : ""}
+            <text x="${x}" y="${STAFF_TOP + 4 * LINE_GAP + 34}" text-anchor="middle" font-size="12" font-weight="700" fill="#334155">${nt.n}</text>
+          </g>
+        `);
+      });
+
+      parts.push(`<line x1="${width - 26}" y1="${STAFF_TOP}" x2="${width - 26}" y2="${STAFF_TOP + 4 * LINE_GAP}" stroke="#0f172a" stroke-width="3" />`);
+      svg.innerHTML = parts.join("");
+
+      svg.querySelectorAll(".note-hit").forEach(el => {
+        el.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          const idx = +el.dataset.idx;
+          notes.splice(idx, 1);
+          renderScore();
+          syncTextInput();
+          setStatus(`Nota removida (posição ${idx + 1})`);
+        });
+      });
+    }
+
+    svg.addEventListener("click", (ev) => {
+      const rect = svg.getBoundingClientRect();
+      const vb = svg.viewBox.baseVal;
+      const y = ((ev.clientY - rect.top) / rect.height) * vb.height;
+      const step = yToStep(y);
+      const info = DIATONIC.find(d => d.step === step) || DIATONIC[2];
+      const dur = +document.getElementById("durSelect").value || 1;
+      notes.push({ n: info.name, d: dur });
+      renderScore();
+      syncTextInput();
+      playMidi(info.midi, 0.45);
+      setStatus(`Adicionada ${info.name}`);
+    });
+
+    function syncTextInput() {
+      document.getElementById("abcInput").value = notes.map(n => `${n.n}:${n.d}`).join(" ");
+    }
+
+    function applyTextScore() {
+      const raw = document.getElementById("abcInput").value.trim();
+      if (!raw) return;
+      const parsed = raw.split(/[\s|]+/).filter(Boolean).map(tok => {
+        const [namePart, durPart] = tok.split(":");
+        const up = namePart.toUpperCase();
+        const found = DIATONIC.find(d => d.name === up) || DIATONIC[2];
+        const d = parseFloat(durPart);
+        return { n: found.name, d: Number.isFinite(d) && d > 0 ? d : 1 };
+      });
+      notes = parsed;
+      playIdx = -1;
+      renderScore();
+      setStatus(`Partitura atualizada (${notes.length} notas)`);
+    }
+
+    function loadPreset(key) {
+      stopPlay();
+      notes = structuredClone(PRESETS[key] || PRESETS.frere);
+      playIdx = -1;
+      renderScore();
+      syncTextInput();
+    }
+
+    function undoNote() {
+      notes.pop();
+      renderScore();
+      syncTextInput();
+    }
+
+    function clearScore() {
+      stopPlay();
+      notes = [];
+      playIdx = -1;
+      renderScore();
+      syncTextInput();
+    }
+
+    function exportJson() {
+      const blob = new Blob([JSON.stringify({ bpm: +bpmInput.value, notes }, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "partitura.json";
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+
+    function toggleMinimal() {
+      document.body.classList.toggle("minimal");
+    }
+
+    function ensureAudio() {
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      if (audioCtx.state === "suspended") audioCtx.resume();
+    }
+
+    function playMidi(midi, durSec) {
+      ensureAudio();
+      const inst = document.getElementById("instSelect").value;
+      const now = audioCtx.currentTime;
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      const freq = 440 * Math.pow(2, (midi - 69) / 12);
+
+      osc.type = inst === "guitar" ? "sawtooth" : "triangle";
+      osc.frequency.setValueAtTime(freq, now);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.exponentialRampToValueAtTime(inst === "guitar" ? 0.14 : 0.24, now + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + durSec);
+
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start(now);
+      osc.stop(now + durSec + 0.02);
+    }
+
+    function togglePlay() {
+      if (playing) { stopPlay(); return; }
+      if (!notes.length) return;
+      playing = true;
+      playIdx = 0;
+      document.getElementById("btnPlay").textContent = "⏸ Pausar";
+
+      const tick = () => {
+        if (!playing || playIdx >= notes.length) {
+          stopPlay();
+          playIdx = -1;
+          renderScore();
+          return;
+        }
+        const nt = notes[playIdx];
+        const info = DIATONIC.find(d => d.name === nt.n) || DIATONIC[2];
+        const bpm = +document.getElementById("bpmInput").value || 100;
+        const beatMs = 60000 / bpm;
+        renderScore();
+        playMidi(info.midi, Math.max(0.18, nt.d * (beatMs / 1000) * 0.9));
+        setStatus(`A tocar: ${nt.n} (${playIdx + 1}/${notes.length})`);
+        playIdx++;
+        timer = setTimeout(tick, nt.d * beatMs);
+      };
+      tick();
+    }
+
+    function stopPlay() {
+      playing = false;
+      clearTimeout(timer);
+      document.getElementById("btnPlay").textContent = "▶ Tocar";
+    }
+
+    function setStatus(msg) {
+      document.getElementById("statusText").textContent = msg;
+    }
+
+    renderScore();
+    syncTextInput();
+  </script>
+</body>
+</html>

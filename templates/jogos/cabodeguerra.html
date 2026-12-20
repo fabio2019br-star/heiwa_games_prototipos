@@ -1,0 +1,722 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tether Protocol — Resgate Cooperativo</title>
+  <style>
+    :root {
+      --bg: #050811;
+      --panel: rgba(13, 19, 34, 0.88);
+      --border: rgba(148, 163, 184, 0.22);
+      --ink: #f8fafc;
+      --muted: #94a3b8;
+      --p1: #38bdf8;
+      --p2: #fbbf24;
+      --ok: #22c55e;
+      --danger: #ef4444;
+      --cable: #a855f7;
+    }
+
+    * { box-sizing: border-box; user-select: none; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background:
+        radial-gradient(circle at 20% 15%, rgba(56, 189, 248, 0.12), transparent 40%),
+        radial-gradient(circle at 80% 80%, rgba(168, 85, 247, 0.12), transparent 45%),
+        var(--bg);
+      color: var(--ink);
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      padding: 12px;
+    }
+
+    .hud {
+      width: min(980px, 100%);
+      display: grid;
+      grid-template-columns: repeat(4, 1fr) auto;
+      gap: 8px;
+      align-items: center;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 10px 14px;
+      backdrop-filter: blur(8px);
+    }
+
+    .stat {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      min-width: 0;
+    }
+
+    .stat-label {
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--muted);
+      display: flex;
+      justify-content: space-between;
+    }
+
+    .bar {
+      height: 7px;
+      background: rgba(15, 23, 42, 0.9);
+      border-radius: 999px;
+      overflow: hidden;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+    }
+
+    .bar > i {
+      display: block;
+      height: 100%;
+      width: 0%;
+      transition: width 0.08s linear, background-color 0.12s linear;
+    }
+
+    .hud-actions {
+      display: flex;
+      gap: 6px;
+    }
+
+    button {
+      background: rgba(30, 41, 59, 0.9);
+      color: var(--ink);
+      border: 1px solid rgba(148, 163, 184, 0.35);
+      border-radius: 9px;
+      padding: 7px 11px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    button:hover { border-color: var(--p1); }
+    button:active { transform: translateY(1px); }
+
+    .frame {
+      position: relative;
+      width: min(980px, 100%);
+      border-radius: 16px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+      background: #070b16;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: auto;
+      aspect-ratio: 16 / 9;
+      touch-action: none;
+    }
+
+    .legend {
+      width: min(980px, 100%);
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--muted);
+      padding: 0 4px;
+    }
+
+    .dot {
+      display: inline-block;
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      margin-right: 4px;
+      vertical-align: middle;
+    }
+
+    @media (max-width: 760px) {
+      .hud { grid-template-columns: repeat(2, 1fr); }
+      .hud-actions { grid-column: 1 / -1; justify-content: flex-end; }
+    }
+  </style>
+</head>
+<body>
+  <div class="hud">
+    <div class="stat">
+      <div class="stat-label"><span>Tensão do Cabo</span><span id="tensionText">0%</span></div>
+      <div class="bar"><i id="tensionBar" style="background:#a855f7;"></i></div>
+    </div>
+    <div class="stat">
+      <div class="stat-label"><span>Integridade</span><span id="hullText">100%</span></div>
+      <div class="bar"><i id="hullBar" style="width:100%;background:#22c55e;"></i></div>
+    </div>
+    <div class="stat">
+      <div class="stat-label"><span>Extração</span><span id="extractText">0%</span></div>
+      <div class="bar"><i id="extractBar" style="background:#38bdf8;"></i></div>
+    </div>
+    <div class="stat">
+      <div class="stat-label"><span>Setor / Tempo</span><span id="sectorText">01 · 00.0s</span></div>
+      <div class="bar"><i id="timeBar" style="width:100%;background:#fbbf24;"></i></div>
+    </div>
+    <div class="hud-actions">
+      <button id="btnAudio" type="button">Som: ON</button>
+      <button id="btnPause" type="button">Pausar</button>
+      <button id="btnReset" type="button">Reiniciar</button>
+    </div>
+  </div>
+
+  <div class="frame">
+    <canvas id="gameCanvas" width="960" height="540"></canvas>
+  </div>
+
+  <div class="legend">
+    <div>
+      <span class="dot" style="background:#38bdf8;"></span>Astro 1: <b>WASD</b>
+      &nbsp;&nbsp;
+      <span class="dot" style="background:#fbbf24;"></span>Astro 2: <b>Setas</b>
+      &nbsp;&nbsp;
+      <b>Espaço</b>: Pulso de ancoragem (reduz tração)
+    </div>
+    <div>Ambos precisam permanecer dentro da cápsula para extrair.</div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+
+    const ROPE_REST_LENGTH = 135;
+    const ROPE_MAX_LENGTH = 250;
+    const MAX_TIME = 75;
+
+    const ui = {
+      tensionText: document.getElementById('tensionText'),
+      tensionBar: document.getElementById('tensionBar'),
+      hullText: document.getElementById('hullText'),
+      hullBar: document.getElementById('hullBar'),
+      extractText: document.getElementById('extractText'),
+      extractBar: document.getElementById('extractBar'),
+      sectorText: document.getElementById('sectorText'),
+      timeBar: document.getElementById('timeBar'),
+      btnAudio: document.getElementById('btnAudio'),
+      btnPause: document.getElementById('btnPause'),
+      btnReset: document.getElementById('btnReset'),
+    };
+
+    // --- Áudio sintetizado (Web Audio API) ---
+    let audioCtx = null;
+    let soundEnabled = true;
+    let lastBeep = 0;
+
+    function ensureAudio() {
+      if (!soundEnabled) return null;
+      if (!audioCtx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (AC) audioCtx = new AC();
+      }
+      if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+      return audioCtx;
+    }
+
+    function playTone(freq, dur = 0.12, type = 'sine', vol = 0.06, slideTo = null) {
+      const ac = ensureAudio();
+      if (!ac) return;
+      const now = ac.currentTime;
+      const osc = ac.createOscillator();
+      const gain = ac.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, now);
+      if (slideTo) osc.frequency.exponentialRampToValueAtTime(slideTo, now + dur);
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(vol, now + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+      osc.connect(gain);
+      gain.connect(ac.destination);
+      osc.start(now);
+      osc.stop(now + dur + 0.02);
+    }
+
+    // --- Estrelas de fundo ---
+    const stars = Array.from({ length: 90 }, () => ({
+      x: Math.random() * canvas.width,
+      y: Math.random() * canvas.height,
+      r: 0.7 + Math.random() * 1.8,
+      tw: Math.random() * Math.PI * 2,
+      sp: 0.08 + Math.random() * 0.25,
+    }));
+
+    const LEVELS = [
+      {
+        p1: { x: 150, y: 170 },
+        p2: { x: 150, y: 340 },
+        goal: { x: 825, y: 270, r: 58 },
+        walls: [
+          { x: 330, y: 95, w: 46, h: 175 },
+          { x: 560, y: 270, w: 46, h: 175 },
+        ],
+        lasers: [
+          { x: 445, y: 70, w: 12, h: 400, mode: 'sweep', baseX: 445, amp: 52, speed: 1.5, phase: 0 },
+          { x: 675, y: 130, w: 12, h: 280, mode: 'pulse', period: 3.1, duty: 1.35, phase: 0.8 },
+        ],
+      },
+      {
+        p1: { x: 130, y: 270 },
+        p2: { x: 230, y: 270 },
+        goal: { x: 840, y: 270, r: 54 },
+        walls: [
+          { x: 360, y: 0, w: 42, h: 205 },
+          { x: 360, y: 335, w: 42, h: 205 },
+          { x: 615, y: 165, w: 42, h: 210 },
+        ],
+        lasers: [
+          { x: 495, y: 80, w: 12, h: 380, mode: 'pulse', period: 2.6, duty: 1.2, phase: 0 },
+          { x: 725, y: 60, w: 12, h: 420, mode: 'sweep', baseX: 725, amp: 36, speed: 2.1, phase: 1.2 },
+        ],
+      },
+    ];
+
+    let levelIndex = 0;
+    let state = 'playing'; // playing | paused | win | lose
+    let message = '';
+    let elapsed = 0;
+    let timeLeft = MAX_TIME;
+    let hull = 100;
+    let extractProgress = 0;
+    let anchorCooldown = 0;
+    let anchorTimer = 0;
+    let shake = 0;
+    let invuln = 0;
+    let lastTime = performance.now();
+
+    let p1, p2, goal, walls, lasers, particles, trails;
+
+    const keys = new Set();
+    window.addEventListener('keydown', (e) => {
+      const k = e.key.toLowerCase();
+      if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' '].includes(k)) e.preventDefault();
+      keys.add(k);
+      if (k === ' ' && state === 'playing') triggerAnchorPulse();
+      if (k === 'r' && state !== 'playing') resetGame(levelIndex);
+    });
+    window.addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()));
+
+    ui.btnAudio.addEventListener('click', () => {
+      soundEnabled = !soundEnabled;
+      ui.btnAudio.textContent = soundEnabled ? 'Som: ON' : 'Som: OFF';
+      if (soundEnabled) playTone(660, 0.08);
+    });
+    ui.btnPause.addEventListener('click', () => {
+      if (state === 'playing') { state = 'paused'; ui.btnPause.textContent = 'Retomar'; }
+      else if (state === 'paused') { state = 'playing'; ui.btnPause.textContent = 'Pausar'; lastTime = performance.now(); }
+    });
+    ui.btnReset.addEventListener('click', () => resetGame(levelIndex));
+
+    function spawnParticles(x, y, color, count = 14, speed = 180) {
+      for (let i = 0; i < count; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const sp = (0.25 + Math.random() * 0.75) * speed;
+        particles.push({
+          x, y,
+          vx: Math.cos(a) * sp,
+          vy: Math.sin(a) * sp,
+          life: 0.45 + Math.random() * 0.45,
+          maxLife: 0.9,
+          r: 1.8 + Math.random() * 2.8,
+          color,
+        });
+      }
+    }
+
+    function triggerAnchorPulse() {
+      if (anchorCooldown > 0) return;
+      anchorCooldown = 3.2;
+      anchorTimer = 0.75;
+      p1.vx *= 0.25; p1.vy *= 0.25;
+      p2.vx *= 0.25; p2.vy *= 0.25;
+      spawnParticles((p1.x + p2.x) * 0.5, (p1.y + p2.y) * 0.5, '#c084fc', 22, 140);
+      playTone(320, 0.18, 'triangle', 0.07, 640);
+    }
+
+    function resetGame(idx = 0) {
+      levelIndex = idx % LEVELS.length;
+      const cfg = LEVELS[levelIndex];
+      p1 = { ...cfg.p1, vx: 0, vy: 0, r: 16, color: '#38bdf8', angle: 0, thrusting: false };
+      p2 = { ...cfg.p2, vx: 0, vy: 0, r: 16, color: '#fbbf24', angle: 0, thrusting: false };
+      goal = { ...cfg.goal };
+      walls = cfg.walls.map(w => ({ ...w }));
+      lasers = cfg.lasers.map(l => ({ ...l, active: true }));
+      particles = [];
+      trails = [[], []];
+      state = 'playing';
+      message = '';
+      elapsed = 0;
+      timeLeft = MAX_TIME;
+      hull = 100;
+      extractProgress = 0;
+      anchorCooldown = 0;
+      anchorTimer = 0;
+      shake = 0;
+      invuln = 0;
+      ui.btnPause.textContent = 'Pausar';
+    }
+
+    function resolveCircleWalls(p) {
+      p.x = Math.max(p.r + 8, Math.min(canvas.width - p.r - 8, p.x));
+      p.y = Math.max(p.r + 8, Math.min(canvas.height - p.r - 8, p.y));
+      for (const w of walls) {
+        const cx = Math.max(w.x, Math.min(p.x, w.x + w.w));
+        const cy = Math.max(w.y, Math.min(p.y, w.y + w.h));
+        const dx = p.x - cx;
+        const dy = p.y - cy;
+        const dist = Math.hypot(dx, dy);
+        if (dist < p.r) {
+          const nx = dist > 0.0001 ? dx / dist : 1;
+          const ny = dist > 0.0001 ? dy / dist : 0;
+          const overlap = p.r - dist;
+          p.x += nx * overlap;
+          p.y += ny * overlap;
+          const vn = p.vx * nx + p.vy * ny;
+          if (vn < 0) {
+            p.vx -= 1.35 * vn * nx;
+            p.vy -= 1.35 * vn * ny;
+          }
+        }
+      }
+    }
+
+    function circleRectHit(p, r) {
+      const cx = Math.max(r.x, Math.min(p.x, r.x + r.w));
+      const cy = Math.max(r.y, Math.min(p.y, r.y + r.h));
+      return Math.hypot(p.x - cx, p.y - cy) < p.r * 0.85;
+    }
+
+    function update(dt) {
+      if (state !== 'playing') return;
+
+      elapsed += dt;
+      timeLeft = Math.max(0, MAX_TIME - elapsed);
+      anchorCooldown = Math.max(0, anchorCooldown - dt);
+      anchorTimer = Math.max(0, anchorTimer - dt);
+      invuln = Math.max(0, invuln - dt);
+      shake = Math.max(0, shake - dt * 28);
+
+      if (timeLeft <= 0) {
+        state = 'lose';
+        message = 'Oxigênio esgotado! (R para tentar novamente)';
+        playTone(180, 0.45, 'sawtooth', 0.08, 90);
+        return;
+      }
+
+      // Movimento
+      const accel = 980;
+      const damping = Math.exp(-3.4 * dt);
+
+      const applyInput = (p, up, down, left, right) => {
+        let ax = 0, ay = 0;
+        if (keys.has(up)) ay -= 1;
+        if (keys.has(down)) ay += 1;
+        if (keys.has(left)) ax -= 1;
+        if (keys.has(right)) ax += 1;
+        const len = Math.hypot(ax, ay);
+        p.thrusting = len > 0;
+        if (len > 0) {
+          ax /= len; ay /= len;
+          p.angle = Math.atan2(ay, ax);
+          p.vx += ax * accel * dt;
+          p.vy += ay * accel * dt;
+        }
+        p.vx *= damping;
+        p.vy *= damping;
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+      };
+
+      applyInput(p1, 'w', 's', 'a', 'd');
+      applyInput(p2, 'arrowup', 'arrowdown', 'arrowleft', 'arrowright');
+
+      // Sub-passos da restrição do cabo elástico
+      const restLen = anchorTimer > 0 ? ROPE_REST_LENGTH * 0.72 : ROPE_REST_LENGTH;
+      for (let step = 0; step < 3; step++) {
+        const dx = p2.x - p1.x;
+        const dy = p2.y - p1.y;
+        const dist = Math.hypot(dx, dy) || 0.0001;
+        const nx = dx / dist;
+        const ny = dy / dist;
+
+        if (dist > restLen) {
+          const stretch = dist - restLen;
+          const k = anchorTimer > 0 ? 190 : 125;
+          const pull = stretch * k * (dt / 3);
+          p1.vx += nx * pull; p1.vy += ny * pull;
+          p2.vx -= nx * pull; p2.vy -= ny * pull;
+
+          if (dist > ROPE_MAX_LENGTH) {
+            const corr = (dist - ROPE_MAX_LENGTH) * 0.5;
+            p1.x += nx * corr; p1.y += ny * corr;
+            p2.x -= nx * corr; p2.y -= ny * corr;
+          }
+        }
+        resolveCircleWalls(p1);
+        resolveCircleWalls(p2);
+      }
+
+      // Lasers dinâmicos
+      for (const l of lasers) {
+        if (l.mode === 'sweep') {
+          l.x = l.baseX + Math.sin(elapsed * l.speed + l.phase) * l.amp;
+          l.active = true;
+        } else if (l.mode === 'pulse') {
+          const cycle = (elapsed + l.phase) % l.period;
+          l.active = cycle < l.duty;
+        }
+        if (l.active && invuln <= 0 && (circleRectHit(p1, l) || circleRectHit(p2, l))) {
+          hull = Math.max(0, hull - 24);
+          invuln = 0.85;
+          shake = 12;
+          spawnParticles((p1.x + p2.x) * 0.5, (p1.y + p2.y) * 0.5, '#ef4444', 24, 240);
+          playTone(150, 0.25, 'sawtooth', 0.09, 75);
+          if (hull <= 0) {
+            state = 'lose';
+            message = 'Trajes danificados! (R para tentar novamente)';
+            return;
+          }
+        }
+      }
+
+      // Tensão crítica prolongada
+      const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+      const tension = Math.min(1, Math.max(0, (dist - ROPE_REST_LENGTH) / (ROPE_MAX_LENGTH - ROPE_REST_LENGTH)));
+      if (tension > 0.92 && anchorTimer <= 0) {
+        hull = Math.max(0, hull - 18 * dt);
+        if (elapsed - lastBeep > 0.35) {
+          lastBeep = elapsed;
+          playTone(880, 0.06, 'square', 0.03);
+        }
+        if (hull <= 0) {
+          state = 'lose';
+          message = 'O cabo rompeu! (R para tentar novamente)';
+          return;
+        }
+      }
+
+      // Extração na cápsula
+      const in1 = Math.hypot(p1.x - goal.x, p1.y - goal.y) <= goal.r - p1.r * 0.4;
+      const in2 = Math.hypot(p2.x - goal.x, p2.y - goal.y) <= goal.r - p2.r * 0.4;
+      if (in1 && in2) {
+        extractProgress = Math.min(100, extractProgress + 38 * dt);
+        if (extractProgress >= 100) {
+          if (levelIndex + 1 < LEVELS.length) {
+            playTone(523, 0.14, 'triangle', 0.08, 784);
+            resetGame(levelIndex + 1);
+          } else {
+            state = 'win';
+            message = 'Missão concluída! Ambos extraídos.';
+            playTone(523, 0.18, 'triangle', 0.08, 1046);
+          }
+        }
+      } else {
+        extractProgress = Math.max(0, extractProgress - 16 * dt);
+      }
+
+      // Trilhas & partículas
+      for (let i = 0; i < 2; i++) {
+        const p = i === 0 ? p1 : p2;
+        if (p.thrusting) {
+          trails[i].push({ x: p.x, y: p.y, life: 0.28 });
+          const bx = p.x - Math.cos(p.angle) * (p.r + 3);
+          const by = p.y - Math.sin(p.angle) * (p.r + 3);
+          particles.push({
+            x: bx, y: by,
+            vx: -Math.cos(p.angle) * 90 + (Math.random() - 0.5) * 40,
+            vy: -Math.sin(p.angle) * 90 + (Math.random() - 0.5) * 40,
+            life: 0.18, maxLife: 0.18, r: 2.5, color: p.color,
+          });
+        }
+        trails[i] = trails[i].filter(t => (t.life -= dt) > 0);
+      }
+
+      particles = particles.filter(pt => {
+        pt.x += pt.vx * dt;
+        pt.y += pt.vy * dt;
+        pt.life -= dt;
+        return pt.life > 0;
+      });
+
+      // HUD
+      ui.tensionText.textContent = `${Math.round(tension * 100)}%`;
+      ui.tensionBar.style.width = `${tension * 100}%`;
+      ui.tensionBar.style.background = tension > 0.75 ? '#ef4444' : '#a855f7';
+
+      ui.hullText.textContent = `${Math.round(hull)}%`;
+      ui.hullBar.style.width = `${hull}%`;
+      ui.hullBar.style.background = hull > 45 ? '#22c55e' : '#ef4444';
+
+      ui.extractText.textContent = `${Math.round(extractProgress)}%`;
+      ui.extractBar.style.width = `${extractProgress}%`;
+
+      ui.sectorText.textContent = `0${levelIndex + 1} · ${timeLeft.toFixed(1)}s`;
+      ui.timeBar.style.width = `${(timeLeft / MAX_TIME) * 100}%`;
+    }
+
+    function drawAstronaut(p) {
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(p.angle);
+
+      // Mochila
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(-p.r - 5, -9, 8, 18);
+
+      // Corpo / capacete
+      ctx.beginPath();
+      ctx.arc(0, 0, p.r, 0, Math.PI * 2);
+      ctx.fillStyle = p.color;
+      ctx.fill();
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = invuln > 0 && Math.floor(elapsed * 20) % 2 === 0 ? '#ef4444' : '#ffffff';
+      ctx.stroke();
+
+      // Viseira
+      ctx.beginPath();
+      ctx.ellipse(5, 0, 7, 9.5, 0, 0, Math.PI * 2);
+      ctx.fillStyle = '#0f172a';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+
+      ctx.restore();
+    }
+
+    function draw() {
+      ctx.save();
+      if (shake > 0) {
+        ctx.translate((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake);
+      }
+
+      ctx.fillStyle = '#070b16';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      // Estrelas
+      for (const s of stars) {
+        const a = 0.25 + 0.55 * (0.5 + 0.5 * Math.sin(elapsed * 2.2 + s.tw));
+        ctx.fillStyle = `rgba(226, 232, 240, ${a.toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Cápsula de fuga + anel de extração
+      const pulse = 0.5 + 0.5 * Math.sin(elapsed * 4);
+      ctx.beginPath();
+      ctx.arc(goal.x, goal.y, goal.r + pulse * 4, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(34, 197, 94, 0.14)';
+      ctx.fill();
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = '#22c55e';
+      ctx.stroke();
+
+      if (extractProgress > 0) {
+        ctx.beginPath();
+        ctx.arc(goal.x, goal.y, goal.r - 8, -Math.PI / 2, -Math.PI / 2 + (extractProgress / 100) * Math.PI * 2);
+        ctx.lineWidth = 6;
+        ctx.strokeStyle = '#4ade80';
+        ctx.stroke();
+      }
+
+      // Pilares
+      for (const w of walls) {
+        ctx.fillStyle = '#1e293b';
+        ctx.fillRect(w.x, w.y, w.w, w.h);
+        ctx.strokeStyle = '#475569';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(w.x + 1, w.y + 1, w.w - 2, w.h - 2);
+      }
+
+      // Lasers
+      for (const l of lasers) {
+        if (!l.active) {
+          ctx.save();
+          ctx.setLineDash([6, 6]);
+          ctx.strokeStyle = 'rgba(239, 68, 68, 0.28)';
+          ctx.strokeRect(l.x + l.w / 2, l.y, 1, l.h);
+          ctx.restore();
+          continue;
+        }
+        ctx.save();
+        ctx.fillStyle = '#ef4444';
+        ctx.shadowColor = '#ef4444';
+        ctx.shadowBlur = 16;
+        ctx.fillRect(l.x, l.y, l.w, l.h);
+        ctx.fillStyle = '#fecaca';
+        ctx.fillRect(l.x + l.w * 0.35, l.y, l.w * 0.3, l.h);
+        ctx.restore();
+      }
+
+      // Trilhas
+      for (const tr of trails) {
+        for (const t of tr) {
+          ctx.fillStyle = `rgba(148, 163, 184, ${(t.life / 0.28) * 0.25})`;
+          ctx.beginPath();
+          ctx.arc(t.x, t.y, 4, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      // Cabo elástico segmentado com leve curvatura
+      const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+      const tension = Math.min(1, Math.max(0, (dist - ROPE_REST_LENGTH) / (ROPE_MAX_LENGTH - ROPE_REST_LENGTH)));
+      const sag = Math.max(0, (ROPE_REST_LENGTH - dist) * 0.35);
+      const midX = (p1.x + p2.x) * 0.5;
+      const midY = (p1.y + p2.y) * 0.5 + sag;
+
+      ctx.beginPath();
+      ctx.moveTo(p1.x, p1.y);
+      ctx.quadraticCurveTo(midX, midY, p2.x, p2.y);
+      ctx.lineWidth = anchorTimer > 0 ? 5.5 : 4.2 - tension * 1.8;
+      ctx.strokeStyle = anchorTimer > 0 ? '#38bdf8' : tension > 0.75 ? '#ef4444' : '#a855f7';
+      ctx.stroke();
+
+      // Partículas
+      for (const pt of particles) {
+        ctx.globalAlpha = Math.max(0, pt.life / pt.maxLife);
+        ctx.fillStyle = pt.color;
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, pt.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+
+      // Astronautas
+      drawAstronaut(p1);
+      drawAstronaut(p2);
+
+      // Overlay de pausa / fim
+      if (state !== 'playing') {
+        ctx.fillStyle = 'rgba(5, 8, 17, 0.82)';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.fillStyle = state === 'win' ? '#4ade80' : state === 'paused' ? '#e2e8f0' : '#f87171';
+        ctx.font = '700 26px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(state === 'paused' ? 'Jogo Pausado' : message, canvas.width / 2, canvas.height / 2);
+      }
+
+      ctx.restore();
+    }
+
+    function loop(now) {
+      const dt = Math.min(0.05, Math.max(0, (now - lastTime) / 1000));
+      lastTime = now;
+      update(dt);
+      draw();
+      requestAnimationFrame(loop);
+    }
+
+    resetGame(0);
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>

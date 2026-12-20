@@ -1,0 +1,654 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GGJ 2011 3D — Extinção (Arca Refinada)</title>
+  <style>
+    :root {
+      --bg: #090507;
+      --panel: rgba(20, 11, 14, 0.84);
+      --border: rgba(251, 113, 133, 0.28);
+      --ink: #fff1f2;
+      --muted: #fda4af;
+      --shield: #38bdf8;
+    }
+
+    * { box-sizing: border-box; user-select: none; }
+
+    html, body {
+      margin: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    }
+
+    #canvas3d {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+      touch-action: none;
+    }
+
+    .hud {
+      position: fixed;
+      top: 14px;
+      left: 14px;
+      right: 14px;
+      z-index: 10;
+      display: grid;
+      grid-template-columns: repeat(4, minmax(120px, 1fr)) auto;
+      gap: 10px;
+      align-items: center;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 10px 14px;
+      backdrop-filter: blur(10px);
+    }
+
+    .stat { display: flex; flex-direction: column; gap: 4px; }
+    .stat-label {
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--muted);
+      display: flex;
+      justify-content: space-between;
+    }
+
+    .bar {
+      height: 7px;
+      border-radius: 999px;
+      background: rgba(15, 10, 12, 0.92);
+      overflow: hidden;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+    }
+
+    .bar > i { display: block; height: 100%; width: 100%; transition: width 0.08s linear; }
+
+    .actions { display: flex; gap: 6px; flex-wrap: wrap; }
+
+    button {
+      background: rgba(45, 20, 26, 0.9);
+      color: var(--ink);
+      border: 1px solid rgba(251, 113, 133, 0.38);
+      border-radius: 9px;
+      padding: 7px 11px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    button:hover { border-color: var(--shield); }
+
+    .bottom-bar {
+      position: fixed;
+      left: 14px;
+      right: 14px;
+      bottom: 14px;
+      z-index: 10;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding: 9px 14px;
+      border-radius: 12px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      backdrop-filter: blur(10px);
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 20;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      flex-direction: column;
+      gap: 14px;
+      background: rgba(10, 4, 7, 0.86);
+      backdrop-filter: blur(6px);
+      text-align: center;
+      padding: 20px;
+    }
+
+    .overlay.show { display: flex; }
+    .overlay h1 { margin: 0; font-size: clamp(24px, 4vw, 40px); }
+    .overlay p { margin: 0; max-width: 560px; color: var(--muted); line-height: 1.5; }
+  </style>
+</head>
+<body>
+  <canvas id="canvas3d"></canvas>
+
+  <div class="hud">
+    <div class="stat">
+      <div class="stat-label"><span>Integridade</span><span id="hullText">100%</span></div>
+      <div class="bar"><i id="hullBar" style="background:#22c55e;"></i></div>
+    </div>
+    <div class="stat">
+      <div class="stat-label"><span>Escudo Térmico</span><span id="shieldText">100%</span></div>
+      <div class="bar"><i id="shieldBar" style="background:#38bdf8;"></i></div>
+    </div>
+    <div class="stat">
+      <div class="stat-label"><span>Espécies Salvas</span><span id="dnaText">0 / 5</span></div>
+      <div class="bar"><i id="dnaBar" style="width:0%;background:#fb923c;"></i></div>
+    </div>
+    <div class="stat">
+      <div class="stat-label"><span>Colapso</span><span id="collapseText">0%</span></div>
+      <div class="bar"><i id="collapseBar" style="width:0%;background:#ef4444;"></i></div>
+    </div>
+    <div class="actions">
+      <button id="btnCam" type="button">Câm: Follow</button>
+      <button id="btnAudio" type="button">Som: ON</button>
+      <button id="btnReset" type="button">Reiniciar</button>
+    </div>
+  </div>
+
+  <div class="bottom-bar">
+    <div>
+      <b>WASD / Setas</b>: mover arca &nbsp;·&nbsp;
+      <b>Espaço</b>: Escudo Térmico &nbsp;·&nbsp;
+      <b>Arrastar mouse</b>: orbitar &nbsp;·&nbsp;
+      <b>Roda</b>: zoom
+    </div>
+    <div id="statusHint">Resgate 5 cápsulas genéticas e entre no portal de evacuação.</div>
+  </div>
+
+  <div class="overlay" id="overlay">
+    <h1 id="overlayTitle">EXTINÇÃO · ÚLTIMO REFÚGIO</h1>
+    <p id="overlayDesc">Colete as 5 cápsulas sob chuva de meteoros, use o Escudo Térmico e alcance o portal.</p>
+    <button id="btnPlay" type="button" style="padding:11px 22px;font-size:14px;background:#e11d48;border-color:#fb7185;">Iniciar Evacuação</button>
+  </div>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js"
+      }
+    }
+  </script>
+  <script type="module">
+    import * as THREE from 'three';
+
+    const canvas = document.getElementById('canvas3d');
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.18;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x11070b);
+    scene.fog = new THREE.FogExp2(0x190910, 0.02);
+
+    const camera = new THREE.PerspectiveCamera(54, window.innerWidth / window.innerHeight, 0.1, 240);
+
+    // Iluminação
+    scene.add(new THREE.HemisphereLight(0xfda4af, 0x1f0d12, 0.72));
+    const sun = new THREE.DirectionalLight(0xffedd5, 1.55);
+    sun.position.set(-24, 40, 22);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048);
+    const d = 50;
+    sun.shadow.camera.left = -d; sun.shadow.camera.right = d;
+    sun.shadow.camera.top = d; sun.shadow.camera.bottom = -d;
+    scene.add(sun);
+
+    const lavaGlow = new THREE.PointLight(0xff5722, 14, 72, 1.4);
+    lavaGlow.position.set(0, 6, 0);
+    scene.add(lavaGlow);
+
+    // Terreno
+    const SIZE = 98;
+    const groundGeo = new THREE.PlaneGeometry(SIZE, SIZE, 96, 96);
+    groundGeo.rotateX(-Math.PI / 2);
+    const gPos = groundGeo.attributes.position;
+    function heightAt(x, z) {
+      return Math.sin(x * 0.08) * Math.cos(z * 0.08) * 1.3 + Math.cos(x * 0.03 - z * 0.04) * 1.1;
+    }
+    for (let i = 0; i < gPos.count; i++) {
+      gPos.setY(i, heightAt(gPos.getX(i), gPos.getZ(i)));
+    }
+    groundGeo.computeVertexNormals();
+    const ground = new THREE.Mesh(
+      groundGeo,
+      new THREE.MeshStandardMaterial({ color: 0x241319, roughness: 0.88, metalness: 0.16 })
+    );
+    ground.receiveShadow = true;
+    scene.add(ground);
+
+    const lavaRing = new THREE.Mesh(
+      new THREE.RingGeometry(18, 66, 64),
+      new THREE.MeshBasicMaterial({ color: 0xea580c, side: THREE.DoubleSide, transparent: true, opacity: 0.38 })
+    );
+    lavaRing.rotation.x = -Math.PI / 2;
+    lavaRing.position.y = 0.18;
+    scene.add(lavaRing);
+
+    // Cinzas
+    const ASH_COUNT = 2000;
+    const ashGeo = new THREE.BufferGeometry();
+    const ashPos = new Float32Array(ASH_COUNT * 3);
+    const ashSpeed = new Float32Array(ASH_COUNT);
+    for (let i = 0; i < ASH_COUNT; i++) {
+      ashPos[i * 3] = (Math.random() - 0.5) * 96;
+      ashPos[i * 3 + 1] = Math.random() * 38;
+      ashPos[i * 3 + 2] = (Math.random() - 0.5) * 96;
+      ashSpeed[i] = 6 + Math.random() * 9;
+    }
+    ashGeo.setAttribute('position', new THREE.BufferAttribute(ashPos, 3));
+    const ashPoints = new THREE.Points(
+      ashGeo,
+      new THREE.PointsMaterial({ color: 0xfdba74, size: 0.24, transparent: true, opacity: 0.6 })
+    );
+    scene.add(ashPoints);
+
+    // --- Nave / Arca detalhada (multi-peças) ---
+    function createArkShip() {
+      const ship = new THREE.Group();
+
+      const armorMat = new THREE.MeshStandardMaterial({
+        color: 0xdbe4ee,
+        roughness: 0.34,
+        metalness: 0.58,
+      });
+      const darkHullMat = new THREE.MeshStandardMaterial({
+        color: 0x1e293b,
+        roughness: 0.52,
+        metalness: 0.65,
+      });
+      const trimMat = new THREE.MeshStandardMaterial({
+        color: 0xf97316,
+        roughness: 0.38,
+        metalness: 0.3,
+      });
+      const canopyMat = new THREE.MeshPhysicalMaterial({
+        color: 0x38bdf8,
+        emissive: 0x0369a1,
+        emissiveIntensity: 0.45,
+        roughness: 0.08,
+        metalness: 0.1,
+        clearcoat: 1.0,
+      });
+
+      // Fuselagem principal (aponta para +Z)
+      const fuselage = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 1.15, 3.8, 8), armorMat);
+      fuselage.rotation.x = Math.PI / 2;
+      fuselage.position.set(0, 1.45, 0.1);
+      fuselage.castShadow = true;
+      ship.add(fuselage);
+
+      // Nariz afilado
+      const nose = new THREE.Mesh(new THREE.ConeGeometry(0.68, 1.65, 8), armorMat);
+      nose.rotation.x = Math.PI / 2;
+      nose.position.set(0, 1.45, 2.75);
+      nose.castShadow = true;
+      ship.add(nose);
+
+      // Cabine / cockpit
+      const canopy = new THREE.Mesh(new THREE.SphereGeometry(0.54, 16, 12), canopyMat);
+      canopy.scale.set(0.85, 0.58, 1.55);
+      canopy.position.set(0, 2.02, 0.95);
+      ship.add(canopy);
+
+      // Asas / estabilizadores em delta
+      const wingShape = new THREE.Shape();
+      wingShape.moveTo(0, 0);
+      wingShape.lineTo(2.55, -1.25);
+      wingShape.lineTo(2.2, -2.05);
+      wingShape.lineTo(0, -1.35);
+      wingShape.closePath();
+
+      const wingGeo = new THREE.ExtrudeGeometry(wingShape, { depth: 0.18, bevelEnabled: true, bevelSize: 0.04, bevelThickness: 0.04 });
+      wingGeo.rotateX(Math.PI / 2);
+
+      const rightWing = new THREE.Mesh(wingGeo, darkHullMat);
+      rightWing.position.set(0.65, 1.42, 0.65);
+      rightWing.castShadow = true;
+      ship.add(rightWing);
+
+      const leftWing = rightWing.clone();
+      leftWing.scale.x = -1;
+      leftWing.position.x = -0.65;
+      ship.add(leftWing);
+
+      // Pontas laranja nas asas
+      const tipGeo = new THREE.BoxGeometry(0.28, 0.22, 1.15);
+      const rTip = new THREE.Mesh(tipGeo, trimMat);
+      rTip.position.set(2.92, 1.36, -0.35);
+      rTip.rotation.y = -0.28;
+      ship.add(rTip);
+
+      const lTip = rTip.clone();
+      lTip.position.x = -2.92;
+      lTip.rotation.y = 0.28;
+      ship.add(lTip);
+
+      // Naceles e propulsores traseiros
+      const nozzleGeo = new THREE.CylinderGeometry(0.34, 0.44, 0.75, 12);
+      nozzleGeo.rotateX(Math.PI / 2);
+      const flameGeo = new THREE.ConeGeometry(0.28, 1.35, 10);
+      flameGeo.rotateX(-Math.PI / 2);
+      const flameMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.85 });
+
+      const flames = [];
+      [-0.78, 0.78].forEach((xOff) => {
+        const nacelle = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.62, 1.55), darkHullMat);
+        nacelle.position.set(xOff, 1.42, -1.45);
+        nacelle.castShadow = true;
+        ship.add(nacelle);
+
+        const nozzle = new THREE.Mesh(nozzleGeo, trimMat);
+        nozzle.position.set(xOff, 1.42, -2.35);
+        ship.add(nozzle);
+
+        const flame = new THREE.Mesh(flameGeo, flameMat);
+        flame.position.set(xOff, 1.42, -3.25);
+        ship.add(flame);
+        flames.push(flame);
+      });
+
+      // Anel de contenção suave (substitui o wireframe feio)
+      const shieldDome = new THREE.Mesh(
+        new THREE.SphereGeometry(3.35, 32, 24),
+        new THREE.MeshPhysicalMaterial({
+          color: 0x38bdf8,
+          emissive: 0x0284c7,
+          emissiveIntensity: 0.35,
+          transparent: true,
+          opacity: 0,
+          roughness: 0.1,
+          depthWrite: false,
+        })
+      );
+      shieldDome.position.y = 1.45;
+      ship.add(shieldDome);
+
+      return { ship, flames, shieldDome };
+    }
+
+    const { ship: ark, flames, shieldDome } = createArkShip();
+    scene.add(ark);
+
+    // Portal
+    const portalPos = new THREE.Vector3(30, heightAt(30, 0), 0);
+    const portalGroup = new THREE.Group();
+    portalGroup.position.copy(portalPos);
+    const portalTorus = new THREE.Mesh(
+      new THREE.TorusGeometry(4.4, 0.42, 16, 48),
+      new THREE.MeshStandardMaterial({ color: 0x64748b, emissive: 0x0f172a, roughness: 0.3 })
+    );
+    portalTorus.position.y = 4.6;
+    portalGroup.add(portalTorus);
+    const portalCore = new THREE.Mesh(
+      new THREE.CircleGeometry(4.0, 36),
+      new THREE.MeshBasicMaterial({ color: 0x22c55e, transparent: true, opacity: 0.16, side: THREE.DoubleSide })
+    );
+    portalCore.position.y = 4.6;
+    portalGroup.add(portalCore);
+    scene.add(portalGroup);
+
+    // Cápsulas
+    const podCoords = [[-18, -16], [-12, 18], [0, -14], [10, 16], [19, -10]];
+    const pods = [];
+    const podGeo = new THREE.OctahedronGeometry(1.05, 0);
+    podCoords.forEach(([x, z], i) => {
+      const mesh = new THREE.Mesh(
+        podGeo,
+        new THREE.MeshStandardMaterial({ color: 0xfb923c, emissive: 0xea580c, emissiveIntensity: 0.75, roughness: 0.2 })
+      );
+      mesh.position.set(x, heightAt(x, z) + 1.4, z);
+      mesh.castShadow = true;
+      scene.add(mesh);
+      pods.push({ mesh, x, z, saved: false, phase: i * 1.2 });
+    });
+
+    // Meteoros
+    const meteors = [];
+    const meteorGeo = new THREE.DodecahedronGeometry(1.45, 0);
+    const meteorMat = new THREE.MeshStandardMaterial({ color: 0x7c2d12, emissive: 0xef4444, emissiveIntensity: 0.55, roughness: 0.85 });
+    const warningRingGeo = new THREE.RingGeometry(0.4, 2.2, 24);
+    warningRingGeo.rotateX(-Math.PI / 2);
+
+    const fxGroup = new THREE.Group();
+    scene.add(fxGroup);
+    const sparks = [];
+    function spawnSparks(x, y, z, color, count = 20) {
+      for (let i = 0; i < count; i++) {
+        const m = new THREE.Mesh(new THREE.SphereGeometry(0.2, 6, 6), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 1 }));
+        m.position.set(x, y, z);
+        const a = Math.random() * Math.PI * 2;
+        const sp = 5 + Math.random() * 12;
+        sparks.push({ mesh: m, vx: Math.cos(a) * sp, vy: 4 + Math.random() * 9, vz: Math.sin(a) * sp, life: 0.7, maxLife: 0.7 });
+        fxGroup.add(m);
+      }
+    }
+
+    function spawnMeteor() {
+      const tx = (Math.random() - 0.5) * 68;
+      const tz = (Math.random() - 0.5) * 68;
+      const ty = heightAt(tx, tz) + 0.25;
+      const warn = new THREE.Mesh(warningRingGeo, new THREE.MeshBasicMaterial({ color: 0xf43f5e, transparent: true, opacity: 0.75, side: THREE.DoubleSide }));
+      warn.position.set(tx, ty, tz);
+      scene.add(warn);
+      const mesh = new THREE.Mesh(meteorGeo, meteorMat);
+      const sc = 0.75 + Math.random() * 0.9;
+      mesh.scale.setScalar(sc);
+      mesh.position.set(tx + (Math.random() - 0.5) * 14, 38, tz + (Math.random() - 0.5) * 14);
+      mesh.castShadow = true;
+      scene.add(mesh);
+      meteors.push({ mesh, warn, tx, ty, tz, radius: 2.3 * sc, speed: 24 + Math.random() * 10 });
+    }
+
+    // Áudio
+    let audioCtx = null, soundOn = true;
+    function tone(freq, dur = 0.16, type = 'sine', vol = 0.05, to = null) {
+      if (!soundOn) return;
+      if (!audioCtx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (AC) audioCtx = new AC();
+      }
+      if (!audioCtx) return;
+      if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+      const now = audioCtx.currentTime;
+      const osc = audioCtx.createOscillator(), g = audioCtx.createGain();
+      osc.type = type; osc.frequency.setValueAtTime(freq, now);
+      if (to) osc.frequency.exponentialRampToValueAtTime(to, now + dur);
+      g.gain.setValueAtTime(0.0001, now); g.gain.linearRampToValueAtTime(vol, now + 0.015); g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+      osc.connect(g); g.connect(audioCtx.destination); osc.start(now); osc.stop(now + dur + 0.02);
+    }
+
+    // UI & Estado
+    const ui = {
+      hullText: document.getElementById('hullText'), hullBar: document.getElementById('hullBar'),
+      shieldText: document.getElementById('shieldText'), shieldBar: document.getElementById('shieldBar'),
+      dnaText: document.getElementById('dnaText'), dnaBar: document.getElementById('dnaBar'),
+      collapseText: document.getElementById('collapseText'), collapseBar: document.getElementById('collapseBar'),
+      overlay: document.getElementById('overlay'), overlayTitle: document.getElementById('overlayTitle'),
+      overlayDesc: document.getElementById('overlayDesc'), btnPlay: document.getElementById('btnPlay'),
+      btnCam: document.getElementById('btnCam'), btnAudio: document.getElementById('btnAudio'), btnReset: document.getElementById('btnReset'),
+    };
+
+    const keys = new Set();
+    let camMode = 'follow', camYaw = 0, camPitch = 0.56, camDist = 24, dragging = false, lastPtr = { x: 0, y: 0 };
+    let state = 'menu', vel = new THREE.Vector3(), hull = 100, shield = 100, shieldActive = false;
+    let savedCount = 0, collapse = 0, meteorTimer = 0.8, shake = 0, elapsed = 0;
+
+    function resetGame(startNow = true) {
+      while (meteors.length) { const m = meteors.pop(); scene.remove(m.mesh); scene.remove(m.warn); }
+      ark.position.set(-30, heightAt(-30, 0), 0);
+      ark.rotation.set(0, Math.PI / 2, 0);
+      vel.set(0, 0, 0);
+      hull = 100; shield = 100; shieldActive = false; savedCount = 0; collapse = 0; meteorTimer = 0.6; shake = 0; elapsed = 0;
+      pods.forEach(p => { p.saved = false; p.mesh.visible = true; });
+      portalCore.material.opacity = 0.16;
+      portalTorus.material.emissive.setHex(0x0f172a);
+      state = startNow ? 'playing' : 'menu';
+      ui.overlay.classList.toggle('show', !startNow);
+    }
+
+    window.addEventListener('keydown', (e) => {
+      const k = e.key.toLowerCase();
+      if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' '].includes(k)) e.preventDefault();
+      keys.add(k);
+      if (k === 'c') { camMode = camMode === 'follow' ? 'orbit' : 'follow'; ui.btnCam.textContent = camMode === 'follow' ? 'Câm: Follow' : 'Câm: Livre'; }
+      if (k === 'r' && state !== 'menu') resetGame(true);
+    });
+    window.addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()));
+    canvas.addEventListener('pointerdown', (e) => { dragging = true; lastPtr = { x: e.clientX, y: e.clientY }; });
+    window.addEventListener('pointerup', () => { dragging = false; });
+    window.addEventListener('pointermove', (e) => {
+      if (!dragging) return;
+      camYaw -= (e.clientX - lastPtr.x) * 0.0065;
+      camPitch = Math.max(0.22, Math.min(1.25, camPitch + (e.clientY - lastPtr.y) * 0.0055));
+      lastPtr = { x: e.clientX, y: e.clientY };
+    });
+    canvas.addEventListener('wheel', (e) => { e.preventDefault(); camDist = Math.max(11, Math.min(46, camDist + e.deltaY * 0.015)); }, { passive: false });
+    ui.btnCam.addEventListener('click', () => { camMode = camMode === 'follow' ? 'orbit' : 'follow'; ui.btnCam.textContent = camMode === 'follow' ? 'Câm: Follow' : 'Câm: Livre'; });
+    ui.btnAudio.addEventListener('click', () => { soundOn = !soundOn; ui.btnAudio.textContent = soundOn ? 'Som: ON' : 'Som: OFF'; });
+    ui.btnReset.addEventListener('click', () => resetGame(true));
+    ui.btnPlay.addEventListener('click', () => resetGame(true));
+    window.addEventListener('resize', () => { camera.aspect = window.innerWidth / window.innerHeight; camera.updateProjectionMatrix(); renderer.setSize(window.innerWidth, window.innerHeight); });
+
+    let last = performance.now();
+    function animate(now) {
+      const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
+      last = now;
+      elapsed += dt;
+
+      const aPos = ashGeo.attributes.position;
+      for (let i = 0; i < ASH_COUNT; i++) {
+        let x = aPos.getX(i) + 3.2 * dt, y = aPos.getY(i) - ashSpeed[i] * dt, z = aPos.getZ(i);
+        if (y < 0) { x = ark.position.x + (Math.random() - 0.5) * 90; y = 32 + Math.random() * 12; z = ark.position.z + (Math.random() - 0.5) * 90; }
+        aPos.setXYZ(i, x, y, z);
+      }
+      aPos.needsUpdate = true;
+      shake = Math.max(0, shake - dt * 2.5);
+      lavaGlow.intensity = 12 + Math.sin(elapsed * 5) * 4;
+
+      if (state === 'playing') {
+        collapse = Math.min(100, collapse + 1.35 * dt);
+        const safeRadius = Math.max(12, 43 - (collapse / 100) * 26);
+        lavaRing.scale.setScalar(safeRadius / 43);
+
+        shieldActive = keys.has(' ') && shield > 4;
+        if (shieldActive) {
+          shield = Math.max(0, shield - 34 * dt);
+          shieldDome.material.opacity = 0.24 + Math.sin(elapsed * 14) * 0.06;
+        } else {
+          shield = Math.min(100, shield + 14 * dt);
+          shieldDome.material.opacity = 0;
+        }
+
+        let ix = 0, iz = 0;
+        if (keys.has('w') || keys.has('arrowup')) iz -= 1;
+        if (keys.has('s') || keys.has('arrowdown')) iz += 1;
+        if (keys.has('a') || keys.has('arrowleft')) ix -= 1;
+        if (keys.has('d') || keys.has('arrowright')) ix += 1;
+
+        const dir = new THREE.Vector3(ix, 0, iz);
+        const thrusting = dir.lengthSq() > 0;
+        if (thrusting) {
+          dir.normalize();
+          const forward = new THREE.Vector3(); camera.getWorldDirection(forward); forward.y = 0; forward.normalize();
+          const right = new THREE.Vector3().crossVectors(forward, new THREE.Vector3(0, 1, 0)).normalize();
+          const move = new THREE.Vector3().addScaledVector(forward, -dir.z).addScaledVector(right, dir.x).normalize();
+          vel.addScaledVector(move, 46 * dt);
+          ark.rotation.y = Math.atan2(move.x, move.z);
+        }
+
+        // Inclinação sutil da nave durante o voo
+        const speed = vel.length();
+        ark.rotation.z = THREE.MathUtils.lerp(ark.rotation.z, -speed * 0.012, 0.14);
+        flames.forEach((f, idx) => {
+          const sc = (thrusting ? 1.25 : 0.45) + Math.sin(elapsed * 28 + idx) * 0.22;
+          f.scale.set(1, sc, 1);
+        });
+
+        vel.multiplyScalar(Math.exp(-4.5 * dt));
+        ark.position.x = THREE.MathUtils.clamp(ark.position.x + vel.x * dt, -44, 44);
+        ark.position.z = THREE.MathUtils.clamp(ark.position.z + vel.z * dt, -44, 44);
+        ark.position.y = heightAt(ark.position.x, ark.position.z);
+
+        if (Math.hypot(ark.position.x, ark.position.z) > safeRadius) { hull = Math.max(0, hull - 22 * dt); shake = Math.max(shake, 0.35); }
+
+        meteorTimer -= dt;
+        if (meteorTimer <= 0) { meteorTimer = Math.max(0.28, 0.92 - collapse * 0.005); spawnMeteor(); }
+
+        for (let i = meteors.length - 1; i >= 0; i--) {
+          const m = meteors[i];
+          m.mesh.position.y -= m.speed * dt;
+          m.mesh.rotation.x += 4 * dt; m.mesh.rotation.z += 3 * dt;
+          if (m.mesh.position.y <= m.ty + 0.8) {
+            if (Math.hypot(ark.position.x - m.tx, ark.position.z - m.tz) < m.radius + 2.2) {
+              if (shieldActive) { spawnSparks(m.tx, m.ty + 1.2, m.tz, 0x38bdf8, 22); tone(780, 0.14, 'triangle', 0.06, 1120); }
+              else { hull = Math.max(0, hull - 24); shake = 0.85; spawnSparks(m.tx, m.ty + 1.2, m.tz, 0xef4444, 28); tone(140, 0.28, 'sawtooth', 0.07, 65); }
+            } else spawnSparks(m.tx, m.ty + 0.6, m.tz, 0xfb923c, 12);
+            scene.remove(m.mesh); scene.remove(m.warn); meteors.splice(i, 1);
+          }
+        }
+
+        for (const p of pods) {
+          if (p.saved) continue;
+          p.mesh.rotation.y += 2.2 * dt;
+          p.mesh.position.y = heightAt(p.x, p.z) + 1.5 + Math.sin(elapsed * 3 + p.phase) * 0.35;
+          if (Math.hypot(ark.position.x - p.x, ark.position.z - p.z) < 3.1) {
+            p.saved = true; p.mesh.visible = false; savedCount++; hull = Math.min(100, hull + 12);
+            spawnSparks(p.x, p.mesh.position.y, p.z, 0xfb923c, 24); tone(640, 0.18, 'triangle', 0.06, 960);
+          }
+        }
+
+        const ready = savedCount >= 5;
+        portalTorus.rotation.z += (ready ? 3.2 : 0.6) * dt;
+        portalCore.material.opacity = ready ? 0.55 : 0.14;
+        portalTorus.material.emissive.setHex(ready ? 0x16a34a : 0x0f172a);
+
+        if (ready && Math.hypot(ark.position.x - portalPos.x, ark.position.z - portalPos.z) < 5.4) {
+          state = 'win'; ui.overlayTitle.textContent = 'REFÚGIO SALVO'; ui.overlayDesc.textContent = `Você evacuou as 5 espécies em ${elapsed.toFixed(1)}s.`; ui.btnPlay.textContent = 'Jogar Novamente'; ui.overlay.classList.add('show');
+        } else if (hull <= 0 || collapse >= 100) {
+          state = 'lose'; ui.overlayTitle.textContent = 'EXTINÇÃO COMPLETA'; ui.overlayDesc.textContent = 'Segure Espaço para ativar o Escudo Térmico sob os anéis vermelhos.'; ui.btnPlay.textContent = 'Tentar Novamente'; ui.overlay.classList.add('show');
+        }
+      }
+
+      for (let i = sparks.length - 1; i >= 0; i--) {
+        const s = sparks[i]; s.vy -= 20 * dt;
+        s.mesh.position.x += s.vx * dt; s.mesh.position.y += s.vy * dt; s.mesh.position.z += s.vz * dt;
+        s.life -= dt; s.mesh.material.opacity = Math.max(0, s.life / s.maxLife);
+        if (s.life <= 0) { fxGroup.remove(s.mesh); sparks.splice(i, 1); }
+      }
+
+      const target = ark.position.clone().add(new THREE.Vector3(0, 1.8, 0));
+      const desired = new THREE.Vector3(
+        target.x + Math.sin(camYaw) * Math.cos(camPitch) * camDist,
+        target.y + Math.sin(camPitch) * camDist,
+        target.z + Math.cos(camYaw) * Math.cos(camPitch) * camDist
+      );
+      camera.position.lerp(desired, camMode === 'follow' ? 0.12 : 0.22);
+      if (shake > 0) { camera.position.x += (Math.random() - 0.5) * shake; camera.position.y += (Math.random() - 0.5) * shake; }
+      camera.lookAt(target);
+
+      ui.hullText.textContent = `${Math.round(hull)}%`; ui.hullBar.style.width = `${hull}%`;
+      ui.shieldText.textContent = `${Math.round(shield)}%`; ui.shieldBar.style.width = `${shield}%`;
+      ui.dnaText.textContent = `${savedCount} / 5`; ui.dnaBar.style.width = `${(savedCount / 5) * 100}%`;
+      ui.collapseText.textContent = `${Math.round(collapse)}%`; ui.collapseBar.style.width = `${collapse}%`;
+
+      renderer.render(scene, camera);
+      requestAnimationFrame(animate);
+    }
+
+    resetGame(false);
+    requestAnimationFrame(animate);
+  </script>
+</body>
+</html>

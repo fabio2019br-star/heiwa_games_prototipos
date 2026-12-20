@@ -71,6 +71,16 @@
       height: 100%;
       touch-action: none;
     }
+
+    /* ===== NOVO: botão de música ===== */
+    #btn-music.music-on {
+      border-color: #67e8f9;
+      box-shadow: 0 0 14px rgba(103, 232, 249, 0.55), 0 4px 14px rgba(0, 0, 0, 0.28);
+      color: #a5f3fc;
+    }
+    #btn-music.music-off {
+      opacity: 0.72;
+    }
   </style>
 </head>
 <body class="relative flex flex-col w-screen h-screen overflow-hidden">
@@ -109,6 +119,9 @@
         </div>
       </div>
 
+      <button id="btn-music" class="glass-pill music-on rounded-2xl px-3 py-2 text-sm font-bold hover:bg-sky-900/80 transition" title="Música de fundo">
+        🎵
+      </button>
       <button id="btn-mute" class="glass-pill rounded-2xl px-3 py-2 text-sm font-bold hover:bg-sky-900/80 transition" title="Som">
         🔊
       </button>
@@ -120,8 +133,7 @@
       </button>
     </div>
   </header>
-
-  <!-- Controlos Táteis (Mobile / Tablet) -->
+    <!-- Controlos Táteis (Mobile / Tablet) -->
   <div id="touch-controls" class="fixed bottom-4 left-4 right-4 z-20 flex items-end justify-between pointer-events-none md:hidden">
     <div class="pointer-events-auto grid grid-cols-3 gap-1.5 w-36 h-36">
       <div></div>
@@ -212,9 +224,108 @@
   <script>
     (() => {
       const STORAGE_KEY = 'surf_e_ondas_recorde_pt';
+      const AUDIO_BASE = 'http://heiwa2026.pythonanywhere.com/static/audio/';
+      const MUSIC_TRACKS = ['surf1.mp3', 'surf3.mp3'];
 
       const canvas = document.getElementById('game-canvas');
       const ctx = canvas.getContext('2d');
+
+      // =====================================================================
+      // MÚSICA DE FUNDO (toca surf1.mp3 / surf3.mp3 em loop, ligada por padrão)
+      // =====================================================================
+      const MusicEngine = (() => {
+        const audio = new Audio();
+        audio.preload = 'auto';
+        audio.volume = 0.45;
+        audio.loop = false; // alternamos manualmente entre as faixas
+        let index = 0;
+        let started = false;
+        let unlocked = false;
+        let musicOn = true; // ligada por padrão
+        let mutedByMaster = false;
+
+        function srcFor(i) {
+          return AUDIO_BASE + MUSIC_TRACKS[((i % MUSIC_TRACKS.length) + MUSIC_TRACKS.length) % MUSIC_TRACKS.length];
+        }
+
+        function loadTrack(i, autoplay) {
+          index = ((i % MUSIC_TRACKS.length) + MUSIC_TRACKS.length) % MUSIC_TRACKS.length;
+          audio.src = srcFor(index);
+          audio.load();
+          if (autoplay) playSafe();
+        }
+
+        function playSafe() {
+          if (!musicOn || mutedByMaster) return;
+          const p = audio.play();
+          if (p && typeof p.catch === 'function') {
+            p.catch(() => {
+              // autoplay bloqueado: aguarda interação
+              armUnlock();
+            });
+          }
+        }
+
+        function armUnlock() {
+          if (unlocked) return;
+          const unlock = () => {
+            unlocked = true;
+            document.removeEventListener('pointerdown', unlock);
+            document.removeEventListener('keydown', unlock);
+            document.removeEventListener('touchstart', unlock);
+            if (musicOn && !mutedByMaster) playSafe();
+          };
+          document.addEventListener('pointerdown', unlock);
+          document.addEventListener('keydown', unlock);
+          document.addEventListener('touchstart', unlock, { passive: true });
+        }
+
+        audio.addEventListener('ended', () => {
+          // alterna para a próxima faixa
+          loadTrack(index + 1, true);
+        });
+
+        audio.addEventListener('error', () => {
+          // se falhar, tenta a próxima após pequeno atraso
+          setTimeout(() => loadTrack(index + 1, true), 600);
+        });
+
+        return {
+          init() {
+            if (started) return;
+            started = true;
+            loadTrack(0, true);
+            armUnlock();
+          },
+          // chamado no clique de "Jogar Agora" para garantir início
+          resume() {
+            unlocked = true;
+            if (!started) this.init();
+            if (musicOn && !mutedByMaster) playSafe();
+          },
+          toggleMusic() {
+            musicOn = !musicOn;
+            if (musicOn) {
+              if (!started) this.init();
+              playSafe();
+            } else {
+              audio.pause();
+            }
+            return musicOn;
+          },
+          setMasterMuted(m) {
+            mutedByMaster = m;
+            if (m) {
+              audio.pause();
+            } else if (musicOn) {
+              playSafe();
+            }
+          },
+          isMusicOn: () => musicOn,
+          isMasterMuted: () => mutedByMaster,
+          currentTrackName: () => MUSIC_TRACKS[index]
+        };
+      })();
 
       // Web Audio API (efeitos sintéticos sem ficheiros externos)
       const AudioEngine = (() => {
@@ -253,6 +364,8 @@
         return {
           toggleMute() {
             muted = !muted;
+            // mudo partilhado com a música
+            MusicEngine.setMasterMuted(muted);
             return muted;
           },
           isMuted: () => muted,
@@ -332,7 +445,6 @@
         canvas.height = Math.floor(state.height * dpr);
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-        // Manter personagem dentro da zona de ondas rasas
         const minY = state.height * 0.34;
         const maxY = state.height * 0.88;
         state.player.x = Math.max(70, Math.min(state.width * 0.75, state.player.x));
@@ -647,7 +759,6 @@
         const h = state.height;
         const horizonY = h * 0.30;
 
-        // Céu de verão
         const sky = ctx.createLinearGradient(0, 0, 0, horizonY);
         sky.addColorStop(0, '#1d6fa5');
         sky.addColorStop(0.65, '#4ec0e8');
@@ -655,7 +766,6 @@
         ctx.fillStyle = sky;
         ctx.fillRect(0, 0, w, horizonY + 8);
 
-        // Sol brilhante
         const sunX = w * 0.82;
         const sunY = h * 0.13;
         ctx.fillStyle = 'rgba(254, 240, 138, 0.28)';
@@ -667,7 +777,6 @@
         ctx.arc(sunX, sunY, 34, 0, Math.PI * 2);
         ctx.fill();
 
-        // Oceano profundo com paralaxe
         const sea = ctx.createLinearGradient(0, horizonY, 0, h);
         sea.addColorStop(0, '#135e7a');
         sea.addColorStop(0.45, '#1d7e8c');
@@ -676,7 +785,6 @@
         ctx.fillStyle = sea;
         ctx.fillRect(0, horizonY, w, h - horizonY);
 
-        // Ondas animadas
         for (let row = 0; row < 5; row++) {
           const baseY = horizonY + row * ((h - horizonY) / 5);
           const speed = (row + 1) * 32;
@@ -695,8 +803,6 @@
         }
       }
 
-      // Personagem estilizado inspirado na foto: rapaz sorridente sentado nas ondas rasas,
-      // cabelo escuro, licra/rash guard escura e calções escuros.
       function drawBeachHero() {
         const p = state.player;
         if (p.invuln > 0 && Math.floor(state.time * 18) % 2 === 0) return;
@@ -705,13 +811,11 @@
         ctx.save();
         ctx.translate(p.x, p.y + bob);
 
-        // Espuma da onda sob o corpo
         ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
         ctx.beginPath();
         ctx.ellipse(6, 24, 52, 13, 0, 0, Math.PI * 2);
         ctx.fill();
 
-        // Pernas estendidas na água rasa (estilo da foto)
         ctx.fillStyle = '#e7b592';
         ctx.beginPath();
         ctx.roundRect(4, 7, 46, 14, 7);
@@ -720,41 +824,35 @@
         ctx.lineWidth = 2.5;
         ctx.stroke();
 
-        // Calções escuros
         ctx.fillStyle = '#1a202c';
         ctx.beginPath();
         ctx.roundRect(-14, 5, 28, 17, 7);
         ctx.fill();
         ctx.stroke();
 
-        // Tronco com rash guard / licra escura
         ctx.fillStyle = '#1e2633';
         ctx.beginPath();
         ctx.roundRect(-24, -18, 34, 28, 11);
         ctx.fill();
         ctx.stroke();
 
-        // Brilho húmido na licra
         ctx.fillStyle = 'rgba(186, 230, 253, 0.25)';
         ctx.beginPath();
         ctx.ellipse(-10, -8, 7, 10, -0.25, 0, Math.PI * 2);
         ctx.fill();
 
-        // Braço de apoio na água
         ctx.fillStyle = '#e7b592';
         ctx.beginPath();
         ctx.roundRect(-34, 2, 18, 10, 5);
         ctx.fill();
         ctx.stroke();
 
-        // Cabeça estilizada (sem fotografia real)
         ctx.fillStyle = '#f1c29b';
         ctx.beginPath();
         ctx.arc(-9, -32, 17, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
 
-        // Cabelo escuro
         ctx.fillStyle = '#1c1917';
         ctx.beginPath();
         ctx.arc(-9, -36, 17.5, Math.PI * 0.95, Math.PI * 2.08);
@@ -762,7 +860,6 @@
         ctx.fill();
         ctx.stroke();
 
-        // Olhos e sorriso alegre
         ctx.fillStyle = '#172536';
         ctx.beginPath();
         ctx.arc(-15, -33, 2.3, 0, Math.PI * 2);
@@ -786,7 +883,6 @@
           ctx.strokeStyle = '#172536';
 
           if (ob.kind === 'jellyfish') {
-            // Tentáculos
             ctx.strokeStyle = '#f0abfc';
             for (let t = -1; t <= 1; t++) {
               ctx.beginPath();
@@ -794,7 +890,6 @@
               ctx.quadraticCurveTo(t * 14, 18, t * 7 + Math.sin(ob.phase + t) * 4, 30);
               ctx.stroke();
             }
-            // Cúpula
             ctx.fillStyle = '#e879f9';
             ctx.strokeStyle = '#172536';
             ctx.beginPath();
@@ -808,14 +903,12 @@
             ctx.ellipse(0, 2, ob.r, ob.r * 0.72, 0, 0, Math.PI * 2);
             ctx.fill();
             ctx.stroke();
-            // Pinças
             ctx.beginPath();
             ctx.arc(-ob.r - 4, -8, 7, 0, Math.PI * 2);
             ctx.arc(ob.r + 4, -8, 7, 0, Math.PI * 2);
             ctx.fill();
             ctx.stroke();
           } else {
-            // Bóia
             ctx.fillStyle = '#f97316';
             ctx.beginPath();
             ctx.arc(0, 0, ob.r, 0, Math.PI * 2);
@@ -955,6 +1048,7 @@
 
       // Eventos de botões e toque
       document.getElementById('btn-start').addEventListener('click', () => {
+        MusicEngine.resume(); // garante que a música começa ao clicar em "Jogar Agora"
         resetGame();
         setMode('playing');
       });
@@ -986,6 +1080,23 @@
         e.currentTarget.textContent = muted ? '🔇' : '🔊';
       });
 
+      // NOVO: botão de música
+      const btnMusic = document.getElementById('btn-music');
+      function syncMusicBtn() {
+        if (!btnMusic) return;
+        const on = MusicEngine.isMusicOn();
+        btnMusic.classList.toggle('music-on', on);
+        btnMusic.classList.toggle('music-off', !on);
+        btnMusic.textContent = on ? '🎵' : '🔕';
+        btnMusic.title = on
+          ? 'Música de fundo: ligada (' + MusicEngine.currentTrackName() + ')'
+          : 'Música de fundo: desligada';
+      }
+      btnMusic.addEventListener('click', () => {
+        MusicEngine.toggleMusic();
+        syncMusicBtn();
+      });
+
       document.querySelectorAll('[data-dir]').forEach(btn => {
         const dir = btn.dataset.dir;
         const on = (e) => { e.preventDefault(); state.touchDirs[dir] = true; };
@@ -1015,9 +1126,12 @@
 
       window.addEventListener('resize', resize);
 
+      // Arranque
       resize();
       resetGame();
       setMode('start');
+      MusicEngine.init();   // tenta tocar já; se o browser bloquear, faz unlock no 1.º clique/tecla
+      syncMusicBtn();
       requestAnimationFrame(loop);
     })();
   </script>

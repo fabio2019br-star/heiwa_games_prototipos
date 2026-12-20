@@ -1,9 +1,15 @@
 import os
 import re
+import gzip
+import glob
+import json
 import requests  # pip install requests (já vem no PythonAnywhere)
-UPLOAD_TOKEN = "your_upload_token_is_here"
+from collections import Counter
+from datetime import datetime
 
-from flask import Flask, send_from_directory, render_template
+from flask import Flask, send_from_directory, render_template, request, jsonify
+
+UPLOAD_ = "INSERT_YOUR_TOKEN_HERE"
 
 app = Flask(__name__)
 
@@ -44,6 +50,81 @@ VIDEO_MAP = {
     "xadrez_tatico.html": "rings.mp4",
 }
 
+# ====================== TOP GAMES (logs) ======================
+LOG_DIR = "/var/log"
+LOG_PREFIX = "heiwa2026.pythonanywhere.com.access.log"
+RE_GAME = re.compile(r'"GET /jogos/([^ ?"]+\.html)')
+BOT_PATTERNS = re.compile(
+    r"Applebot|Twitterbot|trendictionbot|Googlebot|bingbot|"
+    r"YandexBot|DuckDuckBot|Baiduspider|Slurp|facebot|ia_archiver",
+    re.IGNORECASE,
+)
+
+
+def _open_log(path):
+    if path.endswith(".gz"):
+        return gzip.open(path, "rt", encoding="utf-8", errors="ignore")
+    return open(path, "r", encoding="utf-8", errors="ignore")
+
+
+def calcular_top_games(excluir_bots=True, apenas_status_200=True):
+    contador = Counter()
+    padrao = os.path.join(LOG_DIR, LOG_PREFIX + "*")
+    arquivos = sorted(glob.glob(padrao))
+
+    for caminho in arquivos:
+        try:
+            with _open_log(caminho) as f:
+                for linha in f:
+                    m = RE_GAME.search(linha)
+                    if not m:
+                        continue
+                    if apenas_status_200:
+                        partes = linha.split('"')
+                        if len(partes) < 3:
+                            continue
+                        resto = partes[2].strip().split()
+                        if not resto or resto[0] != "200":
+                            continue
+                    if excluir_bots and BOT_PATTERNS.search(linha):
+                        continue
+                    contador[m.group(1)] += 1
+        except Exception as e:
+            print(f"[top_games] erro lendo {caminho}: {e}")
+
+    return [{"jogo": j, "acessos": t} for j, t in contador.most_common()]
+
+
+@app.route("/api/top_games")
+def api_top_games():
+    excluir_bots = request.args.get("bots", "0") != "1"
+    apenas_200 = request.args.get("status", "1") != "0"
+    ranking = calcular_top_games(excluir_bots=excluir_bots, apenas_status_200=apenas_200)
+
+    payload = {
+        "gerado_em": datetime.utcnow().isoformat() + "Z",
+        "total_jogos": len(ranking),
+        "ranking": ranking,
+    }
+    json_path = os.path.join(BASE_DIR, "top_games.json")
+    try:
+        with open(json_path, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False, indent=2)
+    except Exception as e:
+        print(f"[top_games] erro salvando json: {e}")
+
+    return jsonify(payload)
+
+
+@app.route("/top_games.json")
+def serve_top_games_json():
+    json_path = os.path.join(BASE_DIR, "top_games.json")
+    if not os.path.exists(json_path):
+        api_top_games()
+    return send_from_directory(BASE_DIR, "top_games.json")
+
+# ====================== FIM TOP GAMES ======================
+
 
 def _humanize(nome):
     return re.sub(r'[_-]+', ' ', nome).strip().title()
@@ -81,7 +162,6 @@ def listar_jogos():
     if os.path.isdir(VIDEO_DIR):
         videos = {f.lower(): f for f in os.listdir(VIDEO_DIR) if f.lower().endswith('.mp4')}
 
-    # 1) coleta todos os html com data de modificação
     arquivos = []
     for f in os.listdir(JOGOS_DIR):
         if not f.endswith('.html'):
@@ -93,7 +173,6 @@ def listar_jogos():
             mtime = 0
         arquivos.append((mtime, f, full))
 
-    # 2) ordena do mais novo para o mais antigo
     arquivos.sort(key=lambda x: x[0], reverse=True)
 
     jogos = []
@@ -101,17 +180,12 @@ def listar_jogos():
         base = f[:-5]
         titulo, descricao = _extract_meta(full)
 
-        # vídeo mapeado manualmente
         video = VIDEO_MAP.get(f)
-
-        # tenta pelo nome do arquivo
         if not video:
             for cand in (f"{base}.mp4", f"{base.replace('_', '')}.mp4"):
                 if cand.lower() in videos:
                     video = videos[cand.lower()]
                     break
-
-        # fallback: nintendo.mp4 (se existir na pasta)
         if not video:
             if DEFAULT_VIDEO.lower() in videos:
                 video = videos[DEFAULT_VIDEO.lower()]
@@ -125,7 +199,7 @@ def listar_jogos():
             'tag': _humanize(base).split()[0] + " • Arcade",
             'video': video or "",
             'icon': "🕹️",
-            'is_new': idx < NEW_LIMIT,          # <-- selo NEW
+            'is_new': idx < NEW_LIMIT,
             'mtime': mtime,
         })
     return jogos
@@ -134,7 +208,6 @@ def listar_jogos():
 # ====================== UPLOAD ======================
 @app.route('/up', methods=['GET', 'POST'])
 def upload_page():
-    from flask import request
     erro = None
     salvo = None
 
@@ -143,7 +216,7 @@ def upload_page():
         if token != UPLOAD_TOKEN:
             erro = "Token inválido. Acesso negado."
         else:
-            modo = request.form.get('modo')  # 'codigo' ou 'arquivo'
+            modo = request.form.get('modo')
 
             if modo == 'codigo':
                 nome = (request.form.get('nome') or '').strip()
@@ -173,7 +246,6 @@ def upload_page():
 
 
 def _salvar_jogo(nome, conteudo):
-    """Salva um html em templates/jogos/. Retorna o nome final."""
     nome = os.path.basename(nome).strip()
     if not nome.lower().endswith('.html'):
         nome += '.html'
