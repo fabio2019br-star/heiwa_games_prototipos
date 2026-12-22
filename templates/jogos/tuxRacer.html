@@ -1,0 +1,566 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tux Racer — Rebuild</title>
+  <style>
+    :root {
+      --bg: #071324;
+      --panel: #0c1f38;
+      --line: #2e6ea6;
+      --sky: #8ad4ff;
+      --gold: #ffbe3b;
+      --alert: #ff5c77;
+      --text: #eef7ff;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { height: 100%; background: var(--bg); color: var(--text); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; overflow: hidden; }
+    .app { display: grid; grid-template-rows: auto 1fr; height: 100%; }
+    header {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 10px 14px; background: var(--panel); border-bottom: 1px solid var(--line);
+    }
+    .brand { color: var(--sky); font-weight: 700; letter-spacing: 1.5px; }
+    .stats { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12.5px; }
+    .stats b { color: var(--gold); }
+    .actions { display: flex; gap: 8px; }
+    button {
+      background: #143257; color: var(--text); border: 1px solid var(--line);
+      padding: 6px 10px; border-radius: 4px; font: inherit; font-size: 12px; cursor: pointer;
+    }
+    button:hover { border-color: var(--sky); }
+    .viewport { position: relative; width: 100%; height: 100%; display: grid; place-items: center; padding: 10px; }
+    canvas {
+      width: 100%; height: 100%; max-width: 1040px; max-height: 740px;
+      border-radius: 8px; border: 1px solid rgba(138, 212, 255, 0.35);
+      background: #d8efff; box-shadow: 0 20px 60px rgba(0, 0, 0, 0.55);
+    }
+    .overlay {
+      position: fixed; inset: 0; display: none; place-items: center;
+      background: rgba(4, 11, 22, 0.72); z-index: 20;
+    }
+    .overlay.open { display: grid; }
+    .dialog {
+      width: min(420px, calc(100vw - 32px)); background: var(--panel);
+      border: 1px solid var(--sky); border-radius: 8px; padding: 22px; text-align: center;
+    }
+    .dialog h2 { color: var(--sky); margin-bottom: 10px; }
+    .dialog p { font-size: 13px; line-height: 1.55; margin-bottom: 16px; color: #d5ecff; }
+    .hint {
+      position: fixed; left: 18px; bottom: 18px; padding: 6px 10px; border-radius: 5px;
+      background: rgba(12, 31, 56, 0.82); border: 1px solid rgba(138, 212, 255, 0.25);
+      font-size: 11px; color: #cde6fa; pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header>
+      <div class="brand">TUX RACER // REBUILD</div>
+      <div class="stats">
+        <span>TEMPO: <b id="hudTime">00.0s</b></span>
+        <span>VEL: <b id="hudSpeed">0 km/h</b></span>
+        <span>PEIXES: <b id="hudFish">0</b></span>
+        <span>PONTOS: <b id="hudScore">0</b></span>
+        <span>CASCO: <b id="hudHp">100%</b></span>
+        <span>RECORD: <b id="hudBest">--</b></span>
+      </div>
+      <div class="actions">
+        <button id="btnPause">PAUSAR</button>
+        <button id="btnMute">SOM: ON</button>
+        <button id="btnReset">REINICIAR</button>
+      </div>
+    </header>
+    <main class="viewport">
+      <canvas id="canvas" width="1040" height="720"></canvas>
+      <div class="hint">A/D ou ←/→: curvar • W/↑: tuck (acelerar) • S/↓: frear • Espaço: pular • P: pausar</div>
+    </main>
+  </div>
+
+  <div class="overlay" id="overlay">
+    <div class="dialog">
+      <h2 id="dlgTitle">Fim de Prova</h2>
+      <p id="dlgBody"></p>
+      <button id="dlgRetry">CORRER NOVAMENTE</button>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      const canvas = document.getElementById("canvas");
+      const ctx = canvas.getContext("2d");
+
+      const hud = {
+        time: document.getElementById("hudTime"),
+        speed: document.getElementById("hudSpeed"),
+        fish: document.getElementById("hudFish"),
+        score: document.getElementById("hudScore"),
+        hp: document.getElementById("hudHp"),
+        best: document.getElementById("hudBest"),
+        pause: document.getElementById("btnPause"),
+        mute: document.getElementById("btnMute"),
+        reset: document.getElementById("btnReset"),
+        overlay: document.getElementById("overlay"),
+        dlgTitle: document.getElementById("dlgTitle"),
+        dlgBody: document.getElementById("dlgBody"),
+        dlgRetry: document.getElementById("dlgRetry"),
+      };
+
+      const BEST_KEY = "tux_racer_rebuild_best_v1";
+      const TRACK_LEN = 12000;
+      const TUX_SCREEN_Y = 540;
+
+      // --- Áudio ---
+      const AudioEngine = (() => {
+        let ctxAudio = null;
+        let muted = false;
+        function ensure() {
+          if (muted) return null;
+          if (!ctxAudio) {
+            const AC = window.AudioContext || window.webkitAudioContext;
+            if (!AC) return null;
+            ctxAudio = new AC();
+          }
+          if (ctxAudio.state === "suspended") ctxAudio.resume().catch(() => {});
+          return ctxAudio;
+        }
+        function play(freq, dur, type = "triangle", gainPeak = 0.05) {
+          const ac = ensure();
+          if (!ac) return;
+          const now = ac.currentTime;
+          const osc = ac.createOscillator();
+          const gain = ac.createGain();
+          osc.type = type;
+          osc.frequency.setValueAtTime(freq, now);
+          gain.gain.setValueAtTime(0.0001, now);
+          gain.gain.exponentialRampToValueAtTime(gainPeak, now + 0.012);
+          gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+          osc.connect(gain);
+          gain.connect(ac.destination);
+          osc.start(now);
+          osc.stop(now + dur + 0.02);
+        }
+        return {
+          setMuted(v) { muted = v; },
+          isMuted() { return muted; },
+          fish(combo) { play(740 + Math.min(420, combo * 45), 0.09, "sine", 0.06); },
+          jump() { play(380, 0.12, "triangle", 0.05); },
+          ramp() { play(620, 0.18, "sawtooth", 0.045); },
+          hit() { play(135, 0.22, "sawtooth", 0.07); },
+          finish(ok) { play(ok ? 880 : 190, 0.35, ok ? "triangle" : "sawtooth", 0.07); },
+        };
+      })();
+
+      // --- Pista ---
+      function trackCenter(dist) {
+        return (
+          canvas.width * 0.5 +
+          Math.sin(dist * 0.00145) * 235 +
+          Math.cos(dist * 0.0037) * 85
+        );
+      }
+      function trackHalfWidth(dist) {
+        return 230 + Math.sin(dist * 0.0021) * 48;
+      }
+
+      function buildEntities() {
+        const list = [];
+        for (let d = 650; d < TRACK_LEN - 550; d += 115) {
+          const cx = trackCenter(d);
+          const hw = trackHalfWidth(d);
+          const roll = Math.random();
+          if (roll < 0.44) {
+            const lane = cx + (Math.random() - 0.5) * hw * 1.15;
+            for (let k = 0; k < 3; k++) {
+              list.push({ kind: "fish", d: d + k * 42, x: lane + Math.sin(k) * 14, r: 14, active: true });
+            }
+          } else if (roll < 0.72) {
+            list.push({ kind: "rock", d, x: cx + (Math.random() - 0.5) * hw * 1.45, r: 20 + Math.random() * 8, active: true });
+          } else if (roll < 0.91) {
+            list.push({ kind: "tree", d, x: cx + (Math.random() - 0.5) * hw * 1.55, r: 22, active: true });
+          } else {
+            list.push({ kind: "ramp", d, x: cx + (Math.random() - 0.5) * hw * 0.7, w: 88, h: 32, active: true });
+          }
+        }
+        return list;
+      }
+
+      // --- Estado ---
+      const input = { left: false, right: false, tuck: false, brake: false, jumpPressed: false };
+      let sim = null;
+      let paused = false;
+      let lastTs = 0;
+
+      function loadBest() {
+        const v = Number(localStorage.getItem(BEST_KEY));
+        return Number.isFinite(v) && v > 0 ? v : null;
+      }
+      function saveBest(sec) {
+        const cur = loadBest();
+        if (cur === null || sec < cur) localStorage.setItem(BEST_KEY, sec.toFixed(2));
+      }
+
+      function resetSim() {
+        sim = {
+          phase: "playing", // playing | won | lost
+          elapsed: 0,
+          dist: 0,
+          score: 0,
+          fish: 0,
+          combo: 0,
+          hp: 100,
+          shake: 0,
+          tux: {
+            x: trackCenter(0),
+            vx: 0,
+            speed: 240, // px/s na distância da pista
+            z: 0,
+            vz: 0,
+            tilt: 0,
+            invuln: 0,
+          },
+          entities: buildEntities(),
+          snow: [],
+        };
+        paused = false;
+        hud.pause.textContent = "PAUSAR";
+        hud.overlay.classList.remove("open");
+        syncHud();
+      }
+
+      function syncHud() {
+        hud.time.textContent = `${sim.elapsed.toFixed(1)}s`;
+        hud.speed.textContent = `${Math.round(sim.tux.speed * 0.36)} km/h`;
+        hud.fish.textContent = String(sim.fish);
+        hud.score.textContent = String(Math.floor(sim.score));
+        hud.hp.textContent = `${Math.max(0, Math.round(sim.hp))}%`;
+        const best = loadBest();
+        hud.best.textContent = best === null ? "--" : `${best.toFixed(1)}s`;
+      }
+
+      function spawnSnow(x, y, count) {
+        for (let i = 0; i < count; i++) {
+          sim.snow.push({
+            x: x + (Math.random() - 0.5) * 20,
+            y: y + (Math.random() - 0.5) * 8,
+            vx: (Math.random() - 0.5) * 140,
+            vy: -40 - Math.random() * 90,
+            ttl: 0.25 + Math.random() * 0.25,
+          });
+        }
+      }
+
+      function endRace(won) {
+        sim.phase = won ? "won" : "lost";
+        if (won) {
+          sim.score += 600;
+          saveBest(sim.elapsed);
+        }
+        syncHud();
+        AudioEngine.finish(won);
+        hud.dlgTitle.textContent = won ? "Chegada Concluída!" : "Casco Comprometido";
+        hud.dlgBody.textContent = won
+          ? `Tempo: ${sim.elapsed.toFixed(2)}s • Peixes: ${sim.fish} • Pontos: ${Math.floor(sim.score)}`
+          : `Distância: ${Math.min(100, Math.round((sim.dist / TRACK_LEN) * 100))}% • Peixes: ${sim.fish} • Pontos: ${Math.floor(sim.score)}`;
+        hud.overlay.classList.add("open");
+      }
+
+      function update(dt) {
+        if (paused || sim.phase !== "playing") return;
+
+        const t = sim.tux;
+        sim.elapsed += dt;
+        if (t.invuln > 0) t.invuln = Math.max(0, t.invuln - dt);
+        if (sim.shake > 0) sim.shake = Math.max(0, sim.shake - dt * 28);
+
+        const dir = (input.right ? 1 : 0) - (input.left ? 1 : 0);
+        const lateralAccel = 1480;
+        t.vx += dir * lateralAccel * dt;
+        t.vx *= Math.pow(0.08, dt);
+        t.x = Math.max(44, Math.min(canvas.width - 44, t.x + t.vx * dt));
+
+        const targetTilt = dir * 0.42;
+        t.tilt += (targetTilt - t.tilt) * Math.min(1, dt * 12);
+
+        if (input.jumpPressed && t.z <= 0.01) {
+          t.vz = 390;
+          AudioEngine.jump();
+        }
+        input.jumpPressed = false;
+
+        if (t.z > 0 || t.vz > 0) {
+          t.z += t.vz * dt;
+          t.vz -= 1050 * dt;
+          if (t.z <= 0) {
+            t.z = 0;
+            t.vz = 0;
+            spawnSnow(t.x, TUX_SCREEN_Y + 12, 9);
+          }
+        }
+
+        const cx = trackCenter(sim.dist);
+        const hw = trackHalfWidth(sim.dist);
+        const offTrack = Math.abs(t.x - cx) > hw;
+
+        let targetSpeed = 420;
+        if (input.brake) targetSpeed = 195;
+        else if (input.tuck && !offTrack) targetSpeed = 590;
+        else if (offTrack) targetSpeed = 235;
+        else if (Math.abs(dir) > 0) targetSpeed = 475; // carving
+
+        t.speed += (targetSpeed - t.speed) * Math.min(1, dt * 2.8);
+        sim.dist += t.speed * dt;
+        sim.score += t.speed * dt * 0.08 * (1 + sim.combo * 0.15);
+
+        if (t.z === 0 && Math.random() < dt * 36) {
+          spawnSnow(t.x, TUX_SCREEN_Y + 14, 1);
+        }
+
+        // Colisões
+        for (const e of sim.entities) {
+          if (!e.active) continue;
+          const sy = TUX_SCREEN_Y - (e.d - sim.dist);
+          if (sy < -80 || sy > canvas.height + 80) continue;
+
+          if (e.kind === "fish") {
+            if (Math.hypot(t.x - e.x, TUX_SCREEN_Y - sy) < e.r + 22) {
+              e.active = false;
+              sim.fish += 1;
+              sim.combo += 1;
+              sim.score += 150 * (1 + Math.min(5, sim.combo) * 0.2);
+              AudioEngine.fish(sim.combo);
+            }
+          } else if (e.kind === "ramp") {
+            if (t.z === 0 && Math.abs(t.x - e.x) < e.w * 0.52 && Math.abs(TUX_SCREEN_Y - sy) < 24) {
+              t.vz = 560;
+              t.speed = Math.min(720, t.speed + 110);
+              sim.score += 250;
+              AudioEngine.ramp();
+            }
+          } else if ((e.kind === "rock" || e.kind === "tree") && t.z < 18 && t.invuln === 0) {
+            if (Math.hypot(t.x - e.x, TUX_SCREEN_Y - sy) < e.r + 13) {
+              e.active = false;
+              t.invuln = 0.85;
+              t.speed *= 0.48;
+              sim.hp -= e.kind === "tree" ? 24 : 18;
+              sim.combo = 0;
+              sim.shake = 10;
+              AudioEngine.hit();
+              if (sim.hp <= 0) {
+                endRace(false);
+                return;
+              }
+            }
+          }
+        }
+
+        // Partículas
+        for (let i = sim.snow.length - 1; i >= 0; i--) {
+          const p = sim.snow[i];
+          p.x += p.vx * dt;
+          p.y += p.vy * dt;
+          p.ttl -= dt;
+          if (p.ttl <= 0) sim.snow.splice(i, 1);
+        }
+
+        if (sim.dist >= TRACK_LEN) {
+          endRace(true);
+          return;
+        }
+        syncHud();
+      }
+
+      function drawTux(x, y, z, tilt, invuln) {
+        ctx.save();
+        ctx.fillStyle = "rgba(12, 42, 78, 0.24)";
+        ctx.beginPath();
+        ctx.ellipse(x, y + 15, 19, 7, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.translate(x, y - z);
+        ctx.rotate(tilt);
+        if (invuln > 0 && Math.floor(invuln * 18) % 2 === 0) ctx.globalAlpha = 0.42;
+
+        ctx.fillStyle = "#0b1324";
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 18, 24, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = "#f8fafc";
+        ctx.beginPath();
+        ctx.ellipse(0, 4, 11.5, 15, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = "#ffffff";
+        ctx.beginPath();
+        ctx.arc(-5.5, -10, 3.8, 0, Math.PI * 2);
+        ctx.arc(5.5, -10, 3.8, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = "#020617";
+        ctx.beginPath();
+        ctx.arc(-5.5, -10, 1.8, 0, Math.PI * 2);
+        ctx.arc(5.5, -10, 1.8, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = "#f59e0b";
+        ctx.beginPath();
+        ctx.moveTo(-6, -5);
+        ctx.lineTo(6, -5);
+        ctx.lineTo(0, 3);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.restore();
+      }
+
+      function render() {
+        ctx.save();
+        if (sim.shake > 0) {
+          ctx.translate((Math.random() - 0.5) * sim.shake, (Math.random() - 0.5) * sim.shake);
+        }
+
+        const sky = ctx.createLinearGradient(0, 0, 0, canvas.height);
+        sky.addColorStop(0, "#b9e2ff");
+        sky.addColorStop(1, "#eff8ff");
+        ctx.fillStyle = sky;
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        // Faixa da pista
+        const step = 24;
+        ctx.beginPath();
+        for (let y = -step; y <= canvas.height + step; y += step) {
+          const d = sim.dist + (TUX_SCREEN_Y - y);
+          const cx = trackCenter(d);
+          const hw = trackHalfWidth(d);
+          if (y === -step) ctx.moveTo(cx - hw, y);
+          else ctx.lineTo(cx - hw, y);
+        }
+        for (let y = canvas.height + step; y >= -step; y -= step) {
+          const d = sim.dist + (TUX_SCREEN_Y - y);
+          const cx = trackCenter(d);
+          const hw = trackHalfWidth(d);
+          ctx.lineTo(cx + hw, y);
+        }
+        ctx.closePath();
+        ctx.fillStyle = "#ffffff";
+        ctx.fill();
+        ctx.strokeStyle = "#38bdf8";
+        ctx.lineWidth = 4;
+        ctx.stroke();
+
+        // Chegada
+        const finishY = TUX_SCREEN_Y - (TRACK_LEN - sim.dist);
+        if (finishY > -40 && finishY < canvas.height + 40) {
+          for (let x = 32; x < canvas.width - 32; x += 32) {
+            ctx.fillStyle = ((x / 32) | 0) % 2 === 0 ? "#0f172a" : "#ffffff";
+            ctx.fillRect(x, finishY - 12, 32, 24);
+          }
+        }
+
+        // Entidades
+        for (const e of sim.entities) {
+          if (!e.active) continue;
+          const y = TUX_SCREEN_Y - (e.d - sim.dist);
+          if (y < -60 || y > canvas.height + 60) continue;
+
+          if (e.kind === "fish") {
+            ctx.fillStyle = "#0284c7";
+            ctx.beginPath();
+            ctx.ellipse(e.x, y, 13, 6.5, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.beginPath();
+            ctx.moveTo(e.x + 11, y);
+            ctx.lineTo(e.x + 20, y - 7);
+            ctx.lineTo(e.x + 20, y + 7);
+            ctx.closePath();
+            ctx.fill();
+          } else if (e.kind === "ramp") {
+            ctx.fillStyle = "#0ea5e9";
+            ctx.fillRect(e.x - e.w * 0.5, y - e.h * 0.5, e.w, e.h);
+            ctx.strokeStyle = "#e0f2fe";
+            ctx.lineWidth = 2;
+            ctx.strokeRect(e.x - e.w * 0.5, y - e.h * 0.5, e.w, e.h);
+          } else if (e.kind === "rock") {
+            ctx.fillStyle = "#475569";
+            ctx.beginPath();
+            ctx.arc(e.x, y, e.r, 0, Math.PI * 2);
+            ctx.fill();
+          } else if (e.kind === "tree") {
+            ctx.fillStyle = "#166534";
+            ctx.beginPath();
+            ctx.moveTo(e.x, y - 34);
+            ctx.lineTo(e.x - 22, y + 16);
+            ctx.lineTo(e.x + 22, y + 16);
+            ctx.closePath();
+            ctx.fill();
+          }
+        }
+
+        // Neve
+        ctx.fillStyle = "#ffffff";
+        for (const p of sim.snow) {
+          ctx.fillRect(p.x, p.y, 4, 4);
+        }
+
+        drawTux(sim.tux.x, TUX_SCREEN_Y, sim.tux.z, sim.tux.tilt, sim.tux.invuln);
+
+        // Barra de progresso lateral
+        const pct = Math.max(0, Math.min(1, sim.dist / TRACK_LEN));
+        ctx.fillStyle = "rgba(12, 31, 56, 0.72)";
+        ctx.fillRect(canvas.width - 22, 24, 10, canvas.height - 48);
+        ctx.fillStyle = "#38bdf8";
+        ctx.fillRect(canvas.width - 22, 24 + (canvas.height - 48) * (1 - pct), 10, (canvas.height - 48) * pct);
+
+        ctx.restore();
+      }
+
+      function frame(ts) {
+        const dt = lastTs ? Math.min(0.05, (ts - lastTs) / 1000) : 0;
+        lastTs = ts;
+        update(dt);
+        render();
+        requestAnimationFrame(frame);
+      }
+
+      window.addEventListener("keydown", (e) => {
+        const k = e.key.toLowerCase();
+        if (k === "arrowleft" || k === "a") input.left = true;
+        if (k === "arrowright" || k === "d") input.right = true;
+        if (k === "arrowup" || k === "w") input.tuck = true;
+        if (k === "arrowdown" || k === "s") input.brake = true;
+        if (e.code === "Space" && !e.repeat) input.jumpPressed = true;
+        if (k === "p" && !e.repeat && sim.phase === "playing") {
+          paused = !paused;
+          hud.pause.textContent = paused ? "RETOMAR" : "PAUSAR";
+        }
+      });
+
+      window.addEventListener("keyup", (e) => {
+        const k = e.key.toLowerCase();
+        if (k === "arrowleft" || k === "a") input.left = false;
+        if (k === "arrowright" || k === "d") input.right = false;
+        if (k === "arrowup" || k === "w") input.tuck = false;
+        if (k === "arrowdown" || k === "s") input.brake = false;
+      });
+
+      hud.pause.onclick = () => {
+        if (sim.phase !== "playing") return;
+        paused = !paused;
+        hud.pause.textContent = paused ? "RETOMAR" : "PAUSAR";
+      };
+      hud.mute.onclick = () => {
+        const next = !AudioEngine.isMuted();
+        AudioEngine.setMuted(next);
+        hud.mute.textContent = next ? "SOM: OFF" : "SOM: ON";
+      };
+      hud.reset.onclick = resetSim;
+      hud.dlgRetry.onclick = resetSim;
+
+      resetSim();
+      requestAnimationFrame(frame);
+    })();
+  </script>
+</body>
+</html>

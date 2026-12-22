@@ -1,0 +1,588 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RIVER RAID // Atari 2600 Tribute</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #0b0d12;
+      color: #f4f6fb;
+      font-family: "Courier New", Courier, monospace;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      padding: 12px;
+      user-select: none;
+    }
+    .cabinet {
+      background: #1a1d24;
+      border: 6px solid #343a46;
+      border-radius: 16px;
+      padding: 12px;
+      box-shadow: 0 20px 60px rgba(0, 0, 0, 0.75);
+      max-width: 100%;
+    }
+    canvas {
+      display: block;
+      width: min(480px, 92vw);
+      height: auto;
+      aspect-ratio: 3 / 4;
+      background: #4b50c8;
+      border-radius: 6px;
+      image-rendering: pixelated;
+    }
+    .bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      margin-top: 10px;
+      font-size: 12px;
+      color: #b7c0d1;
+    }
+    .btn {
+      background: #2b313d;
+      color: #fff;
+      border: 1px solid #4e576b;
+      border-radius: 6px;
+      padding: 8px 12px;
+      font-family: inherit;
+      font-weight: bold;
+      cursor: pointer;
+    }
+    .btn:active { background: #f5c518; color: #000; }
+    .touch {
+      display: flex;
+      gap: 8px;
+      margin-top: 8px;
+    }
+    .touch .btn { flex: 1; padding: 12px 6px; font-size: 13px; }
+  </style>
+</head>
+<body>
+  <div class="cabinet">
+    <canvas id="game" width="480" height="640"></canvas>
+    <div class="bar">
+      <span>←/→ ou A/D: Virar | ↑/W: Acelerar | ↓/S: Travar | ESPAÇO: Tiro</span>
+      <button class="btn" id="soundBtn">SOM: ON</button>
+    </div>
+    <div class="touch">
+      <button class="btn" id="leftBtn">◀</button>
+      <button class="btn" id="slowBtn">SLOW</button>
+      <button class="btn" id="fireBtn">TIRO</button>
+      <button class="btn" id="boostBtn">BOOST</button>
+      <button class="btn" id="rightBtn">▶</button>
+    </div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById("game");
+    const ctx = canvas.getContext("2d");
+    const W = canvas.width;
+    const H = canvas.height;
+    const HUD_H = 128;
+    const PLAY_H = H - HUD_H;
+
+    const COL_WATER = "#4b50c8";
+    const COL_LAND  = "#6c8b16";
+    const COL_JET   = "#f7d51d";
+    const COL_HUD   = "#9fa3a8";
+    const COL_ROAD  = "#c8c8c8";
+
+    let audioCtx = null;
+    let soundOn = true;
+    let fuelBeepTimer = 0;
+
+    function tone(freq, dur = 0.06, type = "square", vol = 0.045) {
+      if (!soundOn) return;
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+      gain.gain.setValueAtTime(vol, audioCtx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + dur);
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start();
+      osc.stop(audioCtx.currentTime + dur);
+    }
+
+    const soundBtn = document.getElementById("soundBtn");
+    soundBtn.addEventListener("click", () => {
+      soundOn = !soundOn;
+      soundBtn.textContent = `SOM: ${soundOn ? "ON" : "OFF"}`;
+    });
+
+    const keys = { left: false, right: false, up: false, down: false, fire: false };
+    window.addEventListener("keydown", (e) => {
+      if (e.code === "ArrowLeft" || e.code === "KeyA") keys.left = true;
+      if (e.code === "ArrowRight" || e.code === "KeyD") keys.right = true;
+      if (e.code === "ArrowUp" || e.code === "KeyW") keys.up = true;
+      if (e.code === "ArrowDown" || e.code === "KeyS") keys.down = true;
+      if (e.code === "Space") {
+        e.preventDefault();
+        if (state !== "playing") resetGame();
+        else keys.fire = true;
+      }
+      if (e.code === "Enter" && state !== "playing") resetGame();
+    });
+    window.addEventListener("keyup", (e) => {
+      if (e.code === "ArrowLeft" || e.code === "KeyA") keys.left = false;
+      if (e.code === "ArrowRight" || e.code === "KeyD") keys.right = false;
+      if (e.code === "ArrowUp" || e.code === "KeyW") keys.up = false;
+      if (e.code === "ArrowDown" || e.code === "KeyS") keys.down = false;
+      if (e.code === "Space") keys.fire = false;
+    });
+
+    function bindBtn(id, key) {
+      const el = document.getElementById(id);
+      const down = (e) => { e.preventDefault(); if (state !== "playing" && key === "fire") resetGame(); keys[key] = true; };
+      const up = (e) => { e.preventDefault(); keys[key] = false; };
+      el.addEventListener("mousedown", down);
+      el.addEventListener("mouseup", up);
+      el.addEventListener("mouseleave", up);
+      el.addEventListener("touchstart", down);
+      el.addEventListener("touchend", up);
+    }
+    bindBtn("leftBtn", "left");
+    bindBtn("rightBtn", "right");
+    bindBtn("slowBtn", "down");
+    bindBtn("boostBtn", "up");
+    bindBtn("fireBtn", "fire");
+
+    const ROW_H = 16;
+    let state = "title";
+    let score = 0;
+    let lives = 3;
+    let fuel = 100;
+    let distanceRows = 0;
+    let riverRows = [];
+    let entities = [];
+    let bullets = [];
+    let particles = [];
+    let fireCooldown = 0;
+    let respawnTimer = 0;
+    let bridgeCounter = 0;
+
+    const player = { x: W / 2, y: PLAY_H - 46, w: 24, h: 32, tilt: 0 };
+
+    function riverBoundsAt(rowIndex) {
+      if (rowIndex < 12) {
+        return { left: W * 0.36, right: W * 0.64, isBridge: false };
+      }
+      const cycle = rowIndex % 140;
+      const isBridge = cycle >= 134 && cycle <= 139;
+      if (isBridge) {
+        return { left: W * 0.34, right: W * 0.66, isBridge: true };
+      }
+      const wave1 = Math.sin(rowIndex * 0.045) * 95;
+      const wave2 = Math.cos(rowIndex * 0.019) * 45;
+      const center = W / 2 + wave1 + wave2;
+      const halfWidth = 86 + Math.sin(rowIndex * 0.03) * 34;
+      return {
+        left: Math.max(46, center - halfWidth),
+        right: Math.min(W - 46, center + halfWidth),
+        isBridge: false
+      };
+    }
+
+    function spawnRowEntities(rowIndex, bounds, y) {
+      if (bounds.isBridge) {
+        if (rowIndex % 140 === 136) {
+          entities.push({
+            type: "bridge",
+            x: (bounds.left + bounds.right) / 2,
+            y,
+            w: bounds.right - bounds.left,
+            h: 28,
+            alive: true
+          });
+        }
+        return;
+      }
+
+      if (rowIndex > 14 && rowIndex % 12 === 0) {
+        const riverW = bounds.right - bounds.left;
+        const r = Math.random();
+        if (r < 0.28) {
+          entities.push({
+            type: "fuel",
+            x: bounds.left + 32 + Math.random() * Math.max(20, riverW - 64),
+            y,
+            w: 28,
+            h: 56,
+            alive: true
+          });
+        } else if (r < 0.66) {
+          const dir = Math.random() < 0.5 ? -1 : 1;
+          entities.push({
+            type: "ship",
+            x: bounds.left + 40 + Math.random() * Math.max(20, riverW - 80),
+            y,
+            w: 44,
+            h: 18,
+            vx: dir * (1.0 + Math.random() * 0.8),
+            alive: true
+          });
+        } else {
+          const dir = Math.random() < 0.5 ? -1 : 1;
+          entities.push({
+            type: "heli",
+            x: bounds.left + 30 + Math.random() * Math.max(20, riverW - 60),
+            y,
+            w: 36,
+            h: 20,
+            vx: dir * (1.6 + Math.random() * 1.1),
+            alive: true
+          });
+        }
+      }
+    }
+
+    function resetGame() {
+      score = 0;
+      lives = 3;
+      fuel = 100;
+      distanceRows = 0;
+      riverRows = [];
+      entities = [];
+      bullets = [];
+      particles = [];
+      respawnTimer = 0;
+      bridgeCounter = 0;
+      player.x = W / 2;
+      player.y = PLAY_H - 46;
+      player.tilt = 0;
+
+      const totalRows = Math.ceil(PLAY_H / ROW_H) + 4;
+      for (let i = 0; i < totalRows; i++) {
+        const y = PLAY_H - i * ROW_H;
+        const b = riverBoundsAt(i);
+        riverRows.push({ rowIndex: i, y, ...b });
+        spawnRowEntities(i, b, y);
+      }
+      state = "playing";
+      tone(520, 0.12);
+    }
+
+    function addExplosion(x, y, color = "#ffbe0b", n = 14) {
+      for (let i = 0; i < n; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const sp = 1 + Math.random() * 4;
+        particles.push({
+          x, y,
+          vx: Math.cos(a) * sp,
+          vy: Math.sin(a) * sp,
+          life: 22,
+          color: i % 2 === 0 ? color : "#ff4d4d"
+        });
+      }
+    }
+
+    function loseLife() {
+      if (respawnTimer > 0) return;
+      addExplosion(player.x, player.y, COL_JET, 24);
+      tone(110, 0.35, "sawtooth", 0.08);
+      lives--;
+      fuel = 100;
+      respawnTimer = 75;
+      player.x = W / 2;
+      player.tilt = 0;
+      if (lives <= 0) state = "gameover";
+    }
+
+    function drawFuelGauge(x, y, w, h) {
+      ctx.fillStyle = "#111";
+      ctx.fillRect(x - 3, y - 3, w + 6, h + 6);
+      ctx.fillStyle = "#c8ccd4";
+      ctx.fillRect(x, y, w, h);
+
+      ctx.fillStyle = "#111";
+      ctx.font = "bold 20px Courier New";
+      ctx.textAlign = "left";
+      ctx.fillText("E", x + 10, y + h - 8);
+      ctx.textAlign = "center";
+      ctx.fillText("1/2", x + w / 2, y + h - 8);
+      ctx.textAlign = "right";
+      ctx.fillText("F", x + w - 10, y + h - 8);
+
+      // Ponteiro amarelo clássico
+      const pct = Math.max(0, Math.min(1, fuel / 100));
+      const px = x + pct * (w - 10);
+      ctx.fillStyle = "#f7d51d";
+      ctx.fillRect(px, y + 3, 9, h - 6);
+      ctx.strokeStyle = "#111";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(px, y + 3, 9, h - 6);
+    }
+
+    function drawJet(x, y, tilt) {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(tilt * 0.14);
+      ctx.fillStyle = COL_JET;
+      ctx.fillRect(-3, -15, 6, 30);
+      ctx.fillRect(-13, -2, 26, 8);
+      ctx.fillRect(-8, 10, 16, 5);
+      ctx.fillStyle = "#1b1f2a";
+      ctx.fillRect(-2, -6, 4, 7);
+      ctx.restore();
+    }
+
+    function drawEntity(e, t) {
+      if (!e.alive) return;
+      if (e.type === "fuel") {
+        ctx.fillStyle = "#eef2ff";
+        ctx.fillRect(e.x - e.w / 2, e.y - e.h / 2, e.w, e.h);
+        ctx.fillStyle = "#d946ef";
+        const bands = [0, 16, 32];
+        bands.forEach((off) => ctx.fillRect(e.x - e.w / 2 + 2, e.y - e.h / 2 + 4 + off, e.w - 4, 8));
+        ctx.fillStyle = "#1e1b4b";
+        ctx.font = "bold 11px Courier New";
+        ctx.textAlign = "center";
+        ["F", "U", "E", "L"].forEach((ch, idx) => {
+          ctx.fillText(ch, e.x, e.y - e.h / 2 + 12 + idx * 13);
+        });
+      } else if (e.type === "bridge") {
+        ctx.fillStyle = "#7c3f1d";
+        ctx.fillRect(e.x - e.w / 2, e.y - e.h / 2, e.w, e.h);
+        ctx.fillStyle = "#c8c8c8";
+        ctx.fillRect(e.x - e.w / 2, e.y - e.h / 2 - 4, e.w, 6);
+        ctx.fillRect(e.x - e.w / 2, e.y + e.h / 2 - 2, e.w, 6);
+      } else if (e.type === "ship") {
+        ctx.fillStyle = "#b91c1c";
+        ctx.fillRect(e.x - 22, e.y + 2, 44, 7);
+        ctx.fillStyle = "#1f2937";
+        ctx.fillRect(e.x - 10, e.y - 6, 18, 9);
+        ctx.fillStyle = "#22c55e";
+        ctx.fillRect(e.x - 18, e.y + 6, 36, 4);
+      } else if (e.type === "heli") {
+        const rotorW = 14 + Math.sin(t * 0.05) * 14;
+        ctx.fillStyle = "#1d4ed8";
+        ctx.fillRect(e.x - 11, e.y - 4, 22, 11);
+        ctx.fillRect(e.x - 18, e.y + 1, 10, 4);
+        ctx.fillStyle = "#facc15";
+        ctx.fillRect(e.x - rotorW / 2, e.y - 9, rotorW, 3);
+      }
+    }
+
+    function update(t) {
+      if (state !== "playing") return;
+
+      if (respawnTimer > 0) respawnTimer--;
+      if (fireCooldown > 0) fireCooldown--;
+
+      // Velocidade de rolagem do rio
+      let scrollSpeed = 2.4;
+      if (keys.up) scrollSpeed = 4.6;
+      if (keys.down) scrollSpeed = 1.2;
+
+      player.tilt = 0;
+      if (keys.left) { player.x -= 3.8; player.tilt = -1; }
+      if (keys.right) { player.x += 3.8; player.tilt = 1; }
+      player.x = Math.max(18, Math.min(W - 18, player.x));
+
+      if (keys.fire && fireCooldown === 0 && bullets.length < 2) {
+        bullets.push({ x: player.x, y: player.y - 18, vy: -9.5 });
+        fireCooldown = 12;
+        tone(920, 0.05, "square", 0.035);
+      }
+
+      // Consumo de combustível
+      fuel -= 0.048 + (keys.up ? 0.025 : 0);
+      if (fuel <= 0) {
+        fuel = 0;
+        loseLife();
+      }
+
+      // Mover linhas do rio e entidades
+      riverRows.forEach((r) => { r.y += scrollSpeed; });
+      entities.forEach((e) => {
+        e.y += scrollSpeed;
+        if (e.alive && (e.type === "ship" || e.type === "heli")) {
+          e.x += e.vx;
+          const row = riverRows.find((r) => Math.abs(r.y - e.y) < ROW_H);
+          if (row) {
+            if (e.x - e.w / 2 < row.left + 4) { e.x = row.left + 4 + e.w / 2; e.vx *= -1; }
+            if (e.x + e.w / 2 > row.right - 4) { e.x = row.right - 4 - e.w / 2; e.vx *= -1; }
+          }
+        }
+      });
+
+      // Reciclar linhas que saíram por baixo
+      while (riverRows.length && riverRows[0].y > PLAY_H + ROW_H) {
+        riverRows.shift();
+        distanceRows++;
+        const topY = riverRows[riverRows.length - 1].y - ROW_H;
+        const nextIdx = distanceRows + riverRows.length;
+        const b = riverBoundsAt(nextIdx);
+        riverRows.push({ rowIndex: nextIdx, y: topY, ...b });
+        spawnRowEntities(nextIdx, b, topY);
+      }
+
+      entities = entities.filter((e) => e.y < PLAY_H + 60 && e.alive);
+
+      // Colisão do avião com margens / ponte / entidades
+      const pRow = riverRows.find((r) => Math.abs(r.y - player.y) < ROW_H);
+      if (pRow && respawnTimer === 0) {
+        if (player.x - 10 < pRow.left || player.x + 10 > pRow.right) {
+          loseLife();
+        }
+      }
+
+      for (const e of entities) {
+        if (!e.alive) continue;
+        const hit =
+          Math.abs(e.x - player.x) < (e.w + player.w) * 0.42 &&
+          Math.abs(e.y - player.y) < (e.h + player.h) * 0.42;
+        if (!hit) continue;
+
+        if (e.type === "fuel") {
+          fuel = Math.min(100, fuel + 2.4);
+          score += 5;
+          fuelBeepTimer++;
+          if (fuelBeepTimer % 5 === 0) tone(660 + (fuel / 100) * 440, 0.04, "triangle", 0.03);
+        } else if (respawnTimer === 0) {
+          e.alive = false;
+          addExplosion(e.x, e.y);
+          loseLife();
+        }
+      }
+
+      // Tiros
+      for (let i = bullets.length - 1; i >= 0; i--) {
+        const b = bullets[i];
+        b.y += b.vy;
+        if (b.y < -12) { bullets.splice(i, 1); continue; }
+
+        for (const e of entities) {
+          if (!e.alive) continue;
+          if (Math.abs(b.x - e.x) < e.w * 0.55 && Math.abs(b.y - e.y) < e.h * 0.55) {
+            bullets.splice(i, 1);
+            e.alive = false;
+            addExplosion(e.x, e.y);
+            tone(220, 0.14, "sawtooth", 0.06);
+            if (e.type === "fuel") score += 80;
+            else if (e.type === "ship") score += 30;
+            else if (e.type === "heli") score += 60;
+            else if (e.type === "bridge") {
+              score += 500;
+              bridgeCounter++;
+            }
+            break;
+          }
+        }
+      }
+
+      // Partículas
+      for (let i = particles.length - 1; i >= 0; i--) {
+        const p = particles[i];
+        p.x += p.vx;
+        p.y += p.vy;
+        p.life--;
+        if (p.life <= 0) particles.splice(i, 1);
+      }
+    }
+
+    function render(t) {
+      // Fundo verde (margens)
+      ctx.fillStyle = COL_LAND;
+      ctx.fillRect(0, 0, W, PLAY_H);
+
+      // Desenhar faixa azul do rio por linha
+      ctx.fillStyle = COL_WATER;
+      for (let i = 0; i < riverRows.length; i++) {
+        const r = riverRows[i];
+        ctx.fillRect(r.left, r.y - ROW_H / 2, r.right - r.left, ROW_H + 1);
+      }
+
+      // Cenário decorativo nas margens
+      ctx.fillStyle = "#d9e2ec";
+      for (let i = 0; i < riverRows.length; i += 9) {
+        const r = riverRows[i];
+        if (r.left > 75) {
+          ctx.fillRect(24, r.y, 34, 14);
+          ctx.fillStyle = "#111827";
+          ctx.fillRect(24, r.y - 4, 34, 5);
+          ctx.fillStyle = "#d9e2ec";
+        }
+      }
+
+      // Entidades
+      entities.forEach((e) => drawEntity(e, t));
+
+      // Tiros
+      ctx.fillStyle = "#fef08a";
+      bullets.forEach((b) => ctx.fillRect(b.x - 2, b.y - 8, 4, 12));
+
+      // Avião
+      if (state === "playing" && (respawnTimer === 0 || Math.floor(respawnTimer / 4) % 2 === 0)) {
+        drawJet(player.x, player.y, player.tilt);
+      }
+
+      // Partículas
+      particles.forEach((p) => {
+        ctx.fillStyle = p.color;
+        ctx.fillRect(p.x - 3, p.y - 3, 6, 6);
+      });
+
+      // HUD estilo Atari 2600
+      ctx.fillStyle = COL_HUD;
+      ctx.fillRect(0, PLAY_H, W, HUD_H);
+      ctx.fillStyle = COL_ROAD;
+      ctx.fillRect(0, PLAY_H - 18, W, 18);
+      ctx.fillStyle = COL_JET;
+      ctx.fillRect(0, PLAY_H - 4, W, 4);
+
+      drawFuelGauge(170, PLAY_H + 34, 175, 42);
+
+      ctx.fillStyle = COL_JET;
+      ctx.font = "bold 30px Courier New";
+      ctx.textAlign = "right";
+      ctx.fillText(String(score), W - 110, PLAY_H + 28);
+
+      ctx.textAlign = "left";
+      ctx.fillText(String(lives), 140, PLAY_H + 116);
+
+      ctx.font = "bold 24px Courier New";
+      ctx.textAlign = "center";
+      ctx.fillText("ACTIVISION", W / 2 + 24, PLAY_H + 114);
+
+      if (state === "title") {
+        ctx.fillStyle = "rgba(0,0,0,0.68)";
+        ctx.fillRect(36, 150, W - 72, 180);
+        ctx.fillStyle = COL_JET;
+        ctx.font = "bold 36px Courier New";
+        ctx.fillText("RIVER RAID", W / 2, 210);
+        ctx.fillStyle = "#fff";
+        ctx.font = "16px Courier New";
+        ctx.fillText("PREME ESPAÇO PARA DESCOLAR", W / 2, 265);
+      } else if (state === "gameover") {
+        ctx.fillStyle = "rgba(0,0,0,0.75)";
+        ctx.fillRect(36, 150, W - 72, 190);
+        ctx.fillStyle = "#ff4d4d";
+        ctx.font = "bold 34px Courier New";
+        ctx.fillText("GAME OVER", W / 2, 208);
+        ctx.fillStyle = "#fff";
+        ctx.font = "16px Courier New";
+        ctx.fillText(`PONTOS: ${score}  |  PONTES: ${bridgeCounter}`, W / 2, 252);
+        ctx.fillStyle = COL_JET;
+        ctx.fillText("PREME ESPAÇO PARA RECOMEÇAR", W / 2, 294);
+      }
+    }
+
+    function loop(t) {
+      update(t);
+      render(t);
+      requestAnimationFrame(loop);
+    }
+
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>

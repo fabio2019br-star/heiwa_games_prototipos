@@ -1,0 +1,966 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Me 262: Relâmpago sobre a Alemanha (1944)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #1a212b;
+      color: #f4f1ea;
+      font-family: 'Inter', sans-serif;
+    }
+    .font-cockpit { font-family: 'Chakra Petch', sans-serif; }
+    #game-canvas, #fallback-canvas {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+      z-index: 1;
+      touch-action: none;
+    }
+    /* Retro cinema film grain + vignette */
+    #cinema-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 8;
+      pointer-events: none;
+      background: radial-gradient(circle at center, transparent 58%, rgba(8, 10, 14, 0.58) 100%);
+      opacity: 0.72;
+      transition: opacity 0.25s ease;
+    }
+    #film-grain {
+      position: fixed;
+      inset: 0;
+      z-index: 9;
+      pointer-events: none;
+      opacity: 0.14;
+      mix-blend-mode: overlay;
+      transition: opacity 0.25s ease;
+    }
+    .hud-glass {
+      background: rgba(15, 21, 29, 0.76);
+      backdrop-filter: blur(10px);
+      border: 1px solid rgba(226, 198, 122, 0.34);
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.42);
+      border-radius: 12px;
+    }
+    .hud-btn {
+      background: rgba(27, 36, 48, 0.88);
+      border: 1px solid rgba(226, 198, 122, 0.34);
+      color: #f4efe3;
+      border-radius: 9px;
+      transition: transform 0.1s ease, background 0.15s ease, border-color 0.15s ease;
+    }
+    .hud-btn:hover {
+      background: rgba(45, 59, 77, 0.96);
+      border-color: rgba(250, 204, 21, 0.85);
+    }
+    .hud-btn:active { transform: scale(0.95); }
+    .hud-btn.active {
+      background: linear-gradient(135deg, rgba(180, 124, 34, 0.92), rgba(74, 54, 24, 0.95));
+      border-color: #fde047;
+      color: #fffdf5;
+    }
+    .touch-pad {
+      touch-action: none;
+      background: rgba(15, 21, 29, 0.65);
+      border: 1.5px solid rgba(226, 198, 122, 0.45);
+      backdrop-filter: blur(6px);
+    }
+    .touch-pad.active {
+      background: rgba(234, 179, 8, 0.45);
+      border-color: #fde047;
+    }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+  </style>
+</head>
+<body>
+  <canvas id="game-canvas"></canvas>
+  <canvas id="fallback-canvas" class="hidden"></canvas>
+  <canvas id="film-grain"></canvas>
+  <div id="cinema-overlay"></div>
+
+  <!-- Minimalist PT-PT HUD -->
+  <header class="fixed top-0 left-0 right-0 z-20 p-2.5 sm:p-3.5 flex flex-col gap-2 pointer-events-none">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <!-- Telemetry -->
+      <div class="hud-glass px-3 py-2 flex flex-wrap items-center gap-3 sm:gap-4 pointer-events-auto font-cockpit">
+        <div>
+          <div class="text-[9px] tracking-[0.24em] text-amber-300/90">1944 · ALEMANHA</div>
+          <div id="hud-mode" class="text-xs sm:text-sm font-bold text-amber-50">Escolta Aliada</div>
+        </div>
+        <div class="h-6 w-px bg-amber-300/25"></div>
+        <div class="text-xs sm:text-sm">
+          <span class="text-slate-300">PTS/PASSES:</span>
+          <strong id="hud-score" class="text-amber-300">0</strong>
+        </div>
+        <div class="text-xs sm:text-sm">
+          <span class="text-slate-300">VEL:</span>
+          <strong id="hud-speed" class="text-sky-300">520 km/h</strong>
+          <span id="hud-mach" class="text-[11px] text-amber-200/80">(M0.42)</span>
+        </div>
+        <div class="text-xs sm:text-sm">
+          <span class="text-slate-300">ESQUADRILHA:</span>
+          <strong id="hud-integrity" class="text-emerald-300">100%</strong>
+        </div>
+        <div class="flex items-center gap-1.5 text-xs sm:text-sm">
+          <span class="text-slate-300">TURBINA:</span>
+          <div class="w-16 sm:w-20 h-2.5 rounded-full bg-slate-900 border border-amber-300/30 overflow-hidden">
+            <div id="hud-heat-bar" class="h-full w-[22%] bg-amber-400 transition-all duration-100"></div>
+          </div>
+          <strong id="hud-heat" class="text-amber-200 text-[11px]">22%</strong>
+        </div>
+      </div>
+
+      <!-- Controls -->
+      <div class="flex flex-wrap items-center gap-1.5 pointer-events-auto">
+        <button data-cam="chase" class="hud-btn cam-btn active px-2.5 py-1.5 text-[11px] font-semibold" title="Tecla 1">1: Perseguição</button>
+        <button data-cam="cockpit" class="hud-btn cam-btn px-2.5 py-1.5 text-[11px] font-semibold" title="Tecla 2">2: Cockpit</button>
+        <button data-cam="aerial" class="hud-btn cam-btn px-2.5 py-1.5 text-[11px] font-semibold" title="Tecla 3">3: Aérea</button>
+        <button id="btn-switch-mode" class="hud-btn px-2.5 py-1.5 text-[11px] font-semibold">Trocar Modo</button>
+        <button id="btn-grain" class="hud-btn active px-2.5 py-1.5 text-[11px] font-semibold">Película: ON</button>
+        <button id="btn-history" class="hud-btn px-2.5 py-1.5 text-[11px] font-semibold">História / Aprofundar</button>
+        <button id="btn-audio" class="hud-btn px-2.5 py-1.5 text-[11px] font-semibold">Som: ON</button>
+        <button id="btn-pause" class="hud-btn px-2.5 py-1.5 text-[11px] font-semibold">Pausa</button>
+        <button id="btn-restart" class="hud-btn px-2.5 py-1.5 text-[11px] font-semibold">Reiniciar</button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Radio Subtitle Banner -->
+  <div id="radio-banner" class="fixed bottom-24 sm:bottom-14 left-1/2 -translate-x-1/2 z-20 hud-glass px-4 py-2 max-w-[92vw] text-center pointer-events-none">
+    <div class="text-[9px] tracking-[0.22em] text-amber-300 font-cockpit uppercase" id="radio-callsign">RÁDIO · ESCUADRILHA 1944</div>
+    <div id="radio-quote" class="text-xs sm:text-sm font-semibold text-amber-100">«O que foi isso?! Passou por nós como se estivéssemos parados!»</div>
+  </div>
+
+  <!-- Desktop Controls Hint -->
+  <div class="fixed bottom-3 left-3 z-20 hud-glass px-3 py-1.5 text-[11px] text-slate-200 pointer-events-none hidden sm:block">
+    <strong class="text-amber-300">WASD / Setas:</strong> Inclinar/Arfar ·
+    <strong class="text-amber-300">Shift:</strong> Pós-combustão / Boost ·
+    <strong class="text-amber-300">Espaço:</strong> Canhões ·
+    <strong class="text-amber-300">Arrastar Rato:</strong> Olhar
+  </div>
+
+  <!-- Mobile Touch Controls -->
+  <div class="fixed bottom-4 left-4 right-4 z-20 flex items-end justify-between pointer-events-none sm:hidden">
+    <div class="grid grid-cols-3 gap-1 w-28 h-28 pointer-events-auto">
+      <div></div>
+      <button data-ctrl="up" class="touch-pad rounded-xl flex items-center justify-center text-sm font-bold text-amber-100">▲</button>
+      <div></div>
+      <button data-ctrl="left" class="touch-pad rounded-xl flex items-center justify-center text-sm font-bold text-amber-100">◀</button>
+      <div></div>
+      <button data-ctrl="right" class="touch-pad rounded-xl flex items-center justify-center text-sm font-bold text-amber-100">▶</button>
+      <div></div>
+      <button data-ctrl="down" class="touch-pad rounded-xl flex items-center justify-center text-sm font-bold text-amber-100">▼</button>
+      <div></div>
+    </div>
+    <div class="flex flex-col gap-2 pointer-events-auto">
+      <button data-ctrl="boost" class="touch-pad px-3.5 py-2.5 rounded-xl text-[11px] font-cockpit font-bold text-amber-200">BOOST</button>
+      <button data-ctrl="fire" class="touch-pad px-3.5 py-3 rounded-xl text-[11px] font-cockpit font-bold text-rose-200 border-rose-300/60">FOGO</button>
+    </div>
+  </div>
+
+  <!-- Start Overlay -->
+  <section id="start-modal" class="fixed inset-0 z-40 flex items-center justify-center p-4 bg-slate-950/65 backdrop-blur-sm">
+    <div class="hud-glass max-w-xl w-full p-6 sm:p-7 border-amber-300/50">
+      <div class="text-[11px] tracking-[0.28em] text-amber-300 font-cockpit mb-1">CÉUS DA ALEMANHA · 1944</div>
+      <h1 class="text-2xl sm:text-4xl font-cockpit font-bold text-amber-50 mb-2">Me 262: Relâmpago sobre a Alemanha</h1>
+      <p class="text-xs sm:text-sm text-slate-200 leading-relaxed mb-4">
+        Em 1944, tripulações aliadas em formação testemunham pela primeira vez o <strong>Messerschmitt Me 262</strong> — o primeiro caça a jato operacional da história. Escolha o seu modo de missão:
+      </p>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-5">
+        <button id="pick-escort" class="hud-btn active p-3.5 text-left">
+          <div class="font-cockpit font-bold text-amber-200 text-sm mb-1">1. Escolta Aliada (1944)</div>
+          <p class="text-xs text-slate-200/90">Defenda os bombardeiros contra passagens de interceção do Me 262, desviando-se de traçantes e cronometrando disparos.</p>
+        </button>
+        <button id="pick-me262" class="hud-btn p-3.5 text-left">
+          <div class="font-cockpit font-bold text-sky-200 text-sm mb-1">2. Raio Me 262</div>
+          <p class="text-xs text-slate-200/90">Pilote o caça a jato bimotor em ataques <em>boom-and-zoom</em>, gerindo o calor das turbinas e atravessando nuvens.</p>
+        </button>
+      </div>
+
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <button id="btn-start-history" class="hud-btn px-4 py-2.5 text-xs font-semibold">História / Aprofundar</button>
+        <button id="btn-launch" class="hud-btn active px-7 py-2.5 font-cockpit font-bold tracking-wider text-sm">DESCOLAR</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Pause Overlay -->
+  <section id="pause-modal" class="fixed inset-0 z-40 hidden items-center justify-center p-4 bg-black/65 backdrop-blur-sm">
+    <div class="hud-glass max-w-sm w-full p-6 text-center">
+      <h2 class="text-2xl font-cockpit font-bold text-amber-200 mb-2">Missão em Pausa</h2>
+      <p class="text-xs text-slate-200 mb-5">Formação mantida sobre o território alemão.</p>
+      <div class="flex flex-col gap-2">
+        <button id="btn-resume" class="hud-btn active py-2.5 font-semibold">Retomar</button>
+        <button id="btn-pause-restart" class="hud-btn py-2.5 font-semibold">Reiniciar</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- History / Aprofundar Modal -->
+  <section id="history-modal" class="fixed inset-0 z-40 hidden items-center justify-center p-4 bg-black/70 backdrop-blur-sm">
+    <div class="hud-glass max-w-2xl w-full max-h-[86vh] overflow-y-auto no-scrollbar p-5 sm:p-6 border-amber-300/50">
+      <div class="flex items-start justify-between gap-3 pb-3 border-b border-amber-300/20">
+        <div>
+          <div class="text-[10px] tracking-[0.25em] text-amber-300 font-cockpit">ARQUIVO HISTÓRICO · 1944</div>
+          <h2 class="text-xl sm:text-2xl font-cockpit font-bold text-amber-50">Messerschmitt Me 262 &amp; Turbinas Jumo 004</h2>
+        </div>
+        <button id="btn-close-history" class="hud-btn px-2.5 py-1 text-xs font-bold">✕</button>
+      </div>
+      <div class="space-y-3.5 mt-4 text-xs sm:text-sm text-slate-200 leading-relaxed">
+        <p>
+          Em 1944, quando pilotos aliados em formação sobre a Alemanha avistaram pela primeira vez o <strong class="text-amber-200">Messerschmitt Me 262</strong>, a diferença de velocidade causou espanto imediato: o jato cruzava o espaço aéreo como se os aviões a hélice estivessem parados.
+        </p>
+        <div class="p-3.5 rounded-xl bg-black/30 border border-amber-300/20">
+          <h3 class="font-cockpit font-bold text-amber-300 text-sm mb-1">Motores Junkers Jumo 004</h3>
+          <p>
+            Equipado com dois turborreactores axiais Jumo 004, o Me 262 atingia cerca de 870 km/h em altitude. Contudo, as ligas metálicas da época exigiam gestão cuidadosa da temperatura das turbinas e acelerações graduais para evitar falhas por choque térmico.
+          </p>
+        </div>
+        <div class="p-3.5 rounded-xl bg-black/30 border border-amber-300/20">
+          <h3 class="font-cockpit font-bold text-amber-300 text-sm mb-1">Tática Boom-and-Zoom vs. Escolta</h3>
+          <p>
+            A vantagem do Me 262 residia na energia cinética e no mergulho de alta velocidade; a resposta aliada passava por coordenação de escolta, antecipação de trajetórias e defesa da formação de bombardeiros.
+          </p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- End / Debrief Modal -->
+  <section id="end-modal" class="fixed inset-0 z-40 hidden items-center justify-center p-4 bg-black/65 backdrop-blur-sm">
+    <div class="hud-glass max-w-md w-full p-6 text-center border-amber-300/60">
+      <div class="text-[10px] tracking-[0.26em] text-amber-300 font-cockpit mb-1">RELATÓRIO DE MISSÃO</div>
+      <h2 id="end-title" class="text-2xl font-cockpit font-bold text-amber-50 mb-2">Missão Concluída</h2>
+      <p id="end-summary" class="text-xs sm:text-sm text-slate-200 mb-5 leading-relaxed"></p>
+      <div class="flex flex-wrap gap-2 justify-center">
+        <button id="btn-end-switch" class="hud-btn px-4 py-2 text-xs font-semibold">Trocar Modo</button>
+        <button id="btn-end-restart" class="hud-btn active px-5 py-2 text-xs font-cockpit font-bold">Voar Novamente</button>
+      </div>
+    </div>
+  </section>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // =====================================================================
+      // 1. RETRO FILM GRAIN OVERLAY
+      // =====================================================================
+      const grainCanvas = document.getElementById('film-grain');
+      const grainCtx = grainCanvas.getContext('2d');
+      function resizeGrain() {
+        grainCanvas.width = 160;
+        grainCanvas.height = 100;
+      }
+      resizeGrain();
+      function updateGrain() {
+        if (grainCanvas.style.opacity === '0') return;
+        const img = grainCtx.createImageData(160, 100);
+        const d = img.data;
+        for (let i = 0; i < d.length; i += 4) {
+          const v = Math.random() * 255;
+          d[i] = d[i + 1] = d[i + 2] = v;
+          d[i + 3] = 36;
+        }
+        grainCtx.putImageData(img, 0, 0);
+      }
+
+      // =====================================================================
+      // 2. WEB AUDIO API (Turbina Jumo 004, Hélices, Rádio, Canhões & Whoosh)
+      // =====================================================================
+      class AviationAudio {
+        constructor() {
+          this.ctx = null;
+          this.enabled = true;
+          this.engineOsc = null;
+          this.engineGain = null;
+          this.engineFilter = null;
+        }
+        ensure() {
+          if (!this.enabled) return null;
+          try {
+            if (!this.ctx) {
+              const Ctx = window.AudioContext || window.webkitAudioContext;
+              if (!Ctx) return null;
+              this.ctx = new Ctx();
+            }
+            if (this.ctx.state === 'suspended') this.ctx.resume().catch(function () {});
+            if (!this.engineOsc) this.startEngine();
+          } catch (_) {
+            return null;
+          }
+          return this.ctx;
+        }
+        startEngine() {
+          try {
+            const now = this.ctx.currentTime;
+            this.engineOsc = this.ctx.createOscillator();
+            this.engineOsc.type = 'sawtooth';
+            this.engineOsc.frequency.setValueAtTime(95, now);
+
+            this.engineFilter = this.ctx.createBiquadFilter();
+            this.engineFilter.type = 'lowpass';
+            this.engineFilter.frequency.setValueAtTime(360, now);
+
+            this.engineGain = this.ctx.createGain();
+            this.engineGain.gain.setValueAtTime(0.024, now);
+
+            this.engineOsc.connect(this.engineFilter);
+            this.engineFilter.connect(this.engineGain);
+            this.engineGain.connect(this.ctx.destination);
+            this.engineOsc.start();
+          } catch (_) {}
+        }
+        setEnabled(on) {
+          this.enabled = on;
+          if (this.engineGain && this.ctx) {
+            try { this.engineGain.gain.value = on ? 0.024 : 0; } catch (_) {}
+          }
+        }
+        updateEngine(mode, speedRatio, boosting) {
+          if (!this.engineOsc || !this.ctx || !this.enabled) return;
+          try {
+            const now = this.ctx.currentTime;
+            const baseFreq = mode === 'me262' ? 185 + speedRatio * 240 + (boosting ? 110 : 0) : 72 + speedRatio * 68;
+            this.engineOsc.frequency.setTargetAtTime(baseFreq, now, 0.08);
+            this.engineFilter.frequency.setTargetAtTime(mode === 'me262' ? 920 + speedRatio * 1200 : 320, now, 0.08);
+          } catch (_) {}
+        }
+        cannon() {
+          const ctx = this.ensure();
+          if (!ctx) return;
+          try {
+            const now = ctx.currentTime;
+            const osc = ctx.createOscillator();
+            const g = ctx.createGain();
+            osc.type = 'square';
+            osc.frequency.setValueAtTime(190, now);
+            osc.frequency.exponentialRampToValueAtTime(48, now + 0.09);
+            g.gain.setValueAtTime(0.06, now);
+            g.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+            osc.connect(g);
+            g.connect(ctx.destination);
+            osc.start(now);
+            osc.stop(now + 0.11);
+          } catch (_) {}
+        }
+        whoosh() {
+          const ctx = this.ensure();
+          if (!ctx) return;
+          try {
+            const len = Math.floor(ctx.sampleRate * 0.55);
+            const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+            const d = buf.getChannelData(0);
+            for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.sin((i / len) * Math.PI);
+            const src = ctx.createBufferSource();
+            src.buffer = buf;
+            const flt = ctx.createBiquadFilter();
+            flt.type = 'bandpass';
+            flt.frequency.setValueAtTime(280, ctx.currentTime);
+            flt.frequency.exponentialRampToValueAtTime(1500, ctx.currentTime + 0.22);
+            flt.frequency.exponentialRampToValueAtTime(220, ctx.currentTime + 0.55);
+            const g = ctx.createGain();
+            g.gain.value = 0.11;
+            src.connect(flt);
+            flt.connect(g);
+            g.connect(ctx.destination);
+            src.start();
+          } catch (_) {}
+        }
+        radioClick() {
+          const ctx = this.ensure();
+          if (!ctx) return;
+          try {
+            const now = ctx.currentTime;
+            const osc = ctx.createOscillator();
+            const g = ctx.createGain();
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(1350, now);
+            g.gain.setValueAtTime(0.025, now);
+            g.gain.exponentialRampToValueAtTime(0.001, now + 0.045);
+            osc.connect(g);
+            g.connect(ctx.destination);
+            osc.start(now);
+            osc.stop(now + 0.05);
+          } catch (_) {}
+        }
+      }
+      const audio = new AviationAudio();
+
+      // =====================================================================
+      // 3. QUOTES & GAME STATE
+      // =====================================================================
+      const RADIO_QUOTES = [
+        { call: 'RÁDIO · B-17 LÍDER', text: '«O que foi isso?! Passou por nós como se estivéssemos parados!»' },
+        { call: 'RÁDIO · ESCOLTA 1944', text: '«Que diabos é isso?! Caça a jato alemão a rasgar a formação!»' },
+        { call: 'RÁDIO · JUMO 004', text: '«Turbinas em regime máximo — passagem de interceção sobre a Alemanha!»' },
+        { call: 'RÁDIO · CONTROLO', text: '«Sem hélices à frente! Mantenham a formação e vigiem os seis horas!»' }
+      ];
+
+      const state = {
+        mode: 'escort', // 'escort' | 'me262'
+        camMode: 'chase', // 'chase' | 'cockpit' | 'aerial'
+        phase: 'menu', // 'menu' | 'playing' | 'paused' | 'ended'
+        score: 0,
+        integrity: 100,
+        heat: 22,
+        speedKmh: 520,
+        timeLeft: 75,
+        playerX: 0,
+        playerY: 16,
+        bank: 0,
+        pitch: 0,
+        lookYaw: 0,
+        lookPitch: 0,
+        looking: false,
+        lastPtr: { x: 0, y: 0 },
+        fireCooldown: 0,
+        quoteIdx: 0,
+        quoteTimer: 0,
+        grainEnabled: true
+      };
+
+      const ctrl = { up: false, down: false, left: false, right: false, boost: false, fire: false };
+
+      function setRadioQuote(idx) {
+        const q = RADIO_QUOTES[idx % RADIO_QUOTES.length];
+        document.getElementById('radio-callsign').textContent = q.call;
+        document.getElementById('radio-quote').textContent = q.text;
+        audio.radioClick();
+      }
+
+      function syncHUD() {
+        document.getElementById('hud-mode').textContent = state.mode === 'escort' ? 'Escolta Aliada (1944)' : 'Raio Me 262';
+        document.getElementById('hud-score').textContent = String(state.score);
+        const mach = (state.speedKmh / 1225).toFixed(2);
+        document.getElementById('hud-speed').textContent = `${Math.round(state.speedKmh)} km/h`;
+        document.getElementById('hud-mach').textContent = `(M${mach})`;
+        document.getElementById('hud-integrity').textContent = `${Math.max(0, Math.round(state.integrity))}%`;
+        const h = Math.max(0, Math.min(100, state.heat));
+        document.getElementById('hud-heat').textContent = `${Math.round(h)}%`;
+        const bar = document.getElementById('hud-heat-bar');
+        bar.style.width = `${h}%`;
+        bar.className = `h-full transition-all duration-100 ${h > 80 ? 'bg-rose-500' : h > 55 ? 'bg-orange-400' : 'bg-amber-400'}`;
+      }
+
+      // =====================================================================
+      // 4. DUAL CDN LOADER FOR THREE.JS + 2D FALLBACK
+      // =====================================================================
+      function loadScript(src, timeoutMs) {
+        return new Promise((resolve, reject) => {
+          const s = document.createElement('script');
+          s.src = src;
+          s.async = true;
+          const t = setTimeout(() => reject(new Error('timeout')), timeoutMs || 4500);
+          s.onload = () => { clearTimeout(t); resolve(); };
+          s.onerror = () => { clearTimeout(t); reject(new Error('error')); };
+          document.head.appendChild(s);
+        });
+      }
+
+      async function ensureThree() {
+        if (window.THREE) return true;
+        const urls = [
+          'https://unpkg.com/three@0.128.0/build/three.min.js',
+          'https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js'
+        ];
+        for (const u of urls) {
+          try { await loadScript(u, 4500); if (window.THREE) return true; } catch (_) {}
+        }
+        return false;
+      }
+
+      let engine = null;
+
+      function initThreeEngine() {
+        const THREE = window.THREE;
+        const canvas = document.getElementById('game-canvas');
+        let renderer;
+        try {
+          renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+        } catch (_) {
+          return null;
+        }
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        renderer.setSize(window.innerWidth, window.innerHeight);
+
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x6b8299);
+        scene.fog = new THREE.FogExp2(0x7e95ab, 0.0042);
+
+        const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.3, 460);
+
+        scene.add(new THREE.HemisphereLight(0xdbeafe, 0x3b4d3b, 0.95));
+        const sun = new THREE.DirectionalLight(0xfff4de, 1.55);
+        sun.position.set(45, 70, 35);
+        scene.add(sun);
+
+        // Procedural camouflage texture
+        function createCamoTex(c1, c2, c3) {
+          const c = document.createElement('canvas');
+          c.width = 256; c.height = 256;
+          const g = c.getContext('2d');
+          g.fillStyle = c1; g.fillRect(0, 0, 256, 256);
+          g.fillStyle = c2;
+          for (let i = 0; i < 18; i++) g.fillRect(Math.random() * 220, Math.random() * 220, 48, 26);
+          g.fillStyle = c3;
+          for (let i = 0; i < 12; i++) g.fillRect(Math.random() * 220, Math.random() * 220, 36, 18);
+          return new THREE.CanvasTexture(c);
+        }
+
+        const alliedCamo = createCamoTex('#4f5d4b', '#3a4638', '#687360');
+        const luftCamo = createCamoTex('#58655a', '#3f4a43', '#757d72');
+
+        // Ground grid over 1944 Europe
+        const grid = new THREE.GridHelper(480, 48, 0x4d6448, 0x324234);
+        grid.position.y = -26;
+        scene.add(grid);
+
+        const groundPlane = new THREE.Mesh(
+          new THREE.PlaneGeometry(520, 520),
+          new THREE.MeshStandardMaterial({ color: 0x3c4d3b, roughness: 0.95 })
+        );
+        groundPlane.rotation.x = -Math.PI / 2;
+        groundPlane.position.y = -26.5;
+        scene.add(groundPlane);
+
+        // Cloud layers
+        const clouds = [];
+        const cloudMat = new THREE.MeshBasicMaterial({ color: 0xe2e8f0, transparent: true, opacity: 0.52 });
+        for (let i = 0; i < 28; i++) {
+          const cl = new THREE.Mesh(new THREE.BoxGeometry(18 + Math.random() * 20, 3.5, 12 + Math.random() * 14), cloudMat);
+          cl.position.set((Math.random() - 0.5) * 190, -8 + Math.random() * 34, -220 + Math.random() * 260);
+          scene.add(cl);
+          clouds.push(cl);
+        }
+
+        // Helper to build aircraft
+        function buildAircraft(isJet) {
+          const g = new THREE.Group();
+          const mat = new THREE.MeshStandardMaterial({ map: isJet ? luftCamo : alliedCamo, roughness: 0.6, metalness: 0.25 });
+          const fuse = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 1.35, isJet ? 11.5 : 10.5, 10), mat);
+          fuse.rotation.x = Math.PI / 2;
+          g.add(fuse);
+
+          const wing = new THREE.Mesh(new THREE.BoxGeometry(isJet ? 13.5 : 15.5, 0.35, isJet ? 2.4 : 2.9), mat);
+          wing.rotation.y = isJet ? 0.22 : 0;
+          g.add(wing);
+
+          const tail = new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.28, 1.5), mat);
+          tail.position.set(0, 0.3, 4.8);
+          g.add(tail);
+
+          const fin = new THREE.Mesh(new THREE.BoxGeometry(0.3, 2.5, 1.9), mat);
+          fin.position.set(0, 1.3, 4.8);
+          g.add(fin);
+
+          if (isJet) {
+            [-3.2, 3.2].forEach((ex) => {
+              const pod = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.62, 3.4, 10), new THREE.MeshStandardMaterial({ color: 0x2c333a, metalness: 0.7 }));
+              pod.rotation.x = Math.PI / 2;
+              pod.position.set(ex, -0.75, 0.4);
+              g.add(pod);
+            });
+          }
+          return g;
+        }
+
+        const playerPlane = buildAircraft(state.mode === 'me262');
+        scene.add(playerPlane);
+
+        // Bomber formation (B-17 / C-47 silhouettes)
+        const bombers = [];
+        const bomberOffsets = [
+          [-16, 18, -58], [0, 21, -70], [16, 18, -58],
+          [-26, 15, -86], [26, 15, -86]
+        ];
+        bomberOffsets.forEach(([bx, by, bz]) => {
+          const b = buildAircraft(false);
+          b.scale.setScalar(1.55);
+          b.position.set(bx, by, bz);
+          scene.add(b);
+          bombers.push({ mesh: b, baseX: bx, baseY: by, baseZ: bz });
+        });
+
+        // Me 262 interception passes (for Escort mode)
+        const jets = [];
+        for (let i = 0; i < 3; i++) {
+          const j = buildAircraft(true);
+          j.position.set((i - 1) * 18, 16, -240 - i * 65);
+          scene.add(j);
+          jets.push({ mesh: j, speed: 155 + i * 22, phase: i * 1.4, active: true });
+        }
+
+        // Tracer projectiles
+        const tracers = [];
+        const tracerGeo = new THREE.BoxGeometry(0.22, 0.22, 5.5);
+
+        function spawnTracer(x, y, z, vz, isEnemy) {
+          const mat = new THREE.MeshBasicMaterial({ color: isEnemy ? 0xfb7185 : 0xfde047 });
+          const m = new THREE.Mesh(tracerGeo, mat);
+          m.position.set(x, y, z);
+          scene.add(m);
+          tracers.push({ mesh: m, vz, isEnemy, life: 1.6 });
+        }
+
+        function rebuildPlayerMesh() {
+          scene.remove(playerPlane);
+          const next = buildAircraft(state.mode === 'me262');
+          playerPlane.children = next.children;
+        }
+
+        function stepFrame(dt, now) {
+          const boosting = ctrl.boost && state.heat < 98;
+          const steerX = (ctrl.right ? 1 : 0) - (ctrl.left ? 1 : 0);
+          const steerY = (ctrl.up ? 1 : 0) - (ctrl.down ? 1 : 0);
+
+          state.bank += (-steerX * 0.65 - state.bank) * Math.min(1, dt * 8);
+          state.pitch += (steerY * 0.35 - state.pitch) * Math.min(1, dt * 8);
+          state.playerX = Math.max(-34, Math.min(34, state.playerX + steerX * 26 * dt));
+          state.playerY = Math.max(4, Math.min(32, state.playerY + steerY * 18 * dt));
+
+          if (boosting) {
+            state.heat = Math.min(100, state.heat + 28 * dt);
+            state.speedKmh = state.mode === 'me262' ? 920 : 650;
+          } else {
+            state.heat = Math.max(18, state.heat - 16 * dt);
+            state.speedKmh = state.mode === 'me262' ? 790 : 520;
+          }
+
+          playerPlane.position.set(state.playerX, state.playerY, 0);
+          playerPlane.rotation.set(state.pitch, 0, state.bank);
+
+          // Fire cannons
+          state.fireCooldown = Math.max(0, state.fireCooldown - dt);
+          if (ctrl.fire && state.fireCooldown <= 0 && state.phase === 'playing') {
+            state.fireCooldown = 0.16;
+            audio.cannon();
+            spawnTracer(state.playerX - 1.5, state.playerY - 0.3, -4, -185, false);
+            spawnTracer(state.playerX + 1.5, state.playerY - 0.3, -4, -185, false);
+          }
+
+          // Animate bomber formation
+          bombers.forEach((b, i) => {
+            b.mesh.position.x = b.baseX + Math.sin(now * 0.0008 + i) * 2.2;
+            b.mesh.position.y = b.baseY + Math.cos(now * 0.001 + i) * 0.9;
+            b.mesh.rotation.z = Math.sin(now * 0.0008 + i) * 0.06;
+          });
+
+          // Interception passes
+          jets.forEach((j, idx) => {
+            const passSpeed = state.mode === 'me262' ? 48 : j.speed;
+            j.mesh.position.z += passSpeed * dt;
+            j.mesh.position.x += Math.sin(now * 0.002 + j.phase) * 14 * dt;
+
+            if (state.mode === 'escort' && Math.random() < dt * 1.1 && j.mesh.position.z > -150 && j.mesh.position.z < 10) {
+              spawnTracer(j.mesh.position.x, j.mesh.position.y, j.mesh.position.z + 5, 115, true);
+            }
+
+            if (j.mesh.position.z > 32) {
+              j.mesh.position.z = -250 - idx * 45;
+              j.mesh.position.x = (Math.random() - 0.5) * 44;
+              j.active = true;
+              if (state.phase === 'playing') {
+                if (state.mode === 'me262') {
+                  state.score += 150;
+                  audio.whoosh();
+                } else {
+                  state.integrity -= 6;
+                }
+              }
+            }
+          });
+
+          // Tracers & collisions
+          for (let i = tracers.length - 1; i >= 0; i--) {
+            const t = tracers[i];
+            t.mesh.position.z += t.vz * dt;
+            t.life -= dt;
+            let hit = false;
+
+            if (!t.isEnemy) {
+              jets.forEach((j) => {
+                if (j.active && t.mesh.position.distanceTo(j.mesh.position) < 9.5) {
+                  j.active = false;
+                  j.mesh.position.z = -260;
+                  hit = true;
+                  if (state.phase === 'playing') state.score += 250;
+                  audio.whoosh();
+                }
+              });
+            } else if (state.phase === 'playing' && t.mesh.position.distanceTo(playerPlane.position) < 4.5) {
+              state.integrity -= 8;
+              hit = true;
+            }
+
+            if (hit || t.life <= 0) {
+              scene.remove(t.mesh);
+              tracers.splice(i, 1);
+            }
+          }
+
+          // Clouds & ground scroll
+          clouds.forEach((cl) => {
+            cl.position.z += (boosting ? 92 : 64) * dt;
+            if (cl.position.z > 60) cl.position.z = -240;
+          });
+          grid.position.z = (now * 0.06) % 10;
+
+          // Camera views
+          if (state.camMode === 'chase') {
+            camera.position.lerp(new THREE.Vector3(state.playerX * 0.72 + state.lookYaw * 12, state.playerY + 6.2 + state.lookPitch * 8, 19), 0.12);
+            camera.lookAt(state.playerX * 0.4, state.playerY + 1.2, -55);
+          } else if (state.camMode === 'cockpit') {
+            camera.position.set(state.playerX, state.playerY + 1.3, -2.5);
+            camera.lookAt(state.playerX + state.lookYaw * 18, state.playerY + 1.3 + state.lookPitch * 14, -90);
+          } else {
+            camera.position.lerp(new THREE.Vector3(state.playerX * 0.5, 46, 36), 0.08);
+            camera.lookAt(0, 12, -45);
+          }
+
+          renderer.render(scene, camera);
+        }
+
+        return {
+          kind: 'three',
+          rebuildPlayerMesh,
+          stepFrame,
+          resize: function () {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+          }
+        };
+      }
+
+      function init2DFallback() {
+        document.getElementById('game-canvas').classList.add('hidden');
+        const c = document.getElementById('fallback-canvas');
+        c.classList.remove('hidden');
+        const g = c.getContext('2d');
+        function resize() {
+          const dpr = Math.min(window.devicePixelRatio || 1, 2);
+          c.width = Math.floor(window.innerWidth * dpr);
+          c.height = Math.floor(window.innerHeight * dpr);
+          g.setTransform(dpr, 0, 0, dpr, 0, 0);
+        }
+        resize();
+        function stepFrame(dt, now) {
+          const w = window.innerWidth, h = window.innerHeight;
+          const steerX = (ctrl.right ? 1 : 0) - (ctrl.left ? 1 : 0);
+          const steerY = (ctrl.up ? 1 : 0) - (ctrl.down ? 1 : 0);
+          state.playerX = Math.max(-34, Math.min(34, state.playerX + steerX * 26 * dt));
+          state.playerY = Math.max(4, Math.min(32, state.playerY + steerY * 18 * dt));
+          state.speedKmh = state.mode === 'me262' ? (ctrl.boost ? 910 : 790) : (ctrl.boost ? 640 : 520);
+
+          const sky = g.createLinearGradient(0, 0, 0, h);
+          sky.addColorStop(0, '#4f6880');
+          sky.addColorStop(1, '#c5d1dc');
+          g.fillStyle = sky; g.fillRect(0, 0, w, h);
+
+          // Bombers
+          g.fillStyle = '#36413b';
+          [-0.22, 0, 0.22].forEach((ox, i) => {
+            const bx = w * (0.5 + ox) + Math.sin(now * 0.001 + i) * 14;
+            const by = h * 0.34 + i * 8;
+            g.fillRect(bx - 36, by - 4, 72, 8);
+            g.fillRect(bx - 6, by - 22, 12, 44);
+          });
+
+          // Player aircraft
+          const px = w * 0.5 + state.playerX * 8;
+          const py = h * 0.72 - state.playerY * 4;
+          g.fillStyle = state.mode === 'me262' ? '#cbd5e1' : '#4d5d4b';
+          g.beginPath();
+          g.moveTo(px, py - 24); g.lineTo(px + 38, py + 12); g.lineTo(px, py + 4); g.lineTo(px - 38, py + 12);
+          g.closePath(); g.fill();
+        }
+        return { kind: '2d', rebuildPlayerMesh: function () {}, stepFrame, resize };
+      }
+
+      // =====================================================================
+      // 5. CONTROLS, MODES & LOOP
+      // =====================================================================
+      function setMode(mode) {
+        state.mode = mode;
+        document.getElementById('pick-escort').classList.toggle('active', mode === 'escort');
+        document.getElementById('pick-me262').classList.toggle('active', mode === 'me262');
+        setRadioQuote(mode === 'me262' ? 2 : 0);
+        if (engine) engine.rebuildPlayerMesh();
+        syncHUD();
+      }
+
+      function startMission() {
+        audio.ensure();
+        state.phase = 'playing';
+        state.score = 0;
+        state.integrity = 100;
+        state.heat = 22;
+        state.timeLeft = 75;
+        state.playerX = 0;
+        state.playerY = 16;
+        document.getElementById('start-modal').classList.add('hidden');
+        document.getElementById('end-modal').classList.add('hidden');
+        document.getElementById('end-modal').classList.remove('flex');
+        audio.whoosh();
+        syncHUD();
+      }
+
+      function setCam(cam) {
+        state.camMode = cam;
+        document.querySelectorAll('.cam-btn').forEach((b) => b.classList.toggle('active', b.dataset.cam === cam));
+      }
+
+      window.addEventListener('keydown', (e) => {
+        const k = e.key.toLowerCase();
+        if (k === '1') setCam('chase');
+        if (k === '2') setCam('cockpit');
+        if (k === '3') setCam('aerial');
+        if (k === 'w' || k === 'arrowup') ctrl.up = true;
+        if (k === 's' || k === 'arrowdown') ctrl.down = true;
+        if (k === 'a' || k === 'arrowleft') ctrl.left = true;
+        if (k === 'd' || k === 'arrowright') ctrl.right = true;
+        if (e.key === 'Shift') ctrl.boost = true;
+        if (e.code === 'Space') { e.preventDefault(); ctrl.fire = true; }
+      });
+      window.addEventListener('keyup', (e) => {
+        const k = e.key.toLowerCase();
+        if (k === 'w' || k === 'arrowup') ctrl.up = false;
+        if (k === 's' || k === 'arrowdown') ctrl.down = false;
+        if (k === 'a' || k === 'arrowleft') ctrl.left = false;
+        if (k === 'd' || k === 'arrowright') ctrl.right = false;
+        if (e.key === 'Shift') ctrl.boost = false;
+        if (e.code === 'Space') ctrl.fire = false;
+      });
+
+      document.querySelectorAll('[data-ctrl]').forEach((btn) => {
+        const c = btn.dataset.ctrl;
+        btn.addEventListener('pointerdown', (e) => { e.preventDefault(); ctrl[c] = true; btn.classList.add('active'); });
+        ['pointerup', 'pointerleave', 'pointercancel'].forEach((ev) => {
+          btn.addEventListener(ev, () => { ctrl[c] = false; btn.classList.remove('active'); });
+        });
+      });
+
+      window.addEventListener('pointerdown', (e) => {
+        if (e.target.closest('button, a, section')) return;
+        audio.ensure();
+        state.looking = true;
+        state.lastPtr = { x: e.clientX, y: e.clientY };
+      });
+      window.addEventListener('pointermove', (e) => {
+        if (!state.looking) return;
+        state.lookYaw = Math.max(-1, Math.min(1, state.lookYaw + (e.clientX - state.lastPtr.x) * 0.008));
+        state.lookPitch = Math.max(-0.7, Math.min(0.7, state.lookPitch - (e.clientY - state.lastPtr.y) * 0.008));
+        state.lastPtr = { x: e.clientX, y: e.clientY };
+      });
+      window.addEventListener('pointerup', () => { state.looking = false; });
+
+      document.querySelectorAll('.cam-btn').forEach((b) => b.addEventListener('click', () => setCam(b.dataset.cam)));
+      document.getElementById('pick-escort').addEventListener('click', () => setMode('escort'));
+      document.getElementById('pick-me262').addEventListener('click', () => setMode('me262'));
+      document.getElementById('btn-switch-mode').addEventListener('click', () => setMode(state.mode === 'escort' ? 'me262' : 'escort'));
+      document.getElementById('btn-launch').addEventListener('click', startMission);
+      document.getElementById('btn-restart').addEventListener('click', startMission);
+      document.getElementById('btn-pause-restart').addEventListener('click', startMission);
+      document.getElementById('btn-end-restart').addEventListener('click', startMission);
+      document.getElementById('btn-end-switch').addEventListener('click', () => {
+        setMode(state.mode === 'escort' ? 'me262' : 'escort');
+        startMission();
+      });
+
+      document.getElementById('btn-pause').addEventListener('click', () => {
+        if (state.phase === 'playing') {
+          state.phase = 'paused';
+          document.getElementById('pause-modal').classList.remove('hidden');
+          document.getElementById('pause-modal').classList.add('flex');
+        }
+      });
+      document.getElementById('btn-resume').addEventListener('click', () => {
+        state.phase = 'playing';
+        document.getElementById('pause-modal').classList.add('hidden');
+        document.getElementById('pause-modal').classList.remove('flex');
+      });
+
+      const histModal = document.getElementById('history-modal');
+      function openHistory() { histModal.classList.remove('hidden'); histModal.classList.add('flex'); }
+      document.getElementById('btn-history').addEventListener('click', openHistory);
+      document.getElementById('btn-start-history').addEventListener('click', openHistory);
+      document.getElementById('btn-close-history').addEventListener('click', () => { histModal.classList.add('hidden'); histModal.classList.remove('flex'); });
+
+      document.getElementById('btn-audio').addEventListener('click', (e) => {
+        audio.setEnabled(!audio.enabled);
+        e.currentTarget.textContent = audio.enabled ? 'Som: ON' : 'Som: OFF';
+      });
+      document.getElementById('btn-grain').addEventListener('click', (e) => {
+        state.grainEnabled = !state.grainEnabled;
+        grainCanvas.style.opacity = state.grainEnabled ? '0.14' : '0';
+        document.getElementById('cinema-overlay').style.opacity = state.grainEnabled ? '0.72' : '0';
+        e.currentTarget.textContent = state.grainEnabled ? 'Película: ON' : 'Película: OFF';
+        e.currentTarget.classList.toggle('active', state.grainEnabled);
+      });
+
+      window.addEventListener('resize', () => { if (engine) engine.resize(); });
+
+      (async function boot() {
+        const hasThree = await ensureThree();
+        engine = hasThree ? initThreeEngine() : init2DFallback();
+        syncHUD();
+
+        let last = performance.now();
+        let grainTick = 0;
+        function loop(now) {
+          requestAnimationFrame(loop);
+          const dt = Math.min((now - last) / 1000, 0.05);
+          last = now;
+
+          if (state.phase !== 'paused') {
+            engine.stepFrame(dt, now);
+            audio.updateEngine(state.mode, (state.speedKmh - 500) / 450, ctrl.boost);
+
+            if (state.phase === 'playing') {
+              state.timeLeft -= dt;
+              state.quoteTimer += dt;
+              if (state.quoteTimer > 8.5) {
+                state.quoteTimer = 0;
+                state.quoteIdx++;
+                setRadioQuote(state.quoteIdx);
+              }
+              if (state.integrity <= 0 || state.timeLeft <= 0) {
+                state.phase = 'ended';
+                document.getElementById('end-title').textContent = state.integrity > 0 ? 'Passagem Concluída' : 'Formação Comprometida';
+                document.getElementById('end-summary').textContent =
+                  `Modo: ${state.mode === 'escort' ? 'Escolta Aliada (1944)' : 'Raio Me 262'} · Pontuação: ${state.score} · Integridade: ${Math.max(0, Math.round(state.integrity))}%.`;
+                document.getElementById('end-modal').classList.remove('hidden');
+                document.getElementById('end-modal').classList.add('flex');
+              }
+              syncHUD();
+            }
+          }
+
+          grainTick += dt;
+          if (grainTick > 0.08) { grainTick = 0; updateGrain(); }
+        }
+        requestAnimationFrame(loop);
+      })();
+    })();
+  </script>
+</body>
+</html>

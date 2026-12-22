@@ -1,0 +1,484 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PDF Studio IDE v2 (Editor + pdf-lib)</title>
+  <style>
+    :root {
+      --bg: #0b1020;
+      --panel: #111827;
+      --panel-2: #182234;
+      --border: #283548;
+      --text: #e5e7eb;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      height: 100vh;
+      display: grid;
+      grid-template-rows: auto 1fr;
+      background: var(--bg);
+      color: var(--text);
+      font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;
+    }
+    header {
+      display: flex;
+      flex-direction: column;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+    }
+    .bar {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 10px;
+      overflow-x: auto;
+      border-bottom: 1px solid rgba(40, 53, 72, 0.55);
+    }
+    .bar:last-child { border-bottom: none; }
+    .brand { font-weight: 700; color: var(--accent); margin-right: 4px; white-space: nowrap; }
+    button, input[type="text"], textarea, select {
+      background: var(--panel-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 5px 8px;
+      font-size: 12.5px;
+      white-space: nowrap;
+    }
+    button { cursor: pointer; }
+    button:hover { border-color: var(--accent); }
+    button.primary { background: var(--accent); color: #06101d; font-weight: 600; border-color: var(--accent); }
+    button.danger:hover { border-color: #ef4444; color: #fca5a5; }
+    .ide {
+      display: grid;
+      grid-template-columns: 255px 1fr 380px;
+      min-height: 0;
+    }
+    aside, section { min-height: 0; overflow: auto; border-right: 1px solid var(--border); }
+    .sidebar { background: var(--panel); padding: 10px; }
+    .side-actions { display: flex; gap: 6px; margin-bottom: 8px; }
+    .thumbs { display: grid; gap: 8px; }
+    .thumb {
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px;
+      cursor: pointer;
+      background: var(--panel-2);
+      font-size: 12px;
+    }
+    .thumb.active { border-color: var(--accent); outline: 1px solid var(--accent); }
+    .thumb-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
+    .thumb canvas { width: 100%; height: auto; display: block; border-radius: 4px; background: #fff; }
+    .viewer {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 16px;
+      background: #090d18;
+      gap: 12px;
+    }
+    .page-wrap { position: relative; box-shadow: 0 12px 35px rgba(0,0,0,.55); background: #fff; }
+    .right-pane {
+      border-right: none;
+      background: var(--panel);
+      display: flex;
+      flex-direction: column;
+      padding: 10px;
+      gap: 8px;
+    }
+    .tabs { display: flex; gap: 6px; }
+    .tabs button.active { background: var(--accent); color: #06101d; font-weight: 600; }
+    textarea {
+      flex: 1;
+      width: 100%;
+      resize: none;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      line-height: 1.45;
+      white-space: pre-wrap;
+    }
+    .muted { color: var(--muted); font-size: 12px; }
+    .hit { padding: 6px; border: 1px solid var(--border); border-radius: 6px; margin-bottom: 6px; cursor: pointer; font-size: 12px; }
+    .hit:hover { border-color: var(--accent); }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="bar">
+      <span class="brand">PDF Studio IDE v2</span>
+      <input id="fileInput" type="file" accept="application/pdf" hidden />
+      <button onclick="document.getElementById('fileInput').click()">Abrir PDF</button>
+      <span id="docName" class="muted">Nenhum PDF</span>
+      <button id="prevPage">◀</button>
+      <span id="pageInfo" class="muted">0 / 0</span>
+      <button id="nextPage">▶</button>
+      <button id="zoomOut">-</button>
+      <span id="zoomInfo" class="muted">110%</span>
+      <button id="zoomIn">+</button>
+      <button id="viewRotateBtn">Girar Vista</button>
+      <input id="searchInput" type="text" placeholder="Buscar texto..." style="width:155px" />
+      <button id="searchBtn">Buscar</button>
+      <button id="exportMd">Exportar .MD</button>
+      <button id="exportJson">Exportar .JSON</button>
+    </div>
+    <div class="bar">
+      <span class="muted">Editar PDF:</span>
+      <button id="extractSelectedBtn">Extrair Selecionadas</button>
+      <button id="deleteSelectedBtn" class="danger">Remover Selecionadas</button>
+      <button id="moveUpBtn">Subir Pág ↑</button>
+      <button id="moveDownBtn">Descer Pág ↓</button>
+      <button id="applyRotateBtn">Salvar Rotação +90°</button>
+      <input id="mergeInput" type="file" accept="application/pdf" hidden />
+      <button onclick="document.getElementById('mergeInput').click()">Mesclar PDF</button>
+      <input id="stampInput" type="text" placeholder="Texto carimbo / marca d'água" style="width:185px" />
+      <button id="stampBtn">Aplicar Carimbo</button>
+      <button id="downloadPdfBtn" class="primary">Baixar PDF Editado</button>
+    </div>
+  </header>
+
+  <div class="ide">
+    <aside class="sidebar">
+      <div class="side-actions">
+        <button id="selectAllBtn">Marcar Todas</button>
+        <button id="clearSelBtn">Limpar</button>
+      </div>
+      <div id="searchResults"></div>
+      <div id="thumbs" class="thumbs"></div>
+    </aside>
+
+    <section class="viewer" id="viewer">
+      <div class="page-wrap">
+        <canvas id="pdfCanvas"></canvas>
+      </div>
+    </section>
+
+    <section class="right-pane">
+      <div class="tabs">
+        <button id="tabText" class="active">Texto Extraído</button>
+        <button id="tabNotes">Notas da Página</button>
+        <button id="tabOutline">Índice</button>
+      </div>
+      <textarea id="editor" placeholder="Texto extraído ou notas..."></textarea>
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <span id="status" class="muted">Pronto.</span>
+        <button id="extractAllBtn">Extrair Tudo</button>
+      </div>
+    </section>
+  </div>
+
+  <script type="module">
+    import * as pdfjsLib from 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.7.76/pdf.min.mjs';
+    import { PDFDocument, rgb, degrees, StandardFonts } from 'https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/+esm';
+
+    pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.7.76/pdf.worker.min.mjs';
+
+    const $ = (id) => document.getElementById(id);
+
+    const state = {
+      fileName: 'documento.pdf',
+      pdfBytes: null,     // Uint8Array atual (fonte de verdade para edição)
+      pdfjsDoc: null,     // Documento para render/texto
+      pageNum: 1,
+      selected: new Set(),// Índices 0-based marcados
+      viewRot: 0,
+      scale: 1.1,
+      tab: 'text',
+      textCache: [],
+      notes: {},
+      outline: []
+    };
+
+    function setStatus(msg) { $('status').textContent = msg; }
+
+    async function reloadFromBytes(bytes, resetPage = false) {
+      state.pdfBytes = new Uint8Array(bytes);
+      const copyForPdfJs = state.pdfBytes.slice();
+      state.pdfjsDoc = await pdfjsLib.getDocument({ data: copyForPdfJs }).promise;
+      state.outline = await state.pdfjsDoc.getOutline().catch(() => []);
+      state.textCache = Array(state.pdfjsDoc.numPages).fill(null);
+      if (resetPage) state.pageNum = 1;
+      state.pageNum = Math.max(1, Math.min(state.pageNum, state.pdfjsDoc.numPages));
+      state.selected = new Set([...state.selected].filter(i => i < state.pdfjsDoc.numPages));
+      await renderThumbs();
+      await renderPage();
+    }
+
+    function downloadBytes(bytes, filename, mime = 'application/pdf') {
+      const blob = new Blob([bytes], { type: mime });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = filename;
+      a.click();
+    }
+
+    async function extractPageText(num) {
+      if (state.textCache[num - 1] !== null) return state.textCache[num - 1];
+      const page = await state.pdfjsDoc.getPage(num);
+      const content = await page.getTextContent();
+      const text = content.items.map(it => it.str).join(' ').replace(/\s+/g, ' ').trim();
+      state.textCache[num - 1] = text;
+      return text;
+    }
+
+    async function renderThumbs() {
+      $('thumbs').innerHTML = '';
+      if (!state.pdfjsDoc) return;
+      for (let i = 1; i <= state.pdfjsDoc.numPages; i++) {
+        const idx = i - 1;
+        const page = await state.pdfjsDoc.getPage(i);
+        const vp = page.getViewport({ scale: 0.22 });
+        const c = document.createElement('canvas');
+        c.width = vp.width;
+        c.height = vp.height;
+        await page.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
+
+        const box = document.createElement('div');
+        box.className = `thumb ${i === state.pageNum ? 'active' : ''}`;
+        const head = document.createElement('div');
+        head.className = 'thumb-head';
+
+        const chk = document.createElement('input');
+        chk.type = 'checkbox';
+        chk.checked = state.selected.has(idx);
+        chk.onclick = (e) => {
+          e.stopPropagation();
+          if (chk.checked) state.selected.add(idx);
+          else state.selected.delete(idx);
+        };
+
+        const lbl = document.createElement('span');
+        lbl.textContent = `Pág. ${i}`;
+
+        head.append(chk, lbl);
+        box.append(head, c);
+        box.onclick = () => { state.pageNum = i; renderPage(); };
+        $('thumbs').appendChild(box);
+      }
+    }
+
+    async function renderPage() {
+      if (!state.pdfjsDoc) return;
+      const page = await state.pdfjsDoc.getPage(state.pageNum);
+      const vp = page.getViewport({ scale: state.scale, rotation: state.viewRot });
+      const canvas = $('pdfCanvas');
+      canvas.width = vp.width;
+      canvas.height = vp.height;
+      await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
+
+      $('pageInfo').textContent = `${state.pageNum} / ${state.pdfjsDoc.numPages}`;
+      $('zoomInfo').textContent = `${Math.round(state.scale * 100)}%`;
+
+      document.querySelectorAll('.thumb').forEach((el, idx) => {
+        el.classList.toggle('active', idx + 1 === state.pageNum);
+      });
+      await syncRightPane();
+    }
+
+    async function syncRightPane() {
+      if (!state.pdfjsDoc) return;
+      if (state.tab === 'text') {
+        $('editor').value = await extractPageText(state.pageNum);
+        setStatus(`Texto da página ${state.pageNum}.`);
+      } else if (state.tab === 'notes') {
+        $('editor').value = state.notes[state.pageNum] || '';
+        setStatus(`Notas da página ${state.pageNum}.`);
+      } else {
+        const lines = [];
+        const walk = (items, d = 0) => {
+          for (const it of items || []) {
+            lines.push(`${'  '.repeat(d)}• ${it.title}`);
+            if (it.items?.length) walk(it.items, d + 1);
+          }
+        };
+        walk(state.outline);
+        $('editor').value = lines.length ? lines.join('\n') : 'PDF sem índice embutido.';
+        setStatus('Índice exibido.');
+      }
+    }
+
+    // --- Operações pdf-lib ---
+    $('extractSelectedBtn').onclick = async () => {
+      if (!state.pdfBytes || !state.selected.size) return alert('Marque ao menos uma página.');
+      const src = await PDFDocument.load(state.pdfBytes);
+      const out = await PDFDocument.create();
+      const idxs = [...state.selected].sort((a, b) => a - b);
+      const pages = await out.copyPages(src, idxs);
+      pages.forEach(p => out.addPage(p));
+      downloadBytes(await out.save(), `extraido_${state.fileName}`);
+      setStatus(`Extraídas ${idxs.length} páginas.`);
+    };
+
+    $('deleteSelectedBtn').onclick = async () => {
+      if (!state.pdfBytes || !state.selected.size) return alert('Marque ao menos uma página.');
+      const src = await PDFDocument.load(state.pdfBytes);
+      if (state.selected.size >= src.getPageCount()) return alert('Não é possível remover todas as páginas.');
+      const out = await PDFDocument.create();
+      const keep = [];
+      for (let i = 0; i < src.getPageCount(); i++) if (!state.selected.has(i)) keep.push(i);
+      const pages = await out.copyPages(src, keep);
+      pages.forEach(p => out.addPage(p));
+      state.selected.clear();
+      await reloadFromBytes(await out.save(), false);
+      setStatus('Páginas removidas.');
+    };
+
+    async function moveCurrentPage(delta) {
+      if (!state.pdfBytes) return;
+      const src = await PDFDocument.load(state.pdfBytes);
+      const total = src.getPageCount();
+      const from = state.pageNum - 1;
+      const to = from + delta;
+      if (to < 0 || to >= total) return;
+      const order = Array.from({ length: total }, (_, i) => i);
+      const [item] = order.splice(from, 1);
+      order.splice(to, 0, item);
+
+      const out = await PDFDocument.create();
+      const pages = await out.copyPages(src, order);
+      pages.forEach(p => out.addPage(p));
+      state.pageNum = to + 1;
+      await reloadFromBytes(await out.save(), false);
+      setStatus(`Página movida para ${state.pageNum}.`);
+    }
+
+    $('moveUpBtn').onclick = () => moveCurrentPage(-1);
+    $('moveDownBtn').onclick = () => moveCurrentPage(1);
+
+    $('applyRotateBtn').onclick = async () => {
+      if (!state.pdfBytes) return;
+      const doc = await PDFDocument.load(state.pdfBytes);
+      const page = doc.getPage(state.pageNum - 1);
+      const cur = page.getRotation().angle || 0;
+      page.setRotation(degrees((cur + 90) % 360));
+      await reloadFromBytes(await doc.save(), false);
+      setStatus(`Rotação +90° salva na página ${state.pageNum}.`);
+    };
+
+    $('mergeInput').onchange = async (e) => {
+      const f = e.target.files?.[0];
+      if (!f || !state.pdfBytes) return;
+      const base = await PDFDocument.load(state.pdfBytes);
+      const extra = await PDFDocument.load(await f.arrayBuffer());
+      const copied = await base.copyPages(extra, extra.getPageIndices());
+      copied.forEach(p => base.addPage(p));
+      await reloadFromBytes(await base.save(), false);
+      setStatus(`Mesclado "${f.name}".`);
+    };
+
+    $('stampBtn').onclick = async () => {
+      const text = $('stampInput').value.trim();
+      if (!state.pdfBytes || !text) return alert('Digite o texto do carimbo.');
+      const doc = await PDFDocument.load(state.pdfBytes);
+      const font = await doc.embedFont(StandardFonts.HelveticaBold);
+      const page = doc.getPage(state.pageNum - 1);
+      const { width, height } = page.getSize();
+      page.drawText(text, {
+        x: 36,
+        y: height - 48,
+        size: 16,
+        font,
+        color: rgb(0.85, 0.15, 0.2),
+        opacity: 0.75
+      });
+      await reloadFromBytes(await doc.save(), false);
+      setStatus(`Carimbo aplicado na página ${state.pageNum}.`);
+    };
+
+    $('downloadPdfBtn').onclick = () => {
+      if (!state.pdfBytes) return;
+      downloadBytes(state.pdfBytes, `editado_${state.fileName}`);
+    };
+
+    // --- Eventos de UI ---
+    $('fileInput').onchange = async (e) => {
+      const f = e.target.files?.[0];
+      if (!f) return;
+      state.fileName = f.name;
+      state.notes = {};
+      state.selected.clear();
+      $('docName').textContent = f.name;
+      await reloadFromBytes(await f.arrayBuffer(), true);
+      setStatus(`Carregado: ${f.name}`);
+    };
+
+    $('selectAllBtn').onclick = () => {
+      if (!state.pdfjsDoc) return;
+      for (let i = 0; i < state.pdfjsDoc.numPages; i++) state.selected.add(i);
+      renderThumbs();
+    };
+    $('clearSelBtn').onclick = () => { state.selected.clear(); renderThumbs(); };
+
+    $('prevPage').onclick = () => { state.pageNum = Math.max(1, state.pageNum - 1); renderPage(); };
+    $('nextPage').onclick = () => { if (state.pdfjsDoc) { state.pageNum = Math.min(state.pdfjsDoc.numPages, state.pageNum + 1); renderPage(); } };
+    $('zoomIn').onclick = () => { state.scale = Math.min(3, state.scale + 0.2); renderPage(); };
+    $('zoomOut').onclick = () => { state.scale = Math.max(0.5, state.scale - 0.2); renderPage(); };
+    $('viewRotateBtn').onclick = () => { state.viewRot = (state.viewRot + 90) % 360; renderPage(); };
+
+    $('editor').addEventListener('input', () => {
+      if (state.tab === 'notes') state.notes[state.pageNum] = $('editor').value;
+    });
+
+    for (const [id, tab] of [['tabText','text'], ['tabNotes','notes'], ['tabOutline','outline']]) {
+      $(id).onclick = async () => {
+        state.tab = tab;
+        document.querySelectorAll('.tabs button').forEach(b => b.classList.remove('active'));
+        $(id).classList.add('active');
+        await syncRightPane();
+      };
+    }
+
+    $('extractAllBtn').onclick = async () => {
+      if (!state.pdfjsDoc) return;
+      const parts = [];
+      for (let i = 1; i <= state.pdfjsDoc.numPages; i++) {
+        parts.push(`## Página ${i}\n\n${await extractPageText(i)}`);
+      }
+      state.tab = 'text';
+      document.querySelectorAll('.tabs button').forEach(b => b.classList.remove('active'));
+      $('tabText').classList.add('active');
+      $('editor').value = parts.join('\n\n---\n\n');
+    };
+
+    $('searchBtn').onclick = async () => {
+      const q = $('searchInput').value.trim().toLowerCase();
+      $('searchResults').innerHTML = '';
+      if (!state.pdfjsDoc || !q) return;
+      for (let i = 1; i <= state.pdfjsDoc.numPages; i++) {
+        const t = await extractPageText(i);
+        const pos = t.toLowerCase().indexOf(q);
+        if (pos !== -1) {
+          const div = document.createElement('div');
+          div.className = 'hit';
+          div.innerHTML = `<strong>Pág. ${i}</strong>: ...${t.slice(Math.max(0, pos - 30), pos + 60)}...`;
+          div.onclick = () => { state.pageNum = i; renderPage(); };
+          $('searchResults').appendChild(div);
+        }
+      }
+    };
+
+    $('exportMd').onclick = async () => {
+      if (!state.pdfjsDoc) return;
+      const out = [`# ${state.fileName}\n`];
+      for (let i = 1; i <= state.pdfjsDoc.numPages; i++) {
+        out.push(`## Página ${i}\n\n${await extractPageText(i)}\n`);
+        if (state.notes[i]) out.push(`> **Nota:** ${state.notes[i]}\n`);
+      }
+      downloadBytes(new TextEncoder().encode(out.join('\n')), `${state.fileName}.md`, 'text/markdown');
+    };
+
+    $('exportJson').onclick = async () => {
+      if (!state.pdfjsDoc) return;
+      const pages = [];
+      for (let i = 1; i <= state.pdfjsDoc.numPages; i++) {
+        pages.push({ page: i, text: await extractPageText(i), note: state.notes[i] || '' });
+      }
+      downloadBytes(new TextEncoder().encode(JSON.stringify({ file: state.fileName, pages }, null, 2)), `${state.fileName}.json`, 'application/json');
+    };
+  </script>
+</body>
+</html>

@@ -1,0 +1,808 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Johnny Castaway — Retro Pixel-Art Screensaver</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Press+Start+2P&family=Inter:wght@400;600&display=swap');
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #000000;
+      font-family: 'Inter', sans-serif;
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: manipulation;
+    }
+
+    #screensaver-canvas {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+      image-rendering: -moz-crisp-edges;
+      image-rendering: -webkit-crisp-edges;
+      image-rendering: pixelated;
+      image-rendering: crisp-edges;
+    }
+
+    .retro-font {
+      font-family: 'Press Start 2P', monospace;
+    }
+
+    /* CRT subtle scanline overlay (optional, toggled via JS) */
+    .crt-scanlines {
+      background: repeating-linear-gradient(
+        to bottom,
+        rgba(0, 0, 0, 0) 0px,
+        rgba(0, 0, 0, 0) 2px,
+        rgba(0, 0, 0, 0.14) 3px,
+        rgba(0, 0, 0, 0.14) 4px
+      );
+    }
+
+    .retro-panel {
+      background: rgba(8, 12, 20, 0.86);
+      border: 2px solid #facc15;
+      box-shadow: 0 0 0 2px #000, 0 8px 24px rgba(0, 0, 0, 0.75);
+      backdrop-filter: blur(6px);
+    }
+
+    .retro-btn {
+      background: #141e30;
+      border: 1px solid #475569;
+      color: #f8fafc;
+      transition: transform 0.08s ease, background-color 0.15s ease, border-color 0.15s ease;
+    }
+    .retro-btn:hover {
+      background: #1e293b;
+      border-color: #facc15;
+      color: #fde047;
+    }
+    .retro-btn:active {
+      transform: translateY(1px);
+    }
+    .retro-btn.active {
+      background: #eab308;
+      color: #090d16;
+      border-color: #fef08a;
+      font-weight: 700;
+    }
+  </style>
+</head>
+<body class="bg-black text-white relative">
+  <!-- Main pixel-art canvas -->
+  <canvas id="screensaver-canvas" aria-label="Johnny Castaway retro screensaver canvas"></canvas>
+
+  <!-- Optional CRT scanlines -->
+  <div id="crt-overlay" class="pointer-events-none fixed inset-0 crt-scanlines opacity-60 transition-opacity duration-300"></div>
+
+  <!-- Toast / Event Banner -->
+  <div
+    id="event-toast"
+    class="pointer-events-none fixed top-4 left-1/2 -translate-x-1/2 retro-panel px-3 py-1.5 rounded-md text-[10px] retro-font text-yellow-300 opacity-0 transition-opacity duration-300 z-30 whitespace-nowrap"
+  >
+    EVENT
+  </div>
+
+  <!-- Compact Control Toggle Button -->
+  <div class="fixed bottom-3 right-3 z-40 flex items-center gap-2">
+    <button
+      id="toggle-controls-btn"
+      type="button"
+      class="retro-panel px-3 py-2 rounded-md text-[10px] retro-font text-yellow-300 hover:bg-slate-900 active:scale-95 transition cursor-pointer"
+      title="Mostrar/ocultar controles"
+    >
+      CONTROLES
+    </button>
+  </div>
+
+  <!-- Collapsible Retro Control Bar -->
+  <div
+    id="controls-bar"
+    class="fixed bottom-14 right-3 z-40 retro-panel rounded-lg p-3 w-[calc(100vw-1.5rem)] max-w-md hidden flex-col gap-2.5"
+  >
+    <div class="flex flex-wrap items-center gap-1.5">
+      <button id="btn-play" type="button" class="retro-btn px-2.5 py-1.5 rounded text-[11px] font-semibold cursor-pointer">
+        Pausar
+      </button>
+      <button id="btn-speed" type="button" class="retro-btn px-2.5 py-1.5 rounded text-[11px] font-semibold cursor-pointer">
+        Vel: 1x
+      </button>
+      <button id="btn-scroll" type="button" class="retro-btn active px-2.5 py-1.5 rounded text-[11px] font-semibold cursor-pointer">
+        Pergaminho
+      </button>
+      <button id="btn-crt" type="button" class="retro-btn active px-2.5 py-1.5 rounded text-[11px] font-semibold cursor-pointer">
+        CRT
+      </button>
+      <button id="btn-sound" type="button" class="retro-btn px-2.5 py-1.5 rounded text-[11px] font-semibold cursor-pointer">
+        Som: OFF
+      </button>
+    </div>
+
+    <div class="border-t border-slate-700/80 pt-2 flex flex-wrap items-center gap-1.5">
+      <span class="text-[10px] uppercase tracking-wider text-slate-400 mr-1">Eventos:</span>
+      <button id="ev-boat" type="button" class="retro-btn px-2 py-1 rounded text-[11px] cursor-pointer">
+        Boat Passes
+      </button>
+      <button id="ev-mermaid" type="button" class="retro-btn px-2 py-1 rounded text-[11px] cursor-pointer">
+        Mermaid Appears
+      </button>
+      <button id="ev-cast" type="button" class="retro-btn px-2 py-1 rounded text-[11px] cursor-pointer">
+        Cast Line
+      </button>
+      <button id="ev-random" type="button" class="retro-btn px-2 py-1 rounded text-[11px] cursor-pointer">
+        Aleatório
+      </button>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // Internal low-res pixel buffer for authentic 1990s VGA/SVGA look
+      const VW = 320;
+      const VH = 200;
+
+      const canvas = document.getElementById('screensaver-canvas');
+      const ctx = canvas.getContext('2d', { alpha: false });
+
+      // Offscreen virtual canvas
+      const vCanvas = document.createElement('canvas');
+      vCanvas.width = VW;
+      vCanvas.height = VH;
+      const vCtx = vCanvas.getContext('2d', { alpha: false });
+
+      // State
+      const state = {
+        playing: true,
+        speedIndex: 1, // 0: 0.5x, 1: 1x, 2: 2x, 3: 3x
+        speeds: [0.5, 1, 2, 3],
+        showScrollFrame: true,
+        showCRT: true,
+        soundEnabled: false,
+        time: 0,
+        scrollProgress: 0, // 0..1 unrolling animation
+        // Boat patrol
+        boatX: 172,
+        boatDir: -1,
+        boatBoost: 0,
+        // Mermaid
+        mermaidVisible: true,
+        mermaidTimer: 0,
+        mermaidWavePhase: 0,
+        // Fishing cast
+        castAnim: 0, // >0 triggers splash & arc
+        lureX: 62,
+        lureY: 142,
+        // Idle UI auto-hide helper
+        controlsOpen: false
+      };
+
+      // Palette inspired by classic 16/256-color castaway look
+      const PAL = {
+        black: '#000000',
+        skyTop: '#00d8ff',
+        skyMid: '#2ce8ff',
+        skyHorizon: '#b9fbff',
+        cloudWhite: '#ffffff',
+        cloudShade: '#c8f1ff',
+        seaDeep: '#1d2b8a',
+        seaMid: '#2f56c9',
+        seaLight: '#4e89e8',
+        seaFoam: '#d8f6ff',
+        sandLight: '#f6e448',
+        sandMid: '#dcc01c',
+        sandDark: '#9d8710',
+        trunkRed: '#c83e37',
+        trunkDark: '#7d201c',
+        leafBright: '#22e548',
+        leafMid: '#0ea832',
+        leafDark: '#07611d',
+        boatWhite: '#f8fafc',
+        boatShade: '#cbd5e1',
+        boatRed: '#d62828',
+        boatDarkRed: '#8b1515',
+        skin: '#f0b68c',
+        skinShade: '#c4835b',
+        beard: '#3b2314',
+        capWhite: '#f1f5f9',
+        capBlue: '#2563eb',
+        shorts: '#f8fafc',
+        rod: '#7c3f1d',
+        rockLight: '#cbd5e1',
+        rockMid: '#8a94a0',
+        rockDark: '#475569',
+        hairYellow: '#fff033',
+        hairShade: '#d4b800',
+        mermaidFin: '#14b8a6',
+        logoYellow: '#ffe600',
+        logoOrange: '#f59e0b',
+        scrollCyan: '#18e0ff',
+        scrollDark: '#0284c7',
+        scrollEdge: '#0369a1'
+      };
+
+      // Pixel helper
+      function px(x, y, w, h, color) {
+        vCtx.fillStyle = color;
+        vCtx.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h));
+      }
+
+      // Optional Web Audio API synthesizer (gentle waves + retro blips, no external assets)
+      const audioEngine = {
+        ctx: null,
+        noiseGain: null,
+        init() {
+          if (this.ctx) return;
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          if (!AudioCtx) return;
+          try {
+            this.ctx = new AudioCtx();
+            const bufferSize = this.ctx.sampleRate * 2;
+            const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+            const data = buffer.getChannelData(0);
+            for (let i = 0; i < bufferSize; i++) {
+              data[i] = (Math.random() * 2 - 1) * 0.25;
+            }
+            const noise = this.ctx.createBufferSource();
+            noise.buffer = buffer;
+            noise.loop = true;
+
+            const filter = this.ctx.createBiquadFilter();
+            filter.type = 'lowpass';
+            filter.frequency.value = 340;
+
+            const gain = this.ctx.createGain();
+            gain.gain.value = 0.0;
+
+            noise.connect(filter);
+            filter.connect(gain);
+            gain.connect(this.ctx.destination);
+            noise.start();
+            this.noiseGain = gain;
+          } catch (_) {
+            // Ignore audio errors on restricted devices
+          }
+        },
+        setEnabled(enabled) {
+          if (enabled) {
+            this.init();
+            if (this.ctx && this.ctx.state === 'suspended') {
+              this.ctx.resume().catch(() => {});
+            }
+            if (this.noiseGain && this.ctx) {
+              this.noiseGain.gain.setTargetAtTime(0.08, this.ctx.currentTime, 0.2);
+            }
+          } else if (this.noiseGain && this.ctx) {
+            this.noiseGain.gain.setTargetAtTime(0.0, this.ctx.currentTime, 0.15);
+          }
+        },
+        blip(freq = 520, duration = 0.09, type = 'square') {
+          if (!state.soundEnabled || !this.ctx) return;
+          try {
+            const osc = this.ctx.createOscillator();
+            const gain = this.ctx.createGain();
+            osc.type = type;
+            osc.frequency.setValueAtTime(freq, this.ctx.currentTime);
+            gain.gain.setValueAtTime(0.05, this.ctx.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + duration);
+            osc.connect(gain);
+            gain.connect(this.ctx.destination);
+            osc.start();
+            osc.stop(this.ctx.currentTime + duration);
+          } catch (_) {}
+        }
+      };
+
+      // Toast notification
+      let toastTimeout = null;
+      function showToast(label) {
+        const el = document.getElementById('event-toast');
+        el.textContent = label;
+        el.classList.remove('opacity-0');
+        el.classList.add('opacity-100');
+        clearTimeout(toastTimeout);
+        toastTimeout = setTimeout(() => {
+          el.classList.remove('opacity-100');
+          el.classList.add('opacity-0');
+        }, 1600);
+      }
+
+      // Draw sky & cloud
+      function drawSky(t) {
+        const horizonY = 101;
+        for (let y = 0; y < horizonY; y++) {
+          const ratio = y / horizonY;
+          let color = PAL.skyTop;
+          if (ratio > 0.78) color = PAL.skyHorizon;
+          else if (ratio > 0.42) color = PAL.skyMid;
+          px(0, y, VW, 1, color);
+        }
+
+        // Retro cloud behind the boat
+        const cx = 182 + Math.sin(t * 0.4) * 3;
+        const cy = 74;
+        px(cx, cy + 8, 66, 12, PAL.cloudShade);
+        px(cx + 8, cy + 2, 46, 12, PAL.cloudWhite);
+        px(cx + 18, cy - 3, 24, 9, PAL.cloudWhite);
+        px(cx + 4, cy + 12, 58, 6, PAL.cloudWhite);
+      }
+
+      // Draw animated sea with horizontal dithering & ripples
+      function drawSea(t) {
+        const topY = 101;
+        const h = VH - topY;
+        for (let y = 0; y < h; y++) {
+          const sy = topY + y;
+          const wave = Math.sin(y * 0.22 + t * 2.4) * 4;
+          let base = PAL.seaMid;
+          if (y < 8) base = PAL.seaLight;
+          else if (y > 46) base = PAL.seaDeep;
+
+          px(0, sy, VW, 1, base);
+
+          // Dithered horizontal bands
+          const bandPhase = (y * 3 + Math.floor(t * 10)) % 11;
+          if (bandPhase < 2) {
+            for (let x = (y % 2) * 2; x < VW; x += 6) {
+              const offset = Math.round(Math.sin(t * 1.8 + y * 0.15) * 3);
+              px((x + offset + VW) % VW, sy, 2, 1, y < 30 ? PAL.seaFoam : PAL.seaLight);
+            }
+          }
+
+          // Distant glint
+          if (y === 12 || y === 24 || y === 38) {
+            const gx = Math.round(45 + Math.sin(t * 1.1 + y) * 18 + wave * 0.3);
+            px(gx, sy, 7, 1, PAL.seaFoam);
+          }
+        }
+      }
+
+      // Draw white-and-red cabin cruiser boat with passengers
+      function drawBoat(t) {
+        const bob = Math.round(Math.sin(t * 2.2) * 1.5);
+        const x = Math.round(state.boatX);
+        const y = 89 + bob;
+        const flip = state.boatDir < 0;
+
+        vCtx.save();
+        if (flip) {
+          // Draw facing left (like in the reference image)
+          px(x + 2, y + 11, 68, 4, PAL.boatShade);
+          px(x, y + 7, 74, 5, PAL.boatWhite);
+          px(x + 6, y + 12, 62, 4, PAL.boatWhite);
+          // Cabin
+          px(x + 18, y + 1, 34, 7, PAL.boatRed);
+          px(x + 22, y + 2, 24, 3, PAL.boatDarkRed);
+          px(x + 26, y + 5, 16, 2, PAL.boatWhite);
+          // Mast / antenna
+          px(x + 71, y - 3, 1, 10, PAL.black);
+          // Passengers
+          const pBob = Math.round(Math.sin(t * 5) * 0.7);
+          // Left passenger
+          px(x + 5, y + 2 + pBob, 5, 6, PAL.boatRed);
+          px(x + 6, y + pBob, 3, 3, PAL.skin);
+          // Captain
+          px(x + 33, y - 4 + pBob, 4, 5, PAL.boatWhite);
+          px(x + 33, y - 6 + pBob, 4, 2, PAL.skin);
+          // Right passengers
+          px(x + 52, y - 1 - pBob, 5, 6, PAL.trunkRed);
+          px(x + 53, y - 3 - pBob, 3, 3, PAL.skin);
+          px(x + 63, y - 2 + pBob, 5, 6, PAL.boatRed);
+          px(x + 64, y - 4 + pBob, 3, 3, PAL.skin);
+        } else {
+          px(x + 4, y + 11, 68, 4, PAL.boatShade);
+          px(x, y + 7, 74, 5, PAL.boatWhite);
+          px(x + 6, y + 12, 62, 4, PAL.boatWhite);
+          px(x + 22, y + 1, 34, 7, PAL.boatRed);
+          px(x + 28, y + 2, 24, 3, PAL.boatDarkRed);
+          px(x + 2, y - 3, 1, 10, PAL.black);
+          const pBob = Math.round(Math.sin(t * 5) * 0.7);
+          px(x + 12, y + 2 + pBob, 5, 6, PAL.boatRed);
+          px(x + 13, y + pBob, 3, 3, PAL.skin);
+          px(x + 37, y - 4 + pBob, 4, 5, PAL.boatWhite);
+          px(x + 37, y - 6 + pBob, 4, 2, PAL.skin);
+        }
+        vCtx.restore();
+
+        // Subtle wake
+        const wakeX = flip ? x + 73 : x - 8;
+        px(wakeX, y + 14, 7, 1, PAL.seaFoam);
+      }
+
+      // Draw sandy island on the right
+      function drawIsland() {
+        const ix = 154;
+        const iy = 128;
+        // Shadow on water
+        px(ix - 4, iy + 20, 146, 8, PAL.seaDeep);
+        // Sand mound
+        px(ix + 10, iy + 6, 130, 16, PAL.sandDark);
+        px(ix + 4, iy + 2, 124, 15, PAL.sandMid);
+        px(ix + 12, iy, 98, 11, PAL.sandLight);
+        // Island shadow under Johnny
+        px(ix + 12, iy + 9, 28, 5, PAL.sandDark);
+      }
+
+      // Draw swaying red-and-green pixel palm tree
+      function drawPalmTree(t) {
+        const sway = Math.round(Math.sin(t * 1.4) * 2.5);
+        const baseX = 280;
+        const baseY = 134;
+
+        // Curved segmented trunk
+        const segments = 14;
+        let tx = baseX;
+        let ty = baseY;
+        for (let i = 0; i < segments; i++) {
+          const prog = i / segments;
+          tx = Math.round(baseX - prog * 7 + Math.sin(prog * 2.2) * 3 + sway * prog);
+          ty = baseY - i * 5;
+          const w = Math.max(5, Math.round(11 - prog * 4));
+          px(tx - 1, ty, w + 2, 5, PAL.black);
+          px(tx, ty, w, 4, i % 2 === 0 ? PAL.trunkRed : PAL.trunkDark);
+        }
+
+        // Palm fronds
+        const cx = tx + 4;
+        const cy = ty;
+        const frondSway = Math.round(Math.sin(t * 1.4 + 0.6) * 2);
+
+        const drawFrond = (dx, dy, len, dirX, color) => {
+          for (let i = 0; i < len; i++) {
+            const fx = cx + i * dirX + Math.round(frondSway * (i / len));
+            const fy = cy + Math.round((i * dy) / len) + Math.round(Math.pow(i / len, 1.8) * 9);
+            px(fx, fy - 1, 5, 5, PAL.black);
+            px(fx + 1, fy, 4, 3, color);
+          }
+        };
+
+        drawFrond(-14, -12, 13, -3, PAL.leafBright);
+        drawFrond(-18, -2, 11, -3, PAL.leafMid);
+        drawFrond(10, -14, 12, 3, PAL.leafBright);
+        drawFrond(8, -4, 10, 3, PAL.leafDark);
+        drawFrond(-4, -16, 8, -1, PAL.leafBright);
+      }
+
+      // Draw Johnny Castaway & fishing rod
+      function drawJohnny(t) {
+        const jx = 166;
+        const jy = 112 + Math.round(Math.sin(t * 2.6) * 0.6);
+
+        // Legs
+        px(jx + 6, jy + 17, 4, 7, PAL.skinShade);
+        px(jx + 14, jy + 17, 4, 7, PAL.skinShade);
+        // White shorts
+        px(jx + 4, jy + 13, 16, 6, PAL.black);
+        px(jx + 5, jy + 14, 14, 4, PAL.shorts);
+        // Torso
+        px(jx + 4, jy + 6, 15, 8, PAL.black);
+        px(jx + 5, jy + 7, 13, 6, PAL.skin);
+        // Beard & head
+        px(jx + 3, jy - 3, 14, 11, PAL.black);
+        px(jx + 5, jy - 2, 10, 6, PAL.skin);
+        px(jx + 4, jy + 2, 12, 6, PAL.beard);
+        // Cap
+        px(jx + 2, jy - 6, 16, 4, PAL.black);
+        px(jx + 3, jy - 5, 13, 3, PAL.capWhite);
+        px(jx + 1, jy - 3, 6, 2, PAL.capBlue);
+
+        // Fishing rod curving left
+        const tipX = 112;
+        const tipY = 123 + Math.round(Math.sin(t * 2.2) * 1.5);
+        const startX = jx + 4;
+        const startY = jy + 11;
+        const steps = 16;
+        for (let i = 0; i <= steps; i++) {
+          const u = i / steps;
+          const rx = Math.round(startX + (tipX - startX) * u);
+          const ry = Math.round(startY + (tipY - startY) * u - Math.sin(u * Math.PI) * 7);
+          px(rx, ry, 4, 2, PAL.black);
+          px(rx, ry, 3, 1, PAL.rod);
+        }
+
+        // Animated fishing line curving over water to the rock/lure
+        const lureX = 36 + Math.round(Math.sin(t * 1.7) * 6);
+        const lureY = 144 + Math.round(Math.cos(t * 2.8) * 1.5);
+        state.lureX = lureX;
+        state.lureY = lureY;
+
+        vCtx.strokeStyle = '#e2e8f0';
+        vCtx.lineWidth = 1;
+        vCtx.beginPath();
+        vCtx.moveTo(tipX, tipY);
+        const ctrlX = (tipX + lureX) * 0.5;
+        const ctrlY = Math.min(tipY, lureY) + 12 + Math.sin(t * 2.4) * 3;
+        vCtx.quadraticCurveTo(ctrlX, ctrlY, lureX, lureY);
+        vCtx.stroke();
+
+        // Ripple around lure
+        const r = 2 + ((Math.floor(t * 6)) % 4);
+        vCtx.strokeStyle = PAL.seaFoam;
+        vCtx.strokeRect(lureX - r, lureY - 1, r * 2, 2);
+      }
+
+      // Draw rock on the left
+      function drawRock(t) {
+        const rx = 38;
+        const ry = 148;
+        const ripple = (Math.floor(t * 4) % 8);
+        vCtx.strokeStyle = PAL.seaFoam;
+        vCtx.strokeRect(rx - 6 - ripple, ry + 8 - Math.floor(ripple * 0.3), 58 + ripple * 2, 10 + ripple);
+
+        px(rx + 4, ry, 36, 13, PAL.black);
+        px(rx + 6, ry + 2, 32, 9, PAL.rockMid);
+        px(rx + 10, ry + 1, 20, 5, PAL.rockLight);
+        px(rx + 22, ry + 6, 16, 5, PAL.rockDark);
+      }
+
+      // Draw blonde mermaid emerging from white water splashes
+      function drawMermaid(t) {
+        if (!state.mermaidVisible) return;
+        const mx = 124;
+        const my = 136 + Math.round(Math.sin(t * 2.5) * 2.2);
+
+        // Splash foam
+        const splashSpread = Math.round(Math.sin(t * 5) * 3);
+        px(mx - 16 - splashSpread, my + 18, 46 + splashSpread * 2, 5, PAL.seaFoam);
+        px(mx - 8, my + 15, 30, 4, PAL.cloudWhite);
+
+        // Tail/torso
+        px(mx + 4, my + 10, 10, 9, PAL.mermaidFin);
+        px(mx + 3, my + 4, 12, 7, PAL.skin);
+        // Blonde hair flowing
+        const hairSwing = Math.round(Math.sin(t * 3.2 + state.mermaidWavePhase) * 2);
+        px(mx - 2 + hairSwing, my + 1, 8, 13, PAL.hairYellow);
+        px(mx - 1 + hairSwing, my + 3, 4, 9, PAL.hairShade);
+        // Head
+        px(mx + 5, my - 1, 7, 6, PAL.skin);
+        // Waving arm
+        const armY = my + 3 + Math.round(Math.sin(t * 6) * 2);
+        px(mx + 14, armY, 5, 2, PAL.skin);
+      }
+
+      // Draw 'JOHNNY CASTAWAY' pixel-art logo with dark outline
+      function drawLogo(t) {
+        const lx = 56;
+        const ly = 64 + Math.round(Math.sin(t * 1.6) * 1.0);
+
+        vCtx.save();
+        vCtx.font = 'bold 13px "Press Start 2P", monospace';
+        vCtx.textAlign = 'left';
+        vCtx.textBaseline = 'top';
+
+        const drawOutlined = (text, x, y, scaleX = 1) => {
+          vCtx.save();
+          vCtx.translate(x, y);
+          vCtx.scale(scaleX, 1);
+          const offsets = [
+            [-2, 0], [2, 0], [0, -2], [0, 2],
+            [-2, -2], [2, -2], [-2, 2], [2, 2],
+            [1, 3], [2, 3]
+          ];
+          vCtx.fillStyle = PAL.black;
+          for (const [ox, oy] of offsets) {
+            vCtx.fillText(text, ox, oy);
+          }
+          const grad = vCtx.createLinearGradient(0, 0, 0, 14);
+          grad.addColorStop(0, PAL.logoYellow);
+          grad.addColorStop(1, PAL.logoOrange);
+          vCtx.fillStyle = grad;
+          vCtx.fillText(text, 0, 0);
+          vCtx.restore();
+        };
+
+        drawOutlined('JOHNNY', lx + 12, ly, 1.05);
+        drawOutlined('CASTAWAY', lx, ly + 16, 1.0);
+        vCtx.restore();
+      }
+
+      // Draw animated unrolling/curled parchment-like retro frame on the left
+      function drawScrollFrame(t) {
+        if (!state.showScrollFrame) return;
+        const p = Math.min(1, state.scrollProgress);
+        const rollX = Math.round(8 + Math.sin(t * 1.2) * 1.2);
+
+        // Left curled cylinder
+        px(0, 18, rollX + 8, 164, PAL.black);
+        px(2, 22, rollX, 156, PAL.scrollDark);
+        px(4, 24, 4, 152, PAL.scrollCyan);
+
+        // Top & bottom rolled caps
+        px(0, 16, 16, 16, PAL.scrollEdge);
+        px(2, 18, 11, 11, PAL.scrollCyan);
+        px(0, 168, 16, 16, PAL.scrollEdge);
+        px(2, 170, 11, 11, PAL.scrollCyan);
+
+        // Right ragged unroll edge while opening
+        if (p < 1) {
+          const maskX = Math.round(16 + p * (VW - 16));
+          px(maskX, 0, VW - maskX, VH, PAL.black);
+        }
+
+        // Subtle ragged border pixels along top/bottom/right
+        for (let x = 14; x < VW - 4; x += 6) {
+          const jitter = Math.round(Math.sin(x * 0.15 + t * 0.8) * 1.5);
+          px(x, 18 + jitter, 6, 3, PAL.scrollCyan);
+          px(x, 179 - jitter, 6, 3, PAL.scrollDark);
+        }
+      }
+
+      // Trigger retro events
+      function triggerEvent(kind) {
+        if (kind === 'boat') {
+          state.boatDir *= -1;
+          state.boatBoost = 2.6;
+          audioEngine.blip(380, 0.14, 'triangle');
+          showToast('EVENT: BOAT PASSES');
+        } else if (kind === 'mermaid') {
+          state.mermaidVisible = true;
+          state.mermaidTimer = 10;
+          state.mermaidWavePhase += 1.5;
+          audioEngine.blip(780, 0.12, 'sine');
+          showToast('EVENT: MERMAID APPEARS');
+        } else if (kind === 'cast') {
+          state.castAnim = 1.0;
+          audioEngine.blip(260, 0.11, 'square');
+          showToast('EVENT: CAST LINE');
+        }
+      }
+
+      // Resize canvas to crisp container dimensions
+      function resizeCanvas() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const w = window.innerWidth;
+        const h = window.innerHeight;
+        canvas.width = Math.round(w * dpr);
+        canvas.height = Math.round(h * dpr);
+        ctx.imageSmoothingEnabled = false;
+      }
+
+      // Main animation loop
+      let lastTime = performance.now();
+      function frame(now) {
+        const rawDt = Math.min(0.05, (now - lastTime) / 1000);
+        lastTime = now;
+
+        const speed = state.speeds[state.speedIndex];
+        if (state.playing) {
+          state.time += rawDt * speed;
+          state.scrollProgress = Math.min(1, state.scrollProgress + rawDt * 0.55);
+
+          // Boat patrol
+          const boatSpeed = (7 + state.boatBoost * 18) * speed;
+          state.boatX += state.boatDir * boatSpeed * rawDt;
+          state.boatBoost = Math.max(0, state.boatBoost - rawDt * 0.9);
+          if (state.boatX < 138) {
+            state.boatX = 138;
+            state.boatDir = 1;
+          } else if (state.boatX > 224) {
+            state.boatX = 224;
+            state.boatDir = -1;
+          }
+
+          if (state.mermaidTimer > 0) {
+            state.mermaidTimer -= rawDt;
+          }
+          if (state.castAnim > 0) {
+            state.castAnim = Math.max(0, state.castAnim - rawDt * 1.4);
+          }
+        }
+
+        // Render virtual scene
+        vCtx.fillStyle = PAL.black;
+        vCtx.fillRect(0, 0, VW, VH);
+
+        drawSky(state.time);
+        drawSea(state.time);
+        drawBoat(state.time);
+        drawIsland();
+        drawPalmTree(state.time);
+        drawRock(state.time);
+        drawMermaid(state.time);
+        drawJohnny(state.time);
+        drawLogo(state.time);
+        drawScrollFrame(state.time);
+
+        // Cast splash highlight
+        if (state.castAnim > 0) {
+          const r = Math.round((1 - state.castAnim) * 14 + 3);
+          vCtx.strokeStyle = PAL.cloudWhite;
+          vCtx.strokeRect(state.lureX - r, state.lureY - Math.round(r * 0.4), r * 2, Math.round(r * 0.8));
+        }
+
+        // Scale to main canvas preserving aspect ratio inside black void
+        ctx.fillStyle = '#000000';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        const scale = Math.min(canvas.width / VW, canvas.height / VH);
+        const dw = Math.round(VW * scale);
+        const dh = Math.round(VH * scale);
+        const dx = Math.round((canvas.width - dw) / 2);
+        const dy = Math.round((canvas.height - dh) / 2);
+
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(vCanvas, dx, dy, dw, dh);
+
+        requestAnimationFrame(frame);
+      }
+
+      // Controls wiring
+      const controlsBar = document.getElementById('controls-bar');
+      const toggleControlsBtn = document.getElementById('toggle-controls-btn');
+      const btnPlay = document.getElementById('btn-play');
+      const btnSpeed = document.getElementById('btn-speed');
+      const btnScroll = document.getElementById('btn-scroll');
+      const btnCrt = document.getElementById('btn-crt');
+      const btnSound = document.getElementById('btn-sound');
+      const crtOverlay = document.getElementById('crt-overlay');
+
+      toggleControlsBtn.addEventListener('click', () => {
+        state.controlsOpen = !state.controlsOpen;
+        controlsBar.classList.toggle('hidden', !state.controlsOpen);
+        audioEngine.blip(600, 0.05);
+      });
+
+      btnPlay.addEventListener('click', () => {
+        state.playing = !state.playing;
+        btnPlay.textContent = state.playing ? 'Pausar' : 'Play';
+        btnPlay.classList.toggle('active', !state.playing);
+        audioEngine.blip(state.playing ? 660 : 330, 0.07);
+      });
+
+      btnSpeed.addEventListener('click', () => {
+        state.speedIndex = (state.speedIndex + 1) % state.speeds.length;
+        btnSpeed.textContent = `Vel: ${state.speeds[state.speedIndex]}x`;
+        audioEngine.blip(500 + state.speedIndex * 120, 0.06);
+      });
+
+      btnScroll.addEventListener('click', () => {
+        state.showScrollFrame = !state.showScrollFrame;
+        if (state.showScrollFrame) state.scrollProgress = 0.15;
+        btnScroll.classList.toggle('active', state.showScrollFrame);
+        audioEngine.blip(440, 0.06);
+      });
+
+      btnCrt.addEventListener('click', () => {
+        state.showCRT = !state.showCRT;
+        crtOverlay.classList.toggle('opacity-60', state.showCRT);
+        crtOverlay.classList.toggle('opacity-0', !state.showCRT);
+        btnCrt.classList.toggle('active', state.showCRT);
+        audioEngine.blip(520, 0.06);
+      });
+
+      btnSound.addEventListener('click', () => {
+        state.soundEnabled = !state.soundEnabled;
+        audioEngine.setEnabled(state.soundEnabled);
+        btnSound.textContent = state.soundEnabled ? 'Som: ON' : 'Som: OFF';
+        btnSound.classList.toggle('active', state.soundEnabled);
+        if (state.soundEnabled) audioEngine.blip(880, 0.08, 'sine');
+      });
+
+      document.getElementById('ev-boat').addEventListener('click', () => triggerEvent('boat'));
+      document.getElementById('ev-mermaid').addEventListener('click', () => triggerEvent('mermaid'));
+      document.getElementById('ev-cast').addEventListener('click', () => triggerEvent('cast'));
+      document.getElementById('ev-random').addEventListener('click', () => {
+        const pool = ['boat', 'mermaid', 'cast'];
+        triggerEvent(pool[Math.floor(Math.random() * pool.length)]);
+      });
+
+      // Tap directly on the canvas to cast line
+      canvas.addEventListener('click', () => {
+        if (!state.controlsOpen) triggerEvent('cast');
+      });
+
+      window.addEventListener('resize', resizeCanvas);
+      resizeCanvas();
+      requestAnimationFrame(frame);
+    })();
+  </script>
+</body>
+</html>

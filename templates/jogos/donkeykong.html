@@ -1,0 +1,611 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Donkey Kong (1981) — Arcade Edition</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #07070c;
+      color: #f4f4f8;
+      font-family: "Courier New", Courier, monospace;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      padding: 16px;
+      user-select: none;
+    }
+    .crt-bezel {
+      background: #1a1a24;
+      border: 4px solid #3c3c52;
+      border-radius: 18px;
+      padding: 14px;
+      box-shadow: 0 0 42px rgba(0, 0, 0, 0.9), inset 0 0 24px rgba(0, 0, 0, 0.75);
+      max-width: 680px;
+      width: 100%;
+    }
+    .screen-wrap {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 7 / 8;
+      background: #000;
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    canvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+      image-rendering: pixelated;
+    }
+    .overlay {
+      position: absolute;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.82);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 24px;
+      gap: 14px;
+    }
+    .overlay.hidden { display: none; }
+    .overlay h1 {
+      font-size: clamp(1.5rem, 4.5vw, 2.4rem);
+      letter-spacing: 3px;
+      color: #ff2a85;
+      text-shadow: 2px 2px 0 #ffd60a;
+    }
+    .overlay p {
+      max-width: 440px;
+      line-height: 1.5;
+      font-size: 0.92rem;
+      color: #e6e6f0;
+    }
+    .btn {
+      background: #e11d48;
+      color: #fff;
+      border: 2px solid #ffd60a;
+      padding: 10px 24px;
+      font-family: inherit;
+      font-size: 1rem;
+      font-weight: bold;
+      letter-spacing: 2px;
+      cursor: pointer;
+      text-transform: uppercase;
+    }
+    .btn:hover { background: #f43f5e; }
+    .controls-bar {
+      margin-top: 10px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 0.8rem;
+      color: #b8b8cc;
+    }
+    .touch-controls {
+      display: none;
+      margin-top: 12px;
+      gap: 10px;
+      justify-content: center;
+      flex-wrap: wrap;
+    }
+    .touch-btn {
+      background: #252536;
+      color: #ffd60a;
+      border: 2px solid #565678;
+      border-radius: 8px;
+      padding: 12px 16px;
+      font-family: inherit;
+      font-weight: bold;
+    }
+    @media (hover: none) and (pointer: coarse) {
+      .touch-controls { display: flex; }
+    }
+  </style>
+</head>
+<body>
+  <div class="crt-bezel">
+    <div class="screen-wrap">
+      <canvas id="game" width="448" height="512"></canvas>
+      <div id="overlay" class="overlay">
+        <h1>DONKEY KONG 1981</h1>
+        <p>
+          Sobe pelas escadas, salta sobre os barris e salva a Pauline no topo.
+          Apanha o martelo para partir barris!
+        </p>
+        <p style="color:#ffd60a;font-size:0.84rem;">
+          Setas / A-D: Andar &nbsp;|&nbsp; Cima/Baixo: Escadas &nbsp;|&nbsp; Espaço: Saltar &nbsp;|&nbsp; M: Som
+        </p>
+        <button id="startBtn" class="btn">Jogar</button>
+      </div>
+    </div>
+    <div class="controls-bar">
+      <span><strong>Controlos:</strong> ←/→ Andar · ↑/↓ Escadas · Espaço Saltar · P Pausa · M Som</span>
+      <span id="audioStatus">Áudio: ON</span>
+    </div>
+    <div class="touch-controls">
+      <button class="touch-btn" data-key="ArrowLeft">◀</button>
+      <button class="touch-btn" data-key="ArrowUp">▲</button>
+      <button class="touch-btn" data-key="ArrowDown">▼</button>
+      <button class="touch-btn" data-key="ArrowRight">▶</button>
+      <button class="touch-btn" data-key=" ">SALTO</button>
+    </div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById("game");
+    const ctx = canvas.getContext("2d");
+    const overlay = document.getElementById("overlay");
+    const startBtn = document.getElementById("startBtn");
+    const audioStatus = document.getElementById("audioStatus");
+
+    const W = canvas.width;
+    const H = canvas.height;
+
+    let audioCtx = null;
+    let muted = false;
+
+    function initAudio() {
+      try {
+        if (!audioCtx) {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          if (AC) audioCtx = new AC();
+        }
+        if (audioCtx && audioCtx.state === "suspended") audioCtx.resume();
+      } catch (_) {}
+    }
+
+    function tone(freq, dur = 0.08, type = "square", vol = 0.06) {
+      if (muted || !audioCtx) return;
+      try {
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = type;
+        osc.frequency.value = freq;
+        gain.gain.setValueAtTime(vol, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + dur);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start();
+        osc.stop(audioCtx.currentTime + dur);
+      } catch (_) {}
+    }
+
+    const keys = {};
+    window.addEventListener("keydown", (e) => {
+      if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", " "].includes(e.key)) e.preventDefault();
+      if (e.key.toLowerCase() === "m") {
+        muted = !muted;
+        audioStatus.textContent = `Áudio: ${muted ? "OFF" : "ON"}`;
+      }
+      if (e.key.toLowerCase() === "p" && game.running) game.paused = !game.paused;
+      keys[e.key] = true;
+    });
+    window.addEventListener("keyup", (e) => { keys[e.key] = false; });
+
+    document.querySelectorAll(".touch-btn").forEach((b) => {
+      const k = b.dataset.key;
+      b.addEventListener("pointerdown", () => { keys[k] = true; });
+      b.addEventListener("pointerup", () => { keys[k] = false; });
+      b.addEventListener("pointerleave", () => { keys[k] = false; });
+      b.addEventListener("pointercancel", () => { keys[k] = false; });
+    });
+
+    // Plataformas inclinadas (y1, y2, x1, x2)
+    const girders = [
+      { x1: 36,  y1: 484, x2: 412, y2: 472 }, // 0: base
+      { x1: 36,  y1: 404, x2: 384, y2: 418 }, // 1
+      { x1: 64,  y1: 342, x2: 412, y2: 326 }, // 2
+      { x1: 36,  y1: 256, x2: 384, y2: 272 }, // 3
+      { x1: 64,  y1: 196, x2: 412, y2: 180 }, // 4
+      { x1: 140, y1: 118, x2: 308, y2: 118 }  // 5: topo (Pauline)
+    ];
+
+    const ladders = [
+      { x: 350, top: 414, bot: 478 },
+      { x: 110, top: 338, bot: 408 },
+      { x: 340, top: 266, bot: 332 },
+      { x: 120, top: 190, bot: 260 },
+      { x: 320, top: 118, bot: 186 },
+      { x: 224, top: 76,  bot: 118 }
+    ];
+
+    const hammers = [
+      { x: 165, y: 388, active: true },
+      { x: 295, y: 244, active: true }
+    ];
+
+    function girderYAt(g, x) {
+      const t = Math.max(0, Math.min(1, (x - g.x1) / (g.x2 - g.x1)));
+      return g.y1 + (g.y2 - g.y1) * t;
+    }
+
+    const game = {
+      running: false,
+      paused: false,
+      score: 0,
+      highScore: Number(localStorage.getItem("dk1981_hi") || 7600),
+      lives: 3,
+      level: 1,
+      bonus: 5000,
+      bonusTimer: 0,
+      throwTimer: 0,
+      barrels: [],
+      popups: [],
+      player: {
+        x: 90,
+        y: 470,
+        vx: 0,
+        vy: 0,
+        w: 18,
+        h: 22,
+        facing: 1,
+        grounded: true,
+        climbing: false,
+        hammerTimer: 0,
+        deadTimer: 0
+      }
+    };
+
+    function resetPlayer() {
+      const p = game.player;
+      p.x = 90;
+      p.y = girderYAt(girders[0], 90) - p.h;
+      p.vx = 0;
+      p.vy = 0;
+      p.grounded = true;
+      p.climbing = false;
+      p.hammerTimer = 0;
+      p.deadTimer = 0;
+    }
+
+    function startGame() {
+      game.running = true;
+      game.paused = false;
+      game.score = 0;
+      game.lives = 3;
+      game.level = 1;
+      game.bonus = 5000;
+      game.bonusTimer = 0;
+      game.throwTimer = 1.4;
+      game.barrels = [];
+      game.popups = [];
+      hammers.forEach(h => { h.active = true; });
+      resetPlayer();
+      overlay.classList.add("hidden");
+    }
+
+    function addScore(pts, x, y) {
+      game.score += pts;
+      if (game.score > game.highScore) {
+        game.highScore = game.score;
+        localStorage.setItem("dk1981_hi", String(game.highScore));
+      }
+      if (x !== undefined) game.popups.push({ text: String(pts), x, y, life: 0.9 });
+    }
+
+    function spawnBarrel() {
+      game.barrels.push({
+        x: 118,
+        y: 126,
+        vx: 95 + game.level * 12,
+        vy: 0,
+        r: 9,
+        dir: 1,
+        climbing: false,
+        jumped: false
+      });
+      game.throwTimer = Math.max(1.25, 2.7 - game.level * 0.22);
+    }
+
+    function loseLife() {
+      const p = game.player;
+      if (p.deadTimer > 0) return;
+      p.deadTimer = 1.1;
+      tone(160, 0.35, "sawtooth", 0.09);
+      game.lives--;
+      game.barrels = [];
+      if (game.lives <= 0) {
+        game.running = false;
+        overlay.querySelector("h1").textContent = "GAME OVER";
+        overlay.querySelector("p").innerHTML =
+          `Pontuação final: <strong>${game.score}</strong> · Recorde: <strong>${game.highScore}</strong>`;
+        startBtn.textContent = "Jogar Novamente";
+        overlay.classList.remove("hidden");
+      } else {
+        setTimeout(() => {
+          if (game.running) resetPlayer();
+        }, 900);
+      }
+    }
+
+    function update(dt) {
+      if (!game.running || game.paused) return;
+
+      game.bonusTimer += dt;
+      if (game.bonusTimer >= 1.2) {
+        game.bonusTimer = 0;
+        game.bonus = Math.max(500, game.bonus - 100);
+      }
+
+      const p = game.player;
+      if (p.deadTimer > 0) {
+        p.deadTimer -= dt;
+        return;
+      }
+
+      if (p.hammerTimer > 0) p.hammerTimer -= dt;
+
+      const left = keys["ArrowLeft"] || keys["a"] || keys["A"];
+      const right = keys["ArrowRight"] || keys["d"] || keys["D"];
+      const up = keys["ArrowUp"] || keys["w"] || keys["W"];
+      const down = keys["ArrowDown"] || keys["s"] || keys["S"];
+      const jump = keys[" "];
+
+      // Verificar escada próxima
+      const footY = p.y + p.h;
+      const nearLadder = ladders.find(l => Math.abs(p.x - l.x) < 16 && footY >= l.top - 8 && footY <= l.bot + 10);
+
+      if (nearLadder && (up || down)) {
+        p.climbing = true;
+        p.grounded = false;
+        p.vy = 0;
+        p.x += (nearLadder.x - p.x) * 0.25;
+        if (up) p.y -= 105 * dt;
+        if (down) p.y += 105 * dt;
+        if (p.y + p.h <= nearLadder.top) {
+          p.climbing = false;
+          p.y = nearLadder.top - p.h;
+        }
+      } else {
+        if (p.climbing && !up && !down) {
+          // Mantém na escada se ainda estiver a meio
+          const onMid = nearLadder && footY > nearLadder.top + 4 && footY < nearLadder.bot - 4;
+          if (!onMid) p.climbing = false;
+        }
+      }
+
+      if (!p.climbing) {
+        p.vx = 0;
+        if (left) { p.vx = -135; p.facing = -1; }
+        if (right) { p.vx = 135; p.facing = 1; }
+        p.x = Math.max(38, Math.min(W - 38, p.x + p.vx * dt));
+
+        if (jump && p.grounded) {
+          p.vy = -255;
+          p.grounded = false;
+          tone(520, 0.09, "square", 0.05);
+        }
+
+        p.vy += 640 * dt;
+        p.y += p.vy * dt;
+
+        // Colisão com vigas
+        p.grounded = false;
+        for (const g of girders) {
+          if (p.x >= g.x1 - 8 && p.x <= g.x2 + 8) {
+            const gy = girderYAt(g, p.x);
+            if (p.vy >= 0 && p.y + p.h >= gy - 4 && p.y + p.h <= gy + 14) {
+              p.y = gy - p.h;
+              p.vy = 0;
+              p.grounded = true;
+              break;
+            }
+          }
+        }
+      }
+
+      // Apanhar martelo
+      for (const h of hammers) {
+        if (h.active && Math.hypot(p.x - h.x, p.y + p.h * 0.5 - h.y) < 22) {
+          h.active = false;
+          p.hammerTimer = 9.0;
+          addScore(100, h.x, h.y);
+          tone(780, 0.14, "triangle", 0.07);
+        }
+      }
+
+      // Vitória ao alcançar a Pauline
+      if (p.y < 105 && p.x > 195 && p.x < 255) {
+        addScore(game.bonus, p.x, p.y);
+        game.level++;
+        game.bonus = 5000;
+        game.barrels = [];
+        hammers.forEach(h => { h.active = true; });
+        tone(980, 0.25, "triangle", 0.08);
+        resetPlayer();
+      }
+
+      // Gerar barris
+      game.throwTimer -= dt;
+      if (game.throwTimer <= 0 && game.barrels.length < 7) spawnBarrel();
+
+      // Atualizar barris
+      for (let i = game.barrels.length - 1; i >= 0; i--) {
+        const b = game.barrels[i];
+        b.vy += 580 * dt;
+        b.x += b.vx * dt;
+        b.y += b.vy * dt;
+
+        for (const g of girders) {
+          if (b.x >= g.x1 && b.x <= g.x2) {
+            const gy = girderYAt(g, b.x);
+            if (b.vy >= 0 && b.y + b.r >= gy - 3 && b.y + b.r <= gy + 12) {
+              b.y = gy - b.r;
+              b.vy = 0;
+              if (b.x <= g.x1 + 12) b.vx = Math.abs(b.vx);
+              if (b.x >= g.x2 - 12) b.vx = -Math.abs(b.vx);
+            }
+          }
+        }
+
+        // Salto sobre barril (100 pts)
+        const distX = Math.abs(p.x - b.x);
+        const distY = (p.y + p.h) - b.y;
+        if (!b.jumped && !p.grounded && distX < 18 && distY > 12 && distY < 48) {
+          b.jumped = true;
+          addScore(100, b.x, b.y - 12);
+          tone(660, 0.08, "square", 0.05);
+        }
+
+        // Colisão com jogador ou martelo
+        if (Math.hypot(p.x - b.x, p.y + p.h * 0.5 - b.y) < 18) {
+          if (p.hammerTimer > 0) {
+            addScore(300, b.x, b.y);
+            tone(320, 0.12, "square", 0.08);
+            game.barrels.splice(i, 1);
+            continue;
+          } else {
+            loseLife();
+            break;
+          }
+        }
+
+        if (b.y > H + 20) game.barrels.splice(i, 1);
+      }
+
+      for (let i = game.popups.length - 1; i >= 0; i--) {
+        game.popups[i].life -= dt;
+        game.popups[i].y -= 24 * dt;
+        if (game.popups[i].life <= 0) game.popups.splice(i, 1);
+      }
+    }
+
+    function draw() {
+      ctx.fillStyle = "#000";
+      ctx.fillRect(0, 0, W, H);
+
+      // HUD topo
+      ctx.fillStyle = "#38bdf8";
+      ctx.font = "bold 14px Courier New";
+      ctx.textAlign = "left";
+      ctx.fillText(`1UP ${String(game.score).padStart(6, "0")}`, 16, 24);
+      ctx.textAlign = "center";
+      ctx.fillStyle = "#f43f5e";
+      ctx.fillText(`TOP ${String(game.highScore).padStart(6, "0")}`, W * 0.5, 24);
+      ctx.textAlign = "right";
+      ctx.fillStyle = "#ffd60a";
+      ctx.fillText(`BONUS ${game.bonus}`, W - 16, 24);
+
+      ctx.fillStyle = "#e2e8f0";
+      ctx.font = "bold 11px Courier New";
+      ctx.textAlign = "left";
+      ctx.fillText(`L=${game.level}  VIDAS=${"♥".repeat(Math.max(0, game.lives))}`, 16, 42);
+
+      // Escadas
+      ctx.strokeStyle = "#38bdf8";
+      ctx.lineWidth = 2;
+      for (const l of ladders) {
+        ctx.beginPath();
+        ctx.moveTo(l.x - 9, l.top);
+        ctx.lineTo(l.x - 9, l.bot);
+        ctx.moveTo(l.x + 9, l.top);
+        ctx.lineTo(l.x + 9, l.bot);
+        for (let y = l.top + 6; y < l.bot; y += 10) {
+          ctx.moveTo(l.x - 9, y);
+          ctx.lineTo(l.x + 9, y);
+        }
+        ctx.stroke();
+      }
+
+      // Vigas vermelhas
+      ctx.strokeStyle = "#e11d48";
+      ctx.lineWidth = 8;
+      for (const g of girders) {
+        ctx.beginPath();
+        ctx.moveTo(g.x1, g.y1);
+        ctx.lineTo(g.x2, g.y2);
+        ctx.stroke();
+      }
+
+      // Pauline (topo)
+      ctx.fillStyle = "#ff2a85";
+      ctx.fillRect(216, 86, 16, 20);
+      ctx.fillStyle = "#fde68a";
+      ctx.fillRect(219, 78, 10, 8);
+
+      // Donkey Kong
+      ctx.fillStyle = "#92400e";
+      ctx.fillRect(54, 114, 46, 42);
+      ctx.fillStyle = "#fde68a";
+      ctx.fillRect(62, 128, 30, 16);
+      ctx.fillStyle = "#ef4444";
+      ctx.fillRect(73, 144, 8, 10);
+
+      // Martelos
+      for (const h of hammers) {
+        if (!h.active) continue;
+        ctx.fillStyle = "#fbbf24";
+        ctx.fillRect(h.x - 7, h.y - 10, 14, 8);
+        ctx.fillStyle = "#d97706";
+        ctx.fillRect(h.x - 2, h.y - 2, 4, 12);
+      }
+
+      // Barris
+      for (const b of game.barrels) {
+        ctx.fillStyle = "#b45309";
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = "#fbbf24";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
+
+      // Jumpman / Mario
+      const p = game.player;
+      ctx.fillStyle = p.deadTimer > 0 ? "#64748b" : "#ef4444";
+      ctx.fillRect(p.x - 8, p.y + 7, 16, 9);
+      ctx.fillStyle = "#2563eb";
+      ctx.fillRect(p.x - 7, p.y + 15, 14, 7);
+      ctx.fillStyle = "#fde68a";
+      ctx.fillRect(p.x - 6, p.y + 1, 12, 7);
+      ctx.fillStyle = "#dc2626";
+      ctx.fillRect(p.x - 7, p.y - 2, 14, 4);
+
+      if (p.hammerTimer > 0) {
+        ctx.fillStyle = "#fbbf24";
+        ctx.fillRect(p.x + p.facing * 12 - 5, p.y + 2, 12, 8);
+      }
+
+      // Popups de pontuação
+      ctx.fillStyle = "#ffd60a";
+      ctx.font = "bold 12px Courier New";
+      ctx.textAlign = "center";
+      for (const pop of game.popups) {
+        ctx.fillText(pop.text, pop.x, pop.y);
+      }
+
+      if (game.paused) {
+        ctx.fillStyle = "rgba(0,0,0,0.65)";
+        ctx.fillRect(0, 0, W, H);
+        ctx.fillStyle = "#ffd60a";
+        ctx.font = "bold 24px Courier New";
+        ctx.fillText("PAUSA", W * 0.5, H * 0.5);
+      }
+    }
+
+    let last = performance.now();
+    function loop(now) {
+      const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000));
+      last = now;
+      update(dt);
+      draw();
+      requestAnimationFrame(loop);
+    }
+
+    startBtn.addEventListener("click", () => {
+      initAudio();
+      startGame();
+    });
+
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>

@@ -1,0 +1,475 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Simulador 3D de Impressora 3D — STL / OBJ Slicer</title>
+  <style>
+    :root {
+      --bg: #080d18;
+      --panel: #0f172a;
+      --line: #263859;
+      --accent: #38bdf8;
+      --accent2: #f59e0b;
+      --ok: #22c55e;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { height: 100%; background: var(--bg); color: var(--text); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; overflow: hidden; }
+    .app { display: grid; grid-template-columns: 310px 1fr; height: 100%; }
+    aside {
+      background: var(--panel);
+      border-right: 1px solid var(--line);
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      overflow-y: auto;
+    }
+    h1 { font-size: 14px; color: var(--accent); letter-spacing: 1px; }
+    .group { border: 1px solid var(--line); border-radius: 6px; padding: 10px; display: grid; gap: 8px; background: rgba(8, 13, 24, 0.55); }
+    .group label { font-size: 11px; color: var(--muted); display: flex; justify-content: space-between; }
+    select, input[type="range"], button {
+      width: 100%; font: inherit; font-size: 12px; border-radius: 4px;
+    }
+    select { background: #13203a; color: var(--text); border: 1px solid var(--line); padding: 6px; }
+    button {
+      background: #14284b; color: var(--text); border: 1px solid var(--line);
+      padding: 7px 9px; cursor: pointer;
+    }
+    button:hover { border-color: var(--accent); }
+    button.primary { background: #0c4a6e; border-color: var(--accent); color: #f0f9ff; font-weight: 700; }
+    .drop {
+      border: 1px dashed var(--accent); border-radius: 6px; padding: 10px;
+      text-align: center; font-size: 11.5px; color: #bae6fd; cursor: pointer;
+    }
+    .drop.drag { background: rgba(56, 189, 248, 0.14); }
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+    .metrics { font-size: 11.5px; line-height: 1.6; color: var(--muted); }
+    .metrics b { color: var(--accent2); }
+    .viewport { position: relative; width: 100%; height: 100%; }
+    .hud {
+      position: absolute; top: 12px; right: 12px; display: flex; gap: 8px; flex-wrap: wrap;
+      background: rgba(15, 23, 42, 0.82); border: 1px solid var(--line); border-radius: 6px;
+      padding: 7px 10px; font-size: 11.5px; pointer-events: none;
+    }
+    .hud b { color: var(--ok); }
+    #err {
+      position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%);
+      background: #2b0d17; border: 1px solid #fb7185; color: #ffe4e6;
+      padding: 14px 18px; border-radius: 6px; display: none; max-width: 520px; font-size: 12px; z-index: 40;
+    }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div class="app">
+    <aside>
+      <h1>3D PRINT SIM // COREXY</h1>
+
+      <div class="group">
+        <label>EXEMPLO COMPLEXO</label>
+        <select id="exampleSelect">
+          <option value="gear">Engrenagem Planetária / Helicoidal</option>
+          <option value="impeller">Turbina / Impeller 3D</option>
+          <option value="bracket">Bracket Estrutural c/ Nervuras</option>
+        </select>
+
+        <div class="drop" id="dropZone">
+          Solte <b>.STL</b> ou <b>.OBJ</b> aqui<br/>ou clique para escolher
+          <input type="file" id="fileInput" accept=".stl,.obj" hidden />
+        </div>
+      </div>
+
+      <div class="group">
+        <label><span>ALTURA DE CAMADA</span><span id="layerVal">2.0 mm (sim)</span></label>
+        <input type="range" id="layerSlider" min="12" max="48" value="24" />
+
+        <label><span>VELOCIDADE DE IMPRESSÃO</span><span id="speedVal">4x</span></label>
+        <input type="range" id="speedSlider" min="1" max="20" value="4" />
+
+        <label><span>COR DO FILAMENTO</span></label>
+        <select id="colorSelect">
+          <option value="#38bdf8">PLA Azul Céu</option>
+          <option value="#f59e0b">PETG Âmbar</option>
+          <option value="#22c55e">PLA Verde</option>
+          <option value="#f43f5e">ABS Vermelho</option>
+          <option value="#e2e8f0">PLA Branco</option>
+        </select>
+
+        <div class="row">
+          <button class="primary" id="btnToggle">PAUSAR</button>
+          <button id="btnReset">REINICIAR</button>
+        </div>
+        <button id="btnGhost">MODO MALHA: OFF</button>
+      </div>
+
+      <div class="group metrics" id="metrics">
+        <div>Peça: <b id="mName">-</b></div>
+        <div>Triângulos: <b id="mTris">0</b></div>
+        <div>Camadas: <b id="mLayers">0 / 0</b></div>
+        <div>Progresso: <b id="mProg">0%</b></div>
+        <div>Bico / Mesa: <b id="mTemp">215°C / 60°C</b></div>
+      </div>
+    </aside>
+
+    <main class="viewport" id="viewport">
+      <div class="hud">
+        <span>STATUS: <b id="hudStatus">IMPRIMINDO</b></span>
+        <span>Z: <b id="hudZ">0.0mm</b></span>
+        <span>ARRATA: ÓRBITA • SCROLL: ZOOM</span>
+      </div>
+    </main>
+  </div>
+
+  <div id="err"></div>
+
+  <script type="module">
+    import * as THREE from "three";
+    import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+    import { STLLoader } from "three/addons/loaders/STLLoader.js";
+    import { OBJLoader } from "three/addons/loaders/OBJLoader.js";
+
+    const errBox = document.getElementById("err");
+    window.addEventListener("error", (e) => {
+      errBox.style.display = "block";
+      errBox.textContent = "Erro: " + (e.message || e.type);
+    });
+
+    const vp = document.getElementById("viewport");
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x070c16);
+
+    const camera = new THREE.PerspectiveCamera(48, vp.clientWidth / vp.clientHeight, 0.5, 2000);
+    camera.position.set(170, 145, 190);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(vp.clientWidth, vp.clientHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.shadowMap.enabled = true;
+    vp.appendChild(renderer.domElement);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.target.set(0, 35, 0);
+    controls.enableDamping = true;
+
+    scene.add(new THREE.AmbientLight(0x64748b, 1.1));
+    const dirLight = new THREE.DirectionalLight(0xffffff, 2.2);
+    dirLight.position.set(140, 240, 150);
+    dirLight.castShadow = true;
+    scene.add(dirLight);
+    scene.add(new THREE.GridHelper(260, 26, 0x25416e, 0x111d33));
+
+    // Mesa aquecida + estrutura CoreXY simplificada
+    const BED = 180;
+    const bed = new THREE.Mesh(
+      new THREE.BoxGeometry(BED, 4, BED),
+      new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.6, roughness: 0.35 })
+    );
+    bed.position.y = -2;
+    scene.add(bed);
+
+    const frameMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.7, roughness: 0.3 });
+    const postGeo = new THREE.BoxGeometry(7, 175, 7);
+    [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([sx, sz]) => {
+      const p = new THREE.Mesh(postGeo, frameMat);
+      p.position.set(sx * (BED * 0.5 + 8), 87.5, sz * (BED * 0.5 + 8));
+      scene.add(p);
+    });
+
+    // Gantry X/Y e bico extrusor
+    const gantry = new THREE.Group();
+    const railX = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 2.2, BED + 26, 12), frameMat);
+    railX.rotation.z = Math.PI / 2;
+    gantry.add(railX);
+
+    const hotend = new THREE.Group();
+    const block = new THREE.Mesh(new THREE.BoxGeometry(14, 14, 14), new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.8, roughness: 0.25 }));
+    block.position.y = 7;
+    const nozzle = new THREE.Mesh(new THREE.ConeGeometry(3.2, 8, 12), new THREE.MeshStandardMaterial({ color: 0xf59e0b, metalness: 0.9, roughness: 0.2 }));
+    nozzle.rotation.x = Math.PI;
+    nozzle.position.y = -4;
+    hotend.add(block, nozzle);
+    gantry.add(hotend);
+    scene.add(gantry);
+
+    // --- Geradores de exemplos complexos ---
+    function buildGearGeometry() {
+      const shape = new THREE.Shape();
+      const teeth = 20;
+      const rIn = 34;
+      const rOut = 44;
+      for (let i = 0; i < teeth; i++) {
+        const a0 = (i / teeth) * Math.PI * 2;
+        const a1 = ((i + 0.25) / teeth) * Math.PI * 2;
+        const a2 = ((i + 0.5) / teeth) * Math.PI * 2;
+        const a3 = ((i + 0.75) / teeth) * Math.PI * 2;
+        const pts = [
+          [Math.cos(a0) * rIn, Math.sin(a0) * rIn],
+          [Math.cos(a1) * rOut, Math.sin(a1) * rOut],
+          [Math.cos(a2) * rOut, Math.sin(a2) * rOut],
+          [Math.cos(a3) * rIn, Math.sin(a3) * rIn],
+        ];
+        pts.forEach(([x, y], idx) => (i === 0 && idx === 0 ? shape.moveTo(x, y) : shape.lineTo(x, y)));
+      }
+      shape.closePath();
+      const hole = new THREE.Path();
+      hole.absarc(0, 0, 14, 0, Math.PI * 2, true);
+      shape.holes.push(hole);
+
+      const geo = new THREE.ExtrudeGeometry(shape, { depth: 24, bevelEnabled: true, bevelThickness: 1.5, bevelSize: 1.2, bevelSegments: 2, curveSegments: 16 });
+      geo.rotateX(-Math.PI / 2);
+      return geo;
+    }
+
+    function buildImpellerGeometry() {
+      const parts = [];
+      const hub = new THREE.CylinderGeometry(14, 18, 36, 24);
+      hub.translate(0, 18, 0);
+      parts.push(hub.toNonIndexed());
+      const blades = 7;
+      for (let i = 0; i < blades; i++) {
+        const blade = new THREE.BoxGeometry(6, 32, 34);
+        blade.translate(28, 18, 0);
+        blade.rotateY((i / blades) * Math.PI * 2);
+        blade.rotateZ(0.28);
+        parts.push(blade.toNonIndexed());
+      }
+      return mergeGeometries(parts);
+    }
+
+    function buildBracketGeometry() {
+      const parts = [];
+      const base = new THREE.BoxGeometry(92, 10, 56);
+      base.translate(0, 5, 0);
+      parts.push(base.toNonIndexed());
+      const wall = new THREE.BoxGeometry(14, 62, 56);
+      wall.translate(-39, 36, 0);
+      parts.push(wall.toNonIndexed());
+      for (let z = -18; z <= 18; z += 18) {
+        const rib = new THREE.BoxGeometry(58, 48, 7);
+        rib.rotateZ(-0.68);
+        rib.translate(-6, 30, z);
+        parts.push(rib.toNonIndexed());
+      }
+      return mergeGeometries(parts);
+    }
+
+    function mergeGeometries(geos) {
+      let total = 0;
+      geos.forEach((g) => { total += g.attributes.position.count; });
+      const pos = new Float32Array(total * 3);
+      let offset = 0;
+      geos.forEach((g) => {
+        const arr = g.attributes.position.array;
+        pos.set(arr, offset);
+        offset += arr.length;
+      });
+      const out = new THREE.BufferGeometry();
+      out.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+      out.computeVertexNormals();
+      return out;
+    }
+
+    // --- Fatiamento por fatias Z (camadas 3D) ---
+    const printGroup = new THREE.Group();
+    scene.add(printGroup);
+
+    let ghostMesh = null;
+    let sourceGeo = null;
+    let layerMeshes = [];
+    let layerSegments = [];
+    let currentLayer = 0;
+    let segCursor = 0;
+    let running = true;
+    let partName = "Engrenagem";
+
+    const matFilament = new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.45, metalness: 0.1 });
+    const matGhost = new THREE.MeshBasicMaterial({ color: 0x38bdf8, wireframe: true, transparent: true, opacity: 0.14 });
+
+    function normalizeAndCenter(geo) {
+      const g = geo.index ? geo.toNonIndexed() : geo.clone();
+      g.computeBoundingBox();
+      const bb = g.boundingBox;
+      const size = new THREE.Vector3();
+      bb.getSize(size);
+      const maxDim = Math.max(size.x, size.y, size.z) || 1;
+      const scale = 96 / maxDim;
+      g.scale(scale, scale, scale);
+      g.computeBoundingBox();
+      const center = new THREE.Vector3();
+      g.boundingBox.getCenter(center);
+      g.translate(-center.x, -g.boundingBox.min.y, -center.z);
+      g.computeVertexNormals();
+      return g;
+    }
+
+    function sliceGeometry(geo, layerStep) {
+      const pos = geo.attributes.position;
+      const maxY = geo.boundingBox.max.y;
+      const layerCount = Math.max(1, Math.ceil(maxY / layerStep));
+      const buckets = Array.from({ length: layerCount }, () => []);
+      const segBuckets = Array.from({ length: layerCount }, () => []);
+
+      const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+      for (let i = 0; i < pos.count; i += 3) {
+        a.fromBufferAttribute(pos, i);
+        b.fromBufferAttribute(pos, i + 1);
+        c.fromBufferAttribute(pos, i + 2);
+        const triMinY = Math.min(a.y, b.y, c.y);
+        const idx = Math.min(layerCount - 1, Math.max(0, Math.floor(triMinY / layerStep)));
+        buckets[idx].push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
+        segBuckets[idx].push(a.clone());
+      }
+
+      // Constrói malhas incrementais por camada
+      printGroup.clear();
+      layerMeshes = buckets.map((arr) => {
+        if (!arr.length) return null;
+        const g = new THREE.BufferGeometry();
+        g.setAttribute("position", new THREE.Float32BufferAttribute(arr, 3));
+        g.computeVertexNormals();
+        const m = new THREE.Mesh(g, matFilament);
+        m.visible = false;
+        m.castShadow = true;
+        m.receiveShadow = true;
+        printGroup.add(m);
+        return m;
+      });
+      layerSegments = segBuckets;
+    }
+
+    function loadGeometry(geo, name) {
+      partName = name;
+      sourceGeo = normalizeAndCenter(geo);
+      if (ghostMesh) scene.remove(ghostMesh);
+      ghostMesh = new THREE.Mesh(sourceGeo, matGhost);
+      scene.add(ghostMesh);
+
+      const step = Number(document.getElementById("layerSlider").value) * 0.14;
+      sliceGeometry(sourceGeo, step);
+      currentLayer = 0;
+      segCursor = 0;
+      running = true;
+      document.getElementById("btnToggle").textContent = "PAUSAR";
+      document.getElementById("mName").textContent = partName;
+      document.getElementById("mTris").textContent = String(sourceGeo.attributes.position.count / 3);
+    }
+
+    function loadExample(key) {
+      if (key === "gear") loadGeometry(buildGearGeometry(), "Engrenagem");
+      else if (key === "impeller") loadGeometry(buildImpellerGeometry(), "Turbina 3D");
+      else loadGeometry(buildBracketGeometry(), "Bracket");
+    }
+
+    // Upload / Drag & Drop (.STL / .OBJ)
+    const dropZone = document.getElementById("dropZone");
+    const fileInput = document.getElementById("fileInput");
+    dropZone.onclick = () => fileInput.click();
+    dropZone.ondragover = (e) => { e.preventDefault(); dropZone.classList.add("drag"); };
+    dropZone.ondragleave = () => dropZone.classList.remove("drag");
+    dropZone.ondrop = (e) => { e.preventDefault(); dropZone.classList.remove("drag"); if (e.dataTransfer.files[0]) handleFile(e.dataTransfer.files[0]); };
+    fileInput.onchange = () => { if (fileInput.files[0]) handleFile(fileInput.files[0]); };
+
+    function handleFile(file) {
+      const ext = file.name.split(".").pop().toLowerCase();
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (ext === "stl") {
+          const geo = new STLLoader().parse(reader.result);
+          loadGeometry(geo, file.name);
+        } else if (ext === "obj") {
+          const grp = new OBJLoader().parse(reader.result);
+          const geos = [];
+          grp.traverse((ch) => { if (ch.isMesh) geos.push(ch.geometry.toNonIndexed()); });
+          if (geos.length) loadGeometry(mergeGeometries(geos), file.name);
+        }
+      };
+      if (ext === "stl") reader.readAsArrayBuffer(file);
+      else reader.readAsText(file);
+    }
+
+    // Controles UI
+    const layerSlider = document.getElementById("layerSlider");
+    const speedSlider = document.getElementById("speedSlider");
+    layerSlider.oninput = () => {
+      document.getElementById("layerVal").textContent = `${(layerSlider.value * 0.1).toFixed(1)} mm (sim)`;
+      if (sourceGeo) {
+        sliceGeometry(sourceGeo, layerSlider.value * 0.14);
+        currentLayer = 0; segCursor = 0;
+      }
+    };
+    speedSlider.oninput = () => { document.getElementById("speedVal").textContent = `${speedSlider.value}x`; };
+    document.getElementById("colorSelect").onchange = (e) => {
+      matFilament.color.set(e.target.value);
+      matGhost.color.set(e.target.value);
+    };
+    document.getElementById("exampleSelect").onchange = (e) => loadExample(e.target.value);
+    document.getElementById("btnToggle").onclick = () => {
+      running = !running;
+      document.getElementById("btnToggle").textContent = running ? "PAUSAR" : "RETOMAR";
+    };
+    document.getElementById("btnReset").onclick = () => {
+      layerMeshes.forEach((m) => { if (m) m.visible = false; });
+      currentLayer = 0; segCursor = 0; running = true;
+      document.getElementById("btnToggle").textContent = "PAUSAR";
+    };
+    document.getElementById("btnGhost").onclick = (e) => {
+      matGhost.opacity = matGhost.opacity > 0.2 ? 0.14 : 0.45;
+      e.target.textContent = `MODO MALHA: ${matGhost.opacity > 0.2 ? "ON" : "OFF"}`;
+    };
+
+    window.addEventListener("resize", () => {
+      camera.aspect = vp.clientWidth / vp.clientHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(vp.clientWidth, vp.clientHeight);
+    });
+
+    function animate() {
+      requestAnimationFrame(animate);
+      const total = layerMeshes.length;
+      const speed = Number(speedSlider.value);
+
+      if (running && total > 0 && currentLayer < total) {
+        for (let s = 0; s < speed * 14; s++) {
+          const m = layerMeshes[currentLayer];
+          if (m) m.visible = true;
+          const pts = layerSegments[currentLayer];
+          if (pts && pts.length) {
+            const p = pts[segCursor % pts.length];
+            hotend.position.set(p.x, p.y, p.z);
+            gantry.position.set(0, p.y, p.z);
+          }
+          segCursor += 3;
+          if (!pts || segCursor >= pts.length) {
+            segCursor = 0;
+            currentLayer++;
+            if (currentLayer >= total) break;
+          }
+        }
+      }
+
+      const done = currentLayer >= total;
+      document.getElementById("mLayers").textContent = `${Math.min(currentLayer, total)} / ${total}`;
+      const pct = total ? Math.round((Math.min(currentLayer, total) / total) * 100) : 0;
+      document.getElementById("mProg").textContent = `${pct}%`;
+      document.getElementById("hudStatus").textContent = done ? "CONCLUÍDO" : running ? "IMPRIMINDO" : "PAUSADO";
+      document.getElementById("hudZ").textContent = `${(currentLayer * layerSlider.value * 0.1).toFixed(1)}mm`;
+
+      controls.update();
+      renderer.render(scene, camera);
+    }
+
+    loadExample("gear");
+    animate();
+  </script>
+</body>
+</html>

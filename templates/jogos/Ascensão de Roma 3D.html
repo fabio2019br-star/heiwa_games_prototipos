@@ -1,0 +1,777 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Ascensão de Roma 3D</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@500;700;800;900&display=swap');
+
+    * {
+      box-sizing: border-box;
+      user-select: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #0b1324;
+      color: #f8fafc;
+      font-family: 'Inter', system-ui, sans-serif;
+    }
+
+    #viewport {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+    }
+
+    canvas#threeCanvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+    }
+
+    .glass-card {
+      background: rgba(13, 21, 38, 0.78);
+      backdrop-filter: blur(10px);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+    }
+
+    .btn-3d {
+      transition: transform 0.08s ease, filter 0.15s ease;
+      box-shadow: 0 4px 0 rgba(0, 0, 0, 0.45);
+    }
+
+    .btn-3d:hover:not(:disabled) {
+      filter: brightness(1.08);
+    }
+
+    .btn-3d:active:not(:disabled) {
+      transform: translateY(3px);
+      box-shadow: 0 1px 0 rgba(0, 0, 0, 0.45);
+    }
+
+    .subtitle-pill {
+      background: rgba(9, 14, 26, 0.88);
+      border: 2px solid rgba(250, 204, 21, 0.65);
+      text-shadow: 0 2px 0 #000;
+    }
+  </style>
+</head>
+<body>
+  <div id="viewport">
+    <canvas id="threeCanvas"></canvas>
+
+    <!-- HUD Superior (Estilo Shorts / Jogo Vertical Responsivo) -->
+    <header class="pointer-events-none fixed top-0 left-0 right-0 z-20 flex flex-col items-center p-2.5 sm:p-4 gap-2">
+      <div class="pointer-events-auto w-full max-w-xl glass-card rounded-2xl p-2.5 sm:p-3 flex flex-col gap-2">
+        <!-- Linha 1: Título, Pontuação, Moral/Glória, Áudio e Reiniciar -->
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <div class="flex items-center gap-2">
+            <span class="px-2 py-0.5 rounded-md bg-red-600 text-white text-[11px] font-black tracking-wider">SPQR</span>
+            <h1 class="text-sm sm:text-base font-black text-amber-300 tracking-tight">Ascensão de Roma 3D</h1>
+          </div>
+
+          <div class="flex items-center gap-1.5 sm:gap-2">
+            <div class="px-2 py-0.5 rounded-lg bg-slate-900/90 border border-amber-400/40 text-[11px] font-bold">
+              <span class="text-slate-400">PTS</span>
+              <span id="hudPoints" class="text-amber-300 ml-1">0</span>
+            </div>
+            <div class="px-2 py-0.5 rounded-lg bg-slate-900/90 border border-red-400/40 text-[11px] font-bold">
+              <span class="text-slate-400">GLÓRIA</span>
+              <span id="hudGlory" class="text-rose-400 ml-1">20%</span>
+            </div>
+            <button id="btnMute" class="btn-3d px-2.5 py-1 rounded-lg bg-slate-700 text-white text-xs font-bold">🔊</button>
+            <button id="btnReset" class="btn-3d px-2.5 py-1 rounded-lg bg-rose-700 text-white text-xs font-bold" title="Reiniciar">↺</button>
+          </div>
+        </div>
+
+        <!-- Linha 2: Barra de Fases -->
+        <div class="grid grid-cols-3 gap-1 text-center text-[10px] sm:text-[11px] font-extrabold">
+          <div id="phaseKings" class="py-1 rounded-lg bg-amber-400 text-slate-950">REIS</div>
+          <div id="phaseRepublic" class="py-1 rounded-lg bg-slate-800/90 text-slate-300">REPÚBLICA</div>
+          <div id="phaseEmpire" class="py-1 rounded-lg bg-slate-800/90 text-slate-300">IMPÉRIO</div>
+        </div>
+
+        <!-- Linha 3: Linha do Tempo Clicável (753 a.C. a 117 d.C.) -->
+        <div id="timelineBar" class="grid grid-cols-5 gap-1"></div>
+      </div>
+    </header>
+
+    <!-- Painel Lateral / Inferior de Decisão Tática -->
+    <aside class="pointer-events-none fixed bottom-0 left-0 right-0 z-20 flex flex-col items-center p-2.5 sm:p-4 gap-2">
+      <!-- Legenda / Narração -->
+      <div id="subtitleBox" class="subtitle-pill max-w-xl w-full rounded-xl px-3.5 py-2 text-center text-xs sm:text-sm font-bold text-amber-200 leading-snug">
+        Carregando cenário romano...
+      </div>
+
+      <!-- Cartão de Cena & Escolhas -->
+      <div class="pointer-events-auto w-full max-w-xl glass-card rounded-2xl p-3 flex flex-col gap-2.5">
+        <div class="flex items-start justify-between gap-2">
+          <div>
+            <div class="flex items-center gap-2">
+              <span id="sceneYearBadge" class="px-2 py-0.5 rounded bg-amber-400 text-slate-950 text-[11px] font-black">753 a.C.</span>
+              <h2 id="sceneTitle" class="text-xs sm:text-sm font-extrabold text-white">Colinas do Tibre e a Loba</h2>
+            </div>
+            <p id="sceneDesc" class="text-[11px] sm:text-xs text-slate-300 mt-1 leading-relaxed"></p>
+          </div>
+          <button id="btnAdvance" class="btn-3d shrink-0 px-3 py-2 rounded-xl bg-emerald-600 text-white text-xs font-extrabold">
+            Avançar →
+          </button>
+        </div>
+
+        <!-- Botões de Decisão Tática -->
+        <div id="choiceButtons" class="grid grid-cols-1 sm:grid-cols-2 gap-2"></div>
+
+        <!-- Dica de Controles -->
+        <div class="flex items-center justify-between text-[10px] text-slate-400 pt-0.5 border-t border-slate-700/70">
+          <span>Arraste: girar câmera • Scroll: zoom • WASD/Setas: mover</span>
+          <span id="sceneStatus" class="text-amber-300 font-bold">1/5</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Modal Final / Resumo -->
+    <div id="endModal" class="hidden fixed inset-0 z-30 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+      <div class="glass-card max-w-md w-full rounded-2xl p-5 text-center flex flex-col gap-3">
+        <div class="text-xs font-black tracking-widest text-amber-400">MARE NOSTRUM • 117 d.C.</div>
+        <h3 class="text-xl font-black text-white">Roma Alcançou o Auge!</h3>
+        <p class="text-xs sm:text-sm text-slate-300 leading-relaxed">
+          Sob Trajano, o Império Romano consolidou cerca de 5 milhões de km² ao redor do Mediterrâneo.
+        </p>
+        <div id="finalStats" class="py-2 px-3 rounded-xl bg-slate-900/90 border border-amber-400/40 text-amber-300 font-extrabold text-sm"></div>
+        <div class="flex gap-2 justify-center pt-1">
+          <button id="btnCloseModal" class="btn-3d px-4 py-2 rounded-xl bg-slate-700 text-white text-xs font-bold">Explorar 3D</button>
+          <button id="btnReplayModal" class="btn-3d px-4 py-2 rounded-xl bg-amber-400 text-slate-950 text-xs font-black">Reiniciar</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    /**
+     * Ascensão de Roma 3D
+     * Experiência interativa em arquivo único com Three.js (r128) via CDN.
+     * 100% em português, sem dependências externas de áudio ou texturas.
+     */
+
+    // =========================================================================
+    // 1. DADOS DAS 5 CENAS HISTÓRICAS
+    // =========================================================================
+    const SCENES = [
+      {
+        id: 0,
+        tab: '753 a.C.',
+        year: '753 a.C.',
+        phase: 'kings',
+        glory: 20,
+        title: 'Colinas do Tibre e a Loba',
+        desc: 'Cabanas low-poly, templo inicial e a escultura estilizada da Loba com Rômulo e Remo. Consolide o assentamento.',
+        narration: 'Diz a lenda que Rômulo e Remo foram amamentados pela Loba às margens do Tibre e fundaram Roma.',
+        choices: [
+          { id: 'palatino', label: '🏛️ Consolidar Colina Palatina', pts: 120, glory: 28, effect: 'temple' },
+          { id: 'paliçada', label: '🛡️ Erguer Cerca do Tibre', pts: 90, glory: 25, effect: 'wall' }
+        ]
+      },
+      {
+        id: 1,
+        tab: '260 a.C.',
+        year: '260 a.C.',
+        phase: 'republic',
+        glory: 42,
+        title: 'Guerras Púnicas no Mediterrâneo',
+        desc: 'Trirremes romanas e cartaginesas disputam o mar. Escolha sua doutrina naval contra Cartago.',
+        narration: 'Sem tradição naval, Roma adaptou o Corvo — ponte com gancho — para transformar o mar em campo de batalha.',
+        choices: [
+          { id: 'corvus', label: '🪝 Usar "Corvo" de Abordagem', pts: 180, glory: 52, effect: 'corvus' },
+          { id: 'ram', label: '⛵ Manobra de Abalroamento', pts: 140, glory: 46, effect: 'ram' }
+        ]
+      },
+      {
+        id: 2,
+        tab: '202 a.C.',
+        year: '202 a.C.',
+        phase: 'republic',
+        glory: 62,
+        title: 'Planície de Zama',
+        desc: 'Legiões romanas encaram os elefantes e a cavalaria de Aníbal. Abra corredores na formação.',
+        narration: 'Em Zama, Cipião Africano abriu corredores entre os manípulos para neutralizar a carga dos elefantes.',
+        choices: [
+          { id: 'lanes', label: '🧱 Abrir Corredores na Formação', pts: 220, glory: 74, effect: 'lanes' },
+          { id: 'flank', label: '🐎 Contra-Ataque de Cavalaria', pts: 170, glory: 68, effect: 'flank' }
+        ]
+      },
+      {
+        id: 3,
+        tab: '52 a.C.',
+        year: '52 a.C.',
+        phase: 'republic',
+        glory: 80,
+        title: 'Cerco de Alésia',
+        desc: 'Júlio César cerca a colina gaulesa com muralha, anel de fortificação e torres de vigia.',
+        narration: 'Em Alésia, Roma construiu fortificações duplas para conter Vercingetórix e repelir reforços da Gália.',
+        choices: [
+          { id: 'doubleRing', label: '🪵 Duplo Cerco e Paliçadas', pts: 240, glory: 90, effect: 'ring' },
+          { id: 'towers', label: '🏹 Torres e Linha de Cerco', pts: 200, glory: 86, effect: 'towers' }
+        ]
+      },
+      {
+        id: 4,
+        tab: '80–117 d.C.',
+        year: '80–117 d.C.',
+        phase: 'empire',
+        glory: 100,
+        title: 'Coliseu e Mare Nostrum',
+        desc: 'Anfiteatro em arco e expansão imperial até os confins do Mediterrâneo sob Trajano.',
+        narration: 'Do Egito à Britânia e Mesopotâmia, o Mediterrâneo tornou-se o Mare Nostrum romano.',
+        choices: [
+          { id: 'games', label: '🏟️ Jogos, Aquedutos e Paz', pts: 300, glory: 100, effect: 'colosseum' },
+          { id: 'borders', label: '🗺️ Consolidar Fronteiras (5M km²)', pts: 270, glory: 100, effect: 'borders' }
+        ]
+      }
+    ];
+
+    // =========================================================================
+    // 2. ÁUDIO SINTETIZADO (WEB AUDIO API)
+    // =========================================================================
+    const SoundFX = (() => {
+      let ctx = null;
+      let muted = false;
+
+      function getCtx() {
+        if (muted) return null;
+        if (!ctx) {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          if (AC) ctx = new AC();
+        }
+        if (ctx && ctx.state === 'suspended') {
+          ctx.resume().catch(() => {});
+        }
+        return ctx;
+      }
+
+      function play(freq, duration = 0.14, type = 'triangle', gainPeak = 0.07, endFreq = null) {
+        const c = getCtx();
+        if (!c) return;
+        try {
+          const osc = c.createOscillator();
+          const gain = c.createGain();
+          osc.type = type;
+          osc.frequency.setValueAtTime(freq, c.currentTime);
+          if (endFreq) osc.frequency.exponentialRampToValueAtTime(endFreq, c.currentTime + duration);
+          gain.gain.setValueAtTime(gainPeak, c.currentTime);
+          gain.gain.exponentialRampToValueAtTime(0.001, c.currentTime + duration);
+          osc.connect(gain);
+          gain.connect(c.destination);
+          osc.start();
+          osc.stop(c.currentTime + duration);
+        } catch (_) {}
+      }
+
+      return {
+        toggleMute() { muted = !muted; return muted; },
+        isMuted() { return muted; },
+        click() { play(480, 0.08, 'triangle', 0.06, 720); },
+        tactic() { play(220, 0.18, 'sawtooth', 0.05, 340); },
+        fanfare() {
+          play(523.25, 0.14, 'triangle', 0.07);
+          setTimeout(() => play(659.25, 0.14, 'triangle', 0.07), 120);
+          setTimeout(() => play(783.99, 0.28, 'triangle', 0.08), 240);
+        }
+      };
+    })();
+
+    // =========================================================================
+    // 3. ESTADO DO JOGO
+    // =========================================================================
+    const state = {
+      sceneIndex: 0,
+      points: 0,
+      glory: 20,
+      decided: [false, false, false, false, false],
+      chosenEffect: null,
+      camYaw: 0.55,
+      camPitch: 0.58,
+      camDist: 17,
+      panOffset: new THREE.Vector3(0, 0, 0),
+      dragging: false,
+      lastX: 0,
+      lastY: 0,
+      keys: {}
+    };
+
+    // =========================================================================
+    // 4. CENA THREE.JS (ILUMINAÇÃO, SOMBRAS, CÉU, PARTÍCULAS)
+    // =========================================================================
+    const canvas = document.getElementById('threeCanvas');
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x6ec3f4);
+    scene.fog = new THREE.FogExp2(0x9bd6f5, 0.018);
+
+    const camera = new THREE.PerspectiveCamera(48, window.innerWidth / window.innerHeight, 0.1, 160);
+
+    // Iluminação mediterrânea com sombras
+    const hemiLight = new THREE.HemisphereLight(0xdff4ff, 0x4f773d, 0.85);
+    scene.add(hemiLight);
+
+    const dirLight = new THREE.DirectionalLight(0xfff1c9, 1.25);
+    dirLight.position.set(16, 24, 14);
+    dirLight.castShadow = true;
+    dirLight.shadow.mapSize.width = 1024;
+    dirLight.shadow.mapSize.height = 1024;
+    dirLight.shadow.camera.near = 2;
+    dirLight.shadow.camera.far = 70;
+    const d = 18;
+    dirLight.shadow.camera.left = -d;
+    dirLight.shadow.camera.right = d;
+    dirLight.shadow.camera.top = d;
+    dirLight.shadow.camera.bottom = -d;
+    scene.add(dirLight);
+
+    // Grupos dinâmicos por cena
+    const worldGroup = new THREE.Group();
+    scene.add(worldGroup);
+
+    // Partículas (poeira dourada / brasas / respingos)
+    const particleCount = 140;
+    const particleGeo = new THREE.BufferGeometry();
+    const particlePos = new Float32Array(particleCount * 3);
+    for (let i = 0; i < particleCount; i++) {
+      particlePos[i * 3] = (Math.random() - 0.5) * 26;
+      particlePos[i * 3 + 1] = Math.random() * 7 + 0.5;
+      particlePos[i * 3 + 2] = (Math.random() - 0.5) * 26;
+    }
+    particleGeo.setAttribute('position', new THREE.BufferAttribute(particlePos, 3));
+    const particleMat = new THREE.PointsMaterial({
+      color: 0xfde047,
+      size: 0.24,
+      transparent: true,
+      opacity: 0.75
+    });
+    const particles = new THREE.Points(particleGeo, particleMat);
+    scene.add(particles);
+
+    function clearWorld() {
+      while (worldGroup.children.length > 0) {
+        const obj = worldGroup.children[0];
+        worldGroup.remove(obj);
+      }
+    }
+
+    function addMesh(geo, color, x, y, z, rx = 0, ry = 0, rz = 0, shadow = true) {
+      const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.75, flatShading: true });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(x, y, z);
+      mesh.rotation.set(rx, ry, rz);
+      if (shadow) {
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+      }
+      worldGroup.add(mesh);
+      return mesh;
+    }
+
+    // --- Construtoras das 5 cenas 3D ---
+    let animatedActors = [];
+
+    function buildScene0() {
+      // 753 a.C.: Colinas do Tibre, cabana/templo low-poly, Loba e gêmeos
+      scene.background = new THREE.Color(0x7cc8f8);
+      scene.fog = new THREE.FogExp2(0x9ed7f7, 0.017);
+      particleMat.color.setHex(0xfef08a);
+
+      // Solo verde + Rio Tibre
+      addMesh(new THREE.BoxGeometry(36, 1, 36), 0x62a84b, 0, -0.5, 0);
+      addMesh(new THREE.BoxGeometry(36, 0.4, 5.5), 0x2b8cbe, 0, -0.15, -7.5, 0, 0, 0, false);
+
+      // Colina central
+      addMesh(new THREE.CylinderGeometry(6.5, 9.5, 1.4, 7), 0x73b859, 0, 0.5, 1.5);
+
+      // Cabana original
+      addMesh(new THREE.CylinderGeometry(1.5, 1.7, 1.8, 6), 0xb8864b, -3.4, 1.8, 1.2);
+      addMesh(new THREE.ConeGeometry(2.1, 1.6, 6), 0xd9a05b, -3.4, 3.4, 1.2);
+
+      // Templo inicial (aparece ou destaca após decisão)
+      const templeColor = state.chosenEffect === 'temple' ? 0xf8fafc : 0xe2e8f0;
+      addMesh(new THREE.BoxGeometry(3.6, 0.5, 2.4), templeColor, 3.4, 1.4, 1.0);
+      for (let i = -1.3; i <= 1.3; i += 0.86) {
+        addMesh(new THREE.CylinderGeometry(0.18, 0.2, 1.6, 6), 0xf1f5f9, 3.4 + i, 2.4, 1.9);
+      }
+      addMesh(new THREE.ConeGeometry(2.6, 1.1, 4), 0xc2410c, 3.4, 3.7, 1.0, 0, Math.PI / 4, 0);
+
+      // Estátua estilizada da Loba + gêmeos
+      const wolfGroup = new THREE.Group();
+      wolfGroup.position.set(0, 1.3, 2.2);
+      const body = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.0, 0.85), new THREE.MeshStandardMaterial({ color: 0x475569, flatShading: true }));
+      body.position.y = 0.9; body.castShadow = true; wolfGroup.add(body);
+      const head = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.65, 0.65), new THREE.MeshStandardMaterial({ color: 0x64748b, flatShading: true }));
+      head.position.set(1.25, 1.35, 0); head.castShadow = true; wolfGroup.add(head);
+      [-0.25, 0.25].forEach((tz) => {
+        const twin = new THREE.Mesh(new THREE.SphereGeometry(0.28, 8, 8), new THREE.MeshStandardMaterial({ color: 0xfdba74, flatShading: true }));
+        twin.position.set(0.1, 0.35, tz); twin.castShadow = true; wolfGroup.add(twin);
+      });
+      worldGroup.add(wolfGroup);
+      animatedActors.push({ obj: wolfGroup, type: 'bob', baseY: 1.3 });
+
+      if (state.chosenEffect === 'wall') {
+        for (let i = -5; i <= 5; i += 1.6) {
+          addMesh(new THREE.BoxGeometry(1.2, 1.2, 0.5), 0x92400e, i, 1.5, 5.2);
+        }
+      }
+    }
+
+    function buildScene1() {
+      // 260 a.C.: Mar Mediterrâneo 3D com trirremes romanas e cartaginesas
+      scene.background = new THREE.Color(0x38a3dc);
+      scene.fog = new THREE.FogExp2(0x38a3dc, 0.015);
+      particleMat.color.setHex(0xe0f2fe);
+
+      addMesh(new THREE.BoxGeometry(44, 1, 44), 0x1d70b8, 0, -0.6, 0, 0, 0, 0, false);
+
+      function makeTrireme(x, z, hullColor, sailColor, hasCorvus) {
+        const g = new THREE.Group();
+        g.position.set(x, 0, z);
+        const hull = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.9, 5.2), new THREE.MeshStandardMaterial({ color: hullColor, flatShading: true }));
+        hull.position.y = 0.45; hull.castShadow = true; g.add(hull);
+        const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.14, 4.2, 6), new THREE.MeshStandardMaterial({ color: 0x78350f }));
+        mast.position.set(0, 2.5, 0); g.add(mast);
+        const sail = new THREE.Mesh(new THREE.BoxGeometry(2.4, 2.1, 0.16), new THREE.MeshStandardMaterial({ color: sailColor, flatShading: true }));
+        sail.position.set(0, 2.9, 0); sail.castShadow = true; g.add(sail);
+        if (hasCorvus) {
+          const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.2, 3.0), new THREE.MeshStandardMaterial({ color: 0xfacc15, flatShading: true }));
+          bridge.position.set(0, 1.35, -1.8); bridge.rotation.x = 0.28; g.add(bridge);
+        }
+        worldGroup.add(g);
+        animatedActors.push({ obj: g, type: 'sail', baseX: x, baseY: 0, phase: x + z });
+      }
+
+      const useCorvus = state.chosenEffect === 'corvus';
+      makeTrireme(-3.2, 3.2, 0x991b1b, 0xfef2f2, useCorvus);
+      makeTrireme(2.6, 4.0, 0x991b1b, 0xfef2f2, useCorvus);
+      makeTrireme(-2.2, -3.5, 0x7c2d12, 0xf59e0b, false);
+      makeTrireme(3.6, -2.8, 0x7c2d12, 0xf59e0b, false);
+    }
+
+    function buildScene2() {
+      // 202 a.C.: Planície de Zama 3D com legiões e silhuetas de elefantes/cavalaria
+      scene.background = new THREE.Color(0xebd59c);
+      scene.fog = new THREE.FogExp2(0xebd59c, 0.017);
+      particleMat.color.setHex(0xfde68a);
+
+      addMesh(new THREE.BoxGeometry(38, 1, 38), 0xd4b26a, 0, -0.5, 0);
+
+      const openLanes = state.chosenEffect === 'lanes';
+      const cols = [-5.4, -3.6, -1.8, 0, 1.8, 3.6, 5.4];
+      cols.forEach((x, idx) => {
+        if (openLanes && (idx === 1 || idx === 5)) return; // Corredores abertos
+        for (let r = 0; r < 2; r++) {
+          const z = 3.2 + r * 1.5;
+          addMesh(new THREE.CylinderGeometry(0.32, 0.36, 1.3, 6), 0xdc2626, x, 0.65, z);
+          addMesh(new THREE.SphereGeometry(0.34, 7, 7), 0xfacc15, x, 1.45, z);
+        }
+      });
+
+      // Elefantes de Aníbal
+      [-4.2, 0, 4.2].forEach((x, i) => {
+        const eg = new THREE.Group();
+        eg.position.set(x, 0, -4.5 - (i % 2) * 1.4);
+        const body = new THREE.Mesh(new THREE.BoxGeometry(1.7, 1.9, 2.5), new THREE.MeshStandardMaterial({ color: 0x475569, flatShading: true }));
+        body.position.y = 1.4; body.castShadow = true; eg.add(body);
+        const tuskL = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.12, 1.1, 5), new THREE.MeshStandardMaterial({ color: 0xf8fafc }));
+        tuskL.position.set(-0.45, 1.1, 1.5); tuskL.rotation.x = 0.7; eg.add(tuskL);
+        const tuskR = tuskL.clone(); tuskR.position.x = 0.45; eg.add(tuskR);
+        worldGroup.add(eg);
+        animatedActors.push({ obj: eg, type: 'march', baseZ: eg.position.z, speed: 0.7 });
+      });
+    }
+
+    function buildScene3() {
+      // 52 a.C.: Cerco de Alésia 3D com muralha, anel de fortificação e torres
+      scene.background = new THREE.Color(0x93d5f6);
+      scene.fog = new THREE.FogExp2(0x93d5f6, 0.016);
+      particleMat.color.setHex(0xfdba74);
+
+      addMesh(new THREE.BoxGeometry(38, 1, 38), 0x5da148, 0, -0.5, 0);
+      // Colina de Alésia
+      addMesh(new THREE.CylinderGeometry(3.2, 5.2, 2.4, 8), 0x854d0e, 0, 1.2, 0);
+
+      // Anel interno e externo de fortificação
+      const rings = state.chosenEffect === 'ring' ? [6.4, 9.4] : [7.2];
+      rings.forEach((rad) => {
+        const segs = 18;
+        for (let i = 0; i < segs; i++) {
+          const ang = (i / segs) * Math.PI * 2;
+          const x = Math.cos(ang) * rad;
+          const z = Math.sin(ang) * rad;
+          addMesh(new THREE.BoxGeometry(2.1, 1.5, 0.7), 0x92400e, x, 0.75, z, 0, -ang + Math.PI / 2, 0);
+          if (i % 3 === 0) {
+            addMesh(new THREE.BoxGeometry(1.4, 3.0, 1.4), 0x78350f, x, 1.5, z);
+          }
+        }
+      });
+    }
+
+    function buildScene4() {
+      // 80–117 d.C.: Coliseu 3D em arco/anfiteatro e expansão do Mare Nostrum
+      scene.background = new THREE.Color(0x7cc8f8);
+      scene.fog = new THREE.FogExp2(0xa5def9, 0.015);
+      particleMat.color.setHex(0xfacc15);
+
+      addMesh(new THREE.BoxGeometry(40, 1, 40), 0xc2b280, 0, -0.5, 0);
+
+      // Coliseu estilizado em anéis de pilares
+      const tiers = [
+        { rad: 7.5, h: 2.2, y: 1.1, count: 24, color: 0xe7d8b1 },
+        { rad: 7.2, h: 2.0, y: 3.2, count: 22, color: 0xf3e8cb },
+        { rad: 6.9, h: 1.6, y: 5.0, count: 20, color: 0xd6c397 }
+      ];
+      tiers.forEach((t) => {
+        for (let i = 0; i < t.count; i++) {
+          const ang = (i / t.count) * Math.PI * 2;
+          addMesh(
+            new THREE.BoxGeometry(1.3, t.h, 1.1),
+            t.color,
+            Math.cos(ang) * t.rad,
+            t.y,
+            Math.sin(ang) * t.rad,
+            0,
+            -ang,
+            0
+          );
+        }
+      });
+
+      // Arena central
+      addMesh(new THREE.CylinderGeometry(5.6, 5.6, 0.4, 24), 0xd97706, 0, 0.2, 0);
+
+      // Aqueduto decorativo ao fundo
+      for (let i = -4; i <= 4; i++) {
+        addMesh(new THREE.BoxGeometry(1.2, 3.6, 1.2), 0xd6c397, i * 2.2, 1.8, -12.5);
+      }
+    }
+
+    const SCENE_BUILDERS = [buildScene0, buildScene1, buildScene2, buildScene3, buildScene4];
+
+    function rebuildScene() {
+      clearWorld();
+      animatedActors = [];
+      SCENE_BUILDERS[state.sceneIndex]();
+    }
+
+    // =========================================================================
+    // 5. HUD & INTERAÇÃO
+    // =========================================================================
+    function renderHUD() {
+      const sc = SCENES[state.sceneIndex];
+      document.getElementById('hudPoints').textContent = state.points;
+      document.getElementById('hudGlory').textContent = `${state.glory}%`;
+
+      document.getElementById('phaseKings').className =
+        sc.phase === 'kings' ? 'py-1 rounded-lg bg-amber-400 text-slate-950' : 'py-1 rounded-lg bg-slate-800/90 text-slate-300';
+      document.getElementById('phaseRepublic').className =
+        sc.phase === 'republic' ? 'py-1 rounded-lg bg-amber-400 text-slate-950' : 'py-1 rounded-lg bg-slate-800/90 text-slate-300';
+      document.getElementById('phaseEmpire').className =
+        sc.phase === 'empire' ? 'py-1 rounded-lg bg-amber-400 text-slate-950' : 'py-1 rounded-lg bg-slate-800/90 text-slate-300';
+
+      // Linha do tempo clicável
+      const bar = document.getElementById('timelineBar');
+      bar.innerHTML = '';
+      SCENES.forEach((item, idx) => {
+        const b = document.createElement('button');
+        const active = idx === state.sceneIndex;
+        b.className = `btn-3d py-1 rounded-lg text-[10px] sm:text-[11px] font-extrabold truncate ${
+          active ? 'bg-red-600 text-white ring-2 ring-amber-300' : 'bg-slate-800/95 text-slate-200'
+        }`;
+        b.textContent = (state.decided[idx] ? '✓ ' : '') + item.tab;
+        b.addEventListener('click', () => {
+          SoundFX.click();
+          goToScene(idx);
+        });
+        bar.appendChild(b);
+      });
+
+      document.getElementById('sceneYearBadge').textContent = sc.year;
+      document.getElementById('sceneTitle').textContent = sc.title;
+      document.getElementById('sceneDesc').textContent = sc.desc;
+      document.getElementById('subtitleBox').textContent = sc.narration;
+      document.getElementById('sceneStatus').textContent = `${state.sceneIndex + 1}/5`;
+
+      const choicesEl = document.getElementById('choiceButtons');
+      choicesEl.innerHTML = '';
+      sc.choices.forEach((ch) => {
+        const btn = document.createElement('button');
+        const selected = state.chosenEffect === ch.effect;
+        btn.className = `btn-3d px-3 py-2 rounded-xl text-left text-xs font-extrabold flex items-center justify-between ${
+          selected ? 'bg-amber-400 text-slate-950' : 'bg-slate-800 text-white hover:bg-slate-700'
+        }`;
+        btn.innerHTML = `<span>${ch.label}</span><span class="ml-2 opacity-90">+${ch.pts}</span>`;
+        btn.addEventListener('click', () => {
+          SoundFX.tactic();
+          state.chosenEffect = ch.effect;
+          if (!state.decided[state.sceneIndex]) {
+            state.decided[state.sceneIndex] = true;
+            state.points += ch.pts;
+          }
+          state.glory = Math.max(state.glory, ch.glory);
+          rebuildScene();
+          renderHUD();
+        });
+        choicesEl.appendChild(btn);
+      });
+
+      const advBtn = document.getElementById('btnAdvance');
+      advBtn.textContent = state.sceneIndex === SCENES.length - 1 ? 'Concluir ✓' : 'Avançar →';
+    }
+
+    function goToScene(idx) {
+      state.sceneIndex = (idx + SCENES.length) % SCENES.length;
+      state.chosenEffect = null;
+      state.glory = Math.max(state.glory, SCENES[state.sceneIndex].glory);
+      rebuildScene();
+      renderHUD();
+    }
+
+    function advanceScene() {
+      if (state.sceneIndex === SCENES.length - 1) {
+        SoundFX.fanfare();
+        document.getElementById('finalStats').textContent = `Pontuação: ${state.points} pts • Glória: ${state.glory}%`;
+        document.getElementById('endModal').classList.remove('hidden');
+      } else {
+        SoundFX.click();
+        goToScene(state.sceneIndex + 1);
+      }
+    }
+
+    function resetGame() {
+      SoundFX.click();
+      state.points = 0;
+      state.glory = 20;
+      state.decided = [false, false, false, false, false];
+      state.chosenEffect = null;
+      state.panOffset.set(0, 0, 0);
+      document.getElementById('endModal').classList.add('hidden');
+      goToScene(0);
+    }
+
+    // =========================================================================
+    // 6. CONTROLES (MOUSE/TOQUE, ZOOM, TECLADO)
+    // =========================================================================
+    canvas.addEventListener('pointerdown', (e) => {
+      state.dragging = true;
+      state.lastX = e.clientX;
+      state.lastY = e.clientY;
+    });
+
+    window.addEventListener('pointermove', (e) => {
+      if (!state.dragging) return;
+      const dx = e.clientX - state.lastX;
+      const dy = e.clientY - state.lastY;
+      state.lastX = e.clientX;
+      state.lastY = e.clientY;
+      state.camYaw -= dx * 0.008;
+      state.camPitch = Math.min(1.25, Math.max(0.22, state.camPitch + dy * 0.007));
+    });
+
+    window.addEventListener('pointerup', () => { state.dragging = false; });
+
+    canvas.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      state.camDist = Math.min(34, Math.max(8, state.camDist + e.deltaY * 0.012));
+    }, { passive: false });
+
+    window.addEventListener('keydown', (e) => {
+      state.keys[e.key.toLowerCase()] = true;
+      if (e.key >= '1' && e.key <= '5') {
+        SoundFX.click();
+        goToScene(Number(e.key) - 1);
+      } else if (e.code === 'Space') {
+        e.preventDefault();
+        advanceScene();
+      }
+    });
+
+    window.addEventListener('keyup', (e) => {
+      state.keys[e.key.toLowerCase()] = false;
+    });
+
+    document.getElementById('btnAdvance').addEventListener('click', advanceScene);
+    document.getElementById('btnReset').addEventListener('click', resetGame);
+    document.getElementById('btnCloseModal').addEventListener('click', () => {
+      document.getElementById('endModal').classList.add('hidden');
+    });
+    document.getElementById('btnReplayModal').addEventListener('click', resetGame);
+    document.getElementById('btnMute').addEventListener('click', (e) => {
+      const m = SoundFX.toggleMute();
+      e.currentTarget.textContent = m ? '🔇' : '🔊';
+    });
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    // =========================================================================
+    // 7. LOOP DE ANIMAÇÃO 3D
+    // =========================================================================
+    const clock = new THREE.Clock();
+
+    function animate() {
+      requestAnimationFrame(animate);
+      const dt = Math.min(clock.getDelta(), 0.05);
+      const elapsed = clock.elapsedTime;
+
+      // Pan por WASD / Setas
+      const panSpeed = 9 * dt;
+      if (state.keys['w'] || state.keys['arrowup']) state.panOffset.z -= panSpeed;
+      if (state.keys['s'] || state.keys['arrowdown']) state.panOffset.z += panSpeed;
+      if (state.keys['a'] || state.keys['arrowleft']) state.panOffset.x -= panSpeed;
+      if (state.keys['d'] || state.keys['arrowright']) state.panOffset.x += panSpeed;
+
+      // Atualização suave da câmera orbital
+      const cx = state.panOffset.x + Math.sin(state.camYaw) * Math.cos(state.camPitch) * state.camDist;
+      const cy = state.panOffset.y + Math.sin(state.camPitch) * state.camDist;
+      const cz = state.panOffset.z + Math.cos(state.camYaw) * Math.cos(state.camPitch) * state.camDist;
+      camera.position.lerp(new THREE.Vector3(cx, cy, cz), 0.14);
+      camera.lookAt(state.panOffset.x, 1.4, state.panOffset.z);
+
+      // Animação dos atores 3D
+      animatedActors.forEach((act) => {
+        if (act.type === 'bob') {
+          act.obj.position.y = act.baseY + Math.sin(elapsed * 3) * 0.08;
+        } else if (act.type === 'sail') {
+          act.obj.position.y = Math.sin(elapsed * 2.2 + act.phase) * 0.16;
+          act.obj.rotation.z = Math.sin(elapsed * 1.8 + act.phase) * 0.04;
+        } else if (act.type === 'march') {
+          act.obj.position.z = act.baseZ + ((elapsed * act.speed) % 4.5);
+        }
+      });
+
+      // Partículas
+      particles.rotation.y = elapsed * 0.04;
+
+      renderer.render(scene, camera);
+    }
+
+    // Inicialização
+    rebuildScene();
+    renderHUD();
+    animate();
+  </script>
+</body>
+</html>

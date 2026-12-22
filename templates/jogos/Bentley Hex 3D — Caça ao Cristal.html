@@ -1,0 +1,944 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Bentley Hex 3D — Caça ao Cristal</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Three.js r128 -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <!-- Fonte Inter -->
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg: #05070a;
+      --panel: rgba(16, 21, 31, 0.85);
+      --line: rgba(125, 211, 252, 0.22);
+      --text: #eef4ff;
+      --muted: #8fa3bf;
+      --accent: #7dd3fc;
+      --ok: #34d399;
+      --bad: #f87171;
+    }
+    * { box-sizing: border-box; user-select: none; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background: radial-gradient(circle at 50% 20%, #0d1522 0%, var(--bg) 75%);
+      color: var(--text);
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      overflow: hidden;
+    }
+    .glass-panel {
+      background: var(--panel);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid var(--line);
+      box-shadow: 0 8px 32px rgba(0, 0, 0, 0.55);
+    }
+    .btn-mode {
+      background: rgba(20, 29, 43, 0.85);
+      color: var(--text);
+      border: 1px solid rgba(143, 163, 191, 0.25);
+      border-radius: 10px;
+      padding: 7px 12px;
+      font-weight: 600;
+      font-size: 0.8rem;
+      transition: all 0.16s ease;
+      cursor: pointer;
+    }
+    .btn-mode:hover {
+      border-color: var(--accent);
+      background: rgba(26, 38, 56, 0.95);
+    }
+    .btn-mode.active {
+      background: var(--accent);
+      color: #041018;
+      border-color: var(--accent);
+      box-shadow: 0 0 16px rgba(125, 211, 252, 0.45);
+    }
+    input[type="range"] {
+      accent-color: #7dd3fc;
+      cursor: pointer;
+      height: 5px;
+    }
+    canvas {
+      display: block;
+      outline: none;
+    }
+  </style>
+</head>
+<body class="flex flex-col h-screen w-screen overflow-hidden">
+
+  <!-- Cabeçalho HUD -->
+  <header class="w-full z-20 px-3 pt-2.5 pb-1.5 flex-shrink-0">
+    <div class="max-w-7xl mx-auto glass-panel rounded-2xl px-4 py-2.5 flex flex-wrap justify-between items-center gap-3">
+      <div>
+        <h1 class="text-base sm:text-lg font-extrabold tracking-widest text-[#eef4ff] flex items-center gap-2">
+          <span class="inline-block w-2.5 h-2.5 rounded-full bg-[#7dd3fc] shadow-[0_0_10px_#7dd3fc]"></span>
+          BENTLEY HEX 3D
+        </h1>
+        <p class="text-[11px] text-[#8fa3bf] hidden sm:block">
+          Fotomicrografia 3D de 6 eixos · inspirado em Wilson Bentley
+        </p>
+      </div>
+
+      <!-- Indicadores HUD -->
+      <div class="flex flex-wrap items-center gap-2 font-mono text-xs sm:text-sm">
+        <div class="bg-[#05070a]/70 border border-[#233044] px-3 py-1 rounded-xl flex items-center gap-1.5">
+          <span class="text-[#8fa3bf]">Pontos:</span>
+          <strong id="score" class="text-[#7dd3fc] text-sm sm:text-base">0</strong>
+        </div>
+        <div class="bg-[#05070a]/70 border border-[#233044] px-3 py-1 rounded-xl flex items-center gap-1.5">
+          <span class="text-[#8fa3bf]">Série:</span>
+          <strong id="streak" class="text-[#34d399] text-sm sm:text-base">0</strong>
+        </div>
+        <div class="bg-[#05070a]/70 border border-[#233044] px-3 py-1 rounded-xl flex items-center gap-1.5">
+          <span class="text-[#8fa3bf]">Tempo:</span>
+          <strong id="time" class="text-[#eef4ff] text-sm sm:text-base">60s</strong>
+        </div>
+        <button onclick="resetGame()" class="btn-mode !py-1.5 !px-3 ml-1 flex items-center gap-1">
+          ↻ Reiniciar Ronda
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Barra de Modos -->
+  <nav class="w-full z-20 px-3 pb-2 flex-shrink-0">
+    <div class="max-w-7xl mx-auto flex flex-wrap gap-2 justify-center sm:justify-start">
+      <button id="m-find" class="btn-mode active" onclick="setMode('find')">
+        1. Encontrar o Cristal
+      </button>
+      <button id="m-axis" class="btn-mode" onclick="setMode('axis')">
+        2. Eixo Partido
+      </button>
+      <button id="m-forge" class="btn-mode" onclick="setMode('forge')">
+        3. Forjador de Gelo
+      </button>
+    </div>
+  </nav>
+
+  <!-- Área Principal (Preview Lateral + Arena 3D) -->
+  <div class="flex-1 w-full max-w-7xl mx-auto px-3 pb-3 flex flex-col md:flex-row gap-3 min-h-0 relative z-10">
+
+    <!-- Painel Lateral (Alvo 3D + Sliders do Forjador) -->
+    <aside class="glass-panel rounded-2xl p-3 flex flex-row md:flex-col items-center gap-3 md:w-64 flex-shrink-0 justify-between md:justify-start">
+      <div class="flex flex-col items-center gap-1.5 w-28 sm:w-36 md:w-full">
+        <div id="target-label" class="text-[10px] sm:text-xs font-bold tracking-widest text-[#8fa3bf] uppercase text-center">
+          ALVO 3D
+        </div>
+        <div id="preview-container" class="w-24 h-24 sm:w-32 sm:h-32 md:w-48 md:h-48 rounded-xl border border-[#233044] bg-[#05070a]/90 overflow-hidden relative shadow-inner">
+          <!-- Canvas 3D do alvo será inserido aqui -->
+        </div>
+      </div>
+
+      <div class="flex-1 flex flex-col gap-2 w-full justify-center">
+        <div id="msg" class="text-xs sm:text-sm font-semibold text-[#7dd3fc] text-center min-h-[2.4rem] flex items-center justify-center px-1">
+          Clique no cristal 3D correspondente.
+        </div>
+
+        <!-- Painel do Modo 3: Forjador de Gelo -->
+        <div id="forge-panel" class="hidden w-full flex-col gap-2 bg-[#05070a]/75 border border-[#233044] rounded-xl p-2.5">
+          <label class="text-[11px] text-[#8fa3bf] flex flex-col gap-0.5">
+            <span class="flex justify-between">
+              <span>Ramificação</span>
+              <strong id="val-branch" class="text-[#eef4ff]">4</strong>
+            </span>
+            <input id="sl-branch" type="range" min="1" max="8" value="4" oninput="renderForge()" class="w-full" />
+          </label>
+
+          <label class="text-[11px] text-[#8fa3bf] flex flex-col gap-0.5">
+            <span class="flex justify-between">
+              <span>Densidade interna</span>
+              <strong id="val-rings" class="text-[#eef4ff]">3</strong>
+            </span>
+            <input id="sl-rings" type="range" min="1" max="6" value="3" oninput="renderForge()" class="w-full" />
+          </label>
+
+          <label class="text-[11px] text-[#8fa3bf] flex flex-col gap-0.5">
+            <span class="flex justify-between">
+              <span>Abertura hexagonal</span>
+              <strong id="val-hex" class="text-[#eef4ff]">3</strong>
+            </span>
+            <input id="sl-hex" type="range" min="1" max="6" value="3" oninput="renderForge()" class="w-full" />
+          </label>
+
+          <label class="text-[11px] text-[#8fa3bf] flex flex-col gap-0.5">
+            <span class="flex justify-between">
+              <span>Espessura (3D)</span>
+              <strong id="val-depth" class="text-[#eef4ff]">2</strong>
+            </span>
+            <input id="sl-depth" type="range" min="1" max="4" value="2" oninput="renderForge()" class="w-full" />
+          </label>
+
+          <button onclick="checkForge()" class="w-full mt-1 py-2 px-3 bg-[#7dd3fc] hover:bg-[#38bdf8] text-[#041018] font-bold text-xs rounded-xl transition cursor-pointer shadow-[0_0_15px_rgba(125,211,252,0.3)]">
+            Validar Cristal
+          </button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Arena 3D Principal -->
+    <main id="arena-container" class="flex-1 glass-panel rounded-2xl overflow-hidden relative min-h-[260px] cursor-pointer">
+      <!-- Canvas 3D principal será inserido aqui -->
+      <div class="pointer-events-none absolute bottom-2.5 right-3 text-[10px] text-[#8fa3bf]/70 tracking-wide">
+        Mova o rato para inclinar · Clique para selecionar
+      </div>
+    </main>
+  </div>
+
+  <script>
+    /**
+     * =========================================================================
+     * BENTLEY HEX 3D — CAÇA AO CRISTAL
+     * Engine Three.js Procedural com 3 modos de jogo
+     * =========================================================================
+     */
+
+    const state = {
+      mode: 'find', // 'find' | 'axis' | 'forge'
+      score: 0,
+      streak: 0,
+      time: 60,
+      timerId: null,
+      targetSpec: null,
+      targetIndex: 0,
+      locked: false,
+      mouse: new THREE.Vector2(0, 0),
+      targetCamPos: { x: 0, y: 0 }
+    };
+
+    // Variáveis Three.js — Arena Principal
+    let scene, camera, renderer, raycaster;
+    let crystalsGroup, dustParticles, burstParticles = [];
+    let crystalEntries = []; // { group, hitbox, basePos, index, glowMat }
+    let forgeMeshGroup = null;
+
+    // Variáveis Three.js — Preview do Alvo
+    let pScene, pCamera, pRenderer, previewGroup;
+
+    // Materiais base compartilhados para performance
+    let baseIceMat, faultIceMat, ringIceMat, centerIceMat, okMat, badMat;
+
+    /**
+     * Gerador pseudoaleatório determinístico (Mulberry32)
+     */
+    function mulberry32(seed) {
+      let a = seed >>> 0;
+      return function () {
+        a |= 0;
+        a = (a + 0x6D2B79F5) | 0;
+        let t = Math.imul(a ^ (a >>> 15), 1 | a);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+    }
+
+    /**
+     * Gera as especificações estruturais de um cristal 3D
+     */
+    function randomSpec(seed) {
+      const r = mulberry32(seed);
+      return {
+        seed,
+        branch: 1 + Math.floor(r() * 8), // 1..8
+        rings: 1 + Math.floor(r() * 6),  // 1..6
+        hex: 1 + Math.floor(r() * 6),    // 1..6
+        depth: 1 + Math.floor(r() * 4),  // 1..4 (espessura 3D)
+        needle: r() > 0.4 ? 1 : 0,
+        faultSector: -1
+      };
+    }
+
+    /**
+     * Inicializa materiais cristalinos com brilho e transparência de gelo
+     */
+    function initMaterials() {
+      baseIceMat = new THREE.MeshPhysicalMaterial({
+        color: 0xe8f6ff,
+        emissive: 0x38bdf8,
+        emissiveIntensity: 0.22,
+        metalness: 0.25,
+        roughness: 0.12,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.08,
+        transparent: true,
+        opacity: 0.94
+      });
+
+      faultIceMat = new THREE.MeshPhysicalMaterial({
+        color: 0x64748b,
+        emissive: 0x1e293b,
+        emissiveIntensity: 0.1,
+        metalness: 0.1,
+        roughness: 0.45,
+        transparent: true,
+        opacity: 0.65
+      });
+
+      ringIceMat = new THREE.MeshPhysicalMaterial({
+        color: 0xbae6fd,
+        emissive: 0x0ea5e9,
+        emissiveIntensity: 0.3,
+        metalness: 0.4,
+        roughness: 0.15,
+        transparent: true,
+        opacity: 0.9
+      });
+
+      centerIceMat = new THREE.MeshPhysicalMaterial({
+        color: 0xffffff,
+        emissive: 0x7dd3fc,
+        emissiveIntensity: 0.55,
+        metalness: 0.5,
+        roughness: 0.05
+      });
+
+      okMat = new THREE.MeshStandardMaterial({
+        color: 0x34d399,
+        emissive: 0x10b981,
+        emissiveIntensity: 0.85,
+        metalness: 0.3,
+        roughness: 0.2
+      });
+
+      badMat = new THREE.MeshStandardMaterial({
+        color: 0xf87171,
+        emissive: 0xef4444,
+        emissiveIntensity: 0.85,
+        metalness: 0.3,
+        roughness: 0.2
+      });
+    }
+
+    /**
+     * Constrói um floco de neve 3D procedural com simetria radial de 6 eixos
+     */
+    function buildSnowflake3D(spec, scale = 1.0) {
+      const group = new THREE.Group();
+      const rng = mulberry32(spec.seed * 97 + spec.branch * 13 + spec.rings * 7);
+
+      const radius = 1.0 * scale;
+      const thickFactor = 0.65 + spec.depth * 0.28; // 0.93 a 1.77
+      const armLengths = [];
+      for (let i = 0; i < spec.branch; i++) {
+        armLengths.push(0.26 + rng() * 0.72);
+      }
+
+      const ringRadii = [];
+      for (let i = 0; i < spec.rings; i++) {
+        ringRadii.push((i + 1) / (spec.rings + 1.1));
+      }
+
+      // Núcleo central hexagonal
+      const coreGeo = new THREE.CylinderGeometry(
+        0.1 * scale * (0.85 + spec.depth * 0.1),
+        0.1 * scale * (0.85 + spec.depth * 0.1),
+        0.08 * scale * thickFactor,
+        6
+      );
+      coreGeo.rotateX(Math.PI / 2);
+      const coreMesh = new THREE.Mesh(coreGeo, centerIceMat);
+      group.add(coreMesh);
+
+      // 6 braços radialmente simétricos
+      for (let s = 0; s < 6; s++) {
+        const armGroup = new THREE.Group();
+        armGroup.rotation.z = (s * Math.PI) / 3;
+
+        const isFault = spec.faultSector === s;
+        const mat = isFault ? faultIceMat : baseIceMat;
+
+        if (isFault) {
+          armGroup.rotation.z += 0.22; // Desalinhamento visível
+          armGroup.rotation.x += 0.18;
+        }
+
+        // Eixo principal cilíndrico
+        const axisLen = radius * (isFault ? 0.58 : 1.0);
+        const axisR = 0.028 * scale * thickFactor;
+        const axisGeo = new THREE.CylinderGeometry(axisR * 0.55, axisR, axisLen, 6);
+        const axisMesh = new THREE.Mesh(axisGeo, mat);
+        axisMesh.position.y = axisLen / 2;
+        armGroup.add(axisMesh);
+
+        // Ramificações dendríticas laterais
+        for (let b = 0; b < spec.branch; b++) {
+          if (isFault && b % 2 === 0) continue; // Ramificações ausentes na anomalia
+          const yPos = radius * armLengths[b];
+          const bLen = radius * (0.16 + (spec.hex / 6) * 0.28);
+          const bR = 0.017 * scale * thickFactor;
+          const bGeo = new THREE.CylinderGeometry(bR * 0.45, bR, bLen, 5);
+
+          // Esquerda
+          const left = new THREE.Mesh(bGeo, mat);
+          left.position.set(-Math.sin(Math.PI / 3) * (bLen / 2), yPos + Math.cos(Math.PI / 3) * (bLen / 2), 0);
+          left.rotation.z = Math.PI / 3;
+          armGroup.add(left);
+
+          // Direita
+          const right = new THREE.Mesh(bGeo, mat);
+          right.position.set(Math.sin(Math.PI / 3) * (bLen / 2), yPos + Math.cos(Math.PI / 3) * (bLen / 2), 0);
+          right.rotation.z = -Math.PI / 3;
+          armGroup.add(right);
+        }
+
+        // Prismas hexagonais / anéis internos conectando os braços
+        for (let k = 0; k < spec.rings; k++) {
+          const rr = radius * ringRadii[k];
+          const segLen = rr; // Em hexágono regular, lado = raio
+          const rR = 0.014 * scale * thickFactor;
+          const rGeo = new THREE.CylinderGeometry(rR, rR, segLen, 5);
+          const seg = new THREE.Mesh(rGeo, isFault ? faultIceMat : ringIceMat);
+          const angle = Math.PI / 3;
+          const mx = (0 + Math.sin(angle) * rr) / 2;
+          const my = (rr + Math.cos(angle) * rr) / 2;
+          seg.position.set(mx, my, 0);
+          seg.rotation.z = -angle;
+          armGroup.add(seg);
+        }
+
+        // Cristal / agulha central opcional
+        if (spec.needle && !isFault) {
+          const gemGeo = new THREE.OctahedronGeometry(0.055 * scale * thickFactor, 0);
+          const gem = new THREE.Mesh(gemGeo, centerIceMat);
+          gem.position.set(0, radius * 0.56, 0.02 * scale);
+          armGroup.add(gem);
+        }
+
+        group.add(armGroup);
+      }
+
+      return group;
+    }
+
+    /**
+     * Cria poeira de gelo flutuando no fundo escuro
+     */
+    function createDustParticles() {
+      const count = 420;
+      const positions = new Float32Array(count * 3);
+      for (let i = 0; i < count; i++) {
+        positions[i * 3] = (Math.random() - 0.5) * 28;
+        positions[i * 3 + 1] = (Math.random() - 0.5) * 18;
+        positions[i * 3 + 2] = (Math.random() - 0.5) * 18 - 4;
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      const mat = new THREE.PointsMaterial({
+        color: 0xbae6fd,
+        size: 0.065,
+        transparent: true,
+        opacity: 0.55,
+        blending: THREE.AdditiveBlending
+      });
+      dustParticles = new THREE.Points(geo, mat);
+      scene.add(dustParticles);
+    }
+
+    /**
+     * Explosão de partículas ao acertar um cristal
+     */
+    function spawnBurst(pos, colorHex = 0x34d399) {
+      const count = 48;
+      const geo = new THREE.BufferGeometry();
+      const positions = new Float32Array(count * 3);
+      const velocities = [];
+
+      for (let i = 0; i < count; i++) {
+        positions[i * 3] = pos.x;
+        positions[i * 3 + 1] = pos.y;
+        positions[i * 3 + 2] = pos.z;
+        const theta = Math.random() * Math.PI * 2;
+        const phi = Math.acos(2 * Math.random() - 1);
+        const speed = 0.04 + Math.random() * 0.12;
+        velocities.push({
+          x: Math.sin(phi) * Math.cos(theta) * speed,
+          y: Math.sin(phi) * Math.sin(theta) * speed,
+          z: Math.cos(phi) * speed
+        });
+      }
+
+      geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      const mat = new THREE.PointsMaterial({
+        color: colorHex,
+        size: 0.12,
+        transparent: true,
+        opacity: 1,
+        blending: THREE.AdditiveBlending
+      });
+
+      const points = new THREE.Points(geo, mat);
+      scene.add(points);
+      burstParticles.push({ points, velocities, life: 1.0 });
+    }
+
+    /**
+     * Aplica cor de destaque (acerto/erro) a um grupo de cristal 3D
+     */
+    function highlightGroup(group, matOverride) {
+      group.traverse((child) => {
+        if (child.isMesh && !child.userData.isHitbox) {
+          child.material = matOverride;
+        }
+      });
+    }
+
+    /**
+     * Inicializa as cenas Three.js (Principal e Preview)
+     */
+    function initThree() {
+      initMaterials();
+
+      // --- ARENA PRINCIPAL ---
+      const arenaEl = document.getElementById('arena-container');
+      scene = new THREE.Scene();
+      scene.fog = new THREE.FogExp2(0x05070a, 0.032);
+
+      camera = new THREE.PerspectiveCamera(45, arenaEl.clientWidth / arenaEl.clientHeight, 0.1, 100);
+      camera.position.set(0, 0, 11.2);
+
+      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+      renderer.setSize(arenaEl.clientWidth, arenaEl.clientHeight);
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      arenaEl.appendChild(renderer.domElement);
+
+      // Iluminação dramática / rim lighting
+      scene.add(new THREE.AmbientLight(0x88b8d8, 0.65));
+      const keyLight = new THREE.DirectionalLight(0xffffff, 1.3);
+      keyLight.position.set(6, 8, 10);
+      scene.add(keyLight);
+
+      const rimLight1 = new THREE.PointLight(0x38bdf8, 1.6, 30);
+      rimLight1.position.set(-8, 5, -4);
+      scene.add(rimLight1);
+
+      const rimLight2 = new THREE.PointLight(0xe0f2fe, 1.1, 25);
+      rimLight2.position.set(8, -5, 2);
+      scene.add(rimLight2);
+
+      crystalsGroup = new THREE.Group();
+      scene.add(crystalsGroup);
+
+      raycaster = new THREE.Raycaster();
+      createDustParticles();
+
+      // Eventos de interação na arena
+      arenaEl.addEventListener('pointermove', onPointerMove);
+      arenaEl.addEventListener('pointerdown', onPointerDown);
+
+      // --- PREVIEW DO ALVO ---
+      const prevEl = document.getElementById('preview-container');
+      pScene = new THREE.Scene();
+      pCamera = new THREE.PerspectiveCamera(40, prevEl.clientWidth / prevEl.clientHeight, 0.1, 50);
+      pCamera.position.set(0, 0, 3.2);
+
+      pRenderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+      pRenderer.setSize(prevEl.clientWidth, prevEl.clientHeight);
+      pRenderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      prevEl.appendChild(pRenderer.domElement);
+
+      pScene.add(new THREE.AmbientLight(0x99ccff, 0.75));
+      const pKey = new THREE.DirectionalLight(0xffffff, 1.4);
+      pKey.position.set(4, 5, 6);
+      pScene.add(pKey);
+      const pRim = new THREE.PointLight(0x38bdf8, 1.5, 15);
+      pRim.position.set(-4, -2, -2);
+      pScene.add(pRim);
+
+      previewGroup = new THREE.Group();
+      pScene.add(previewGroup);
+
+      window.addEventListener('resize', onResize);
+    }
+
+    function onResize() {
+      const arenaEl = document.getElementById('arena-container');
+      if (arenaEl && renderer && camera) {
+        camera.aspect = arenaEl.clientWidth / arenaEl.clientHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(arenaEl.clientWidth, arenaEl.clientHeight);
+      }
+
+      const prevEl = document.getElementById('preview-container');
+      if (prevEl && pRenderer && pCamera) {
+        pCamera.aspect = prevEl.clientWidth / prevEl.clientHeight;
+        pCamera.updateProjectionMatrix();
+        pRenderer.setSize(prevEl.clientWidth, prevEl.clientHeight);
+      }
+    }
+
+    function onPointerMove(e) {
+      const rect = e.currentTarget.getBoundingClientRect();
+      state.mouse.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      state.mouse.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+      // Suave inclinação da câmara com o movimento do rato
+      state.targetCamPos.x = state.mouse.x * 1.45;
+      state.targetCamPos.y = state.mouse.y * 0.95;
+    }
+
+    function onPointerDown(e) {
+      if (state.locked || state.mode === 'forge') return;
+
+      const rect = e.currentTarget.getBoundingClientRect();
+      const pointer = new THREE.Vector2(
+        ((e.clientX - rect.left) / rect.width) * 2 - 1,
+        -((e.clientY - rect.top) / rect.height) * 2 + 1
+      );
+
+      raycaster.setFromCamera(pointer, camera);
+      const hitboxes = crystalEntries.map((c) => c.hitbox);
+      const intersects = raycaster.intersectObjects(hitboxes, false);
+
+      if (intersects.length > 0) {
+        const pickedIdx = intersects[0].object.userData.index;
+        handlePick(pickedIdx);
+      }
+    }
+
+    /**
+     * Limpa os cristais da arena
+     */
+    function clearArena() {
+      while (crystalsGroup.children.length > 0) {
+        crystalsGroup.remove(crystalsGroup.children[0]);
+      }
+      crystalEntries = [];
+      forgeMeshGroup = null;
+    }
+
+    /**
+     * Atualiza o preview 3D do alvo
+     */
+    function updatePreview(spec) {
+      while (previewGroup.children.length > 0) {
+        previewGroup.remove(previewGroup.children[0]);
+      }
+      const mesh = buildSnowflake3D(spec, 1.0);
+      previewGroup.add(mesh);
+    }
+
+    /**
+     * Troca o modo de jogo
+     */
+    function setMode(mode) {
+      state.mode = mode;
+      ['find', 'axis', 'forge'].forEach((m) => {
+        document.getElementById('m-' + m).classList.toggle('active', m === mode);
+      });
+      const forgePanel = document.getElementById('forge-panel');
+      if (mode === 'forge') {
+        forgePanel.classList.remove('hidden');
+        forgePanel.classList.add('flex');
+      } else {
+        forgePanel.classList.add('hidden');
+        forgePanel.classList.remove('flex');
+      }
+      resetGame();
+    }
+
+    /**
+     * Reinicia pontuação, série e temporizador de 60s
+     */
+    function resetGame() {
+      clearInterval(state.timerId);
+      state.score = 0;
+      state.streak = 0;
+      state.time = 60;
+      state.locked = false;
+      updateHud();
+
+      state.timerId = setInterval(() => {
+        state.time -= 1;
+        updateHud();
+        if (state.time <= 0) {
+          clearInterval(state.timerId);
+          state.time = 0;
+          updateHud();
+          state.locked = true;
+          document.getElementById('msg').textContent =
+            `Fim de ronda! Pontuação: ${state.score}`;
+        }
+      }, 1000);
+
+      nextRound();
+    }
+
+    function updateHud() {
+      document.getElementById('score').textContent = state.score;
+      document.getElementById('streak').textContent = state.streak;
+      document.getElementById('time').textContent = state.time + 's';
+    }
+
+    /**
+     * Gera uma nova ronda conforme o modo selecionado
+     */
+    function nextRound() {
+      if (state.time <= 0) return;
+      state.locked = false;
+      clearArena();
+
+      const baseSeed = Math.floor(Math.random() * 900000) + 1000;
+      const target = randomSpec(baseSeed);
+      state.targetSpec = target;
+      updatePreview(target);
+
+      if (state.mode === 'find' || state.mode === 'axis') {
+        camera.position.set(0, 0, 11.2);
+        state.targetIndex = Math.floor(Math.random() * 12);
+
+        if (state.mode === 'find') {
+          document.getElementById('target-label').textContent = 'ENCONTRE ESTE CRISTAL';
+          document.getElementById('msg').textContent =
+            'Compare os 6 eixos 3D e clique no cristal idêntico.';
+        } else {
+          document.getElementById('target-label').textContent = 'SIMETRIA PERFEITA';
+          document.getElementById('msg').textContent =
+            'Clique no único cristal com um eixo partido/desalinhado.';
+        }
+
+        // Grelha 4x3 flutuando no espaço 3D
+        const cols = 4;
+        const rows = 3;
+        const spacingX = 2.65;
+        const spacingY = 2.45;
+
+        for (let i = 0; i < 12; i++) {
+          const c = i % cols;
+          const r = Math.floor(i / cols);
+          const x = (c - (cols - 1) / 2) * spacingX;
+          const y = ((rows - 1) / 2 - r) * spacingY;
+          const z = (Math.random() - 0.5) * 0.4;
+
+          let spec;
+          if (state.mode === 'find') {
+            spec =
+              i === state.targetIndex
+                ? { ...target }
+                : {
+                    ...randomSpec(baseSeed + (i + 1) * 31),
+                    branch: target.branch + (i % 2 === 0 ? 0 : 1),
+                    rings: target.rings
+                  };
+            if (
+              i !== state.targetIndex &&
+              spec.branch === target.branch &&
+              spec.rings === target.rings &&
+              spec.hex === target.hex
+            ) {
+              spec.hex = (target.hex % 6) + 1;
+            }
+          } else {
+            spec = randomSpec(baseSeed + i * 73);
+            if (i === state.targetIndex) {
+              spec.faultSector = Math.floor(Math.random() * 6);
+            }
+          }
+
+          const meshGroup = buildSnowflake3D(spec, 0.92);
+          meshGroup.position.set(x, y, z);
+
+          // Hitbox invisível para raycasting preciso e confortável
+          const hitGeo = new THREE.SphereGeometry(1.05, 12, 12);
+          const hitMat = new THREE.MeshBasicMaterial({ visible: false });
+          const hitbox = new THREE.Mesh(hitGeo, hitMat);
+          hitbox.userData = { index: i, isHitbox: true };
+          meshGroup.add(hitbox);
+
+          crystalsGroup.add(meshGroup);
+          crystalEntries.push({
+            group: meshGroup,
+            hitbox,
+            baseY: y,
+            phase: Math.random() * Math.PI * 2,
+            index: i
+          });
+        }
+      } else {
+        // Modo 3: Forjador de Gelo
+        camera.position.set(0, 0, 5.2);
+        document.getElementById('target-label').textContent = 'ALVO DE LABORATÓRIO';
+        document.getElementById('msg').textContent =
+          'Esculpa o cristal 3D com os sliders até igualar o alvo.';
+        renderForge();
+      }
+    }
+
+    /**
+     * Valida a escolha no modo Encontrar ou Eixo Partido
+     */
+    function handlePick(index) {
+      if (state.locked) return;
+      state.locked = true;
+
+      const picked = crystalEntries[index];
+      const target = crystalEntries[state.targetIndex];
+
+      if (index === state.targetIndex) {
+        highlightGroup(picked.group, okMat);
+        spawnBurst(picked.group.position, 0x34d399);
+        state.streak += 1;
+        const pts = state.mode === 'find' ? 100 : 120;
+        state.score += pts + state.streak * 15;
+        document.getElementById('msg').textContent =
+          state.mode === 'find' ? 'Correspondência exata!' : 'Fratura 3D detetada!';
+      } else {
+        highlightGroup(picked.group, badMat);
+        highlightGroup(target.group, okMat);
+        spawnBurst(picked.group.position, 0xf87171);
+        state.streak = 0;
+        document.getElementById('msg').textContent =
+          'Falhou — veja o cristal correto em verde.';
+      }
+
+      updateHud();
+      setTimeout(nextRound, 950);
+    }
+
+    /**
+     * Atualiza o cristal central 3D no modo Forjador de Gelo
+     */
+    function renderForge() {
+      const b = Number(document.getElementById('sl-branch').value);
+      const r = Number(document.getElementById('sl-rings').value);
+      const h = Number(document.getElementById('sl-hex').value);
+      const d = Number(document.getElementById('sl-depth').value);
+
+      document.getElementById('val-branch').textContent = b;
+      document.getElementById('val-rings').textContent = r;
+      document.getElementById('val-hex').textContent = h;
+      document.getElementById('val-depth').textContent = d;
+
+      if (state.mode !== 'forge' || !state.targetSpec) return;
+
+      if (forgeMeshGroup) {
+        crystalsGroup.remove(forgeMeshGroup);
+      }
+
+      const spec = {
+        seed: state.targetSpec.seed,
+        branch: b,
+        rings: r,
+        hex: h,
+        depth: d,
+        needle: state.targetSpec.needle,
+        faultSector: -1
+      };
+
+      forgeMeshGroup = buildSnowflake3D(spec, 1.55);
+      crystalsGroup.add(forgeMeshGroup);
+    }
+
+    /**
+     * Valida o cristal esculpido no modo Forjador de Gelo
+     */
+    function checkForge() {
+      if (state.mode !== 'forge' || !state.targetSpec || state.locked) return;
+
+      const b = Number(document.getElementById('sl-branch').value);
+      const r = Number(document.getElementById('sl-rings').value);
+      const h = Number(document.getElementById('sl-hex').value);
+      const d = Number(document.getElementById('sl-depth').value);
+
+      const diff =
+        Math.abs(b - state.targetSpec.branch) +
+        Math.abs(r - state.targetSpec.rings) +
+        Math.abs(h - state.targetSpec.hex) +
+        Math.abs(d - state.targetSpec.depth);
+
+      if (diff === 0) {
+        state.locked = true;
+        if (forgeMeshGroup) highlightGroup(forgeMeshGroup, okMat);
+        spawnBurst(new THREE.Vector3(0, 0, 0), 0x34d399);
+        state.streak += 1;
+        state.score += 250;
+        document.getElementById('msg').textContent = 'Cristal 3D recriado com perfeição!';
+        updateHud();
+        setTimeout(nextRound, 1000);
+      } else {
+        if (forgeMeshGroup) {
+          highlightGroup(forgeMeshGroup, badMat);
+          setTimeout(() => {
+            if (!state.locked && state.mode === 'forge') renderForge();
+          }, 420);
+        }
+        state.streak = 0;
+        document.getElementById('msg').textContent =
+          `Desvio total: ${diff}. Ajuste os sliders.`;
+        updateHud();
+      }
+    }
+
+    /**
+     * Loop de animação principal
+     */
+    function animate() {
+      requestAnimationFrame(animate);
+      const t = performance.now() * 0.001;
+
+      // Suave movimento da câmara
+      camera.position.x += (state.targetCamPos.x - camera.position.x) * 0.06;
+      camera.position.y += (state.targetCamPos.y - camera.position.y) * 0.06;
+      camera.lookAt(0, 0, 0);
+
+      // Rotação e flutuação suave dos cristais na grelha
+      for (const entry of crystalEntries) {
+        entry.group.rotation.y = Math.sin(t * 0.7 + entry.phase) * 0.45;
+        entry.group.rotation.x = Math.cos(t * 0.5 + entry.phase) * 0.25;
+        entry.group.rotation.z += 0.003;
+        entry.group.position.y = entry.baseY + Math.sin(t * 1.1 + entry.phase) * 0.08;
+      }
+
+      // Rotação do cristal no modo Forjador
+      if (forgeMeshGroup) {
+        forgeMeshGroup.rotation.y = t * 0.55;
+        forgeMeshGroup.rotation.x = Math.sin(t * 0.4) * 0.28;
+      }
+
+      // Rotação do preview do alvo
+      if (previewGroup) {
+        previewGroup.rotation.y = t * 0.7;
+        previewGroup.rotation.x = Math.sin(t * 0.5) * 0.3;
+      }
+
+      // Movimento da poeira de gelo
+      if (dustParticles) {
+        dustParticles.rotation.y = t * 0.02;
+        dustParticles.rotation.x = t * 0.01;
+      }
+
+      // Atualização das explosões de partículas
+      for (let i = burstParticles.length - 1; i >= 0; i--) {
+        const bp = burstParticles[i];
+        bp.life -= 0.022;
+        bp.points.material.opacity = Math.max(0, bp.life);
+        const posArr = bp.points.geometry.attributes.position.array;
+        for (let j = 0; j < bp.velocities.length; j++) {
+          posArr[j * 3] += bp.velocities[j].x;
+          posArr[j * 3 + 1] += bp.velocities[j].y;
+          posArr[j * 3 + 2] += bp.velocities[j].z;
+        }
+        bp.points.geometry.attributes.position.needsUpdate = true;
+        if (bp.life <= 0) {
+          scene.remove(bp.points);
+          burstParticles.splice(i, 1);
+        }
+      }
+
+      renderer.render(scene, camera);
+      pRenderer.render(pScene, pCamera);
+    }
+
+    // Inicialização após carregamento da janela
+    window.onload = function () {
+      initThree();
+      resetGame();
+      animate();
+    };
+  </script>
+</body>
+</html>

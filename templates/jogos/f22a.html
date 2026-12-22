@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+  <meta charset="UTF-8" />
+  <title>STLB Arcade Runner</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #090d16; color: #e6edf3; font-family: system-ui, sans-serif; overflow: hidden; }
+    #hud { position: fixed; top: 12px; left: 12px; right: 12px; display: flex; justify-content: space-between; align-items: center; pointer-events: none; z-index: 10; }
+    .panel { background: rgba(15, 23, 42, 0.82); border: 1px solid #334155; border-radius: 8px; padding: 8px 12px; pointer-events: auto; display: flex; gap: 10px; align-items: center; font-size: 13px; }
+    #drop { position: fixed; inset: 0; display: none; place-items: center; background: rgba(2, 6, 23, 0.85); border: 3px dashed #38bdf8; z-index: 20; font-size: 20px; }
+    canvas { display: block; width: 100%; height: 100%; }
+  </style>
+</head>
+<body>
+  <div id="hud">
+    <div class="panel">
+      <strong>STLB ARCADE</strong>
+      <span id="stats">Pontos: 0 | Escudos: 3 | Triângulos: 0</span>
+    </div>
+    <div class="panel">
+      <input type="file" id="fileInput" accept=".stlb,.stl" />
+      <button id="resetBtn">Reiniciar (R)</button>
+    </div>
+  </div>
+  <div id="drop">Larga aqui o ficheiro .stlb / .stl</div>
+  <canvas id="c"></canvas>
+
+  <script type="module">
+    import * as THREE from 'https://unpkg.com/three@0.169.0/build/three.module.js';
+
+    const canvas = document.getElementById('c');
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+    renderer.setSize(innerWidth, innerHeight);
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x090d16);
+    scene.fog = new THREE.FogExp2(0x090d16, 0.018);
+
+    const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.1, 300);
+    scene.add(new THREE.AmbientLight(0x94a3b8, 1.1));
+    const dir = new THREE.DirectionalLight(0x38bdf8, 2.2);
+    dir.position.set(15, 25, 20);
+    scene.add(dir);
+
+    let meshGroup = new THREE.Group();
+    scene.add(meshGroup);
+
+    const player = new THREE.Mesh(
+      new THREE.ConeGeometry(0.6, 1.8, 6),
+      new THREE.MeshStandardMaterial({ color: 0x22c55e, emissive: 0x14532d })
+    );
+    player.rotation.x = Math.PI / 2;
+    scene.add(player);
+
+    const hazards = [];
+    for (let i = 0; i < 14; i++) {
+      const h = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.85, 0),
+        new THREE.MeshStandardMaterial({ color: 0xf43f5e, roughness: 0.4 })
+      );
+      scene.add(h);
+      hazards.push({ mesh: h, angle: (i / 14) * Math.PI * 2, radius: 7 + (i % 4) * 2.5, speed: (i % 2 ? 1 : -1) * (0.6 + (i % 3) * 0.25), y: ((i % 5) - 2) * 2.2 });
+    }
+
+    let score = 0, shields = 3, triCount = 0, gameOver = false;
+    const keys = {};
+    addEventListener('keydown', e => { keys[e.code] = true; if (e.code === 'KeyR') resetGame(); });
+    addEventListener('keyup', e => { keys[e.code] = false; });
+
+    function buildGeometryFromTriangles(positions, normals) {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+      geo.computeBoundingSphere();
+      const s = 10 / (geo.boundingSphere.radius || 1);
+      geo.scale(s, s, s);
+      geo.center();
+      return geo;
+    }
+
+    function parseStlLikeBinary(buffer) {
+      const view = new DataView(buffer);
+      // Tenta offsets comuns (80 padrão + variações com cabeçalho ATF)
+      for (const offset of [80, 84, 96, 128, 256]) {
+        if (offset + 4 > buffer.byteLength) continue;
+        const count = view.getUint32(offset, true);
+        const expected = offset + 4 + count * 50;
+        if (count > 0 && count < 2_000_000 && Math.abs(expected - buffer.byteLength) <= 64) {
+          const pos = new Float32Array(count * 9);
+          const norm = new Float32Array(count * 9);
+          let p = offset + 4;
+          for (let i = 0; i < count; i++) {
+            const nx = view.getFloat32(p, true), ny = view.getFloat32(p + 4, true), nz = view.getFloat32(p + 8, true);
+            for (let v = 0; v < 3; v++) {
+              const base = p + 12 + v * 12;
+              pos[i * 9 + v * 3] = view.getFloat32(base, true);
+              pos[i * 9 + v * 3 + 1] = view.getFloat32(base + 4, true);
+              pos[i * 9 + v * 3 + 2] = view.getFloat32(base + 8, true);
+              norm[i * 9 + v * 3] = nx; norm[i * 9 + v * 3 + 1] = ny; norm[i * 9 + v * 3 + 2] = nz;
+            }
+            p += 50;
+          }
+          return { geo: buildGeometryFromTriangles(pos, norm), count };
+        }
+      }
+      return null;
+    }
+
+    function setModel(geo, count) {
+      scene.remove(meshGroup);
+      meshGroup = new THREE.Group();
+      const solid = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0x38bdf8, metalness: 0.25, roughness: 0.45, transparent: true, opacity: 0.45 }));
+      const wire = new THREE.LineSegments(new THREE.WireframeGeometry(geo), new THREE.LineBasicMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.35 }));
+      meshGroup.add(solid, wire);
+      scene.add(meshGroup);
+      triCount = count;
+    }
+
+    // Fallback inicial
+    const fallback = new THREE.TorusKnotGeometry(4.5, 1.2, 90, 14);
+    setModel(fallback, fallback.attributes.position.count / 3);
+
+    async function loadFile(file) {
+      if (!file) return;
+      const parsed = parseStlLikeBinary(await file.arrayBuffer());
+      if (!parsed) {
+        alert('Não foi possível ler o layout binário deste STLB; mantém-se o modelo de demonstração.');
+        return;
+      }
+      setModel(parsed.geo, parsed.count);
+      resetGame();
+    }
+
+    document.getElementById('fileInput').addEventListener('change', e => loadFile(e.target.files[0]));
+    document.getElementById('resetBtn').addEventListener('click', resetGame);
+    addEventListener('dragover', e => { e.preventDefault(); document.getElementById('drop').style.display = 'grid'; });
+    addEventListener('dragleave', () => { document.getElementById('drop').style.display = 'none'; });
+    addEventListener('drop', e => { e.preventDefault(); document.getElementById('drop').style.display = 'none'; loadFile(e.dataTransfer.files[0]); });
+
+    function resetGame() {
+      score = 0; shields = 3; gameOver = false;
+      player.position.set(0, 0, 11);
+    }
+    resetGame();
+
+    const clock = new THREE.Clock();
+    function loop() {
+      requestAnimationFrame(loop);
+      const dt = Math.min(clock.getDelta(), 0.05);
+      const t = clock.elapsedTime;
+
+      meshGroup.rotation.y += dt * 0.25;
+
+      if (!gameOver) {
+        const speed = (keys['ShiftLeft'] || keys['Space'] ? 18 : 10) * dt;
+        if (keys['KeyA'] || keys['ArrowLeft']) player.position.x -= speed;
+        if (keys['KeyD'] || keys['ArrowRight']) player.position.x += speed;
+        if (keys['KeyW'] || keys['ArrowUp']) player.position.y += speed;
+        if (keys['KeyS'] || keys['ArrowDown']) player.position.y -= speed;
+        player.position.x = THREE.MathUtils.clamp(player.position.x, -14, 14);
+        player.position.y = THREE.MathUtils.clamp(player.position.y, -9, 9);
+
+        score += dt * 10;
+        for (const h of hazards) {
+          h.angle += dt * h.speed;
+          h.mesh.position.set(Math.cos(h.angle) * h.radius, h.y + Math.sin(t * 1.5 + h.angle) * 1.2, Math.sin(h.angle) * h.radius * 0.6);
+          h.mesh.rotation.x += dt * 2;
+          if (h.mesh.position.distanceTo(player.position) < 1.35) {
+            shields -= 1;
+            h.angle += Math.PI;
+            if (shields <= 0) gameOver = true;
+          }
+        }
+      }
+
+      camera.position.lerp(new THREE.Vector3(player.position.x * 0.55, player.position.y * 0.55 + 2.5, 22), 0.08);
+      camera.lookAt(0, 0, 0);
+
+      document.getElementById('stats').textContent =
+        `Pontos: ${Math.floor(score)} | Escudos: ${Math.max(0, shields)} | Triângulos: ${triCount}${gameOver ? ' | GAME OVER (R)' : ''}`;
+      renderer.render(scene, camera);
+    }
+    loop();
+  </script>
+</body>
+</html>
