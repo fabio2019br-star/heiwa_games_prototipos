@@ -1,0 +1,464 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Malabares na Praia — Joystick</title>
+  <style>
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%;
+      overflow: hidden; background: #0b3c5d;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    }
+    canvas { display: block; width: 100vw; height: 100vh; touch-action: none; }
+
+    .hud {
+      position: fixed; top: 10px; left: 10px; right: 10px;
+      display: flex; justify-content: space-between; align-items: center;
+      pointer-events: none; z-index: 20; gap: 8px; flex-wrap: wrap;
+    }
+    .hud-group { display: flex; gap: 8px; pointer-events: auto; align-items: center; }
+    .pill {
+      background: rgba(255, 250, 236, 0.94); color: #231a10;
+      border: 2px solid #d49b35; border-radius: 999px;
+      padding: 6px 12px; font-weight: 800; font-size: 13px;
+      box-shadow: 0 3px 0 rgba(0,0,0,0.2);
+    }
+    .btn-icon {
+      width: 44px; height: 44px; border-radius: 14px;
+      background: #ffcf48; color: #231a10; border: 2px solid #a86f10;
+      font-size: 20px; display: inline-flex; align-items: center; justify-content: center;
+      cursor: pointer; box-shadow: 0 3px 0 #a86f10;
+    }
+    .btn-icon:active { transform: translateY(2px); box-shadow: 0 1px 0 #a86f10; }
+    .btn-icon.active { background: #26c6da; color: #053340; border-color: #007c91; box-shadow: 0 3px 0 #007c91; }
+
+    /* Joystick virtual (canto inferior esquerdo) */
+    .joy-zone {
+      position: fixed; left: 16px; bottom: 16px;
+      width: 124px; height: 124px; z-index: 25;
+      touch-action: none;
+    }
+    .joy-base {
+      width: 100%; height: 100%; border-radius: 50%;
+      background: rgba(255, 250, 236, 0.25);
+      border: 3px solid rgba(255, 224, 102, 0.85);
+      box-shadow: inset 0 0 18px rgba(0,0,0,0.25), 0 6px 16px rgba(0,0,0,0.25);
+      position: relative;
+    }
+    .joy-knob {
+      width: 54px; height: 54px; border-radius: 50%;
+      background: radial-gradient(circle at 35% 30%, #ffe680, #f59e0b);
+      border: 3px solid #78350f;
+      box-shadow: 0 4px 10px rgba(0,0,0,0.35);
+      position: absolute; left: 50%; top: 50%;
+      transform: translate(-50%, -50%);
+      pointer-events: none;
+    }
+
+    /* Botões de ação com ícones (canto inferior direito) */
+    .pad-actions {
+      position: fixed; right: 16px; bottom: 16px;
+      display: grid; grid-template-columns: repeat(3, 56px); gap: 8px;
+      z-index: 25;
+    }
+    .act-btn {
+      width: 56px; height: 56px; border-radius: 18px;
+      background: rgba(255, 250, 236, 0.95);
+      border: 2.5px solid #a86f10;
+      font-size: 23px; display: flex; align-items: center; justify-content: center;
+      cursor: pointer; box-shadow: 0 4px 0 #a86f10;
+    }
+    .act-btn:active { transform: translateY(2px); box-shadow: 0 2px 0 #a86f10; }
+    .act-btn.active { background: #ffe066; transform: translateY(-2px); box-shadow: 0 6px 0 #a86f10; }
+    .act-btn.pulse { background: #38bdf8; color: #06283d; border-color: #0369a1; box-shadow: 0 4px 0 #0369a1; }
+
+    .toast {
+      position: fixed; top: 64px; left: 50%; transform: translateX(-50%);
+      background: rgba(15, 23, 42, 0.88); color: #fff; padding: 6px 14px;
+      border-radius: 999px; font-weight: 700; font-size: 13px;
+      opacity: 0; pointer-events: none; transition: opacity 0.2s; z-index: 30;
+    }
+    .toast.show { opacity: 1; }
+  </style>
+</head>
+<body>
+  <canvas id="c"></canvas>
+
+  <div class="hud">
+    <div class="hud-group">
+      <div class="pill" id="hud-combo">🤹 0</div>
+      <div class="pill" id="hud-best">🏆 0</div>
+      <div class="pill" id="hud-score">⭐ 0</div>
+    </div>
+    <div class="hud-group">
+      <button class="btn-icon" id="btn-sound" title="Som">🔊</button>
+      <button class="btn-icon" id="btn-reset" title="Reiniciar">🔄</button>
+      <button class="btn-icon" id="btn-lang" title="Idioma">🌐</button>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <!-- Joystick analógico virtual -->
+  <div class="joy-zone" id="joy-zone" aria-label="Joystick">
+    <div class="joy-base">
+      <div class="joy-knob" id="joy-knob"></div>
+    </div>
+  </div>
+
+  <!-- Botões com ícones -->
+  <div class="pad-actions" aria-label="Controles">
+    <button class="act-btn active" data-balls="3" title="3 bolas">3️⃣</button>
+    <button class="act-btn" data-balls="4" title="4 bolas">4️⃣</button>
+    <button class="act-btn" data-balls="5" title="5 bolas">5️⃣</button>
+    <button class="act-btn active" data-mode="cascade" title="Cascata">🌊</button>
+    <button class="act-btn" data-mode="fountain" title="Fonte">⛲</button>
+    <button class="act-btn pulse" id="btn-pop" title="Impulso">⬆️</button>
+  </div>
+
+  <script>
+  (() => {
+    const LANGS = ["pt", "en", "es"];
+    const TIPS = {
+      pt: "🌐 PT",
+      en: "🌐 EN",
+      es: "🌐 ES"
+    };
+    const DROP_MSG = {
+      pt: "⬇️ 🏖️",
+      en: "⬇️ 🏖️",
+      es: "⬇️ 🏖️"
+    };
+
+    const COLORS = ["#ff595e", "#ffca3a", "#8ac926", "#1982c4", "#ff924c", "#c77dff"];
+    let langIdx = 0;
+    let soundOn = true;
+    let audioCtx = null;
+
+    const canvas = document.getElementById("c");
+    const ctx = canvas.getContext("2d");
+    let W = 0, H = 0, dpr = 1;
+
+    let ballCount = 3;
+    let mode = "cascade";
+    let combo = 0;
+    let best = 0;
+    let score = 0;
+
+    const paddle = { x: 0, y: 0, w: 156, h: 18, vx: 0 };
+    let joyAxis = 0; // -1 .. 1
+    let joyPointerId = null;
+    const keys = { left: false, right: false };
+    let balls = [];
+    const particles = [];
+
+    const joyZone = document.getElementById("joy-zone");
+    const joyKnob = document.getElementById("joy-knob");
+    const MAX_KNOB = 34;
+
+    function toast(msg) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.classList.add("show");
+      clearTimeout(toast._t);
+      toast._t = setTimeout(() => el.classList.remove("show"), 1000);
+    }
+
+    function playTone(freq, type = "sine", dur = 0.08, vol = 0.06) {
+      if (!soundOn) return;
+      try {
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const o = audioCtx.createOscillator();
+        const g = audioCtx.createGain();
+        o.type = type;
+        o.frequency.value = freq;
+        g.gain.setValueAtTime(vol, audioCtx.currentTime);
+        g.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + dur);
+        o.connect(g); g.connect(audioCtx.destination);
+        o.start(); o.stop(audioCtx.currentTime + dur);
+      } catch (_) {}
+    }
+
+    function spawnParticles(x, y, color, n = 10) {
+      for (let i = 0; i < n; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const sp = 1 + Math.random() * 3.2;
+        particles.push({
+          x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 1.2,
+          r: 2.5 + Math.random() * 3.5, color, life: 1
+        });
+      }
+    }
+
+    function updateHUD() {
+      document.getElementById("hud-combo").textContent = `🤹 ${combo}`;
+      document.getElementById("hud-best").textContent = `🏆 ${best}`;
+      document.getElementById("hud-score").textContent = `⭐ ${score}`;
+    }
+
+    function initBalls() {
+      balls = [];
+      const baseY = H * 0.62;
+      const spread = Math.min(W * 0.5, 340);
+      for (let i = 0; i < ballCount; i++) {
+        const frac = ballCount === 1 ? 0.5 : i / (ballCount - 1);
+        const x = W * 0.5 - spread * 0.5 + spread * frac;
+        balls.push({
+          x,
+          y: baseY - (i % 2) * 52,
+          vx: (frac - 0.5) * 3.0,
+          vy: -11.0 - (ballCount - 3) * 0.8 - i * 0.35,
+          r: 18,
+          color: COLORS[i % COLORS.length],
+          rot: 0,
+          vrot: (Math.random() - 0.5) * 0.16,
+          trail: []
+        });
+      }
+    }
+
+    function resize() {
+      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      W = window.innerWidth;
+      H = window.innerHeight;
+      canvas.width = W * dpr;
+      canvas.height = H * dpr;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      paddle.y = H - 156;
+      if (!paddle.x) paddle.x = W * 0.5;
+      paddle.x = Math.max(paddle.w * 0.5 + 14, Math.min(W - paddle.w * 0.5 - 14, paddle.x));
+    }
+
+    // Joystick touch/pointer
+    function updateJoystick(clientX, clientY) {
+      const rect = joyZone.getBoundingClientRect();
+      const cx = rect.left + rect.width * 0.5;
+      const cy = rect.top + rect.height * 0.5;
+      let dx = clientX - cx;
+      let dy = clientY - cy;
+      const dist = Math.hypot(dx, dy);
+      if (dist > MAX_KNOB) {
+        dx = (dx / dist) * MAX_KNOB;
+        dy = (dy / dist) * MAX_KNOB;
+      }
+      joyKnob.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
+      joyAxis = dx / MAX_KNOB;
+    }
+
+    function resetJoystick() {
+      joyPointerId = null;
+      joyAxis = 0;
+      joyKnob.style.transform = "translate(-50%, -50%)";
+    }
+
+    joyZone.addEventListener("pointerdown", e => {
+      e.preventDefault();
+      joyPointerId = e.pointerId;
+      joyZone.setPointerCapture(e.pointerId);
+      updateJoystick(e.clientX, e.clientY);
+    });
+    joyZone.addEventListener("pointermove", e => {
+      if (e.pointerId !== joyPointerId) return;
+      updateJoystick(e.clientX, e.clientY);
+    });
+    joyZone.addEventListener("pointerup", e => {
+      if (e.pointerId === joyPointerId) resetJoystick();
+    });
+    joyZone.addEventListener("pointercancel", resetJoystick);
+
+    // Botões de ação com ícones
+    document.querySelectorAll("[data-balls]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        ballCount = Number(btn.dataset.balls);
+        document.querySelectorAll("[data-balls]").forEach(b => b.classList.remove("active"));
+        btn.classList.add("active");
+        combo = 0;
+        initBalls();
+        updateHUD();
+        playTone(520, "triangle", 0.08);
+      });
+    });
+
+    document.querySelectorAll("[data-mode]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        mode = btn.dataset.mode;
+        document.querySelectorAll("[data-mode]").forEach(b => b.classList.remove("active"));
+        btn.classList.add("active");
+        playTone(660, "sine", 0.08);
+      });
+    });
+
+    document.getElementById("btn-pop").addEventListener("click", () => {
+      balls.forEach(b => {
+        b.vy -= 4.2;
+        spawnParticles(b.x, b.y, b.color, 6);
+      });
+      playTone(760, "triangle", 0.09);
+    });
+
+    document.getElementById("btn-sound").addEventListener("click", (e) => {
+      soundOn = !soundOn;
+      e.currentTarget.textContent = soundOn ? "🔊" : "🔇";
+      e.currentTarget.classList.toggle("active", !soundOn);
+    });
+
+    document.getElementById("btn-reset").addEventListener("click", () => {
+      combo = 0;
+      score = 0;
+      initBalls();
+      updateHUD();
+      playTone(440, "triangle", 0.09);
+    });
+
+    document.getElementById("btn-lang").addEventListener("click", (e) => {
+      langIdx = (langIdx + 1) % LANGS.length;
+      const code = LANGS[langIdx];
+      e.currentTarget.title = TIPS[code];
+      toast(TIPS[code]);
+    });
+
+    window.addEventListener("keydown", e => {
+      if (e.key === "ArrowLeft" || e.key.toLowerCase() === "a") keys.left = true;
+      if (e.key === "ArrowRight" || e.key.toLowerCase() === "d") keys.right = true;
+    });
+    window.addEventListener("keyup", e => {
+      if (e.key === "ArrowLeft" || e.key.toLowerCase() === "a") keys.left = false;
+      if (e.key === "ArrowRight" || e.key.toLowerCase() === "d") keys.right = false;
+    });
+
+    function loop() {
+      const sky = ctx.createLinearGradient(0, 0, 0, H * 0.72);
+      sky.addColorStop(0, "#0284c7");
+      sky.addColorStop(0.55, "#7dd3fc");
+      sky.addColorStop(1, "#e0f2fe");
+      ctx.fillStyle = sky;
+      ctx.fillRect(0, 0, W, H);
+
+      ctx.fillStyle = "#fde047";
+      ctx.beginPath();
+      ctx.arc(W * 0.88, H * 0.13, Math.min(W, H) * 0.055, 0, Math.PI * 2);
+      ctx.fill();
+
+      const sandY = H - 142;
+      ctx.fillStyle = "#f3dc9e";
+      ctx.fillRect(0, sandY, W, H - sandY);
+      ctx.fillStyle = "#d4b068";
+      ctx.fillRect(0, sandY, W, 8);
+
+      // Movimento pela base do joystick ou teclado
+      const prevX = paddle.x;
+      let input = joyAxis;
+      if (keys.left) input -= 1;
+      if (keys.right) input += 1;
+      input = Math.max(-1, Math.min(1, input));
+      paddle.x += input * 11.5;
+      paddle.x = Math.max(paddle.w * 0.5 + 14, Math.min(W - paddle.w * 0.5 - 14, paddle.x));
+      paddle.vx = paddle.x - prevX;
+
+      const gravity = 0.25;
+      const bounceBase = -12.8;
+
+      for (let i = 0; i < balls.length; i++) {
+        const b = balls[i];
+        b.trail.push({ x: b.x, y: b.y });
+        if (b.trail.length > 7) b.trail.shift();
+
+        b.vy += gravity;
+        b.x += b.vx;
+        b.y += b.vy;
+        b.rot += b.vrot;
+
+        if (b.x < b.r + 12) { b.x = b.r + 12; b.vx = Math.abs(b.vx) * 0.92; }
+        if (b.x > W - b.r - 12) { b.x = W - b.r - 12; b.vx = -Math.abs(b.vx) * 0.92; }
+
+        const hitY = paddle.y - paddle.h * 0.5;
+        if (b.vy > 0 && b.y + b.r >= hitY && b.y - b.r <= paddle.y + paddle.h) {
+          const halfW = paddle.w * 0.5 + b.r * 0.65;
+          if (Math.abs(b.x - paddle.x) <= halfW) {
+            const offset = (b.x - paddle.x) / halfW;
+            b.y = hitY - b.r;
+            b.vy = bounceBase - Math.random() * 1.2;
+            b.vx = mode === "cascade"
+              ? offset * 4.5 + (i % 2 === 0 ? 1.4 : -1.4)
+              : offset * 7.2;
+            b.vrot = offset * 0.35;
+            combo++;
+            if (combo > best) best = combo;
+            score += ballCount * 5;
+            updateHUD();
+            spawnParticles(b.x, hitY, b.color, 9);
+            playTone(360 + (combo % 12) * 35, "triangle", 0.07);
+          }
+        }
+
+        if (b.y + b.r >= sandY) {
+          spawnParticles(b.x, sandY, "#d4b068", 18);
+          playTone(170, "sawtooth", 0.16, 0.05);
+          toast(DROP_MSG[LANGS[langIdx]]);
+          combo = 0;
+          updateHUD();
+          initBalls();
+          break;
+        }
+      }
+
+      balls.forEach(b => {
+        b.trail.forEach((pt, idx) => {
+          ctx.globalAlpha = (idx / b.trail.length) * 0.25;
+          ctx.fillStyle = b.color;
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, b.r * (0.4 + idx * 0.08), 0, Math.PI * 2);
+          ctx.fill();
+        });
+      });
+      ctx.globalAlpha = 1;
+
+      balls.forEach(b => {
+        ctx.save();
+        ctx.translate(b.x, b.y);
+        ctx.rotate(b.rot);
+        ctx.fillStyle = b.color;
+        ctx.beginPath();
+        ctx.arc(0, 0, b.r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = "rgba(255,255,255,0.65)";
+        ctx.beginPath();
+        ctx.arc(-b.r * 0.25, -b.r * 0.25, b.r * 0.35, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      });
+
+      ctx.save();
+      ctx.translate(paddle.x, paddle.y);
+      ctx.fillStyle = "#ffcf48";
+      ctx.strokeStyle = "#a86f10";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.roundRect(-paddle.w * 0.5, -paddle.h * 0.5, paddle.w, paddle.h, 9);
+      ctx.fill(); ctx.stroke();
+      ctx.restore();
+
+      for (let i = particles.length - 1; i >= 0; i--) {
+        const p = particles[i];
+        p.x += p.vx; p.y += p.vy; p.vy += 0.14; p.life -= 0.035;
+        if (p.life <= 0) { particles.splice(i, 1); continue; }
+        ctx.globalAlpha = Math.max(0, p.life);
+        ctx.fillStyle = p.color;
+        ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+
+      requestAnimationFrame(loop);
+    }
+
+    resize();
+    initBalls();
+    updateHUD();
+    loop();
+  })();
+  </script>
+</body>
+</html>

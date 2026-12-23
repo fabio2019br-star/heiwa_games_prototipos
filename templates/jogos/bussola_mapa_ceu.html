@@ -1,0 +1,491 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Bússola & Mapa do Céu AR</title>
+  <style>
+    :root {
+      --bg: #04070d;
+      --panel: rgba(9, 16, 28, 0.84);
+      --border: rgba(110, 231, 255, 0.28);
+      --accent: #38bdf8;
+      --accent2: #a78bfa;
+      --north: #ff4d6d;
+      --text: #eef6ff;
+      --muted: #8fa6c4;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      width: 100%; height: 100%; overflow: hidden;
+      background: radial-gradient(circle at 50% 35%, #0c172b 0%, var(--bg) 75%);
+      color: var(--text); font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    }
+    #app { position: relative; width: 100%; height: 100%; display: flex; flex-direction: column; }
+    canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+
+    /* Top HUD */
+    .top-bar {
+      position: relative; z-index: 10;
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 10px 14px; pointer-events: none;
+    }
+    .pill {
+      pointer-events: auto;
+      background: var(--panel); border: 1px solid var(--border);
+      backdrop-filter: blur(10px); border-radius: 999px;
+      padding: 6px 12px; font-size: 12px; display: flex; align-items: center; gap: 8px;
+    }
+    .heading-big { font-size: 20px; font-weight: 800; letter-spacing: 0.04em; color: #fff; font-variant-numeric: tabular-nums; }
+    .cardinal { color: var(--north); font-weight: 800; }
+    .meta { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+
+    /* Bottom controls */
+    .bottom-bar {
+      position: absolute; left: 0; right: 0; bottom: 0; z-index: 10;
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px;
+      padding: 10px 12px calc(10px + env(safe-area-inset-bottom));
+      background: linear-gradient(to top, rgba(4,7,13,0.94), rgba(4,7,13,0.45), transparent);
+    }
+    button, select {
+      background: var(--panel); color: var(--text);
+      border: 1px solid var(--border); border-radius: 12px;
+      padding: 9px 12px; font-size: 12px; font-weight: 600;
+      backdrop-filter: blur(10px); cursor: pointer;
+    }
+    button.active { border-color: var(--accent); box-shadow: 0 0 14px rgba(56,189,248,0.35); color: #fff; }
+    button.primary { background: linear-gradient(135deg, #0284c7, #7c3aed); border-color: transparent; color: #fff; }
+
+    /* Star info toast */
+    .info-card {
+      position: absolute; top: 62px; left: 50%; transform: translateX(-50%); z-index: 12;
+      max-width: min(92vw, 420px); background: var(--panel); border: 1px solid var(--border);
+      backdrop-filter: blur(12px); border-radius: 16px; padding: 10px 14px;
+      display: none; gap: 10px; align-items: center; box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+    }
+    .info-card.show { display: flex; }
+    .swatch { width: 14px; height: 14px; border-radius: 50%; flex: none; box-shadow: 0 0 12px currentColor; }
+    .info-title { font-weight: 700; font-size: 13px; }
+    .info-sub { font-size: 11px; color: var(--muted); }
+  </style>
+</head>
+<body>
+<div id="app">
+  <canvas id="sky"></canvas>
+
+  <div class="top-bar">
+    <div class="pill">
+      <span class="heading-big" id="headingDeg">0°</span>
+      <span class="cardinal" id="cardinalTxt">N</span>
+      <span class="meta" id="tiltMeta">Pitch 0° · Roll 0°</span>
+    </div>
+    <div class="pill">
+      <span class="meta" id="locMeta">Curitiba · -25.49°, -49.30°</span>
+    </div>
+  </div>
+
+  <div class="info-card" id="infoCard">
+    <div class="swatch" id="infoSwatch"></div>
+    <div>
+      <div class="info-title" id="infoTitle">—</div>
+      <div class="info-sub" id="infoSub">Toque em uma estrela ou planeta no céu</div>
+    </div>
+  </div>
+
+  <div class="bottom-bar">
+    <button id="btnSensors" class="primary">Ativar Giroscópio / Bússola</button>
+    <button id="btnMode" class="active">Modo: Céu AR</button>
+    <button id="btnConst" class="active">Constelações</button>
+    <button id="btnLabels" class="active">Rótulos</button>
+    <select id="citySelect" title="Localização">
+      <option value="-25.49,-49.30,Curitiba">Curitiba (BR)</option>
+      <option value="-23.55,-46.63,São Paulo">São Paulo (BR)</option>
+      <option value="-22.91,-43.17,Rio de Janeiro">Rio de Janeiro (BR)</option>
+      <option value="38.72,-9.14,Lisboa">Lisboa (PT)</option>
+      <option value="40.71,-74.01,Nova York">Nova York (US)</option>
+      <option value="35.68,139.65,Tóquio">Tóquio (JP)</option>
+    </select>
+  </div>
+</div>
+
+<script>
+(() => {
+  const canvas = document.getElementById('sky');
+  const ctx = canvas.getContext('2d');
+
+  const headingDegEl = document.getElementById('headingDeg');
+  const cardinalTxtEl = document.getElementById('cardinalTxt');
+  const tiltMetaEl = document.getElementById('tiltMeta');
+  const locMetaEl = document.getElementById('locMeta');
+  const infoCard = document.getElementById('infoCard');
+  const infoSwatch = document.getElementById('infoSwatch');
+  const infoTitle = document.getElementById('infoTitle');
+  const infoSub = document.getElementById('infoSub');
+
+  const btnSensors = document.getElementById('btnSensors');
+  const btnMode = document.getElementById('btnMode');
+  const btnConst = document.getElementById('btnConst');
+  const btnLabels = document.getElementById('btnLabels');
+  const citySelect = document.getElementById('citySelect');
+
+  // Estado de orientação (graus)
+  let heading = 0;       // 0 = Norte, 90 = Leste, 180 = Sul, 270 = Oeste
+  let pitch = 35;        // elevação do olhar (-90 a 90)
+  let roll = 0;
+  let sensorsActive = false;
+  let arMode = true;
+  let showConst = true;
+  let showLabels = true;
+
+  // Localização padrão (Curitiba)
+  let obsLat = -25.49;
+  let obsLon = -49.30;
+  let obsCity = 'Curitiba';
+
+  // Arrasto manual para desktop ou teste sem sensores
+  let dragging = false, lastX = 0, lastY = 0;
+
+  // Estrelas de fundo procedural
+  const bgStars = Array.from({ length: 420 }, (_, i) => ({
+    az: ((i * 137.508) % 360),
+    alt: (((i * 73.13) % 160) - 70),
+    size: 0.6 + (i % 4) * 0.42,
+    alpha: 0.25 + ((i * 29) % 70) / 100,
+    twinkle: (i % 7) * 0.7
+  }));
+
+  // Objetos notáveis (azimute, altitude, cor, tipo, descrição)
+  const celestialBodies = [
+    { name: 'Sirius', type: 'Estrela', mag: '-1.46', az: 115, alt: 28, color: '#cfe8ff', desc: 'Estrela mais brilhante do céu noturno (Cão Maior).' },
+    { name: 'Canopus', type: 'Estrela', mag: '-0.74', az: 168, alt: 42, color: '#fff4d6', desc: 'Segunda estrela mais brilhante; referência no hemisfério sul.' },
+    { name: 'Betelgeuse', type: 'Gigante Vermelha', mag: '0.50', az: 78, alt: 34, color: '#ff9d6c', desc: 'Supergigante vermelha no ombro de Órion.' },
+    { name: 'Rigel', type: 'Supergigante Azul', mag: '0.13', az: 84, alt: 22, color: '#9ccaff', desc: 'Estrela azul-branca brilhante em Órion.' },
+    { name: 'Acrux (Cruzeiro)', type: 'Estrela Dupla', mag: '0.77', az: 185, alt: 54, color: '#dbeafe', desc: 'Base do Cruzeiro do Sul, útil para achar o Sul celeste.' },
+    { name: 'Polaris', type: 'Estrela Polar', mag: '1.98', az: 0, alt: 26, color: '#fef9c3', desc: 'Alinhada com o eixo norte celeste (visível ao norte).' },
+    { name: 'Vênus', type: 'Planeta', mag: '-4.2', az: 248, alt: 19, color: '#fffbeb', desc: 'Planeta mais brilhante no céu após o pôr do sol / alvorada.' },
+    { name: 'Marte', type: 'Planeta', mag: '-0.6', az: 142, alt: 48, color: '#ff6b57', desc: 'Planeta rochoso avermelhado.' },
+    { name: 'Júpiter', type: 'Planeta', mag: '-2.5', az: 62, alt: 56, color: '#fde68a', desc: 'Gigante gasoso com suas luas galileanas.' },
+    { name: 'Saturno', type: 'Planeta', mag: '0.5', az: 302, alt: 31, color: '#fcd34d', desc: 'Conhecido pelo sistema de anéis brilhantes.' }
+  ];
+
+  // Linhas de constelações (índices em celestialBodies ou pares [az1,alt1,az2,alt2])
+  const constellations = [
+    [[78,34,84,22],[84,22,92,26],[92,26,88,36],[88,36,78,34],[83,29,86,29],[86,29,89,29]], // Órion
+    [[185,54,182,66],[176,60,192,60]], // Cruzeiro do Sul
+    [[115,28,106,18],[115,28,124,21]] // Cão Maior
+  ];
+
+  let projectedTargets = [];
+
+  function resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.floor(window.innerWidth * dpr);
+    canvas.height = Math.floor(window.innerHeight * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  function normDeg(deg) {
+    return ((deg % 360) + 360) % 360;
+  }
+
+  function cardinalFromHeading(deg) {
+    const dirs = ['N','NNE','NE','ENE','L','ESE','SE','SSE','S','SSO','SO','OSO','O','ONO','NO','NNO'];
+    return dirs[Math.round(normDeg(deg) / 22.5) % 16];
+  }
+
+  function wrapAngleDiff(deg) {
+    let d = ((deg + 180) % 360 + 360) % 360 - 180;
+    return d;
+  }
+
+  function projectSky(az, alt) {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    const fovX = 95;
+    const fovY = fovX * (h / Math.max(w, 1));
+
+    const dAz = wrapAngleDiff(az - heading);
+    const dAlt = alt - pitch;
+
+    const radRoll = (roll * Math.PI) / 180;
+    const rx = dAz * (w / fovX);
+    const ry = -dAlt * (h / fovY);
+
+    const x = w * 0.5 + rx * Math.cos(radRoll) - ry * Math.sin(radRoll);
+    const y = h * 0.5 + rx * Math.sin(radRoll) + ry * Math.cos(radRoll);
+    const visible = Math.abs(dAz) < fovX * 0.72 && Math.abs(dAlt) < fovY * 0.72;
+    return { x, y, visible };
+  }
+
+  function updateHud() {
+    const h = Math.round(normDeg(heading));
+    headingDegEl.textContent = `${h}°`;
+    cardinalTxtEl.textContent = cardinalFromHeading(h);
+    tiltMetaEl.textContent = `Elev ${Math.round(pitch)}° · Roll ${Math.round(roll)}°`;
+    locMetaEl.textContent = `${obsCity} · ${obsLat.toFixed(2)}°, ${obsLon.toFixed(2)}°`;
+  }
+
+  // Sensores do celular (iOS 13+ exige permissão explícita)
+  async function enableSensors() {
+    try {
+      if (typeof DeviceOrientationEvent !== 'undefined' &&
+          typeof DeviceOrientationEvent.requestPermission === 'function') {
+        const res = await DeviceOrientationEvent.requestPermission();
+        if (res !== 'granted') {
+          alert('Permissão de orientação negada. Você ainda pode arrastar o céu com o dedo/mouse.');
+          return;
+        }
+      }
+      window.addEventListener('deviceorientation', handleOrientation, true);
+      window.addEventListener('deviceorientationabsolute', handleOrientation, true);
+      sensorsActive = true;
+      btnSensors.textContent = 'Sensores Ativos';
+      btnSensors.classList.add('active');
+    } catch (err) {
+      alert('Sensores indisponíveis neste navegador; use o arrasto manual.');
+    }
+  }
+
+  function handleOrientation(e) {
+    let hdg = null;
+    if (typeof e.webkitCompassHeading === 'number' && !Number.isNaN(e.webkitCompassHeading)) {
+      hdg = e.webkitCompassHeading;
+    } else if (typeof e.alpha === 'number' && !Number.isNaN(e.alpha)) {
+      hdg = 360 - e.alpha;
+    }
+    if (hdg !== null) heading = normDeg(hdg);
+    if (typeof e.beta === 'number') pitch = Math.max(-45, Math.min(89, e.beta - 45));
+    if (typeof e.gamma === 'number') roll = Math.max(-45, Math.min(45, e.gamma));
+  }
+
+  btnSensors.addEventListener('click', enableSensors);
+
+  btnMode.addEventListener('click', () => {
+    arMode = !arMode;
+    btnMode.textContent = arMode ? 'Modo: Céu AR' : 'Modo: Bússola 2D';
+    btnMode.classList.toggle('active', arMode);
+  });
+
+  btnConst.addEventListener('click', () => {
+    showConst = !showConst;
+    btnConst.classList.toggle('active', showConst);
+  });
+
+  btnLabels.addEventListener('click', () => {
+    showLabels = !showLabels;
+    btnLabels.classList.toggle('active', showLabels);
+  });
+
+  citySelect.addEventListener('change', () => {
+    const [lat, lon, name] = citySelect.value.split(',');
+    obsLat = Number(lat);
+    obsLon = Number(lon);
+    obsCity = name;
+    updateHud();
+  });
+
+  // Interação por arrasto e toque para selecionar estrelas
+  canvas.addEventListener('pointerdown', (e) => {
+    dragging = true;
+    lastX = e.clientX;
+    lastY = e.clientY;
+  });
+  window.addEventListener('pointermove', (e) => {
+    if (!dragging) return;
+    const dx = e.clientX - lastX;
+    const dy = e.clientY - lastY;
+    lastX = e.clientX;
+    lastY = e.clientY;
+    if (arMode) {
+      heading = normDeg(heading - dx * 0.28);
+      pitch = Math.max(-35, Math.min(85, pitch + dy * 0.22));
+    } else {
+      heading = normDeg(heading - dx * 0.35);
+    }
+  });
+  window.addEventListener('pointerup', (e) => {
+    if (!dragging) return;
+    dragging = false;
+    // Verifica clique em alvo celeste se movimento foi pequeno
+    const hit = projectedTargets.find(t => Math.hypot(t.x - e.clientX, t.y - e.clientY) < 22);
+    if (hit) {
+      infoSwatch.style.background = hit.body.color;
+      infoSwatch.style.color = hit.body.color;
+      infoTitle.textContent = `${hit.body.name} · ${hit.body.type} (mag ${hit.body.mag})`;
+      infoSub.textContent = hit.body.desc;
+      infoCard.classList.add('show');
+    }
+  });
+
+  function drawCompass2D(t) {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    const cx = w * 0.5;
+    const cy = h * 0.52;
+    const r = Math.min(w, h) * 0.34;
+
+    // Anel externo
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.strokeStyle = 'rgba(110,231,255,0.35)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Rosas dos ventos giram conforme heading
+    ctx.rotate((-heading * Math.PI) / 180);
+    for (let deg = 0; deg < 360; deg += 5) {
+      const rad = (deg * Math.PI) / 180;
+      const major = deg % 30 === 0;
+      const inner = major ? r - 18 : r - 9;
+      ctx.strokeStyle = deg === 0 ? '#ff4d6d' : (major ? '#eef6ff' : 'rgba(143,166,196,0.45)');
+      ctx.lineWidth = deg === 0 ? 3 : (major ? 2 : 1);
+      ctx.beginPath();
+      ctx.moveTo(Math.sin(rad) * inner, -Math.cos(rad) * inner);
+      ctx.lineTo(Math.sin(rad) * r, -Math.cos(rad) * r);
+      ctx.stroke();
+
+      if (deg % 45 === 0) {
+        const labels = { 0: 'N', 45: 'NE', 90: 'L', 135: 'SE', 180: 'S', 225: 'SO', 270: 'O', 315: 'NO' };
+        ctx.save();
+        ctx.translate(Math.sin(rad) * (r - 36), -Math.cos(rad) * (r - 36));
+        ctx.rotate(rad);
+        ctx.fillStyle = deg === 0 ? '#ff4d6d' : '#eef6ff';
+        ctx.font = '800 15px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(labels[deg], 0, 0);
+        ctx.restore();
+      }
+    }
+
+    // Estrelas projetadas como radar celeste
+    celestialBodies.forEach(b => {
+      const rad = (b.az * Math.PI) / 180;
+      const dist = ((90 - Math.max(0, b.alt)) / 90) * (r - 58);
+      const bx = Math.sin(rad) * dist;
+      const by = -Math.cos(rad) * dist;
+      ctx.fillStyle = b.color;
+      ctx.beginPath();
+      ctx.arc(bx, by, b.type === 'Planeta' ? 4.5 : 3, 0, Math.PI * 2);
+      ctx.fill();
+    });
+    ctx.restore();
+
+    // Ponteiro fixo de proa
+    ctx.fillStyle = '#38bdf8';
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - r - 14);
+    ctx.lineTo(cx - 10, cy - r + 4);
+    ctx.lineTo(cx + 10, cy - r + 4);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  function drawSkyAR(t) {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+
+    // Estrelas de fundo
+    for (const s of bgStars) {
+      const p = projectSky(s.az, s.alt);
+      if (!p.visible) continue;
+      const tw = 0.65 + 0.35 * Math.sin(t * 0.002 + s.twinkle);
+      ctx.fillStyle = `rgba(226, 240, 255, ${s.alpha * tw})`;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, s.size, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Linha do horizonte
+    const hzLeft = projectSky(heading - 55, 0);
+    const hzRight = projectSky(heading + 55, 0);
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.35)';
+    ctx.setLineDash([6, 6]);
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(hzLeft.x, hzLeft.y);
+    ctx.lineTo(hzRight.x, hzRight.y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Régua de azimute no topo
+    for (let deg = 0; deg < 360; deg += 15) {
+      const p = projectSky(deg, pitch + 24);
+      if (!p.visible) continue;
+      const card = { 0: 'N', 90: 'L', 180: 'S', 270: 'O' }[deg];
+      ctx.fillStyle = deg === 0 ? '#ff4d6d' : 'rgba(143,166,196,0.85)';
+      ctx.font = card ? '800 13px system-ui, sans-serif' : '600 11px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(card || `${deg}°`, p.x, Math.max(54, Math.min(h - 90, p.y)));
+    }
+
+    // Linhas de constelações
+    if (showConst) {
+      ctx.strokeStyle = 'rgba(167, 139, 250, 0.42)';
+      ctx.lineWidth = 1.2;
+      for (const segs of constellations) {
+        for (const [az1, alt1, az2, alt2] of segs) {
+          const p1 = projectSky(az1, alt1);
+          const p2 = projectSky(az2, alt2);
+          if (!p1.visible && !p2.visible) continue;
+          ctx.beginPath();
+          ctx.moveTo(p1.x, p1.y);
+          ctx.lineTo(p2.x, p2.y);
+          ctx.stroke();
+        }
+      }
+    }
+
+    // Estrelas e planetas principais
+    projectedTargets = [];
+    for (const body of celestialBodies) {
+      const p = projectSky(body.az, body.alt);
+      if (!p.visible) continue;
+      projectedTargets.push({ x: p.x, y: p.y, body });
+
+      const glow = ctx.createRadialGradient(p.x, p.y, 1, p.x, p.y, 18);
+      glow.addColorStop(0, body.color);
+      glow.addColorStop(1, 'transparent');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 18, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = body.color;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, body.type === 'Planeta' ? 5.5 : 4, 0, Math.PI * 2);
+      ctx.fill();
+
+      if (showLabels) {
+        ctx.fillStyle = '#eef6ff';
+        ctx.font = '600 12px system-ui, sans-serif';
+        ctx.textAlign = 'left';
+        ctx.fillText(body.name, p.x + 10, p.y + 4);
+      }
+    }
+
+    // Mira central
+    const cx = w * 0.5, cy = h * 0.5;
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.45)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 14, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  function loop(t) {
+    ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+    if (arMode) drawSkyAR(t);
+    else drawCompass2D(t);
+    updateHud();
+    requestAnimationFrame(loop);
+  }
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

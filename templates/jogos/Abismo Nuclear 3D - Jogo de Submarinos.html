@@ -1,0 +1,1390 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Abismo Nuclear 3D — Simulador de Submarino</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #020b14;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      color: #e2f1ff;
+    }
+
+    #game-canvas {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      display: block;
+      touch-action: none;
+    }
+
+    /* Retículo sutil para visão de periscópio */
+    .periscope-overlay {
+      pointer-events: none;
+      position: fixed;
+      inset: 0;
+      opacity: 0;
+      transition: opacity 0.35s ease;
+      background:
+        radial-gradient(circle at center, transparent 42%, rgba(2, 12, 22, 0.72) 72%, rgba(1, 7, 13, 0.96) 100%);
+      z-index: 12;
+    }
+    .periscope-overlay.active {
+      opacity: 1;
+    }
+    .periscope-crosshair::before,
+    .periscope-crosshair::after {
+      content: "";
+      position: absolute;
+      background: rgba(56, 189, 248, 0.35);
+    }
+    .periscope-crosshair::before {
+      top: 50%;
+      left: 6%;
+      right: 6%;
+      height: 1px;
+    }
+    .periscope-crosshair::after {
+      left: 50%;
+      top: 6%;
+      bottom: 6%;
+      width: 1px;
+    }
+
+    /* Estilo tático para botões de ação */
+    .tactical-btn {
+      background: linear-gradient(180deg, rgba(15, 38, 61, 0.85) 0%, rgba(7, 20, 35, 0.92) 100%);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+      backdrop-filter: blur(8px);
+      transition: transform 0.12s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+    .tactical-btn:active, .tactical-btn.pressed {
+      transform: scale(0.93);
+      border-color: rgba(125, 211, 252, 0.9);
+      box-shadow: 0 0 18px rgba(56, 189, 248, 0.45);
+    }
+
+    .hud-panel {
+      background: rgba(4, 16, 29, 0.72);
+      border: 1px solid rgba(56, 189, 248, 0.24);
+      backdrop-filter: blur(10px);
+      box-shadow: 0 8px 28px rgba(0, 0, 0, 0.38);
+    }
+
+    @keyframes radarSweep {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+    .radar-sweep {
+      transform-origin: center;
+      animation: radarSweep 4s linear infinite;
+    }
+  </style>
+</head>
+<body>
+  <!-- Canvas 3D principal -->
+  <canvas id="game-canvas"></canvas>
+
+  <!-- Overlay de periscópio -->
+  <div id="periscope-overlay" class="periscope-overlay">
+    <div class="periscope-crosshair w-full h-full relative flex items-center justify-center">
+      <div class="w-44 h-44 rounded-full border border-sky-400/40 flex items-center justify-center">
+        <div class="w-2 h-2 rounded-full bg-sky-300/80"></div>
+      </div>
+      <div class="absolute top-6 text-xs tracking-[0.28em] uppercase text-sky-300/80 font-semibold bg-slate-950/60 px-3 py-1 rounded-full border border-sky-400/30">
+        Visão de Periscópio
+      </div>
+    </div>
+  </div>
+
+  <!-- HUD Superior -->
+  <div id="hud-top" class="fixed top-3 left-3 right-3 z-20 flex flex-wrap items-start justify-between gap-2 pointer-events-none">
+    <!-- Métricas principais -->
+    <div class="hud-panel rounded-2xl px-3.5 py-2.5 flex flex-wrap items-center gap-3 sm:gap-5 pointer-events-auto">
+      <div>
+        <div class="text-[10px] uppercase tracking-wider text-sky-300/70">Onda</div>
+        <div id="hud-wave" class="text-sm sm:text-base font-bold text-sky-200">1</div>
+      </div>
+      <div class="h-7 w-px bg-sky-400/20"></div>
+      <div>
+        <div class="text-[10px] uppercase tracking-wider text-sky-300/70">Pontos</div>
+        <div id="hud-score" class="text-sm sm:text-base font-bold text-emerald-300">0</div>
+      </div>
+      <div class="h-7 w-px bg-sky-400/20"></div>
+      <div>
+        <div class="text-[10px] uppercase tracking-wider text-sky-300/70">Profundidade</div>
+        <div id="hud-depth" class="text-sm sm:text-base font-bold text-cyan-200">25m</div>
+      </div>
+      <div class="h-7 w-px bg-sky-400/20"></div>
+      <div>
+        <div class="text-[10px] uppercase tracking-wider text-sky-300/70">Velocidade</div>
+        <div id="hud-speed" class="text-sm sm:text-base font-bold text-slate-100">0 kt</div>
+      </div>
+    </div>
+
+    <!-- Integridade, Torpedos e Ações rápidas -->
+    <div class="flex items-center gap-2 pointer-events-auto">
+      <div class="hud-panel rounded-2xl px-3.5 py-2 flex items-center gap-3">
+        <div class="w-28 sm:w-36">
+          <div class="flex justify-between text-[10px] uppercase tracking-wider mb-1">
+            <span class="text-sky-300/80">Casco</span>
+            <span id="hud-hp-text" class="font-bold text-emerald-300">100%</span>
+          </div>
+          <div class="h-2 rounded-full bg-slate-900/90 overflow-hidden border border-sky-400/20">
+            <div id="hud-hp-bar" class="h-full bg-gradient-to-r from-emerald-400 to-cyan-400 transition-all duration-200" style="width: 100%"></div>
+          </div>
+        </div>
+        <div class="h-7 w-px bg-sky-400/20"></div>
+        <div>
+          <div class="text-[10px] uppercase tracking-wider text-sky-300/70">Torpedos</div>
+          <div class="flex items-center gap-1.5 mt-0.5">
+            <span id="hud-torpedoes" class="text-sm font-bold text-amber-300">6/6</span>
+            <div id="hud-reload-wrap" class="w-10 h-1.5 rounded-full bg-slate-800 overflow-hidden hidden">
+              <div id="hud-reload-bar" class="h-full bg-amber-400" style="width: 0%"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <button id="btn-cam" title="Alternar Câmera (C)" class="tactical-btn rounded-xl px-3 py-2.5 text-xs font-semibold text-sky-200">
+        Câm
+      </button>
+      <button id="btn-sonar" title="Sonar Ativo (P)" class="tactical-btn rounded-xl px-3 py-2.5 text-xs font-semibold text-cyan-200">
+        Sonar
+      </button>
+      <button id="btn-mute" title="Áudio" class="tactical-btn rounded-xl px-3 py-2.5 text-xs font-semibold text-sky-200">
+        Som
+      </button>
+      <button id="btn-pause" title="Pausar (Esc)" class="tactical-btn rounded-xl px-3 py-2.5 text-xs font-semibold text-sky-200">
+        II
+      </button>
+    </div>
+  </div>
+
+  <!-- Radar / Sonar Circular 2D -->
+  <div id="radar-wrap" class="fixed bottom-28 sm:bottom-5 right-4 z-20 pointer-events-none">
+    <div class="hud-panel rounded-full p-1.5 relative w-32 h-32 sm:w-36 sm:h-36 flex items-center justify-center">
+      <canvas id="radar-canvas" width="144" height="144" class="w-full h-full rounded-full"></canvas>
+      <div class="absolute bottom-1 text-[9px] uppercase tracking-widest text-sky-300/75 font-semibold">
+        Sonar
+      </div>
+    </div>
+  </div>
+
+  <!-- Mensagem de evento / aviso -->
+  <div id="toast-msg" class="fixed top-20 left-1/2 -translate-x-1/2 z-20 pointer-events-none opacity-0 transition-opacity duration-300">
+    <div class="hud-panel rounded-full px-4 py-1.5 text-xs sm:text-sm font-semibold text-sky-200 border-sky-400/50">
+      Texto
+    </div>
+  </div>
+
+  <!-- Controles Touch / Mobile -->
+  <div id="touch-controls" class="fixed bottom-4 left-4 right-4 z-20 flex items-end justify-between pointer-events-none sm:hidden">
+    <!-- Direcional -->
+    <div class="grid grid-cols-3 gap-1.5 pointer-events-auto">
+      <div></div>
+      <button data-ctrl="forward" class="tactical-btn w-12 h-12 rounded-xl flex items-center justify-center text-base font-bold">▲</button>
+      <div></div>
+      <button data-ctrl="left" class="tactical-btn w-12 h-12 rounded-xl flex items-center justify-center text-base font-bold">◀</button>
+      <button data-ctrl="backward" class="tactical-btn w-12 h-12 rounded-xl flex items-center justify-center text-base font-bold">▼</button>
+      <button data-ctrl="right" class="tactical-btn w-12 h-12 rounded-xl flex items-center justify-center text-base font-bold">▶</button>
+    </div>
+
+    <!-- Profundidade e Disparo -->
+    <div class="flex flex-col gap-2 pointer-events-auto">
+      <div class="flex gap-1.5 justify-end">
+        <button data-ctrl="up" class="tactical-btn px-3.5 h-11 rounded-xl text-xs font-bold text-cyan-200">Subir</button>
+        <button data-ctrl="down" class="tactical-btn px-3.5 h-11 rounded-xl text-xs font-bold text-cyan-200">Descer</button>
+      </div>
+      <div class="flex gap-1.5 justify-end">
+        <button id="touch-sonar" class="tactical-btn px-3.5 h-12 rounded-xl text-xs font-bold text-sky-200">PING</button>
+        <button id="touch-fire" class="tactical-btn px-5 h-12 rounded-xl text-xs font-extrabold text-amber-300 border-amber-400/50">TORPEDO</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Dica de controles desktop -->
+  <div id="desktop-hint" class="hidden sm:flex fixed bottom-4 left-4 z-20 pointer-events-none">
+    <div class="hud-panel rounded-xl px-3.5 py-2 text-[11px] text-sky-200/80 flex flex-wrap gap-x-3 gap-y-1">
+      <span><b>W/S</b> Acelerar</span>
+      <span><b>A/D</b> Girar</span>
+      <span><b>Q/E</b> Profundidade</span>
+      <span><b>Espaço</b> Torpedo</span>
+      <span><b>P</b> Sonar</span>
+      <span><b>C</b> Câmera</span>
+      <span><b>Arraste</b> Órbita</span>
+    </div>
+  </div>
+
+  <!-- Tela Inicial -->
+  <div id="screen-start" class="fixed inset-0 z-30 flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-md">
+    <div class="hud-panel max-w-lg w-full rounded-3xl p-6 sm:p-8 text-center border-sky-400/40">
+      <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-sky-500/15 border border-sky-400/30 text-sky-300 text-xs font-semibold tracking-wider uppercase mb-3">
+        Simulador Naval 3D
+      </div>
+      <h1 class="text-3xl sm:text-4xl font-extrabold tracking-tight text-white mb-2">
+        Abismo Nuclear 3D
+      </h1>
+      <p class="text-sm text-sky-200/80 leading-relaxed mb-6">
+        Comande um submarino nuclear de ataque com casco furtivo, vela alta e periscópio. Elimine navios de superfície, submarinos inimigos e evite minas subaquáticas.
+      </p>
+      <div class="grid grid-cols-2 gap-2.5 text-left text-xs text-sky-100/85 mb-6">
+        <div class="bg-slate-900/70 rounded-xl p-3 border border-sky-400/15">
+          <div class="font-bold text-sky-300 mb-0.5">Navegação</div>
+          W/S, A/D, Q/E ou botões touch
+        </div>
+        <div class="bg-slate-900/70 rounded-xl p-3 border border-sky-400/15">
+          <div class="font-bold text-amber-300 mb-0.5">Armamento</div>
+          Espaço lança torpedos com recarga
+        </div>
+        <div class="bg-slate-900/70 rounded-xl p-3 border border-sky-400/15">
+          <div class="font-bold text-cyan-300 mb-0.5">Sonar Ativo (P)</div>
+          Pulso 3D revela alvos no abismo
+        </div>
+        <div class="bg-slate-900/70 rounded-xl p-3 border border-sky-400/15">
+          <div class="font-bold text-emerald-300 mb-0.5">Câmera (C)</div>
+          Terceira pessoa ou periscópio
+        </div>
+      </div>
+      <button id="btn-start" class="w-full py-3.5 rounded-2xl bg-gradient-to-r from-sky-500 to-cyan-400 text-slate-950 font-extrabold text-base tracking-wide shadow-lg shadow-sky-500/30 hover:brightness-110 active:scale-[0.99] transition">
+        Jogar
+      </button>
+    </div>
+  </div>
+
+  <!-- Tela de Pausa -->
+  <div id="screen-pause" class="hidden fixed inset-0 z-30 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-sm">
+    <div class="hud-panel max-w-sm w-full rounded-3xl p-6 text-center">
+      <h2 class="text-2xl font-extrabold text-white mb-2">Jogo Pausado</h2>
+      <p class="text-sm text-sky-200/75 mb-6">Sistemas em espera. Deseja retomar a patrulha?</p>
+      <div class="flex flex-col gap-2.5">
+        <button id="btn-resume" class="w-full py-3 rounded-xl bg-sky-500 text-slate-950 font-bold hover:bg-sky-400 transition">
+          Retomar
+        </button>
+        <button id="btn-restart-pause" class="w-full py-3 rounded-xl tactical-btn text-sky-200 font-semibold">
+          Reiniciar Missão
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Tela de Fim de Jogo / Vitória -->
+  <div id="screen-end" class="hidden fixed inset-0 z-30 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md">
+    <div class="hud-panel max-w-md w-full rounded-3xl p-7 text-center border-sky-400/40">
+      <div id="end-badge" class="inline-block px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider mb-3 bg-rose-500/20 text-rose-300 border border-rose-400/30">
+        Casco Comprometido
+      </div>
+      <h2 id="end-title" class="text-3xl font-extrabold text-white mb-2">Fim de Jogo</h2>
+      <p id="end-desc" class="text-sm text-sky-200/80 mb-5">Seu submarino foi perdido em combate.</p>
+      <div class="grid grid-cols-2 gap-3 mb-6 text-left">
+        <div class="bg-slate-900/80 rounded-2xl p-3 border border-sky-400/15">
+          <div class="text-[11px] text-sky-300/70 uppercase">Pontuação</div>
+          <div id="end-score" class="text-xl font-extrabold text-emerald-300">0</div>
+        </div>
+        <div class="bg-slate-900/80 rounded-2xl p-3 border border-sky-400/15">
+          <div class="text-[11px] text-sky-300/70 uppercase">Onda Alcançada</div>
+          <div id="end-wave" class="text-xl font-extrabold text-sky-300">1</div>
+        </div>
+      </div>
+      <button id="btn-restart-end" class="w-full py-3.5 rounded-2xl bg-gradient-to-r from-sky-500 to-cyan-400 text-slate-950 font-extrabold text-base hover:brightness-110 transition">
+        Jogar Novamente
+      </button>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // =========================================================
+      // 1. ÁUDIO SINTÉTICO (WEB AUDIO API)
+      // =========================================================
+      class SoundEngine {
+        constructor() {
+          this.ctx = null;
+          this.muted = false;
+          this.engineOsc = null;
+          this.engineGain = null;
+        }
+
+        init() {
+          if (this.ctx) return;
+          try {
+            const AudioCtx = window.AudioContext || window.webkitAudioContext;
+            this.ctx = new AudioCtx();
+            this.engineOsc = this.ctx.createOscillator();
+            this.engineGain = this.ctx.createGain();
+            this.engineOsc.type = 'sawtooth';
+            this.engineOsc.frequency.value = 42;
+            this.engineGain.gain.value = 0.0001;
+
+            const filter = this.ctx.createBiquadFilter();
+            filter.type = 'lowpass';
+            filter.frequency.value = 110;
+
+            this.engineOsc.connect(filter);
+            filter.connect(this.engineGain);
+            this.engineGain.connect(this.ctx.destination);
+            this.engineOsc.start();
+          } catch (_) {
+            // Ignora em ambientes sem suporte
+          }
+        }
+
+        setMuted(mute) {
+          this.muted = mute;
+          if (this.engineGain && this.ctx) {
+            this.engineGain.gain.setTargetAtTime(mute ? 0.0001 : 0.025, this.ctx.currentTime, 0.1);
+          }
+        }
+
+        updateEngine(speedRatio, active) {
+          if (!this.ctx || !this.engineOsc || !this.engineGain) return;
+          const now = this.ctx.currentTime;
+          if (this.muted || !active) {
+            this.engineGain.gain.setTargetAtTime(0.0001, now, 0.15);
+            return;
+          }
+          const freq = 38 + Math.abs(speedRatio) * 48;
+          const vol = 0.012 + Math.abs(speedRatio) * 0.032;
+          this.engineOsc.frequency.setTargetAtTime(freq, now, 0.12);
+          this.engineGain.gain.setTargetAtTime(vol, now, 0.12);
+        }
+
+        playSonar() {
+          if (this.muted || !this.ctx) return;
+          const now = this.ctx.currentTime;
+          const osc = this.ctx.createOscillator();
+          const gain = this.ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(1380, now);
+          osc.frequency.exponentialRampToValueAtTime(1120, now + 1.1);
+          gain.gain.setValueAtTime(0.001, now);
+          gain.gain.linearRampToValueAtTime(0.14, now + 0.03);
+          gain.gain.exponentialRampToValueAtTime(0.0001, now + 1.45);
+          osc.connect(gain);
+          gain.connect(this.ctx.destination);
+          osc.start(now);
+          osc.stop(now + 1.5);
+        }
+
+        playTorpedo() {
+          if (this.muted || !this.ctx) return;
+          const now = this.ctx.currentTime;
+          const osc = this.ctx.createOscillator();
+          const gain = this.ctx.createGain();
+          osc.type = 'triangle';
+          osc.frequency.setValueAtTime(280, now);
+          osc.frequency.exponentialRampToValueAtTime(75, now + 0.35);
+          gain.gain.setValueAtTime(0.16, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+          osc.connect(gain);
+          gain.connect(this.ctx.destination);
+          osc.start(now);
+          osc.stop(now + 0.4);
+        }
+
+        playExplosion(intensity = 1) {
+          if (this.muted || !this.ctx) return;
+          const now = this.ctx.currentTime;
+          const bufferSize = Math.floor(this.ctx.sampleRate * 0.65);
+          const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+          const data = buffer.getChannelData(0);
+          for (let i = 0; i < bufferSize; i++) {
+            data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / bufferSize, 1.8);
+          }
+          const noise = this.ctx.createBufferSource();
+          noise.buffer = buffer;
+
+          const filter = this.ctx.createBiquadFilter();
+          filter.type = 'lowpass';
+          filter.frequency.setValueAtTime(420, now);
+          filter.frequency.exponentialRampToValueAtTime(55, now + 0.6);
+
+          const gain = this.ctx.createGain();
+          gain.gain.setValueAtTime(Math.min(0.35, 0.22 * intensity), now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.65);
+
+          noise.connect(filter);
+          filter.connect(gain);
+          gain.connect(this.ctx.destination);
+          noise.start(now);
+        }
+      }
+
+      const sound = new SoundEngine();
+
+      // =========================================================
+      // 2. ESTADO DO JOGO & UI
+      // =========================================================
+      const MAX_WAVE = 5;
+      const MAX_TORPEDOES = 6;
+      const TORPEDO_RELOAD_TIME = 3.2; // segundos por torpedo
+      const WORLD_RADIUS = 380;
+
+      const state = {
+        mode: 'start', // 'start' | 'playing' | 'paused' | 'gameover' | 'victory'
+        wave: 1,
+        score: 0,
+        hp: 100,
+        maxHp: 100,
+        torpedoes: MAX_TORPEDOES,
+        reloadTimer: 0,
+        cameraMode: 0, // 0 = terceira pessoa, 1 = periscópio
+        sonarCooldown: 0,
+        sonarPulse: null, // { mesh, age, maxAge }
+        orbitYaw: 0,
+        orbitPitch: 0.22,
+        isDragging: false,
+        lastPointerX: 0,
+        lastPointerY: 0,
+        toastTimer: 0,
+        time: 0
+      };
+
+      const input = {
+        forward: false,
+        backward: false,
+        left: false,
+        right: false,
+        up: false,
+        down: false
+      };
+
+      const el = {
+        canvas: document.getElementById('game-canvas'),
+        radar: document.getElementById('radar-canvas'),
+        periscope: document.getElementById('periscope-overlay'),
+        hudWave: document.getElementById('hud-wave'),
+        hudScore: document.getElementById('hud-score'),
+        hudDepth: document.getElementById('hud-depth'),
+        hudSpeed: document.getElementById('hud-speed'),
+        hudHpText: document.getElementById('hud-hp-text'),
+        hudHpBar: document.getElementById('hud-hp-bar'),
+        hudTorpedoes: document.getElementById('hud-torpedoes'),
+        hudReloadWrap: document.getElementById('hud-reload-wrap'),
+        hudReloadBar: document.getElementById('hud-reload-bar'),
+        toast: document.getElementById('toast-msg'),
+        screenStart: document.getElementById('screen-start'),
+        screenPause: document.getElementById('screen-pause'),
+        screenEnd: document.getElementById('screen-end'),
+        endBadge: document.getElementById('end-badge'),
+        endTitle: document.getElementById('end-title'),
+        endDesc: document.getElementById('end-desc'),
+        endScore: document.getElementById('end-score'),
+        endWave: document.getElementById('end-wave'),
+        btnMute: document.getElementById('btn-mute')
+      };
+
+      const radarCtx = el.radar.getContext('2d');
+
+      function showToast(msg, duration = 2.2) {
+        el.toast.firstElementChild.textContent = msg;
+        el.toast.classList.remove('opacity-0');
+        el.toast.classList.add('opacity-100');
+        state.toastTimer = duration;
+      }
+
+      // =========================================================
+      // 3. CENA THREE.JS, ILUMINAÇÃO E AMBIENTE SUBMARINO
+      // =========================================================
+      const scene = new THREE.Scene();
+      scene.background = new THREE.Color(0x04192c);
+      scene.fog = new THREE.FogExp2(0x052138, 0.0042);
+
+      const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.4, 950);
+
+      const renderer = new THREE.WebGLRenderer({
+        canvas: el.canvas,
+        antialias: true,
+        powerPreference: 'high-performance'
+      });
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.1;
+
+      // Iluminação submarina
+      const hemiLight = new THREE.HemisphereLight(0x5ec8ff, 0x051320, 0.95);
+      scene.add(hemiLight);
+
+      const sunLight = new THREE.DirectionalLight(0x9be2ff, 1.35);
+      sunLight.position.set(80, 220, 60);
+      scene.add(sunLight);
+
+      // Raios de luz volumétricos sutis vindos da superfície
+      const godRaysGroup = new THREE.Group();
+      const rayGeo = new THREE.ConeGeometry(28, 190, 12, 1, true);
+      const rayMat = new THREE.MeshBasicMaterial({
+        color: 0x58c7ff,
+        transparent: true,
+        opacity: 0.045,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending
+      });
+      for (let i = 0; i < 14; i++) {
+        const ray = new THREE.Mesh(rayGeo, rayMat);
+        ray.position.set(
+          (Math.random() - 0.5) * 420,
+          -45,
+          (Math.random() - 0.5) * 420
+        );
+        ray.rotation.z = (Math.random() - 0.5) * 0.16;
+        ray.rotation.x = (Math.random() - 0.5) * 0.16;
+        godRaysGroup.add(ray);
+      }
+      scene.add(godRaysGroup);
+
+      // Superfície do oceano com ondas animadas
+      const waterGeo = new THREE.PlaneGeometry(1400, 1400, 72, 72);
+      waterGeo.rotateX(-Math.PI / 2);
+      const waterBasePos = Float32Array.from(waterGeo.attributes.position.array);
+      const waterMat = new THREE.MeshStandardMaterial({
+        color: 0x0c4a6e,
+        emissive: 0x041d30,
+        roughness: 0.25,
+        metalness: 0.65,
+        transparent: true,
+        opacity: 0.82,
+        side: THREE.DoubleSide
+      });
+      const waterMesh = new THREE.Mesh(waterGeo, waterMat);
+      waterMesh.position.y = 4;
+      scene.add(waterMesh);
+
+      // Fundo do mar com relevo procedural
+      const seabedGeo = new THREE.PlaneGeometry(1400, 1400, 64, 64);
+      seabedGeo.rotateX(-Math.PI / 2);
+      const sPos = seabedGeo.attributes.position;
+      for (let i = 0; i < sPos.count; i++) {
+        const x = sPos.getX(i);
+        const z = sPos.getZ(i);
+        const dist = Math.hypot(x, z);
+        const h =
+          Math.sin(x * 0.025) * Math.cos(z * 0.025) * 7 +
+          Math.sin(x * 0.07 + z * 0.05) * 2.5 +
+          Math.max(0, (dist - 360) * 0.12);
+        sPos.setY(i, -92 + h);
+      }
+      seabedGeo.computeVertexNormals();
+      const seabedMat = new THREE.MeshStandardMaterial({
+        color: 0x0b2233,
+        roughness: 0.95,
+        metalness: 0.05
+      });
+      const seabed = new THREE.Mesh(seabedGeo, seabedMat);
+      scene.add(seabed);
+
+      // Recifes / rochas no fundo do mar
+      const rockMat = new THREE.MeshStandardMaterial({
+        color: 0x162b3a,
+        roughness: 0.9,
+        flatShading: true
+      });
+      for (let i = 0; i < 65; i++) {
+        const radius = 5 + Math.random() * 16;
+        const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(radius, 0), rockMat);
+        const angle = Math.random() * Math.PI * 2;
+        const r = 45 + Math.random() * 420;
+        rock.position.set(
+          Math.cos(angle) * r,
+          -90 + radius * 0.35,
+          Math.sin(angle) * r
+        );
+        rock.scale.set(1.2, 0.65 + Math.random() * 0.7, 1.1);
+        rock.rotation.set(Math.random() * 2, Math.random() * 2, Math.random() * 2);
+        scene.add(rock);
+      }
+
+      // =========================================================
+      // 4. CONSTRUÇÃO DO SUBMARINO DO JOGADOR (ESTILO NUCLEAR)
+      // =========================================================
+      function createSubmarineMesh({ isEnemy = false } = {}) {
+        const group = new THREE.Group();
+
+        const hullMat = new THREE.MeshStandardMaterial({
+          color: isEnemy ? 0x3b1f24 : 0x141b22,
+          roughness: 0.55,
+          metalness: 0.5
+        });
+        const accentMat = new THREE.MeshStandardMaterial({
+          color: isEnemy ? 0x7f1d1d : 0x26323d,
+          roughness: 0.6,
+          metalness: 0.4
+        });
+        const mastMat = new THREE.MeshStandardMaterial({
+          color: 0x334155,
+          roughness: 0.4,
+          metalness: 0.75
+        });
+
+        // Casco cilíndrico principal (eixo Z)
+        const hull = new THREE.Mesh(new THREE.CylinderGeometry(1.55, 1.55, 11.5, 24), hullMat);
+        hull.rotation.x = Math.PI / 2;
+        group.add(hull);
+
+        // Proa arredondada
+        const bow = new THREE.Mesh(new THREE.SphereGeometry(1.55, 24, 16), hullMat);
+        bow.scale.set(1, 1, 1.65);
+        bow.position.z = 5.75;
+        group.add(bow);
+
+        // Popa afilada
+        const stern = new THREE.Mesh(new THREE.ConeGeometry(1.55, 3.8, 24), hullMat);
+        stern.rotation.x = -Math.PI / 2;
+        stern.position.z = -7.5;
+        group.add(stern);
+
+        // Vela / Conning Tower alta
+        const sail = new THREE.Mesh(new THREE.BoxGeometry(1.25, 2.55, 4.4), accentMat);
+        sail.position.set(0, 2.25, 0.8);
+        group.add(sail);
+
+        // Leme de mergulho na vela (sail planes)
+        const sailPlane = new THREE.Mesh(new THREE.BoxGeometry(6.2, 0.22, 1.15), accentMat);
+        sailPlane.position.set(0, 2.35, 1.1);
+        group.add(sailPlane);
+
+        // Periscópio e mastros
+        const periscope = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 2.4, 10), mastMat);
+        periscope.position.set(0, 4.3, 1.35);
+        group.add(periscope);
+
+        const periscopeHead = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.22, 0.42), mastMat);
+        periscopeHead.position.set(0, 5.45, 1.45);
+        group.add(periscopeHead);
+
+        const mast2 = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 1.7, 8), mastMat);
+        mast2.position.set(0.28, 3.9, 0.2);
+        group.add(mast2);
+
+        // Estabilizadores traseiros (cruzeta)
+        const finH = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.2, 1.5), accentMat);
+        finH.position.set(0, 0, -7.8);
+        group.add(finH);
+
+        const finV = new THREE.Mesh(new THREE.BoxGeometry(0.2, 4.4, 1.5), accentMat);
+        finV.position.set(0, 0, -7.8);
+        group.add(finV);
+
+        // Hélice giratória
+        const propGroup = new THREE.Group();
+        propGroup.position.set(0, 0, -9.65);
+        const bladeGeo = new THREE.BoxGeometry(0.32, 1.9, 0.12);
+        for (let i = 0; i < 5; i++) {
+          const blade = new THREE.Mesh(bladeGeo, mastMat);
+          blade.rotation.z = (i * Math.PI * 2) / 5;
+          blade.position.y = Math.sin(blade.rotation.z) * 0.65;
+          blade.position.x = Math.cos(blade.rotation.z) * 0.65;
+          propGroup.add(blade);
+        }
+        group.add(propGroup);
+
+        // Luz de navegação sutil
+        const navLight = new THREE.Mesh(
+          new THREE.SphereGeometry(0.16, 8, 8),
+          new THREE.MeshBasicMaterial({ color: isEnemy ? 0xff4d4d : 0x38bdf8 })
+        );
+        navLight.position.set(0, 3.55, 1.5);
+        group.add(navLight);
+
+        return { group, propGroup };
+      }
+
+      const player = {
+        ...createSubmarineMesh({ isEnemy: false }),
+        pos: new THREE.Vector3(0, -25, 0),
+        yaw: 0,
+        speed: 0,
+        verticalSpeed: 0,
+        radius: 5.2
+      };
+      player.group.position.copy(player.pos);
+      scene.add(player.group);
+
+      // =========================================================
+      // 5. NAVIOS DE SUPERFÍCIE, SUBMARINOS INIMIGOS E MINAS
+      // =========================================================
+      const enemies = [];
+      const mines = [];
+      const torpedoes = [];
+      const particles = [];
+
+      function createSurfaceShipMesh() {
+        const group = new THREE.Group();
+        const hullMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.7, metalness: 0.35 });
+        const deckMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.8 });
+        const stripeMat = new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.6 });
+
+        const hull = new THREE.Mesh(new THREE.BoxGeometry(5.5, 3.4, 24), hullMat);
+        hull.position.y = 3.2;
+        group.add(hull);
+
+        const stripe = new THREE.Mesh(new THREE.BoxGeometry(5.65, 1.1, 23.6), stripeMat);
+        stripe.position.y = 1.9;
+        group.add(stripe);
+
+        const bridge = new THREE.Mesh(new THREE.BoxGeometry(3.6, 4.2, 5.2), deckMat);
+        bridge.position.set(0, 6.8, -1.5);
+        group.add(bridge);
+
+        const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.2, 6, 8), deckMat);
+        mast.position.set(0, 11.2, -1.5);
+        group.add(mast);
+
+        return group;
+      }
+
+      function createMineMesh() {
+        const group = new THREE.Group();
+        const mat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.5, metalness: 0.7 });
+        const sphere = new THREE.Mesh(new THREE.SphereGeometry(1.6, 12, 12), mat);
+        group.add(sphere);
+        const spikeGeo = new THREE.ConeGeometry(0.25, 1.1, 6);
+        const dirs = [
+          [1,0,0], [-1,0,0], [0,1,0], [0,-1,0], [0,0,1], [0,0,-1]
+        ];
+        dirs.forEach(([x, y, z]) => {
+          const spike = new THREE.Mesh(spikeGeo, mat);
+          spike.position.set(x * 1.8, y * 1.8, z * 1.8);
+          spike.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(x, y, z));
+          group.add(spike);
+        });
+        return group;
+      }
+
+      function clearEntities() {
+        enemies.forEach(e => scene.remove(e.group));
+        enemies.length = 0;
+        mines.forEach(m => scene.remove(m.mesh));
+        mines.length = 0;
+        torpedoes.forEach(t => scene.remove(t.mesh));
+        torpedoes.length = 0;
+      }
+
+      function spawnWave(waveNum) {
+        clearEntities();
+
+        const shipCount = Math.min(4, 1 + Math.floor(waveNum * 0.8));
+        const subCount = Math.min(4, waveNum);
+        const mineCount = Math.min(18, 5 + waveNum * 2);
+
+        for (let i = 0; i < shipCount; i++) {
+          const mesh = createSurfaceShipMesh();
+          const angle = Math.random() * Math.PI * 2;
+          const dist = 120 + Math.random() * 140;
+          mesh.position.set(Math.cos(angle) * dist, 1.2, Math.sin(angle) * dist);
+          scene.add(mesh);
+          enemies.push({
+            type: 'ship',
+            group: mesh,
+            hp: 65 + waveNum * 15,
+            maxHp: 65 + waveNum * 15,
+            yaw: Math.random() * Math.PI * 2,
+            speed: 5.5 + waveNum * 0.5,
+            fireTimer: 4 + Math.random() * 5,
+            radius: 10
+          });
+        }
+
+        for (let i = 0; i < subCount; i++) {
+          const sub = createSubmarineMesh({ isEnemy: true });
+          const angle = Math.random() * Math.PI * 2;
+          const dist = 140 + Math.random() * 150;
+          sub.group.position.set(
+            Math.cos(angle) * dist,
+            -18 - Math.random() * 48,
+            Math.sin(angle) * dist
+          );
+          scene.add(sub.group);
+          enemies.push({
+            type: 'sub',
+            group: sub.group,
+            propGroup: sub.propGroup,
+            hp: 80 + waveNum * 20,
+            maxHp: 80 + waveNum * 20,
+            yaw: Math.random() * Math.PI * 2,
+            speed: 7.5 + waveNum * 0.6,
+            fireTimer: 3.5 + Math.random() * 4.5,
+            radius: 6.5
+          });
+        }
+
+        for (let i = 0; i < mineCount; i++) {
+          const mesh = createMineMesh();
+          const angle = Math.random() * Math.PI * 2;
+          const dist = 55 + Math.random() * 250;
+          mesh.position.set(
+            Math.cos(angle) * dist,
+            -12 - Math.random() * 68,
+            Math.sin(angle) * dist
+          );
+          scene.add(mesh);
+          mines.push({ mesh, radius: 2.3 });
+        }
+
+        showToast(`Onda ${waveNum} — Alvos detectados no setor`, 2.8);
+      }
+
+      // =========================================================
+      // 6. TORPEDOS, PARTÍCULAS E SONAR ATIVO 3D
+      // =========================================================
+      function spawnExplosion(pos, color = 0xff9d3b, count = 26, scale = 1) {
+        sound.playExplosion(scale);
+        const geo = new THREE.SphereGeometry(0.42 * scale, 6, 6);
+        for (let i = 0; i < count; i++) {
+          const mat = new THREE.MeshBasicMaterial({
+            color: i % 3 === 0 ? 0xfff3b0 : color,
+            transparent: true,
+            opacity: 1
+          });
+          const m = new THREE.Mesh(geo, mat);
+          m.position.copy(pos);
+          const vel = new THREE.Vector3(
+            (Math.random() - 0.5) * 26 * scale,
+            (Math.random() - 0.5) * 22 * scale,
+            (Math.random() - 0.5) * 26 * scale
+          );
+          scene.add(m);
+          particles.push({ mesh: m, vel, life: 0.7 + Math.random() * 0.65, maxLife: 1.35 });
+        }
+      }
+
+      function fireTorpedo(fromPlayer = true, origin = null, yaw = 0, targetPos = null) {
+        if (fromPlayer) {
+          if (state.mode !== 'playing' || state.torpedoes <= 0) return;
+          state.torpedoes--;
+          sound.playTorpedo();
+        }
+
+        const mesh = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.22, 0.22, 3.2, 8).rotateX(Math.PI / 2),
+          new THREE.MeshStandardMaterial({
+            color: fromPlayer ? 0xfbbf24 : 0xf87171,
+            emissive: fromPlayer ? 0xd97706 : 0xdc2626,
+            emissiveIntensity: 0.7
+          })
+        );
+
+        const dir = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw));
+        if (targetPos && origin) {
+          dir.copy(targetPos).sub(origin).normalize();
+        }
+
+        const startPos = origin ? origin.clone().addScaledVector(dir, 7.5) : player.pos.clone();
+        mesh.position.copy(startPos);
+        mesh.lookAt(startPos.clone().add(dir));
+        scene.add(mesh);
+
+        torpedoes.push({
+          mesh,
+          vel: dir.multiplyScalar(fromPlayer ? 56 : 30),
+          fromPlayer,
+          life: 6.5,
+          bubbleTimer: 0
+        });
+      }
+
+      function triggerSonarPulse() {
+        if (state.mode !== 'playing' || state.sonarCooldown > 0) return;
+        state.sonarCooldown = 5.5;
+        sound.playSonar();
+
+        if (state.sonarPulse) {
+          scene.remove(state.sonarPulse.mesh);
+        }
+        const geo = new THREE.RingGeometry(0.95, 1.0, 48);
+        geo.rotateX(-Math.PI / 2);
+        const mat = new THREE.MeshBasicMaterial({
+          color: 0x38bdf8,
+          side: THREE.DoubleSide,
+          transparent: true,
+          opacity: 0.75,
+          depthWrite: false
+        });
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.position.copy(player.pos);
+        scene.add(mesh);
+
+        state.sonarPulse = { mesh, age: 0, maxAge: 2.6 };
+        showToast('Pulso de Sonar Ativo — Inimigos destacados', 1.8);
+      }
+
+      // =========================================================
+      // 7. CONTROLES (TECLADO, MOUSE ÓRBITA E TOUCH)
+      // =========================================================
+      function setMode(newMode) {
+        state.mode = newMode;
+        el.screenStart.classList.toggle('hidden', newMode !== 'start');
+        el.screenPause.classList.toggle('hidden', newMode !== 'paused');
+        el.screenEnd.classList.toggle('hidden', newMode !== 'gameover' && newMode !== 'victory');
+
+        if (newMode === 'gameover') {
+          el.endBadge.className = 'inline-block px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider mb-3 bg-rose-500/20 text-rose-300 border border-rose-400/30';
+          el.endBadge.textContent = 'Casco Comprometido';
+          el.endTitle.textContent = 'Fim de Jogo';
+          el.endDesc.textContent = 'Seu submarino foi destruído em combate.';
+          el.endScore.textContent = state.score;
+          el.endWave.textContent = state.wave;
+        } else if (newMode === 'victory') {
+          el.endBadge.className = 'inline-block px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider mb-3 bg-emerald-500/20 text-emerald-300 border border-emerald-400/30';
+          el.endBadge.textContent = 'Setor Seguro';
+          el.endTitle.textContent = 'Vitória Naval!';
+          el.endDesc.textContent = 'Todas as ondas inimigas foram neutralizadas com sucesso.';
+          el.endScore.textContent = state.score;
+          el.endWave.textContent = state.wave;
+        }
+      }
+
+      function startNewGame() {
+        sound.init();
+        sound.setMuted(sound.muted);
+        state.wave = 1;
+        state.score = 0;
+        state.hp = state.maxHp;
+        state.torpedoes = MAX_TORPEDOES;
+        state.reloadTimer = 0;
+        state.sonarCooldown = 0;
+        player.pos.set(0, -25, 0);
+        player.yaw = 0;
+        player.speed = 0;
+        player.verticalSpeed = 0;
+        spawnWave(1);
+        setMode('playing');
+      }
+
+      window.addEventListener('keydown', (e) => {
+        const k = e.key.toLowerCase();
+        if (k === 'w' || e.key === 'ArrowUp') input.forward = true;
+        if (k === 's' || e.key === 'ArrowDown') input.backward = true;
+        if (k === 'a' || e.key === 'ArrowLeft') input.left = true;
+        if (k === 'd' || e.key === 'ArrowRight') input.right = true;
+        if (k === 'q' || k === 'r') input.up = true;
+        if (k === 'e' || k === 'f') input.down = true;
+        if (e.code === 'Space') {
+          e.preventDefault();
+          fireTorpedo(true, player.pos, player.yaw);
+        }
+        if (k === 'c') {
+          state.cameraMode = (state.cameraMode + 1) % 2;
+          el.periscope.classList.toggle('active', state.cameraMode === 1);
+        }
+        if (k === 'p') triggerSonarPulse();
+        if (e.key === 'Escape') {
+          if (state.mode === 'playing') setMode('paused');
+          else if (state.mode === 'paused') setMode('playing');
+        }
+      });
+
+      window.addEventListener('keyup', (e) => {
+        const k = e.key.toLowerCase();
+        if (k === 'w' || e.key === 'ArrowUp') input.forward = false;
+        if (k === 's' || e.key === 'ArrowDown') input.backward = false;
+        if (k === 'a' || e.key === 'ArrowLeft') input.left = false;
+        if (k === 'd' || e.key === 'ArrowRight') input.right = false;
+        if (k === 'q' || k === 'r') input.up = false;
+        if (k === 'e' || k === 'f') input.down = false;
+      });
+
+      // Órbita de câmera por arraste
+      el.canvas.addEventListener('pointerdown', (e) => {
+        state.isDragging = true;
+        state.lastPointerX = e.clientX;
+        state.lastPointerY = e.clientY;
+      });
+      window.addEventListener('pointermove', (e) => {
+        if (!state.isDragging) return;
+        const dx = e.clientX - state.lastPointerX;
+        const dy = e.clientY - state.lastPointerY;
+        state.lastPointerX = e.clientX;
+        state.lastPointerY = e.clientY;
+        state.orbitYaw -= dx * 0.006;
+        state.orbitPitch = Math.max(-0.45, Math.min(0.95, state.orbitPitch + dy * 0.005));
+      });
+      window.addEventListener('pointerup', () => {
+        state.isDragging = false;
+      });
+
+      // Botões touch
+      document.querySelectorAll('[data-ctrl]').forEach((btn) => {
+        const ctrl = btn.dataset.ctrl;
+        const on = (e) => { e.preventDefault(); input[ctrl] = true; btn.classList.add('pressed'); };
+        const off = (e) => { e.preventDefault(); input[ctrl] = false; btn.classList.remove('pressed'); };
+        btn.addEventListener('pointerdown', on);
+        btn.addEventListener('pointerup', off);
+        btn.addEventListener('pointerleave', off);
+        btn.addEventListener('pointercancel', off);
+      });
+      document.getElementById('touch-fire').addEventListener('click', () => fireTorpedo(true, player.pos, player.yaw));
+      document.getElementById('touch-sonar').addEventListener('click', triggerSonarPulse);
+
+      // Botões de UI
+      document.getElementById('btn-start').addEventListener('click', startNewGame);
+      document.getElementById('btn-resume').addEventListener('click', () => setMode('playing'));
+      document.getElementById('btn-restart-pause').addEventListener('click', startNewGame);
+      document.getElementById('btn-restart-end').addEventListener('click', startNewGame);
+      document.getElementById('btn-pause').addEventListener('click', () => {
+        if (state.mode === 'playing') setMode('paused');
+      });
+      document.getElementById('btn-cam').addEventListener('click', () => {
+        state.cameraMode = (state.cameraMode + 1) % 2;
+        el.periscope.classList.toggle('active', state.cameraMode === 1);
+      });
+      document.getElementById('btn-sonar').addEventListener('click', triggerSonarPulse);
+      document.getElementById('btn-mute').addEventListener('click', () => {
+        sound.init();
+        sound.setMuted(!sound.muted);
+        el.btnMute.textContent = sound.muted ? 'Mudo' : 'Som';
+      });
+
+      // =========================================================
+      // 8. RADAR / SONAR 2D E HUD
+      // =========================================================
+      function drawRadar() {
+        const w = el.radar.width;
+        const h = el.radar.height;
+        const cx = w / 2;
+        const cy = h / 2;
+        const r = w / 2 - 6;
+        const range = 280;
+
+        radarCtx.clearRect(0, 0, w, h);
+        radarCtx.fillStyle = 'rgba(3, 18, 32, 0.92)';
+        radarCtx.beginPath();
+        radarCtx.arc(cx, cy, r, 0, Math.PI * 2);
+        radarCtx.fill();
+
+        radarCtx.strokeStyle = 'rgba(56, 189, 248, 0.25)';
+        radarCtx.lineWidth = 1;
+        [0.33, 0.66, 1].forEach((f) => {
+          radarCtx.beginPath();
+          radarCtx.arc(cx, cy, r * f, 0, Math.PI * 2);
+          radarCtx.stroke();
+        });
+
+        // Varredura
+        const sweepAngle = state.time * 1.6;
+        const grad = radarCtx.createRadialGradient(cx, cy, 0, cx, cy, r);
+        grad.addColorStop(0, 'rgba(56, 189, 248, 0.28)');
+        grad.addColorStop(1, 'rgba(56, 189, 248, 0)');
+        radarCtx.fillStyle = grad;
+        radarCtx.beginPath();
+        radarCtx.moveTo(cx, cy);
+        radarCtx.arc(cx, cy, r, sweepAngle - 0.55, sweepAngle);
+        radarCtx.closePath();
+        radarCtx.fill();
+
+        // Inimigos relativos ao jogador
+        enemies.forEach((e) => {
+          const dx = e.group.position.x - player.pos.x;
+          const dz = e.group.position.z - player.pos.z;
+          const cos = Math.cos(-player.yaw);
+          const sin = Math.sin(-player.yaw);
+          const rx = (dx * cos - dz * sin) / range;
+          const rz = (dx * sin + dz * cos) / range;
+          const dist = Math.hypot(rx, rz);
+          if (dist <= 1.05) {
+            const px = cx + rx * r;
+            const py = cy - rz * r;
+            radarCtx.fillStyle = e.type === 'ship' ? '#fb7185' : '#f59e0b';
+            radarCtx.beginPath();
+            radarCtx.arc(px, py, 3.6, 0, Math.PI * 2);
+            radarCtx.fill();
+          }
+        });
+
+        // Jogador no centro
+        radarCtx.fillStyle = '#38bdf8';
+        radarCtx.beginPath();
+        radarCtx.arc(cx, cy, 4, 0, Math.PI * 2);
+        radarCtx.fill();
+      }
+
+      function updateHUD() {
+        const depth = Math.max(0, Math.round(4 - player.pos.y));
+        const knots = Math.round(Math.abs(player.speed) * 1.45);
+        el.hudWave.textContent = state.wave;
+        el.hudScore.textContent = state.score;
+        el.hudDepth.textContent = `${depth}m`;
+        el.hudSpeed.textContent = `${knots} kt`;
+
+        const hpPct = Math.max(0, Math.round((state.hp / state.maxHp) * 100));
+        el.hudHpText.textContent = `${hpPct}%`;
+        el.hudHpBar.style.width = `${hpPct}%`;
+
+        el.hudTorpedoes.textContent = `${state.torpedoes}/${MAX_TORPEDOES}`;
+        if (state.torpedoes < MAX_TORPEDOES) {
+          el.hudReloadWrap.classList.remove('hidden');
+          el.hudReloadBar.style.width = `${Math.round((state.reloadTimer / TORPEDO_RELOAD_TIME) * 100)}%`;
+        } else {
+          el.hudReloadWrap.classList.add('hidden');
+        }
+      }
+
+      // =========================================================
+      // 9. LOOP PRINCIPAL DE ATUALIZAÇÃO E RENDERIZAÇÃO
+      // =========================================================
+      let lastTime = performance.now();
+
+      function animate(now) {
+        requestAnimationFrame(animate);
+        const dt = Math.min(0.05, (now - lastTime) / 1000);
+        lastTime = now;
+        state.time += dt;
+
+        // Ondas animadas na superfície
+        const wPos = waterGeo.attributes.position;
+        for (let i = 0; i < wPos.count; i++) {
+          const bx = waterBasePos[i * 3];
+          const bz = waterBasePos[i * 3 + 2];
+          wPos.setY(i, Math.sin(bx * 0.04 + state.time * 1.8) * 1.1 + Math.cos(bz * 0.04 + state.time * 1.4) * 0.8);
+        }
+        wPos.needsUpdate = true;
+
+        if (state.toastTimer > 0) {
+          state.toastTimer -= dt;
+          if (state.toastTimer <= 0) el.toast.classList.remove('opacity-100');
+        }
+
+        if (state.mode === 'playing') {
+          // Recarga automática de torpedos
+          if (state.torpedoes < MAX_TORPEDOES) {
+            state.reloadTimer += dt;
+            if (state.reloadTimer >= TORPEDO_RELOAD_TIME) {
+              state.reloadTimer = 0;
+              state.torpedoes++;
+            }
+          }
+          if (state.sonarCooldown > 0) state.sonarCooldown = Math.max(0, state.sonarCooldown - dt);
+
+          // Física do submarino do jogador
+          const accel = input.forward ? 22 : input.backward ? -16 : 0;
+          player.speed += accel * dt;
+          player.speed *= Math.pow(0.45, dt);
+          player.speed = Math.max(-14, Math.min(30, player.speed));
+
+          const turnRate = 1.15;
+          if (input.left) player.yaw += turnRate * dt;
+          if (input.right) player.yaw -= turnRate * dt;
+
+          const targetVert = (input.up ? 11 : 0) - (input.down ? 11 : 0);
+          player.verticalSpeed += (targetVert - player.verticalSpeed) * Math.min(1, dt * 4);
+
+          player.pos.x += Math.sin(player.yaw) * player.speed * dt;
+          player.pos.z += Math.cos(player.yaw) * player.speed * dt;
+          player.pos.y += player.verticalSpeed * dt;
+
+          // Limites de profundidade e mapa
+          player.pos.y = Math.max(-80, Math.min(1.5, player.pos.y));
+          const distFromCenter = Math.hypot(player.pos.x, player.pos.z);
+          if (distFromCenter > WORLD_RADIUS) {
+            const scale = WORLD_RADIUS / distFromCenter;
+            player.pos.x *= scale;
+            player.pos.z *= scale;
+          }
+
+          player.group.position.copy(player.pos);
+          player.group.rotation.set(
+            -player.verticalSpeed * 0.025,
+            player.yaw,
+            (input.left ? 0.14 : input.right ? -0.14 : 0)
+          );
+          player.propGroup.rotation.z += (0.4 + Math.abs(player.speed) * 0.9) * dt * 12;
+
+          sound.updateEngine(player.speed / 30, true);
+
+          // Pulso do sonar 3D
+          if (state.sonarPulse) {
+            state.sonarPulse.age += dt;
+            const p = state.sonarPulse.age / state.sonarPulse.maxAge;
+            const scale = 8 + p * 230;
+            state.sonarPulse.mesh.scale.set(scale, 1, scale);
+            state.sonarPulse.mesh.position.copy(player.pos);
+            state.sonarPulse.mesh.material.opacity = Math.max(0, (1 - p) * 0.7);
+            if (p >= 1) {
+              scene.remove(state.sonarPulse.mesh);
+              state.sonarPulse = null;
+            }
+          }
+
+          // IA dos inimigos
+          for (let i = enemies.length - 1; i >= 0; i--) {
+            const e = enemies[i];
+            const toPlayer = player.pos.clone().sub(e.group.position);
+            const dist = toPlayer.length();
+            const desiredYaw = Math.atan2(toPlayer.x, toPlayer.z);
+
+            let diff = desiredYaw - e.yaw;
+            while (diff > Math.PI) diff -= Math.PI * 2;
+            while (diff < -Math.PI) diff += Math.PI * 2;
+            e.yaw += Math.sign(diff) * Math.min(Math.abs(diff), 0.55 * dt);
+
+            e.group.position.x += Math.sin(e.yaw) * e.speed * dt;
+            e.group.position.z += Math.cos(e.yaw) * e.speed * dt;
+            if (e.type === 'sub') {
+              const targetY = Math.max(-72, Math.min(-14, player.pos.y + Math.sin(state.time + i) * 12));
+              e.group.position.y += (targetY - e.group.position.y) * dt * 0.5;
+              if (e.propGroup) e.propGroup.rotation.z += dt * 10;
+            } else {
+              e.group.position.y = 1.2 + Math.sin(state.time * 1.6 + i) * 0.5;
+            }
+            e.group.rotation.y = e.yaw;
+
+            e.fireTimer -= dt;
+            if (e.fireTimer <= 0 && dist < 210) {
+              e.fireTimer = 4.5 + Math.random() * 4;
+              fireTorpedo(false, e.group.position, e.yaw, player.pos);
+            }
+          }
+
+          // Minas subaquáticas
+          for (let i = mines.length - 1; i >= 0; i--) {
+            const m = mines[i];
+            m.mesh.rotation.y += dt * 0.4;
+            if (m.mesh.position.distanceTo(player.pos) < player.radius + m.radius) {
+              spawnExplosion(m.mesh.position, 0xf97316, 28, 1.2);
+              scene.remove(m.mesh);
+              mines.splice(i, 1);
+              state.hp -= 24;
+              showToast('Colisão com mina subaquática!', 1.8);
+            }
+          }
+
+          // Torpedos
+          for (let i = torpedoes.length - 1; i >= 0; i--) {
+            const t = torpedoes[i];
+            t.life -= dt;
+            t.mesh.position.addScaledVector(t.vel, dt);
+
+            t.bubbleTimer -= dt;
+            if (t.bubbleTimer <= 0) {
+              t.bubbleTimer = 0.06;
+              const b = new THREE.Mesh(
+                new THREE.SphereGeometry(0.22, 5, 5),
+                new THREE.MeshBasicMaterial({ color: 0xbae6fd, transparent: true, opacity: 0.65 })
+              );
+              b.position.copy(t.mesh.position);
+              scene.add(b);
+              particles.push({ mesh: b, vel: new THREE.Vector3(0, 2.2, 0), life: 0.55, maxLife: 0.55 });
+            }
+
+            let hit = false;
+            if (t.fromPlayer) {
+              for (let j = enemies.length - 1; j >= 0; j--) {
+                const e = enemies[j];
+                if (t.mesh.position.distanceTo(e.group.position) < e.radius + 2.4) {
+                  e.hp -= 45;
+                  spawnExplosion(t.mesh.position, 0xfbbf24, 18, 0.85);
+                  hit = true;
+                  if (e.hp <= 0) {
+                    spawnExplosion(e.group.position, 0xff5722, 42, 1.7);
+                    scene.remove(e.group);
+                    enemies.splice(j, 1);
+                    state.score += e.type === 'ship' ? 250 : 350;
+                    showToast(e.type === 'ship' ? 'Navio inimigo afundado!' : 'Submarino inimigo destruído!', 2);
+                  }
+                  break;
+                }
+              }
+            } else if (t.mesh.position.distanceTo(player.pos) < player.radius + 1.8) {
+              spawnExplosion(t.mesh.position, 0xef4444, 24, 1.1);
+              state.hp -= 18;
+              hit = true;
+              showToast('Impacto de torpedo inimigo!', 1.8);
+            }
+
+            if (hit || t.life <= 0 || t.mesh.position.y < -95) {
+              scene.remove(t.mesh);
+              torpedoes.splice(i, 1);
+            }
+          }
+
+          // Checagem de fim de jogo / próxima onda
+          if (state.hp <= 0) {
+            state.hp = 0;
+            spawnExplosion(player.pos, 0xff4500, 55, 2.0);
+            sound.updateEngine(0, false);
+            setMode('gameover');
+          } else if (enemies.length === 0) {
+            if (state.wave >= MAX_WAVE) {
+              sound.updateEngine(0, false);
+              setMode('victory');
+            } else {
+              state.wave++;
+              state.hp = Math.min(state.maxHp, state.hp + 25);
+              spawnWave(state.wave);
+            }
+          }
+        } else {
+          sound.updateEngine(0, false);
+        }
+
+        // Partículas
+        for (let i = particles.length - 1; i >= 0; i--) {
+          const p = particles[i];
+          p.life -= dt;
+          p.mesh.position.addScaledVector(p.vel, dt);
+          p.mesh.material.opacity = Math.max(0, p.life / p.maxLife);
+          if (p.life <= 0) {
+            scene.remove(p.mesh);
+            particles.splice(i, 1);
+          }
+        }
+
+        // Câmera (terceira pessoa suave ou periscópio)
+        if (state.cameraMode === 1) {
+          const fwd = new THREE.Vector3(Math.sin(player.yaw), 0, Math.cos(player.yaw));
+          const camPos = player.pos.clone().add(new THREE.Vector3(0, 5.4, 0)).addScaledVector(fwd, 1.4);
+          camera.position.lerp(camPos, Math.min(1, dt * 12));
+          camera.lookAt(camPos.clone().addScaledVector(fwd, 45));
+        } else {
+          const dist = 24;
+          const yawTotal = player.yaw + Math.PI + state.orbitYaw;
+          const offset = new THREE.Vector3(
+            Math.sin(yawTotal) * Math.cos(state.orbitPitch) * dist,
+            Math.sin(state.orbitPitch) * dist + 4.5,
+            Math.cos(yawTotal) * Math.cos(state.orbitPitch) * dist
+          );
+          const desiredCam = player.pos.clone().add(offset);
+          desiredCam.y = Math.max(-84, Math.min(18, desiredCam.y));
+          camera.position.lerp(desiredCam, Math.min(1, dt * 6.5));
+          camera.lookAt(player.pos.clone().add(new THREE.Vector3(0, 1.2, 0)));
+        }
+
+        updateHUD();
+        drawRadar();
+        renderer.render(scene, camera);
+      }
+
+      window.addEventListener('resize', () => {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+      });
+
+      window.onload = function () {
+        requestAnimationFrame(animate);
+      };
+    })();
+  </script>
+</body>
+</html>

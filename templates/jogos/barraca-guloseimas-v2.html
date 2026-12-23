@@ -1,0 +1,555 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Barraca da Praça — Guloseimas & Espetinhos</title>
+  <style>
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%;
+      overflow: hidden; background: #2b163b;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    }
+    canvas { display: block; width: 100vw; height: 100vh; touch-action: none; }
+
+    .hud {
+      position: fixed; top: 10px; left: 10px; right: 10px;
+      display: flex; justify-content: space-between; align-items: center;
+      pointer-events: none; z-index: 20; gap: 8px; flex-wrap: wrap;
+    }
+    .hud-group { display: flex; gap: 8px; pointer-events: auto; align-items: center; }
+    .pill {
+      background: rgba(255, 250, 236, 0.96); color: #2b163b;
+      border: 2.5px solid #e11d48; border-radius: 999px;
+      padding: 6px 12px; font-weight: 900; font-size: 13px;
+      box-shadow: 0 3px 0 rgba(0,0,0,0.28);
+    }
+    .btn-icon {
+      width: 44px; height: 44px; border-radius: 14px;
+      background: #fde047; color: #2b163b; border: 2.5px solid #9f1239;
+      font-size: 20px; display: inline-flex; align-items: center; justify-content: center;
+      cursor: pointer; box-shadow: 0 3px 0 #9f1239;
+    }
+    .btn-icon:active { transform: translateY(2px); box-shadow: 0 1px 0 #9f1239; }
+    .btn-icon.active { background: #22d3ee; color: #083344; border-color: #0e7490; box-shadow: 0 3px 0 #0e7490; }
+
+    /* Joystick virtual (canto inferior esquerdo) */
+    .joy-zone {
+      position: fixed; left: 16px; bottom: 16px;
+      width: 124px; height: 124px; z-index: 25;
+      touch-action: none;
+    }
+    .joy-base {
+      width: 100%; height: 100%; border-radius: 50%;
+      background: rgba(255, 250, 236, 0.25);
+      border: 3px solid rgba(253, 224, 71, 0.9);
+      box-shadow: inset 0 0 18px rgba(0,0,0,0.3), 0 6px 16px rgba(0,0,0,0.3);
+      position: relative;
+    }
+    .joy-knob {
+      width: 54px; height: 54px; border-radius: 50%;
+      background: radial-gradient(circle at 35% 30%, #fda4af, #e11d48);
+      border: 3px solid #4c0519;
+      box-shadow: 0 4px 10px rgba(0,0,0,0.4);
+      position: absolute; left: 50%; top: 50%;
+      transform: translate(-50%, -50%);
+      pointer-events: none;
+    }
+
+    /* Botões com ícones (canto inferior direito) */
+    .pad-actions {
+      position: fixed; right: 14px; bottom: 14px;
+      display: grid; grid-template-columns: repeat(3, 52px); gap: 6px;
+      z-index: 25; max-width: 54vw;
+    }
+    .act-btn {
+      width: 52px; height: 52px; border-radius: 16px;
+      background: rgba(255, 250, 236, 0.96);
+      border: 2.5px solid #9f1239;
+      font-size: 21px; display: flex; align-items: center; justify-content: center;
+      cursor: pointer; box-shadow: 0 4px 0 #9f1239;
+    }
+    .act-btn:active { transform: translateY(2px); box-shadow: 0 2px 0 #9f1239; }
+    .act-btn.active { background: #fde047; transform: translateY(-2px); box-shadow: 0 6px 0 #9f1239; }
+    .act-btn.deliver { background: #34d399; border-color: #065f46; box-shadow: 0 4px 0 #065f46; }
+
+    .toast {
+      position: fixed; top: 64px; left: 50%; transform: translateX(-50%);
+      background: rgba(15, 23, 42, 0.9); color: #fff; padding: 6px 16px;
+      border-radius: 999px; font-weight: 800; font-size: 14px;
+      opacity: 0; pointer-events: none; transition: opacity 0.2s; z-index: 30;
+    }
+    .toast.show { opacity: 1; }
+  </style>
+</head>
+<body>
+  <canvas id="c"></canvas>
+
+  <div class="hud">
+    <div class="hud-group">
+      <div class="pill" id="hud-combo">🔥 0</div>
+      <div class="pill" id="hud-served">🧾 0</div>
+      <div class="pill" id="hud-score">💰 0</div>
+      <div class="pill" id="hud-lives">❤️❤️❤️</div>
+    </div>
+    <div class="hud-group">
+      <button class="btn-icon" id="btn-sound" title="Som">🔊</button>
+      <button class="btn-icon" id="btn-reset" title="Reiniciar">🔄</button>
+      <button class="btn-icon" id="btn-lang" title="Idioma">🌐</button>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <!-- Joystick virtual -->
+  <div class="joy-zone" id="joy-zone" aria-label="Joystick">
+    <div class="joy-base">
+      <div class="joy-knob" id="joy-knob"></div>
+    </div>
+  </div>
+
+  <!-- Botões com ícones: estações + entregar -->
+  <div class="pad-actions" aria-label="Estações">
+    <button class="act-btn active" data-item="cotton" title="Algodão doce">🍭</button>
+    <button class="act-btn" data-item="sweet_pop" title="Pipoca doce">🍿</button>
+    <button class="act-btn" data-item="salt_pop" title="Pipoca salgada">🧂</button>
+    <button class="act-btn" data-item="apple" title="Maçã do amor">🍎</button>
+    <button class="act-btn" data-item="pamonha" title="Pamonha">🌽</button>
+    <button class="act-btn" data-item="pacoca" title="Paçoquinha">🥜</button>
+    <button class="act-btn" data-item="rice_pudding" title="Arroz doce">🍨</button>
+    <button class="act-btn" data-item="chicken_skewer" title="Espetinho de frango">🍗</button>
+    <button class="act-btn" data-item="beef_skewer" title="Espetinho de carne">🥩</button>
+    <button class="act-btn" data-item="balloon" title="Balões">🎈</button>
+    <button class="act-btn deliver" id="btn-serve" title="Entregar" style="grid-column: span 2; width: auto;">🛎️</button>
+  </div>
+
+  <script>
+  (() => {
+    const STORAGE_KEY = "barraca_guloseimas_v2";
+    const LANGS = ["pt", "en", "es"];
+    const ITEMS = [
+      { id: "cotton", icon: "🍭", color: "#f472b6", glow: "#fbcfe8", pts: 20 },
+      { id: "sweet_pop", icon: "🍿", color: "#fbbf24", glow: "#fef08a", pts: 15 },
+      { id: "salt_pop", icon: "🧂", color: "#e2e8f0", glow: "#f8fafc", pts: 15 },
+      { id: "apple", icon: "🍎", color: "#ef4444", glow: "#fca5a5", pts: 25 },
+      { id: "pamonha", icon: "🌽", color: "#eab308", glow: "#fef9c3", pts: 22 },
+      { id: "pacoca", icon: "🥜", color: "#b45309", glow: "#fde68a", pts: 18 },
+      { id: "rice_pudding", icon: "🍨", color: "#f8fafc", glow: "#ffe4e6", pts: 22 },
+      { id: "chicken_skewer", icon: "🍗", color: "#f59e0b", glow: "#ffedd5", pts: 28 },
+      { id: "beef_skewer", icon: "🥩", color: "#dc2626", glow: "#fee2e2", pts: 30 },
+      { id: "balloon", icon: "🎈", color: "#38bdf8", glow: "#e0f2fe", pts: 24 }
+    ];
+
+    let langIdx = 0;
+    let soundOn = true;
+    let audioCtx = null;
+
+    const canvas = document.getElementById("c");
+    const ctx = canvas.getContext("2d");
+    let W = 0, H = 0, dpr = 1;
+
+    let selectedItem = "cotton";
+    let score = 0;
+    let served = 0;
+    let combo = 0;
+    let lives = 3;
+    let spawnTimer = 0;
+
+    const tray = { x: 0, y: 0, w: 188, h: 24, basket: [] };
+    let joyAxis = 0;
+    let joyPointerId = null;
+    const keys = { left: false, right: false };
+
+    const falling = [];
+    const customers = [];
+    const particles = [];
+
+    const joyZone = document.getElementById("joy-zone");
+    const joyKnob = document.getElementById("joy-knob");
+    const MAX_KNOB = 34;
+
+    function itemMeta(id) {
+      return ITEMS.find(i => i.id === id) || ITEMS[0];
+    }
+
+    function toast(msg) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.classList.add("show");
+      clearTimeout(toast._t);
+      toast._t = setTimeout(() => el.classList.remove("show"), 1000);
+    }
+
+    function playTone(freq, type = "triangle", dur = 0.08, vol = 0.06) {
+      if (!soundOn) return;
+      try {
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const o = audioCtx.createOscillator();
+        const g = audioCtx.createGain();
+        o.type = type;
+        o.frequency.value = freq;
+        g.gain.setValueAtTime(vol, audioCtx.currentTime);
+        g.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + dur);
+        o.connect(g); g.connect(audioCtx.destination);
+        o.start(); o.stop(audioCtx.currentTime + dur);
+      } catch (_) {}
+    }
+
+    function spawnParticles(x, y, color, count = 12) {
+      for (let i = 0; i < count; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const sp = 1.2 + Math.random() * 3.4;
+        particles.push({
+          x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 1.4,
+          r: 2.5 + Math.random() * 3.8, color, life: 1
+        });
+      }
+    }
+
+    function saveState() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify({ score, served, langIdx }));
+      } catch (_) {}
+    }
+
+    function loadState() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) return;
+        const d = JSON.parse(raw);
+        if (typeof d.score === "number") score = d.score;
+        if (typeof d.served === "number") served = d.served;
+        if (typeof d.langIdx === "number") langIdx = d.langIdx % LANGS.length;
+      } catch (_) {}
+    }
+
+    function updateHUD() {
+      document.getElementById("hud-combo").textContent = `🔥 ${combo}`;
+      document.getElementById("hud-served").textContent = `🧾 ${served}`;
+      document.getElementById("hud-score").textContent = `💰 ${score}`;
+      document.getElementById("hud-lives").textContent = "❤️".repeat(Math.max(0, lives)) || "💔";
+    }
+
+    function seedCustomers() {
+      customers.length = 0;
+      const slots = 3;
+      for (let i = 0; i < slots; i++) {
+        const want = ITEMS[Math.floor(Math.random() * ITEMS.length)].id;
+        customers.push({
+          slot: i,
+          want,
+          patience: 1,
+          happy: 0,
+          avatar: ["🧒", "👧", "🧑", "🧔", "👵"][Math.floor(Math.random() * 5)]
+        });
+      }
+    }
+
+    function resize() {
+      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      W = window.innerWidth;
+      H = window.innerHeight;
+      canvas.width = W * dpr;
+      canvas.height = H * dpr;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      tray.y = H - 212;
+      if (!tray.x) tray.x = W * 0.5;
+      tray.x = Math.max(tray.w * 0.5 + 14, Math.min(W - tray.w * 0.5 - 14, tray.x));
+    }
+
+    function updateJoystick(clientX, clientY) {
+      const rect = joyZone.getBoundingClientRect();
+      const cx = rect.left + rect.width * 0.5;
+      const cy = rect.top + rect.height * 0.5;
+      let dx = clientX - cx;
+      let dy = clientY - cy;
+      const dist = Math.hypot(dx, dy);
+      if (dist > MAX_KNOB) {
+        dx = (dx / dist) * MAX_KNOB;
+        dy = (dy / dist) * MAX_KNOB;
+      }
+      joyKnob.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
+      joyAxis = dx / MAX_KNOB;
+    }
+
+    function resetJoystick() {
+      joyPointerId = null;
+      joyAxis = 0;
+      joyKnob.style.transform = "translate(-50%, -50%)";
+    }
+
+    joyZone.addEventListener("pointerdown", e => {
+      e.preventDefault();
+      joyPointerId = e.pointerId;
+      joyZone.setPointerCapture(e.pointerId);
+      updateJoystick(e.clientX, e.clientY);
+    });
+    joyZone.addEventListener("pointermove", e => {
+      if (e.pointerId !== joyPointerId) return;
+      updateJoystick(e.clientX, e.clientY);
+    });
+    joyZone.addEventListener("pointerup", e => {
+      if (e.pointerId === joyPointerId) resetJoystick();
+    });
+    joyZone.addEventListener("pointercancel", resetJoystick);
+
+    document.querySelectorAll("[data-item]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        selectedItem = btn.dataset.item;
+        document.querySelectorAll("[data-item]").forEach(b => b.classList.remove("active"));
+        btn.classList.add("active");
+        const meta = itemMeta(selectedItem);
+        toast(`${meta.icon}`);
+        playTone(580, "triangle", 0.06);
+      });
+    });
+
+    function serveOrder() {
+      if (tray.basket.length === 0) {
+        playTone(210, "sawtooth", 0.08, 0.04);
+        toast("🧺 0");
+        return;
+      }
+      let matched = false;
+      for (let i = 0; i < customers.length; i++) {
+        const c = customers[i];
+        const idx = tray.basket.indexOf(c.want);
+        if (idx !== -1) {
+          tray.basket.splice(idx, 1);
+          const meta = itemMeta(c.want);
+          combo++;
+          served++;
+          const gain = meta.pts + combo * 5;
+          score += gain;
+          c.happy = 1;
+          c.patience = 1;
+          c.want = ITEMS[Math.floor(Math.random() * ITEMS.length)].id;
+          matched = true;
+          const slotX = W * (0.22 + c.slot * 0.28);
+          spawnParticles(slotX, H * 0.24, meta.color, 18);
+          playTone(760 + Math.min(combo, 10) * 40, "triangle", 0.12);
+          toast(`✅ ${meta.icon} +${gain}`);
+          break;
+        }
+      }
+      if (!matched) {
+        const dropped = tray.basket.shift();
+        const meta = itemMeta(dropped);
+        spawnParticles(tray.x, tray.y, meta.glow, 8);
+        playTone(300, "sine", 0.08);
+        toast(`↩️ ${meta.icon}`);
+      }
+      updateHUD();
+      saveState();
+    }
+
+    document.getElementById("btn-serve").addEventListener("click", serveOrder);
+
+    document.getElementById("btn-sound").addEventListener("click", e => {
+      soundOn = !soundOn;
+      e.currentTarget.textContent = soundOn ? "🔊" : "🔇";
+      e.currentTarget.classList.toggle("active", !soundOn);
+    });
+
+    document.getElementById("btn-reset").addEventListener("click", () => {
+      score = 0; served = 0; combo = 0; lives = 3;
+      tray.basket.length = 0;
+      falling.length = 0;
+      seedCustomers();
+      updateHUD();
+      saveState();
+      playTone(440, "triangle", 0.1);
+    });
+
+    document.getElementById("btn-lang").addEventListener("click", () => {
+      langIdx = (langIdx + 1) % LANGS.length;
+      toast(`🌐 ${LANGS[langIdx].toUpperCase()}`);
+      saveState();
+    });
+
+    window.addEventListener("keydown", e => {
+      if (e.key === "ArrowLeft" || e.key.toLowerCase() === "a") keys.left = true;
+      if (e.key === "ArrowRight" || e.key.toLowerCase() === "d") keys.right = true;
+      if (e.key === " " || e.key === "Enter") serveOrder();
+    });
+    window.addEventListener("keyup", e => {
+      if (e.key === "ArrowLeft" || e.key.toLowerCase() === "a") keys.left = false;
+      if (e.key === "ArrowRight" || e.key.toLowerCase() === "d") keys.right = false;
+    });
+
+    function spawnFalling() {
+      const bias = Math.random() < 0.45 ? selectedItem : ITEMS[Math.floor(Math.random() * ITEMS.length)].id;
+      const meta = itemMeta(bias);
+      const isBalloon = meta.id === "balloon";
+      falling.push({
+        id: meta.id,
+        icon: meta.icon,
+        color: meta.color,
+        x: 42 + Math.random() * (W - 84),
+        y: isBalloon ? H - 250 : H * 0.34,
+        vy: isBalloon ? -1.45 : (1.9 + Math.min(2.6, served * 0.05) + Math.random() * 0.9),
+        r: 24,
+        wobble: Math.random() * Math.PI * 2,
+        isBalloon
+      });
+    }
+
+    function loop() {
+      const bg = ctx.createLinearGradient(0, 0, 0, H);
+      bg.addColorStop(0, "#3b0764");
+      bg.addColorStop(0.45, "#be185d");
+      bg.addColorStop(1, "#451a03");
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, W, H);
+
+      const stripeW = 48;
+      for (let x = 0; x < W + stripeW; x += stripeW) {
+        ctx.fillStyle = (Math.floor(x / stripeW) % 2 === 0) ? "#fef08a" : "#e11d48";
+        ctx.beginPath();
+        ctx.moveTo(x, 56);
+        ctx.lineTo(x + stripeW, 56);
+        ctx.lineTo(x + stripeW * 0.85, 118);
+        ctx.lineTo(x - stripeW * 0.15, 118);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      ctx.fillStyle = "rgba(255, 250, 236, 0.12)";
+      ctx.fillRect(0, 126, W, 134);
+
+      customers.forEach(c => {
+        c.patience -= 0.00055;
+        if (c.patience <= 0) {
+          lives = Math.max(0, lives - 1);
+          combo = 0;
+          c.patience = 1;
+          c.want = ITEMS[Math.floor(Math.random() * ITEMS.length)].id;
+          updateHUD();
+          playTone(180, "sawtooth", 0.16, 0.05);
+          if (lives === 0) {
+            lives = 3; score = 0; combo = 0;
+            tray.basket.length = 0;
+            updateHUD();
+          }
+        }
+        c.happy = Math.max(0, c.happy - 0.025);
+
+        const cx = W * (0.22 + c.slot * 0.28);
+        const cy = 196 - c.happy * 12;
+        const meta = itemMeta(c.want);
+
+        ctx.fillStyle = "#fffaf0";
+        ctx.strokeStyle = "#e11d48";
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.roundRect(cx - 38, cy - 68, 76, 46, 14);
+        ctx.fill(); ctx.stroke();
+
+        ctx.font = "26px system-ui, sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(meta.icon, cx, cy - 45);
+
+        ctx.fillStyle = "rgba(0,0,0,0.25)";
+        ctx.fillRect(cx - 28, cy - 18, 56, 6);
+        ctx.fillStyle = c.patience > 0.4 ? "#34d399" : "#fb7185";
+        ctx.fillRect(cx - 28, cy - 18, 56 * Math.max(0, c.patience), 6);
+
+        ctx.font = "40px system-ui, sans-serif";
+        ctx.fillText(c.avatar, cx, cy + 18);
+      });
+
+      let input = joyAxis;
+      if (keys.left) input -= 1;
+      if (keys.right) input += 1;
+      input = Math.max(-1, Math.min(1, input));
+      tray.x += input * 12;
+      tray.x = Math.max(tray.w * 0.5 + 14, Math.min(W - tray.w * 0.5 - 14, tray.x));
+
+      spawnTimer++;
+      if (spawnTimer > 52) {
+        spawnTimer = 0;
+        spawnFalling();
+      }
+
+      for (let i = falling.length - 1; i >= 0; i--) {
+        const f = falling[i];
+        f.y += f.vy;
+        f.wobble += 0.08;
+        f.x += Math.sin(f.wobble) * 0.9;
+
+        if (
+          f.y + f.r >= tray.y - tray.h * 0.5 &&
+          f.y - f.r <= tray.y + tray.h * 0.5 &&
+          Math.abs(f.x - tray.x) <= tray.w * 0.5 + f.r * 0.5
+        ) {
+          if (tray.basket.length < 5) {
+            tray.basket.push(f.id);
+            spawnParticles(f.x, tray.y, f.color, 10);
+            playTone(520 + tray.basket.length * 60, "sine", 0.07);
+          }
+          falling.splice(i, 1);
+          continue;
+        }
+
+        if (f.isBalloon ? f.y < 130 : f.y > H - 150) {
+          falling.splice(i, 1);
+        }
+      }
+
+      falling.forEach(f => {
+        ctx.save();
+        ctx.translate(f.x, f.y);
+        ctx.fillStyle = "rgba(255,250,236,0.92)";
+        ctx.beginPath();
+        ctx.arc(0, 0, f.r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.font = "30px system-ui, sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(f.icon, 0, 1);
+        ctx.restore();
+      });
+
+      ctx.save();
+      ctx.translate(tray.x, tray.y);
+      ctx.fillStyle = "#fde047";
+      ctx.strokeStyle = "#9f1239";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.roundRect(-tray.w * 0.5, -tray.h * 0.5, tray.w, tray.h, 10);
+      ctx.fill(); ctx.stroke();
+
+      tray.basket.forEach((id, idx) => {
+        const meta = itemMeta(id);
+        const ox = (idx - (tray.basket.length - 1) * 0.5) * 32;
+        ctx.font = "26px system-ui, sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(meta.icon, ox, -24);
+      });
+      ctx.restore();
+
+      for (let i = particles.length - 1; i >= 0; i--) {
+        const p = particles[i];
+        p.x += p.vx; p.y += p.vy; p.vy += 0.14; p.life -= 0.035;
+        if (p.life <= 0) { particles.splice(i, 1); continue; }
+        ctx.globalAlpha = Math.max(0, p.life);
+        ctx.fillStyle = p.color;
+        ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+
+      requestAnimationFrame(loop);
+    }
+
+    resize();
+    loadState();
+    seedCustomers();
+    updateHUD();
+    loop();
+  })();
+  </script>
+</body>
+</html>

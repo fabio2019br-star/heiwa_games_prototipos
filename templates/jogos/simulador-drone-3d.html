@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Simulador 3D de Drone (Modo 2)</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { background: #0b1020; color: #e5e7eb; font-family: system-ui, sans-serif; overflow: hidden; }
+    #hud {
+      position: fixed; top: 12px; left: 12px; z-index: 10;
+      background: rgba(15, 23, 42, 0.82); border: 1px solid rgba(148, 163, 184, 0.25);
+      border-radius: 10px; padding: 10px 14px; font-size: 13px; line-height: 1.45;
+      backdrop-filter: blur(6px);
+    }
+    #controls {
+      position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%); z-index: 10;
+      display: flex; gap: 8px; flex-wrap: wrap; justify-content: center;
+      background: rgba(15, 23, 42, 0.85); padding: 8px 12px; border-radius: 12px;
+      border: 1px solid rgba(148, 163, 184, 0.25);
+    }
+    button {
+      background: #1e293b; color: #f8fafc; border: 1px solid #334155;
+      border-radius: 8px; padding: 6px 12px; font-size: 13px; cursor: pointer;
+    }
+    button.active { background: #0284c7; border-color: #38bdf8; }
+    button.danger { background: #991b1b; border-color: #f87171; }
+  </style>
+</head>
+<body>
+  <div id="hud">
+    <div><strong>Drone 3D — Modo 2</strong></div>
+    <div id="telemetry">Status: DESARMADO | Alt: 0.0m | Modo: ANGLE | Gimbal: 0°</div>
+    <div style="opacity:0.8;font-size:12px;">
+      Space: Armar | W/S: Throttle | Q/E: Yaw | Setas: Pitch/Roll | R/F: Gimbal | Mouse: Órbita
+    </div>
+  </div>
+  <div id="controls">
+    <button id="btnArm" class="danger">Armar (Space)</button>
+    <button id="btnMode">Modo: ANGLE</button>
+    <button id="btnRth">RTH</button>
+    <button id="btnReset">Reset</button>
+  </div>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.169.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.169.0/examples/jsm/"
+      }
+    }
+  </script>
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0b1020);
+    scene.fog = new THREE.FogExp2(0x0b1020, 0.015);
+
+    const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.1, 200);
+    camera.position.set(5, 4, 7);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(innerWidth, innerHeight);
+    renderer.shadowMap.enabled = true;
+    document.body.appendChild(renderer.domElement);
+
+    const orbit = new OrbitControls(camera, renderer.domElement);
+    orbit.enableDamping = true;
+
+    scene.add(new THREE.AmbientLight(0x94a3b8, 0.7));
+    const dir = new THREE.DirectionalLight(0xffffff, 1.4);
+    dir.position.set(10, 18, 10);
+    dir.castShadow = true;
+    scene.add(dir);
+
+    const grid = new THREE.GridHelper(60, 60, 0x38bdf8, 0x1e293b);
+    scene.add(grid);
+
+    const pad = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.4, 1.5, 0.08, 32),
+      new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.6 })
+    );
+    pad.position.y = 0.04;
+    pad.receiveShadow = true;
+    scene.add(pad);
+
+    const drone = new THREE.Group();
+    const body = new THREE.Mesh(
+      new THREE.BoxGeometry(1.1, 0.24, 1.1),
+      new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.4, roughness: 0.4 })
+    );
+    body.castShadow = true;
+    drone.add(body);
+
+    const nose = new THREE.Mesh(
+      new THREE.ConeGeometry(0.18, 0.4, 4),
+      new THREE.MeshStandardMaterial({ color: 0x22c55e })
+    );
+    nose.rotation.x = Math.PI / 2;
+    nose.position.set(0, 0.05, -0.75);
+    drone.add(nose);
+
+    const props = [];
+    const armOffsets = [
+      [-1.1, 0.16, -1.1],
+      [ 1.1, 0.16, -1.1],
+      [-1.1, 0.16,  1.1],
+      [ 1.1, 0.16,  1.1],
+    ];
+    for (const [x, y, z] of armOffsets) {
+      const arm = new THREE.Mesh(
+        new THREE.BoxGeometry(Math.hypot(x, z), 0.08, 0.14),
+        new THREE.MeshStandardMaterial({ color: 0x64748b })
+      );
+      arm.position.set(x * 0.5, 0.06, z * 0.5);
+      arm.rotation.y = Math.atan2(x, z);
+      drone.add(arm);
+
+      const blade = new THREE.Mesh(
+        new THREE.BoxGeometry(0.85, 0.03, 0.1),
+        new THREE.MeshStandardMaterial({ color: 0x38bdf8 })
+      );
+      blade.position.set(x, y, z);
+      drone.add(blade);
+      props.push(blade);
+    }
+
+    const gimbalPivot = new THREE.Group();
+    gimbalPivot.position.set(0, -0.14, -0.45);
+    const camLens = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.11, 0.11, 0.18, 16),
+      new THREE.MeshStandardMaterial({ color: 0x0f172a })
+    );
+    camLens.rotation.x = Math.PI / 2;
+    gimbalPivot.add(camLens);
+    drone.add(gimbalPivot);
+
+    drone.position.set(0, 0.3, 0);
+    scene.add(drone);
+
+    const state = {
+      armed: false, mode: 'ANGLE', rth: false, gimbal: 0,
+      vel: new THREE.Vector3(), pitch: 0, roll: 0, yaw: 0
+    };
+
+    const keys = new Set();
+    addEventListener('keydown', (e) => {
+      if (e.code === 'Space') { e.preventDefault(); toggleArm(); return; }
+      keys.add(e.code);
+    });
+    addEventListener('keyup', (e) => keys.delete(e.code));
+
+    const btnArm = document.getElementById('btnArm');
+    const btnMode = document.getElementById('btnMode');
+    const btnRth = document.getElementById('btnRth');
+    const btnReset = document.getElementById('btnReset');
+    const hud = document.getElementById('telemetry');
+
+    function toggleArm() {
+      state.armed = !state.armed;
+      state.rth = false;
+      btnArm.textContent = state.armed ? 'Desarmar (Space)' : 'Armar (Space)';
+      btnArm.classList.toggle('danger', !state.armed);
+      btnArm.classList.toggle('active', state.armed);
+    }
+
+    btnArm.onclick = toggleArm;
+    btnMode.onclick = () => {
+      state.mode = state.mode === 'ANGLE' ? 'ACRO' : 'ANGLE';
+      btnMode.textContent = `Modo: ${state.mode}`;
+    };
+    btnRth.onclick = () => {
+      if (!state.armed) toggleArm();
+      state.rth = !state.rth;
+      btnRth.classList.toggle('active', state.rth);
+    };
+    btnReset.onclick = () => {
+      state.armed = false; state.rth = false; state.gimbal = 0;
+      state.vel.set(0, 0, 0); state.pitch = 0; state.roll = 0; state.yaw = 0;
+      drone.position.set(0, 0.3, 0);
+      btnArm.textContent = 'Armar (Space)';
+      btnArm.className = 'danger';
+      btnRth.classList.remove('active');
+    };
+
+    let last = performance.now();
+    function loop(now) {
+      const dt = Math.min(0.05, (now - last) / 1000);
+      last = now;
+
+      let throttle = 0, pitchIn = 0, rollIn = 0, yawIn = 0;
+      if (keys.has('KeyW')) throttle += 1;
+      if (keys.has('KeyS')) throttle -= 1;
+      if (keys.has('KeyQ')) yawIn += 1;
+      if (keys.has('KeyE')) yawIn -= 1;
+      if (keys.has('ArrowUp')) pitchIn -= 1;
+      if (keys.has('ArrowDown')) pitchIn += 1;
+      if (keys.has('ArrowLeft')) rollIn -= 1;
+      if (keys.has('ArrowRight')) rollIn += 1;
+      if (keys.has('KeyR')) state.gimbal = Math.min(45, state.gimbal + 60 * dt);
+      if (keys.has('KeyF')) state.gimbal = Math.max(-90, state.gimbal - 60 * dt);
+
+      if (state.armed) {
+        if (state.rth) {
+          const toHome = new THREE.Vector3(-drone.position.x, 0, -drone.position.z);
+          if (drone.position.y < 3.5) throttle = 0.65;
+          else if (toHome.length() > 0.6) {
+            toHome.normalize();
+            state.vel.x = THREE.MathUtils.lerp(state.vel.x, toHome.x * 4, dt * 2);
+            state.vel.z = THREE.MathUtils.lerp(state.vel.z, toHome.z * 4, dt * 2);
+            throttle = 0.45;
+          } else if (drone.position.y > 0.35) throttle = -0.35;
+          else { state.rth = false; btnRth.classList.remove('active'); }
+        } else {
+          state.yaw += yawIn * 2.1 * dt;
+          if (state.mode === 'ANGLE') {
+            state.pitch = THREE.MathUtils.lerp(state.pitch, pitchIn * 0.42, dt * 7);
+            state.roll = THREE.MathUtils.lerp(state.roll, rollIn * 0.42, dt * 7);
+          } else {
+            state.pitch += pitchIn * 2.4 * dt;
+            state.roll += rollIn * 2.4 * dt;
+          }
+          const forward = new THREE.Vector3(-Math.sin(state.yaw), 0, -Math.cos(state.yaw));
+          const right = new THREE.Vector3(Math.cos(state.yaw), 0, -Math.sin(state.yaw));
+          state.vel.addScaledVector(forward, -state.pitch * 18 * dt);
+          state.vel.addScaledVector(right, state.roll * 18 * dt);
+          state.vel.y += (throttle * 14 - 9.81) * dt;
+        }
+        state.vel.x *= Math.pow(0.25, dt);
+        state.vel.z *= Math.pow(0.25, dt);
+        state.vel.y *= Math.pow(0.6, dt);
+        drone.position.addScaledVector(state.vel, dt);
+        for (const p of props) p.rotation.y += 45 * dt;
+      } else {
+        state.vel.y -= 9.81 * dt;
+        drone.position.y += state.vel.y * dt;
+        state.pitch *= 0.9; state.roll *= 0.9;
+      }
+
+      if (drone.position.y < 0.25) {
+        drone.position.y = 0.25;
+        state.vel.y = Math.max(0, state.vel.y);
+      }
+
+      drone.rotation.order = 'YXZ';
+      drone.rotation.y = state.yaw;
+      drone.rotation.x = state.pitch;
+      drone.rotation.z = state.roll;
+      gimbalPivot.rotation.x = THREE.MathUtils.degToRad(state.gimbal);
+
+      orbit.target.lerp(drone.position, 0.12);
+      orbit.update();
+
+      hud.textContent =
+        `Status: ${state.armed ? 'ARMADO' : 'DESARMADO'} | Alt: ${drone.position.y.toFixed(1)}m | ` +
+        `Modo: ${state.mode}${state.rth ? ' (RTH)' : ''} | Gimbal: ${state.gimbal.toFixed(0)}°`;
+
+      renderer.render(scene, camera);
+      requestAnimationFrame(loop);
+    }
+    requestAnimationFrame(loop);
+
+    addEventListener('resize', () => {
+      camera.aspect = innerWidth / innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(innerWidth, innerHeight);
+    });
+  </script>
+</body>
+</html>

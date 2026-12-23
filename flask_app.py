@@ -9,7 +9,7 @@ from datetime import datetime
 
 from flask import Flask, send_from_directory, render_template, request, jsonify
 
-UPLOAD_TOKEN = "Insert_Your_Key_Here"
+UPLOAD_TOKEN = "insert_your_key_here"
 
 app = Flask(__name__)
 
