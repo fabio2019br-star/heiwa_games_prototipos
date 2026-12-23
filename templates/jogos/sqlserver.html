@@ -1,0 +1,556 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SSMS Simulator — Connect to Server & Query Runner</title>
+<style>
+  :root {
+    --aero-bg: #99b4d1;
+    --accent: #005a9e;
+    --text: #111827;
+    --font-ui: "Segoe UI", Tahoma, Arial, sans-serif;
+    --font-code: Consolas, "Courier New", monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    font-family: var(--font-ui); font-size: 12px; color: var(--text);
+    background: var(--aero-bg); overflow: hidden;
+  }
+
+  .login-backdrop {
+    position: fixed; inset: 0; z-index: 9999;
+    background: radial-gradient(circle at top, #b8cde3 0%, #7d9ec2 100%);
+    display: flex; align-items: center; justify-content: center; padding: 16px;
+  }
+  .login-backdrop.hidden { display: none !important; }
+  .connect-dialog {
+    width: 430px; max-width: 100%;
+    background: #f0f0f0;
+    border: 1px solid #2b4c70;
+    border-radius: 6px 6px 2px 2px;
+    box-shadow: 0 12px 32px rgba(0,0,0,0.35), inset 0 0 0 1px rgba(255,255,255,0.85);
+    overflow: hidden;
+  }
+  .dlg-titlebar {
+    height: 28px;
+    background: linear-gradient(180deg, #dce8f5 0%, #b8cde4 50%, #9ab6d6 100%);
+    border-bottom: 1px solid #7a94b0;
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 0 6px 0 8px;
+    font-size: 12px; font-weight: 600; color: #0f172a;
+    user-select: none;
+  }
+  .dlg-title-left { display: flex; align-items: center; gap: 6px; }
+  .dlg-close {
+    width: 34px; height: 19px;
+    background: linear-gradient(180deg, #e58b7b 0%, #c84b31 100%);
+    color: #fff; font-weight: bold; font-size: 11px;
+    border: 1px solid #6e2315; border-radius: 2px; cursor: pointer;
+  }
+  .dlg-banner {
+    background: linear-gradient(180deg, #ffffff 0%, #f3f6fa 100%);
+    border-bottom: 2px solid #f59e0b;
+    padding: 12px 16px 10px;
+    display: flex; align-items: center; gap: 12px;
+  }
+  .dlg-banner-title { font-size: 19px; font-weight: 500; color: #1f2937; line-height: 1.1; }
+  .dlg-banner-title span { font-weight: 700; color: #0f172a; }
+  .dlg-body { padding: 14px 16px 10px; display: flex; flex-direction: column; gap: 8px; }
+  .dlg-row { display: grid; grid-template-columns: 122px 1fr; align-items: center; gap: 8px; }
+  .dlg-row label { color: #111827; user-select: none; }
+  .dlg-row input, .dlg-row select {
+    height: 23px; padding: 1px 6px;
+    border: 1px solid #7f9db9; background: #fff;
+    font-family: var(--font-ui); font-size: 12px; color: #111827;
+  }
+  .dlg-row input:disabled, .dlg-row select:disabled { background: #e5e7eb; color: #6b7280; }
+  .dlg-check {
+    display: flex; align-items: center; gap: 6px;
+    padding-left: 130px; margin-top: 2px; user-select: none;
+  }
+  .dlg-options {
+    display: none; margin: 4px 0 0 130px; padding: 8px;
+    background: #e6ebf0; border: 1px solid #b8c2cc; font-size: 11px;
+  }
+  .dlg-options.open { display: grid; grid-template-columns: 95px 1fr; gap: 6px; align-items: center; }
+  .dlg-err {
+    margin: 0 16px; padding: 6px 8px; background: #fef2f2;
+    border: 1px solid #ef4444; color: #991b1b; font-size: 11px; display: none;
+  }
+  .dlg-footer {
+    padding: 8px 16px 14px;
+    display: flex; justify-content: flex-end; gap: 6px; flex-wrap: wrap;
+  }
+  .win-btn {
+    min-width: 78px; height: 25px; padding: 0 10px;
+    background: linear-gradient(180deg, #f6f6f6 0%, #dcdcdc 100%);
+    border: 1px solid #707070; border-radius: 2px;
+    font-family: var(--font-ui); font-size: 12px; cursor: pointer;
+  }
+  .win-btn.primary { border: 2px solid #3c7fb1; font-weight: 600; }
+  .win-btn:hover { background: linear-gradient(180deg, #eaf6fd 0%, #bee6fd 100%); }
+  .dlg-hint {
+    padding: 6px 16px 10px; font-size: 11px; color: #4b5563;
+    border-top: 1px solid #d1d5db; background: #e8ecf0;
+  }
+
+  .ide { display: flex; flex-direction: column; width: 100%; height: 100%; background: #eef2f7; }
+  .toolbar {
+    display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+    padding: 5px 10px; background: #f5f7fa; border-bottom: 1px solid #cfd6df;
+  }
+  .tbtn {
+    padding: 4px 9px; border: 1px solid #c5ced9; border-radius: 3px;
+    background: #fff; color: #111827; cursor: pointer; font-size: 12px;
+  }
+  .tbtn:hover { background: #e6eef8; }
+  .tbtn.exec { background: #166534; color: #fff; border-color: #14532d; font-weight: 600; }
+  .tbtn.exec:hover { background: #15803d; }
+  .sep { width: 1px; height: 20px; background: #cfd6df; }
+  .db-select { padding: 4px 8px; border: 1px solid #b8c2ce; border-radius: 3px; background: #fff; }
+  .conn-badge {
+    margin-left: auto; font-size: 11px; color: #1e3a5f;
+    background: #dce8f5; padding: 3px 8px; border-radius: 3px; border: 1px solid #b2c8e2;
+  }
+
+  .workspace { flex: 1; display: flex; min-height: 0; }
+  .oe-pane {
+    width: 280px; min-width: 200px; max-width: 440px;
+    background: #fff; border-right: 1px solid #cfd6df;
+    display: flex; flex-direction: column;
+  }
+  .oe-hdr {
+    padding: 7px 10px; font-weight: 600; background: #f5f7fa;
+    border-bottom: 1px solid #cfd6df; display: flex; justify-content: space-between;
+  }
+  .oe-tree { flex: 1; overflow: auto; padding: 6px; }
+  .tree-node { padding: 3px 6px; cursor: pointer; border-radius: 3px; user-select: none; }
+  .tree-node:hover { background: #eef4fb; }
+  .tree-node.active { background: #d8e6f3; font-weight: 600; }
+
+  .editor-pane { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  .sql-wrap { flex: 1; display: flex; min-height: 140px; background: #fff; }
+  .gutter {
+    width: 44px; padding: 10px 6px; text-align: right;
+    background: #f8fafc; border-right: 1px solid #e2e8f0;
+    color: #94a3b8; font-family: var(--font-code); font-size: 13px; line-height: 1.5;
+    user-select: none;
+  }
+  textarea#sqlInput {
+    flex: 1; border: none; outline: none; resize: none;
+    padding: 10px; font-family: var(--font-code); font-size: 13px; line-height: 1.5;
+  }
+
+  .results-pane {
+    height: 46%; min-height: 150px; border-top: 2px solid #cfd6df;
+    background: #fff; display: flex; flex-direction: column;
+  }
+  .res-bar {
+    display: flex; align-items: center; gap: 6px;
+    padding: 4px 10px; background: #f5f7fa; border-bottom: 1px solid #cfd6df;
+  }
+  .rtab { padding: 3px 10px; border-radius: 3px; cursor: pointer; font-size: 12px; }
+  .rtab.active { background: #fff; border: 1px solid #cfd6df; font-weight: 600; }
+  .res-body { flex: 1; overflow: auto; padding: 8px 10px; }
+  table.grid { width: 100%; border-collapse: collapse; font-size: 12px; }
+  table.grid th, table.grid td { border: 1px solid #cbd5e1; padding: 5px 8px; text-align: left; }
+  table.grid th { background: #f1f5f9; position: sticky; top: 0; }
+  .msg-line { font-family: var(--font-code); font-size: 12px; color: #166534; }
+
+  .statusbar {
+    height: 24px; background: #005a9e; color: #fff;
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 0 12px; font-size: 11px;
+  }
+</style>
+</head>
+<body>
+
+<div class="login-backdrop" id="loginBackdrop">
+  <div class="connect-dialog" role="dialog" aria-modal="true" aria-labelledby="dlgTitle">
+    <div class="dlg-titlebar">
+      <div class="dlg-title-left"><span>🗄</span><span id="dlgTitle">Connect to Server</span></div>
+      <button type="button" class="dlg-close" id="btnCloseDlg">✕</button>
+    </div>
+
+    <div class="dlg-banner">
+      <div style="font-size:32px;line-height:1;">🟥</div>
+      <div>
+        <div style="font-size:10px;color:#4b5563;">Microsoft</div>
+        <div class="dlg-banner-title">SQL Server <span>2012</span></div>
+      </div>
+    </div>
+
+    <div class="dlg-body">
+      <div class="dlg-row">
+        <label for="srvType">Server type:</label>
+        <select id="srvType">
+          <option selected>Database Engine</option>
+          <option>Analysis Services</option>
+          <option>Reporting Services</option>
+          <option>Integration Services</option>
+        </select>
+      </div>
+
+      <div class="dlg-row">
+        <label for="srvName">Server name:</label>
+        <select id="srvName">
+          <option value="DB\SQL2025" selected>DB\SQL2025</option>
+          <option value="SRV-SQL2012\PROD">SRV-SQL2012\PROD</option>
+          <option value="localhost\SQLEXPRESS">localhost\SQLEXPRESS</option>
+        </select>
+      </div>
+
+      <div class="dlg-row">
+        <label for="authMode">Authentication:</label>
+        <select id="authMode">
+          <option value="sql" selected>SQL Server Authentication</option>
+          <option value="windows">Windows Authentication</option>
+        </select>
+      </div>
+
+      <div class="dlg-row">
+        <label for="loginUser">Login:</label>
+        <input id="loginUser" list="loginPresets" value="sa">
+        <datalist id="loginPresets">
+          <option value="sa">
+          <option value="app_reader">
+          <option value="DB\Administrator">
+        </datalist>
+      </div>
+
+      <div class="dlg-row">
+        <label for="loginPass">Password:</label>
+        <input id="loginPass" type="password" value="123456">
+      </div>
+
+      <div class="dlg-check">
+        <input type="checkbox" id="rememberPwd">
+        <label for="rememberPwd">Remember password</label>
+      </div>
+
+      <div class="dlg-options" id="optsBox">
+        <label for="optDb">Database:</label>
+        <select id="optDb">
+          <option value="AdventureWorks" selected>AdventureWorks</option>
+          <option value="SalesDB">SalesDB</option>
+          <option value="master">master</option>
+        </select>
+        <label for="optEncrypt">Encrypt:</label>
+        <select id="optEncrypt">
+          <option selected>Optional</option>
+          <option>Mandatory (TLS 1.2)</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="dlg-err" id="loginErr"></div>
+
+    <div class="dlg-footer">
+      <button type="button" class="win-btn primary" id="btnConnect">Connect</button>
+      <button type="button" class="win-btn" id="btnCancel">Cancel</button>
+      <button type="button" class="win-btn" id="btnHelp">Help</button>
+      <button type="button" class="win-btn" id="btnOptions">Options &gt;&gt;</button>
+    </div>
+    <div class="dlg-hint">
+      Clique em <b>Connect</b> para entrar na interface de query e carregar os dados.
+    </div>
+  </div>
+</div>
+
+<div class="ide" id="ideRoot">
+  <div class="toolbar">
+    <button type="button" class="tbtn" id="btnOpenLogin">🔌 Connect to Server</button>
+    <button type="button" class="tbtn" data-preset="products">📄 Products Query</button>
+    <button type="button" class="tbtn" data-preset="users">👤 Users Query</button>
+    <button type="button" class="tbtn" data-preset="orders">📦 Orders</button>
+    <span class="sep"></span>
+    <select class="db-select" id="dbSelect">
+      <option value="AdventureWorks" selected>AdventureWorks</option>
+      <option value="SalesDB">SalesDB</option>
+      <option value="master">master</option>
+    </select>
+    <button type="button" class="tbtn exec" id="btnExecute">▶ Execute (F5)</button>
+    <span class="conn-badge" id="connBadge">Disconnected</span>
+  </div>
+
+  <div class="workspace">
+    <div class="oe-pane">
+      <div class="oe-hdr">
+        <span>Object Explorer</span>
+        <span id="oeServer" style="color:#5a6577;font-size:11px;">—</span>
+      </div>
+      <div class="oe-tree" id="oeTree"></div>
+    </div>
+
+    <div class="editor-pane">
+      <div class="sql-wrap">
+        <div class="gutter" id="gutter">1</div>
+        <textarea id="sqlInput" spellcheck="false">SELECT TOP 10 ProductID, Name, Category, ListPrice, Stock
+FROM Production.Products
+WHERE ListPrice &gt; 100
+ORDER BY ListPrice DESC;</textarea>
+      </div>
+
+      <div class="results-pane">
+        <div class="res-bar">
+          <div class="rtab active" id="tabResults">Results</div>
+          <div class="rtab" id="tabMessages">Messages</div>
+          <span id="rowCountLabel" style="margin-left:auto;color:#5a6577;font-size:11px;">0 rows</span>
+        </div>
+        <div class="res-body" id="resBody">
+          <div class="msg-line">Conecte-se ao servidor e clique em Execute (F5) para trazer os dados.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="statusbar">
+    <span id="sbLeft">Disconnected</span>
+    <span id="sbRight">Ready</span>
+  </div>
+</div>
+
+<script>
+(function () {
+  const TABLES = {
+    'Production.Products': [
+      { ProductID: 749, Name: 'Road-150 Red, 62', Category: 'Bikes', ListPrice: 3578.27, Stock: 14 },
+      { ProductID: 782, Name: 'Mountain-200 Black, 38', Category: 'Bikes', ListPrice: 2294.99, Stock: 22 },
+      { ProductID: 783, Name: 'Mountain-200 Black, 42', Category: 'Bikes', ListPrice: 2294.99, Stock: 9 },
+      { ProductID: 999, Name: 'Road-750 Black, 58', Category: 'Bikes', ListPrice: 539.99, Stock: 31 },
+      { ProductID: 870, Name: 'Water Bottle - 30 oz.', Category: 'Accessories', ListPrice: 4.99, Stock: 240 }
+    ],
+    'Security.Users': [
+      { UserID: 1, Login: 'sa', Role: 'sysadmin', Status: 'Active', LastLogin: '2026-12-22 19:35' },
+      { UserID: 2, Login: 'tkratzer', Role: 'sales_lead', Status: 'Active', LastLogin: '2026-12-22 18:40' },
+      { UserID: 3, Login: 'ekorte', Role: 'regional_mgr', Status: 'Active', LastLogin: '2026-12-22 16:12' },
+      { UserID: 4, Login: 'jdoe', Role: 'analyst', Status: 'Locked', LastLogin: '2026-11-30 11:05' }
+    ],
+    'Sales.Orders': [
+      { OrderID: 5001, Customer: 'Fabrikam East', Total: 12450.00, Status: 'Shipped' },
+      { OrderID: 5002, Customer: 'Adventure West', Total: 8320.50, Status: 'Processing' },
+      { OrderID: 5003, Customer: 'Northwind EU', Total: 19800.00, Status: 'Shipped' }
+    ]
+  };
+
+  const session = { connected: false, server: 'DB\SQL2025', auth: 'SQL Server Authentication', login: 'sa', db: 'AdventureWorks' };
+  let activeTab = 'results';
+  let lastRows = [];
+  let lastMsgs = ['Ready.'];
+
+  function esc(v) {
+    return String(v ?? '').replace(/[&<>"']/g, function (c) {
+      return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c];
+    });
+  }
+
+  function syncGutter() {
+    const lines = document.getElementById('sqlInput').value.split('\n').length;
+    document.getElementById('gutter').innerHTML = Array.from({ length: lines }, (_, i) => i + 1).join('<br>');
+  }
+
+  function toggleAuthFields() {
+    const isWin = document.getElementById('authMode').value === 'windows';
+    const u = document.getElementById('loginUser');
+    const p = document.getElementById('loginPass');
+    u.disabled = isWin;
+    p.disabled = isWin;
+    if (isWin) u.value = 'DB\Administrator';
+    else if (u.value === 'DB\Administrator') u.value = 'sa';
+  }
+
+  function showLoginError(msg, isInfo) {
+    const err = document.getElementById('loginErr');
+    err.style.display = 'block';
+    err.style.background = isInfo ? '#eff6ff' : '#fef2f2';
+    err.style.borderColor = isInfo ? '#3b82f6' : '#ef4444';
+    err.style.color = isInfo ? '#1e3a8a' : '#991b1b';
+    err.textContent = msg;
+  }
+
+  function hideBackdrop() {
+    const bd = document.getElementById('loginBackdrop');
+    bd.classList.add('hidden');
+    bd.style.display = 'none';
+  }
+
+  function showBackdrop() {
+    const bd = document.getElementById('loginBackdrop');
+    document.getElementById('loginErr').style.display = 'none';
+    bd.classList.remove('hidden');
+    bd.style.display = 'flex';
+  }
+
+  function renderTree() {
+    const el = document.getElementById('oeTree');
+    document.getElementById('oeServer').textContent = session.connected ? session.server : 'Offline';
+    if (!session.connected) {
+      el.innerHTML = '<div style="color:#6b7280;padding:8px;">Não conectado. Use "Connect to Server".</div>';
+      return;
+    }
+    el.innerHTML =
+      `<div class="tree-node active">🗄 ${esc(session.server)} (${esc(session.login)})</div>` +
+      `<div class="tree-node" style="padding-left:18px;">📁 Databases</div>` +
+      `<div class="tree-node" style="padding-left:30px;">🛢 ${esc(session.db)}</div>` +
+      Object.keys(TABLES).map(t => `<div class="tree-node oe-tbl" data-tbl="${esc(t)}" style="padding-left:44px;">📄 ${esc(t)}</div>`).join('');
+
+    el.querySelectorAll('.oe-tbl').forEach(node => {
+      node.addEventListener('click', () => {
+        document.getElementById('sqlInput').value = `SELECT TOP 20 * FROM ${node.dataset.tbl};`;
+        syncGutter();
+        executeQuery();
+      });
+    });
+  }
+
+  function updateStatus() {
+    session.db = document.getElementById('dbSelect').value;
+    if (!session.connected) {
+      document.getElementById('connBadge').textContent = 'Disconnected';
+      document.getElementById('sbLeft').textContent = 'Disconnected';
+      return;
+    }
+    document.getElementById('connBadge').textContent = `${session.login}@${session.server} (${session.db})`;
+    document.getElementById('sbLeft').textContent = `Connected: ${session.server} — ${session.login} (${session.auth})`;
+  }
+
+  function renderResults() {
+    const body = document.getElementById('resBody');
+    if (activeTab === 'messages') {
+      body.innerHTML = lastMsgs.map(m => `<div class="msg-line">${esc(m)}</div>`).join('');
+      return;
+    }
+    if (!lastRows.length) {
+      body.innerHTML = '<div class="msg-line">0 rows returned.</div>';
+      return;
+    }
+    const cols = Object.keys(lastRows[0]);
+    body.innerHTML =
+      '<table class="grid"><thead><tr>' + cols.map(c => `<th>${esc(c)}</th>`).join('') + '</tr></thead><tbody>' +
+      lastRows.map(r => '<tr>' + cols.map(c => `<td>${esc(r[c])}</td>`).join('') + '</tr>').join('') +
+      '</tbody></table>';
+  }
+
+  function executeQuery() {
+    if (!session.connected) {
+      showBackdrop();
+      return;
+    }
+    const sql = document.getElementById('sqlInput').value.trim();
+    const upper = sql.toUpperCase();
+    const t0 = performance.now();
+
+    const tableKey = Object.keys(TABLES).find(k => upper.includes(k.toUpperCase())) || 'Production.Products';
+    let rows = TABLES[tableKey].map(r => ({ ...r }));
+
+    const priceMatch = upper.match(/LISTPRICE\s*>\s*(\d+(?:\.\d+)?)/);
+    if (priceMatch && rows[0] && 'ListPrice' in rows[0]) {
+      const minP = parseFloat(priceMatch[1]);
+      rows = rows.filter(r => r.ListPrice > minP);
+    }
+    if (upper.includes('ORDER BY') && upper.includes('DESC')) {
+      rows.sort((a, b) => (b.ListPrice ?? b.Total ?? b.UserID ?? 0) - (a.ListPrice ?? a.Total ?? a.UserID ?? 0));
+    }
+    const topMatch = upper.match(/TOP\s+(\d+)/);
+    if (topMatch) rows = rows.slice(0, parseInt(topMatch[1], 10));
+
+    lastRows = rows;
+    lastMsgs = [
+      `Connected as ${session.login} (${session.auth}) on ${session.server}.`,
+      `(${rows.length} rows affected) — ${tableKey}`,
+      `Execution time: ${(performance.now() - t0).toFixed(1)} ms`
+    ];
+    document.getElementById('rowCountLabel').textContent = `${rows.length} rows`;
+    document.getElementById('sbRight').textContent = `${rows.length} rows returned`;
+    renderResults();
+  }
+
+  function doConnect() {
+    const server = document.getElementById('srvName').value;
+    const authMode = document.getElementById('authMode').value;
+    const login = document.getElementById('loginUser').value.trim();
+    const pass = document.getElementById('loginPass').value;
+    const db = document.getElementById('optDb').value;
+
+    if (authMode === 'sql' && (!login || !pass)) {
+      showLoginError('Login failed for user: informe Login e Password.', false);
+      return;
+    }
+
+    session.connected = true;
+    session.server = server;
+    session.auth = authMode === 'windows' ? 'Windows Authentication' : 'SQL Server Authentication';
+    session.login = authMode === 'windows' ? 'DB\Administrator' : login;
+    session.db = db;
+
+    document.getElementById('dbSelect').value = db;
+    hideBackdrop();
+    renderTree();
+    updateStatus();
+    executeQuery();
+  }
+
+  document.getElementById('btnConnect').addEventListener('click', doConnect);
+  document.getElementById('btnCancel').addEventListener('click', () => {
+    if (!session.connected) showLoginError('Conexão cancelada. Clique em Connect para autenticar.', false);
+    else hideBackdrop();
+  });
+  document.getElementById('btnCloseDlg').addEventListener('click', () => {
+    if (!session.connected) showLoginError('Use Connect para abrir a interface de query.', true);
+    else hideBackdrop();
+  });
+  document.getElementById('btnHelp').addEventListener('click', () => {
+    showLoginError('Simulação: clique em Connect com sa ou Windows Authentication.', true);
+  });
+  document.getElementById('btnOptions').addEventListener('click', () => {
+    document.getElementById('optsBox').classList.toggle('open');
+  });
+  document.getElementById('authMode').addEventListener('change', toggleAuthFields);
+  document.getElementById('loginPass').addEventListener('keydown', e => {
+    if (e.key === 'Enter') doConnect();
+  });
+
+  document.getElementById('btnOpenLogin').addEventListener('click', showBackdrop);
+  document.getElementById('btnExecute').addEventListener('click', executeQuery);
+  document.getElementById('dbSelect').addEventListener('change', updateStatus);
+  document.getElementById('sqlInput').addEventListener('input', syncGutter);
+
+  document.querySelectorAll('[data-preset]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const kind = btn.dataset.preset;
+      const ta = document.getElementById('sqlInput');
+      if (kind === 'products') ta.value = 'SELECT TOP 10 ProductID, Name, Category, ListPrice, Stock\nFROM Production.Products\nWHERE ListPrice > 100\nORDER BY ListPrice DESC;';
+      if (kind === 'users') ta.value = 'SELECT UserID, Login, Role, Status, LastLogin\nFROM Security.Users;';
+      if (kind === 'orders') ta.value = 'SELECT OrderID, Customer, Total, Status\nFROM Sales.Orders\nORDER BY Total DESC;';
+      syncGutter();
+      executeQuery();
+    });
+  });
+
+  document.getElementById('tabResults').addEventListener('click', () => {
+    activeTab = 'results';
+    document.getElementById('tabResults').classList.add('active');
+    document.getElementById('tabMessages').classList.remove('active');
+    renderResults();
+  });
+  document.getElementById('tabMessages').addEventListener('click', () => {
+    activeTab = 'messages';
+    document.getElementById('tabMessages').classList.add('active');
+    document.getElementById('tabResults').classList.remove('active');
+    renderResults();
+  });
+
+  document.addEventListener('keydown', e => {
+    if (e.key === 'F5') { e.preventDefault(); executeQuery(); }
+  });
+
+  syncGutter();
+  renderTree();
+  updateStatus();
+})();
+</script>
+</body>
+</html>

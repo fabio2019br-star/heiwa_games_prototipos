@@ -1,0 +1,364 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>31337 — Arcade Pipeline Simulator</title>
+  <style>
+    :root {
+      --bg: #050708;
+      --panel: #0c1014;
+      --fg: #33ff66;
+      --fg-dim: #1d8f3a;
+      --amber: #ffd166;
+      --cyan: #5ce1e6;
+      --red: #ff595e;
+      --frame: #d8a0b0;
+      --frame-dark: #7d4c5b;
+      --border: #27323b;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 14px;
+      background: radial-gradient(circle at top, #1b1218 0%, #07090c 70%);
+      color: var(--fg);
+      font-family: "Courier New", Consolas, monospace;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+      min-height: 100vh;
+    }
+
+    .topbar {
+      width: 960px;
+      max-width: 100%;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      padding: 8px 10px;
+    }
+
+    .topbar button {
+      background: #151c24;
+      color: #eef6ff;
+      border: 1px solid #445566;
+      padding: 5px 10px;
+      cursor: pointer;
+      font-family: inherit;
+      font-size: 12px;
+    }
+    .topbar button:hover { background: #23303d; }
+    .topbar button.primary { border-color: var(--fg); color: var(--fg); }
+
+    .term-window {
+      width: 960px;
+      max-width: 100%;
+      background: var(--bg);
+      border: 3px solid var(--frame);
+      box-shadow: 0 0 0 2px var(--frame-dark), 0 18px 40px rgba(0,0,0,0.65);
+    }
+
+    .term-title {
+      background: var(--frame);
+      color: #160c11;
+      font-weight: bold;
+      font-size: 13px;
+      padding: 3px 10px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      user-select: none;
+    }
+
+    .hud {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 8px;
+      padding: 8px 10px;
+      background: #090d11;
+      border-bottom: 1px solid var(--border);
+      font-size: 12px;
+    }
+
+    .hud-box {
+      border: 1px solid #1d2832;
+      padding: 5px 8px;
+      background: #05080b;
+    }
+    .hud-label { color: #8da2b5; font-size: 10px; text-transform: uppercase; }
+    .hud-val { color: var(--cyan); font-weight: bold; margin-top: 2px; }
+
+    .term-body {
+      padding: 10px 12px 14px;
+      height: 500px;
+      overflow-y: auto;
+      font-size: 13.5px;
+      line-height: 1.32;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    .line-cmd { color: var(--amber); font-weight: bold; }
+    .line-ok { color: var(--fg); }
+    .line-dim { color: var(--fg-dim); }
+    .line-cyan { color: var(--cyan); }
+    .line-warn { color: var(--red); }
+
+    .input-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 8px 12px;
+      border-top: 1px solid var(--border);
+      background: #070a0d;
+    }
+    .prompt { color: var(--fg); user-select: none; font-size: 13px; }
+    #cmdInput {
+      flex: 1;
+      background: transparent;
+      border: none;
+      outline: none;
+      color: var(--fg);
+      font-family: inherit;
+      font-size: 13.5px;
+    }
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <button class="primary" onclick="startPipeline('arcade')">▶ Rodar Pipeline Arcade (5 comandos)</button>
+    <button onclick="startPipeline('lab')">▶ Lab Rede + Métricas</button>
+    <button onclick="togglePause()" id="pauseBtn">⏸ Pausar</button>
+    <button onclick="clearScreen()">🧹 Limpar</button>
+  </div>
+
+  <div class="term-window">
+    <div class="term-title">
+      <span>CRT-PIPELINE</span>
+      <span>31337 — Multi-Command Simulator</span>
+      <span>[LOCAL LAB]</span>
+    </div>
+
+    <div class="hud">
+      <div class="hud-box">
+        <div class="hud-label">Fila de Comandos</div>
+        <div class="hud-val" id="hudQueue">0 / 0</div>
+      </div>
+      <div class="hud-box">
+        <div class="hud-label">Comando Atual</div>
+        <div class="hud-val" id="hudCurrent">idle</div>
+      </div>
+      <div class="hud-box">
+        <div class="hud-label">Progresso</div>
+        <div class="hud-val" id="hudProg">0%</div>
+      </div>
+      <div class="hud-box">
+        <div class="hud-label">Estado</div>
+        <div class="hud-val" id="hudState">READY</div>
+      </div>
+    </div>
+
+    <div class="term-body" id="termBody">
+      <div id="output"></div>
+    </div>
+
+    <div class="input-row">
+      <span class="prompt">arcade@lab:~/sim$</span>
+      <input id="cmdInput" type="text" placeholder="Digite: pipeline, status, uname, clear..." autocomplete="off" />
+    </div>
+  </div>
+
+  <script>
+    const outputEl = document.getElementById("output");
+    const termBody = document.getElementById("termBody");
+    const cmdInput = document.getElementById("cmdInput");
+
+    const PIPELINES = {
+      arcade: [
+        {
+          cmd: "sysinfo --retro-check",
+          duration: 700,
+          lines: [
+            ["[OK] Kernel 6.x-arcade | CPU: 8-core virtual | Mem: 512MB/2048MB", "line-ok"],
+            ["[OK] Audio mixer: /static/audio ready | CRT shader: 60Hz", "line-cyan"]
+          ]
+        },
+        {
+          cmd: "nmap -sV -p 22,80,8080 lab-host.local",
+          duration: 1100,
+          lines: [
+            ["PORT     STATE SERVICE VERSION", "line-dim"],
+            ["22/tcp   open  ssh     OpenSSH (lab)", "line-ok"],
+            ["80/tcp   open  http    Flask/Gunicorn (local)", "line-ok"],
+            ["8080/tcp open  ws      Telemetry Stream", "line-cyan"]
+          ]
+        },
+        {
+          cmd: "token-audit --sample 24 --mode csprng",
+          duration: 950,
+          lines: [
+            ["Samples: 24 | Duplicates: 0 | Entropy: 3.94 bits/hex", "line-ok"],
+            ["Range spread: nominal (no sequential delta detected)", "line-dim"]
+          ]
+        },
+        {
+          cmd: "build-sprites --pack micro-machines --verify",
+          duration: 1000,
+          lines: [
+            ["[||||||....] 60% sprites atlas", "line-cyan"],
+            ["[||||||||||] 100% checksums valid (0 warnings)", "line-ok"]
+          ]
+        },
+        {
+          cmd: "bench --iterations 5000 --summary",
+          duration: 800,
+          lines: [
+            ["p50: 1.8ms | p95: 4.1ms | p99: 6.4ms", "line-cyan"],
+            ["PIPELINE COMPLETE: all 5 stages healthy.", "line-ok"]
+          ]
+        }
+      ],
+      lab: [
+        {
+          cmd: "ping -c 3 gateway.internal",
+          duration: 750,
+          lines: [
+            ["64 bytes from 10.0.0.1: icmp_seq=1 time=0.4ms", "line-ok"],
+            ["64 bytes from 10.0.0.1: icmp_seq=2 time=0.5ms", "line-ok"],
+            ["64 bytes from 10.0.0.1: icmp_seq=3 time=0.4ms", "line-ok"]
+          ]
+        },
+        {
+          cmd: "df -h /home/arcade",
+          duration: 600,
+          lines: [
+            ["Filesystem      Size  Used Avail Use% Mounted on", "line-dim"],
+            ["/dev/vda1        40G   14G   24G  37% /home/arcade", "line-ok"]
+          ]
+        },
+        {
+          cmd: "journalctl -u arcade-web -n 3",
+          duration: 850,
+          lines: [
+            ["GET /menu.html -> 200 (3.2ms)", "line-cyan"],
+            ["GET /static/video/cyber.mp4 -> 206 (partial)", "line-dim"]
+          ]
+        }
+      ]
+    };
+
+    let queue = [];
+    let totalCount = 0;
+    let currentIdx = 0;
+    let paused = false;
+    let timer = null;
+    let progTimer = null;
+
+    function addLine(text, cls = "line-ok") {
+      const div = document.createElement("div");
+      div.className = cls;
+      div.textContent = text;
+      outputEl.appendChild(div);
+      termBody.scrollTop = termBody.scrollHeight;
+    }
+
+    function clearScreen() {
+      outputEl.innerHTML = "";
+    }
+
+    function setHud(current, pct, state) {
+      document.getElementById("hudQueue").textContent = `${Math.min(currentIdx, totalCount)} / ${totalCount}`;
+      document.getElementById("hudCurrent").textContent = current;
+      document.getElementById("hudProg").textContent = `${pct}%`;
+      document.getElementById("hudState").textContent = state;
+    }
+
+    function togglePause() {
+      paused = !paused;
+      document.getElementById("pauseBtn").textContent = paused ? "▶ Retomar" : "⏸ Pausar";
+      if (!paused && queue.length > 0) {
+        runNext();
+      } else if (paused) {
+        clearTimeout(timer);
+        clearInterval(progTimer);
+        setHud(queue[0]?.cmd || "paused", 0, "PAUSED");
+      }
+    }
+
+    function startPipeline(name = "arcade") {
+      clearTimeout(timer);
+      clearInterval(progTimer);
+      paused = false;
+      document.getElementById("pauseBtn").textContent = "⏸ Pausar";
+
+      const base = PIPELINES[name] || PIPELINES.arcade;
+      queue = base.map(item => ({ ...item }));
+      totalCount = queue.length;
+      currentIdx = 0;
+
+      addLine(`=== INICIANDO PIPELINE: ${name.toUpperCase()} (${totalCount} comandos) ===`, "line-cyan");
+      runNext();
+    }
+
+    function runNext() {
+      if (paused) return;
+      if (queue.length === 0) {
+        setHud("idle", 100, "DONE");
+        addLine("", "line-dim");
+        return;
+      }
+
+      const job = queue.shift();
+      currentIdx++;
+      addLine(`$ ${job.cmd}`, "line-cmd");
+
+      const start = performance.now();
+      setHud(job.cmd, 0, "RUNNING");
+
+      progTimer = setInterval(() => {
+        if (paused) return;
+        const elapsed = performance.now() - start;
+        const pct = Math.min(99, Math.round((elapsed / job.duration) * 100));
+        setHud(job.cmd, pct, "RUNNING");
+      }, 90);
+
+      timer = setTimeout(() => {
+        clearInterval(progTimer);
+        for (const [text, cls] of job.lines) {
+          addLine(text, cls);
+        }
+        const overall = Math.round((currentIdx / totalCount) * 100);
+        setHud(job.cmd, overall, queue.length ? "RUNNING" : "DONE");
+        timer = setTimeout(runNext, 260);
+      }, job.duration);
+    }
+
+    cmdInput.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter") return;
+      const val = cmdInput.value.trim();
+      cmdInput.value = "";
+      if (!val) return;
+
+      addLine(`$ ${val}`, "line-cmd");
+      if (val === "clear") return clearScreen();
+      if (val === "pipeline" || val === "arcade") return startPipeline("arcade");
+      if (val === "lab") return startPipeline("lab");
+      if (val === "status") {
+        return addLine(`Queue remaining: ${queue.length} | Paused: ${paused}`, "line-cyan");
+      }
+      if (val === "uname") {
+        return addLine("ArcadeOS 2026.12 x86_64 (simulated)", "line-ok");
+      }
+      addLine(`Unknown command: ${val} (try: pipeline, lab, status, clear)`, "line-warn");
+    });
+
+    startPipeline("arcade");
+  </script>
+</body>
+</html>

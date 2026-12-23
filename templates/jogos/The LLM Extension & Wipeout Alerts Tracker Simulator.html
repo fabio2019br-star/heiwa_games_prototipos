@@ -1,0 +1,847 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>The LLM Extension — Wipeout Alerts Tracker Simulator</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+      background-color: #f1f3f4;
+    }
+
+    /* Subtle scrollbars for Chrome side-panel look */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #cbd5e1;
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #94a3b8;
+    }
+
+    /* Spreadsheet cell focus */
+    .sheet-cell:focus {
+      outline: 2px solid #1a73e8;
+      outline-offset: -2px;
+      background-color: #e8f0fe;
+    }
+
+    /* Step pulse animation */
+    @keyframes stepPulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.45; }
+    }
+    .step-loading {
+      animation: stepPulse 1.2s ease-in-out infinite;
+    }
+
+    /* Drawer & Menu transitions */
+    .drawer-backdrop {
+      transition: opacity 0.2s ease;
+    }
+    .drawer-panel {
+      transition: transform 0.22s cubic-bezier(0.2, 0, 0, 1);
+    }
+
+    /* Dynamic chat zoom container */
+    #chatScrollArea {
+      font-size: calc(14px * var(--chat-zoom, 1));
+    }
+  </style>
+</head>
+<body class="h-screen w-screen flex flex-col text-slate-800 antialiased select-none">
+
+  <!-- Top Browser Chrome Strip -->
+  <header class="h-10 bg-[#dee1e6] border-b border-slate-300 flex items-center px-2.5 gap-2 shrink-0 text-xs text-slate-600 z-30">
+    <!-- Window Dots -->
+    <div class="hidden sm:flex items-center gap-1.5 mr-1">
+      <span class="w-2.5 h-2.5 rounded-full bg-red-400/90"></span>
+      <span class="w-2.5 h-2.5 rounded-full bg-amber-400/90"></span>
+      <span class="w-2.5 h-2.5 rounded-full bg-green-400/90"></span>
+    </div>
+
+    <!-- Active Tab -->
+    <div class="bg-white rounded-t-lg px-3 py-1.5 flex items-center gap-2 border border-b-0 border-slate-300/80 shadow-xs text-slate-800 font-medium max-w-[230px] truncate -mb-px">
+      <svg class="w-3.5 h-3.5 text-emerald-600 shrink-0" viewBox="0 0 24 24" fill="currentColor">
+        <path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-8 14H7v-2h4v2zm6 0h-4v-2h4v2zm0-4H7v-2h10v2zm0-4H7V7h10v2z"/>
+      </svg>
+      <span class="truncate">Wipeout Alerts Tracker</span>
+    </div>
+
+    <!-- Mock URL Bar -->
+    <div class="flex-1 bg-white/80 rounded-full px-3 py-1 text-[11px] text-slate-500 flex items-center gap-2 truncate border border-slate-300/60">
+      <svg class="w-3 h-3 text-slate-400 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M12 11c0 3.517-1.009 6.799-2.753 9.571m-3.44-2.04l.054-.09A13.916 13.916 0 008 11a4 4 0 118 0c0 1.017-.07 2.019-.203 3m-2.118 6.844A21.88 21.88 0 0015.171 17m3.839 1.132c.645-2.266.99-4.659.99-7.132A8 8 0 008 4.07M3 15.364c.64-1.319 1-2.8 1-4.364 0-1.457.39-2.823 1.07-4"/>
+      </svg>
+      <span class="truncate">docs.google.com/spreadsheets/d/1-uVMjCUP3wMil1uTQ&amp;gid=2105629041#gid=0</span>
+    </div>
+
+    <!-- Toggle Sheet button for mobile -->
+    <button id="mobileToggleSheetBtn" onclick="toggleSpreadsheetMobile()" class="md:hidden px-2.5 py-1 rounded bg-white border border-slate-300 text-slate-700 font-medium text-[11px]">
+      Sheet
+    </button>
+
+    <!-- Ask Gemini pill -->
+    <div class="hidden sm:flex items-center gap-1.5 bg-white border border-slate-300 rounded-full px-2.5 py-0.5 text-[11px] font-medium text-slate-700 shadow-xs">
+      <span class="text-blue-600">✦</span> Ask Gemini
+    </div>
+  </header>
+
+  <!-- Main Split Workspace -->
+  <div class="flex-1 flex min-h-0 overflow-hidden relative">
+
+    <!-- =========================================================
+         LEFT PANE: GOOGLE SHEETS STYLE SPREADSHEET SIMULATOR (~55%)
+         ========================================================= -->
+    <section id="spreadsheetPane" class="hidden md:flex md:w-[55%] flex-col bg-white border-r border-slate-300 min-w-0">
+      <!-- Sheets Top Toolbar -->
+      <div class="px-3 py-2 border-b border-slate-200 flex items-center justify-between gap-2 bg-[#f8fafd]">
+        <div class="flex items-center gap-2 min-w-0">
+          <div class="w-7 h-7 rounded bg-emerald-600 text-white flex items-center justify-center font-bold text-xs shrink-0">Σ</div>
+          <div class="min-w-0">
+            <div class="text-sm font-semibold text-slate-800 truncate">Wipeout Alerts Tracker</div>
+            <div class="flex items-center gap-2 text-[11px] text-slate-500">
+              <span class="hover:text-slate-800 cursor-pointer">File</span>
+              <span class="hover:text-slate-800 cursor-pointer">Edit</span>
+              <span class="hover:text-slate-800 cursor-pointer">View</span>
+              <span class="hover:text-slate-800 cursor-pointer">Data</span>
+              <span class="hover:text-slate-800 cursor-pointer">Tools</span>
+            </div>
+          </div>
+        </div>
+        <div class="flex items-center gap-2 shrink-0">
+          <button onclick="summarizeSheetData()" class="px-2.5 py-1 rounded-full bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-xs font-medium flex items-center gap-1 transition">
+            <span>✦</span> Summarize this data
+          </button>
+          <button onclick="showToast('Share link copied to clipboard!')" class="px-3 py-1 rounded-full bg-[#c2e7ff] hover:bg-[#a8d8fa] text-[#001d35] text-xs font-medium flex items-center gap-1 transition">
+            Share
+          </button>
+        </div>
+      </div>
+
+      <!-- Formula Bar -->
+      <div class="h-7 border-b border-slate-200 bg-white flex items-center px-2 gap-2 text-xs text-slate-600">
+        <span class="font-mono text-[11px] text-slate-400 w-8 text-center border-r border-slate-200" id="activeCellRef">A1</span>
+        <span class="font-serif italic text-slate-400">fx</span>
+        <input id="formulaBarInput" type="text" readonly class="flex-1 bg-transparent outline-none text-xs text-slate-700 font-mono truncate" value="Ticket / ID" />
+      </div>
+
+      <!-- Spreadsheet Grid -->
+      <div class="flex-1 overflow-auto bg-slate-50 select-text">
+        <table class="w-full border-collapse text-xs text-slate-800 min-w-[560px]">
+          <thead class="sticky top-0 z-10 bg-[#f8f9fa]">
+            <tr>
+              <th class="w-9 border border-slate-200 bg-[#f1f3f4] text-slate-400 font-normal py-1">#</th>
+              <th class="border border-slate-200 px-2.5 py-1.5 text-left font-semibold text-slate-600 w-[26%]">Ticket / ID</th>
+              <th class="border border-slate-200 px-2.5 py-1.5 text-left font-semibold text-slate-600 w-[14%]">Count / Strikes</th>
+              <th class="border border-slate-200 px-2.5 py-1.5 text-left font-semibold text-slate-600 w-[18%]">Status</th>
+              <th class="border border-slate-200 px-2.5 py-1.5 text-left font-semibold text-slate-600 w-[26%]">Onda / Horário (BRT)</th>
+              <th class="border border-slate-200 px-2.5 py-1.5 text-left font-semibold text-slate-600 w-[16%]">Updated</th>
+            </tr>
+          </thead>
+          <tbody id="sheetTableBody" class="bg-white">
+            <!-- Populated by JS -->
+          </tbody>
+        </table>
+      </div>
+
+      <!-- Sheet Footer Tabs -->
+      <div class="h-8 bg-[#f1f3f4] border-t border-slate-200 flex items-center px-3 gap-2 text-[11px] text-slate-600 shrink-0">
+        <span class="px-2.5 py-1 bg-white rounded-t border border-b-0 border-slate-300 font-medium text-blue-700">CEP_PLX_Oficial</span>
+        <span class="px-2.5 py-1 hover:bg-slate-200 rounded cursor-pointer">FabioPLX2</span>
+        <span class="ml-auto text-slate-500">5 of 508 rows displayed</span>
+      </div>
+    </section>
+
+    <!-- =========================================================
+         RIGHT PANE: "THE LLM EXTENSION" SIDE PANEL (~45% width)
+         ========================================================= -->
+    <aside id="extensionPane" class="w-full md:w-[45%] flex flex-col bg-white relative min-w-0 h-full overflow-hidden">
+
+      <!-- Slide-out Chat History Drawer Backdrop -->
+      <div id="drawerBackdrop" onclick="toggleDrawer(false)" class="drawer-backdrop hidden absolute inset-0 bg-slate-900/20 z-30"></div>
+
+      <!-- Slide-out Chat History Drawer -->
+      <div id="historyDrawer" class="drawer-panel absolute inset-y-0 left-0 w-[85%] max-w-[310px] bg-white border-r border-slate-200 shadow-2xl z-40 flex flex-col -translate-x-full">
+        <!-- Drawer Top Header -->
+        <div class="px-3 py-2.5 border-b border-slate-100 flex items-center justify-between">
+          <div class="flex items-center gap-2">
+            <span class="w-6 h-6 rounded-full bg-blue-50 text-blue-600 flex items-center justify-center font-bold text-xs">G</span>
+            <span class="font-semibold text-sm text-slate-800">The LLM Extension</span>
+          </div>
+          <button onclick="toggleDrawer(false)" class="p-1 rounded-md hover:bg-slate-100 text-slate-500" title="Close drawer">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/>
+            </svg>
+          </button>
+        </div>
+
+        <!-- Drawer Search Bar -->
+        <div class="px-3 py-2.5 border-b border-slate-100">
+          <div class="relative flex items-center bg-slate-100/90 rounded-lg px-2.5 py-1.5 border border-slate-200/80 focus-within:bg-white focus-within:border-blue-400">
+            <svg class="w-4 h-4 text-slate-400 mr-2 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35M17 11a6 6 0 11-12 0 6 6 0 0112 0z"/>
+            </svg>
+            <input id="drawerSearchInput" type="text" oninput="renderChatHistory(this.value)" placeholder="Search" class="bg-transparent outline-none text-xs w-full text-slate-700 placeholder-slate-400" />
+            <span class="hidden sm:inline-flex items-center gap-0.5 text-[9px] text-slate-400 whitespace-nowrap ml-1.5">
+              <kbd class="px-1 py-0.5 bg-white border border-slate-200 rounded">Ctrl</kbd>+<kbd class="px-1 py-0.5 bg-white border border-slate-200 rounded">K</kbd>
+            </span>
+          </div>
+          <div class="text-[10px] text-slate-400 mt-1 pl-1">This menu opens with Ctrl + K</div>
+        </div>
+
+        <!-- Grouped Chats List -->
+        <div id="chatHistoryList" class="flex-1 overflow-y-auto px-2 py-2 space-y-3">
+          <!-- Populated by JS -->
+        </div>
+
+        <!-- Drawer Footer -->
+        <div class="px-3 py-2.5 border-t border-slate-200 bg-slate-50 flex items-center justify-between text-xs text-slate-600">
+          <div class="flex items-center gap-1.5 font-medium">
+            <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
+            Cloud Capsule
+          </div>
+          <button onclick="openToolModal('Options', 'Configure Cloud Capsule sync, default models, and extension shortcuts.')" class="p-1.5 rounded-lg hover:bg-slate-200/80 text-slate-500" title="Settings">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/>
+              <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- Extension Header Bar -->
+      <div class="h-12 px-3 border-b border-slate-200 flex items-center justify-between gap-2 bg-white shrink-0 relative z-20">
+        <div class="flex items-center gap-2 min-w-0">
+          <button onclick="toggleDrawer(true)" class="p-1.5 rounded-lg hover:bg-slate-100 text-slate-600 transition" title="Chat History (Ctrl+K)">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16"/>
+            </svg>
+          </button>
+          <span id="activeChatTitle" class="font-semibold text-sm text-slate-800 truncate">Wipeout Alerts Extension...</span>
+        </div>
+
+        <div class="flex items-center gap-1 shrink-0 relative">
+          <!-- 3-Dots More Options Button -->
+          <button id="moreOptionsBtn" onclick="toggleMoreMenu(event)" class="p-1.5 rounded-lg hover:bg-slate-100 text-slate-600 transition" title="More options">
+            <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 24 24">
+              <circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/>
+            </svg>
+          </button>
+
+          <!-- New Chat Button -->
+          <button onclick="startNewChat()" class="px-2.5 py-1 rounded-lg hover:bg-slate-100 text-slate-700 font-medium text-xs transition border border-transparent hover:border-slate-200">
+            New
+          </button>
+
+          <!-- More Options Dropdown Menu -->
+          <div id="moreOptionsMenu" class="hidden absolute right-0 top-10 w-64 bg-white border border-slate-200 rounded-xl shadow-xl py-1.5 z-50 text-xs text-slate-700">
+            <button onclick="showToast('Opening chat in new tab...'); closeAllPopups();" class="w-full px-3 py-2 text-left hover:bg-slate-100 flex items-center gap-2.5">
+              <span>↗</span> Open chat in new tab
+            </button>
+            <div class="w-full px-3 py-2 flex items-center justify-between text-slate-600">
+              <span class="flex items-center gap-2.5"><span>◫</span> Extension view</span>
+              <span class="text-[11px] bg-slate-100 px-2 py-0.5 rounded font-medium text-slate-700">Side Panel &gt;</span>
+            </div>
+            <div class="w-full px-3 py-1.5 flex items-center justify-between border-b border-slate-100 pb-2 mb-1">
+              <span class="text-slate-600">Zoom: <strong id="zoomLabel">100%</strong></span>
+              <div class="flex items-center gap-1">
+                <button onclick="adjustZoom(-0.1)" class="w-6 h-6 rounded border border-slate-200 hover:bg-slate-100 font-bold">-</button>
+                <button onclick="adjustZoom(0.1)" class="w-6 h-6 rounded border border-slate-200 hover:bg-slate-100 font-bold">+</button>
+                <button onclick="resetZoom()" class="px-1.5 h-6 rounded border border-slate-200 hover:bg-slate-100 text-[10px]">Reset</button>
+              </div>
+            </div>
+
+            <div class="px-3 py-1 text-[10px] font-semibold tracking-wider text-slate-400">TOOLS</div>
+            <button onclick="openToolModal('Expert Agent Editor', 'Edit system prompts, reasoning depth, and specialized Wipeout triage behaviors.')" class="w-full px-3 py-1.5 text-left hover:bg-slate-100 flex items-center gap-2.5"><span>🤖</span> Expert Agent Editor</button>
+            <button onclick="openToolModal('Vibe Mode', 'Enable low-latency conversational assistance with compact reasoning cards.')" class="w-full px-3 py-1.5 text-left hover:bg-slate-100 flex items-center gap-2.5"><span>✨</span> Vibe Mode</button>
+            <button onclick="openToolModal('Skill Manager', 'Manage installed F1 Query, CitC diff, and Wipeout SLO automation skills.')" class="w-full px-3 py-1.5 text-left hover:bg-slate-100 flex items-center gap-2.5"><span>🧩</span> Skill Manager</button>
+            <button onclick="openToolModal('Memory Manager', 'View and edit saved global memory items such as always_draft_action_reviews.')" class="w-full px-3 py-1.5 text-left hover:bg-slate-100 flex items-center gap-2.5"><span>🧠</span> Memory Manager</button>
+            <button onclick="openToolModal('Project Manager', 'Organize Wipeout Alerts Tracker contexts and CitC workspace bindings.')" class="w-full px-3 py-1.5 text-left hover:bg-slate-100 flex items-center gap-2.5"><span>📁</span> Project Manager</button>
+            <button onclick="openToolModal('Chat Manager', 'Export, archive, or batch-tag historical conversations.')" class="w-full px-3 py-1.5 text-left hover:bg-slate-100 flex items-center gap-2.5"><span>💬</span> Chat Manager</button>
+            <button onclick="openToolModal('Page Mods & Site Tools', 'Customize Google Sheets row overlays and automatic ticket highlighting.')" class="w-full px-3 py-1.5 text-left hover:bg-slate-100 flex items-center gap-2.5"><span>&lt;/&gt;</span> Page Mods &amp; Site Tools</button>
+
+            <div class="border-t border-slate-100 my-1"></div>
+            <div class="px-3 py-1 text-[10px] font-semibold tracking-wider text-slate-400">MORE</div>
+            <button onclick="openToolModal('Agent / Skill Store', 'Browse community-shared extensions and SQL/F1 query assistants.')" class="w-full px-3 py-1.5 text-left hover:bg-slate-100 flex items-center gap-2.5"><span>🛍️</span> Agent / Skill Store</button>
+            <button onclick="openToolModal('Visual Tutorial', 'Interactive walkthrough of shortcuts: Ctrl+K (Chats) and Ctrl-Shift-Y (Toggle UI).')" class="w-full px-3 py-1.5 text-left hover:bg-slate-100 flex items-center gap-2.5"><span>🎓</span> Visual Tutorial</button>
+            <button onclick="openToolModal('Options', 'Configure model defaults, Cloud Capsule environment, and privacy settings.')" class="w-full px-3 py-1.5 text-left hover:bg-slate-100 flex items-center gap-2.5"><span>⚙️</span> Options</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Interactive Chat Stream -->
+      <div id="chatScrollArea" class="flex-1 overflow-y-auto px-4 py-4 space-y-5 bg-white select-text">
+        <!-- Populated dynamically by JS -->
+      </div>
+
+      <!-- Bottom Input Composer -->
+      <div class="p-3 border-t border-slate-200 bg-white shrink-0 relative z-20">
+        <!-- Action Pills -->
+        <div class="flex items-center gap-2 mb-2">
+          <button onclick="showToast('Steering active reasoning toward concise summary...')" class="px-2.5 py-1 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-medium flex items-center gap-1 transition">
+            <span>🧭</span> Steer
+          </button>
+          <button onclick="triggerAnswerFaster()" class="px-2.5 py-1 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-medium flex items-center gap-1 transition">
+            <span>⚡</span> Answer faster
+          </button>
+
+          <!-- Context Chip -->
+          <div id="contextChip" class="ml-auto flex items-center gap-1.5 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-full px-2.5 py-0.5 text-[11px] font-medium max-w-[180px]">
+            <span class="truncate">Wipeout TTL first steps...</span>
+            <button onclick="document.getElementById('contextChip').remove()" class="hover:text-emerald-950 font-bold" title="Dismiss chip">×</button>
+          </div>
+        </div>
+
+        <!-- Composer Box -->
+        <div class="border border-slate-300 focus-within:border-blue-500 focus-within:ring-2 focus-within:ring-blue-100 rounded-2xl bg-slate-50/70 transition p-2.5 flex flex-col gap-2 relative">
+
+          <!-- Floating Code / Environment Popup -->
+          <div id="codePopup" class="hidden absolute bottom-full left-0 mb-2 w-80 bg-white border border-slate-200 rounded-xl shadow-2xl p-3.5 z-50 text-xs">
+            <div class="font-semibold text-slate-800 mb-2 flex items-center gap-2">
+              <span class="w-5 h-5 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center text-[10px]">1</span>
+              Select environment
+            </div>
+            <div class="p-2.5 rounded-lg border border-blue-200 bg-blue-50/60 mb-3 flex items-center justify-between">
+              <div>
+                <div class="font-semibold text-slate-800">Cloud Capsule</div>
+                <div class="text-[10px] text-slate-500">corpgent-eng-lapunka • Managed</div>
+              </div>
+              <span class="text-[10px] bg-emerald-100 text-emerald-700 font-semibold px-2 py-0.5 rounded-full">automatic</span>
+            </div>
+
+            <div class="font-semibold text-slate-800 mb-2 flex items-center gap-2">
+              <span class="w-5 h-5 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center text-[10px]">2</span>
+              Select CitC/Fig/JJ Workspace
+            </div>
+            <input type="text" placeholder="Search or create a workspace..." class="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 outline-none focus:border-blue-400 text-xs mb-2" />
+            <div class="flex items-center justify-between text-[11px]">
+              <span class="text-slate-400">citc/wipeout-ttl-fix</span>
+              <button onclick="showToast('Workspace pinned to context!'); closeAllPopups();" class="text-blue-600 font-medium hover:underline">+ New JJ</button>
+            </div>
+          </div>
+
+          <!-- Floating Model Selector Popup -->
+          <div id="modelPopup" class="hidden absolute bottom-full right-8 mb-2 w-56 bg-white border border-slate-200 rounded-xl shadow-2xl py-2 z-50 text-xs">
+            <div class="px-3 py-1 text-[10px] font-semibold tracking-wider text-slate-400 uppercase">Gemini</div>
+            <button onclick="selectModel('Default Model')" class="model-opt w-full px-3 py-2 text-left hover:bg-slate-100 flex items-center justify-between">
+              <span class="flex items-center gap-2"><span>✦</span> Default Model</span>
+              <span class="check text-blue-600 font-bold" data-model="Default Model">✓</span>
+            </button>
+            <button onclick="selectModel('Hydrogen High')" class="model-opt w-full px-3 py-2 text-left hover:bg-slate-100 flex items-center justify-between">
+              <span class="flex items-center gap-2"><span>◯</span> Hydrogen High</span>
+              <span class="check text-blue-600 font-bold hidden" data-model="Hydrogen High">✓</span>
+            </button>
+            <button onclick="selectModel('Neon High')" class="model-opt w-full px-3 py-2 text-left hover:bg-slate-100 flex items-center justify-between">
+              <span class="flex items-center gap-2"><span>◎</span> Neon High</span>
+              <span class="check text-blue-600 font-bold hidden" data-model="Neon High">✓</span>
+            </button>
+            <button onclick="selectModel('Carbon High')" class="model-opt w-full px-3 py-2 text-left hover:bg-slate-100 flex items-center justify-between">
+              <span class="flex items-center gap-2"><span>∞</span> Carbon High</span>
+              <span class="check text-blue-600 font-bold hidden" data-model="Carbon High">✓</span>
+            </button>
+          </div>
+
+          <textarea id="composerInput" rows="2" placeholder="Enter to queue, Alt + Enter to send now"
+            class="w-full bg-transparent outline-none resize-none text-xs text-slate-800 placeholder-slate-400 leading-relaxed"
+            onkeydown="handleComposerKey(event)"></textarea>
+
+          <!-- Composer Bottom Toolbar -->
+          <div class="flex items-center justify-between">
+            <div class="flex items-center gap-1">
+              <button onclick="showToast('Attachment picker opened (simulated).')" class="w-7 h-7 rounded-full hover:bg-slate-200/80 flex items-center justify-center text-slate-600 text-base font-medium" title="Add attachment">+</button>
+              <button id="codeBtn" onclick="togglePopup(event, 'codePopup')" class="px-2 h-7 rounded-full hover:bg-slate-200/80 flex items-center gap-1 text-slate-600 text-[11px] font-medium" title="Code / Workspace">
+                <span class="font-mono font-bold">&lt;&gt;</span> Code
+              </button>
+            </div>
+
+            <div class="flex items-center gap-1">
+              <!-- Model Selector Button -->
+              <button id="modelBtn" onclick="togglePopup(event, 'modelPopup')" class="px-2 h-7 rounded-full hover:bg-slate-200/80 flex items-center gap-1 text-slate-700 text-[11px] font-medium" title="Select model">
+                <span class="text-blue-600">✦</span>
+                <span id="currentModelLabel" class="hidden sm:inline">Default</span>
+                <svg class="w-3 h-3 text-slate-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/>
+                </svg>
+              </button>
+
+              <!-- Mic Icon -->
+              <button onclick="showToast('Voice input listening... (simulated)')" class="w-7 h-7 rounded-full hover:bg-slate-200/80 flex items-center justify-center text-slate-500" title="Voice input">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M12 1a3 3 0 00-3 3v8a3 3 0 006 0V4a3 3 0 00-3-3z"/>
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M19 10v2a7 7 0 01-14 0v-2M12 19v4m-4 0h8"/>
+                </svg>
+              </button>
+
+              <!-- Send Button -->
+              <button onclick="sendUserMessage()" class="w-7 h-7 rounded-full bg-blue-600 hover:bg-blue-700 text-white flex items-center justify-center transition shadow-xs" title="Send message">
+                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M5 12h14M12 5l7 7-7 7"/>
+                </svg>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- Tool Modal Dialog -->
+  <div id="toolModal" class="hidden fixed inset-0 bg-slate-900/40 z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-2xl max-w-md w-full p-5 border border-slate-200">
+      <div class="flex items-center justify-between mb-3">
+        <h3 id="toolModalTitle" class="font-semibold text-base text-slate-800">Tool</h3>
+        <button onclick="closeToolModal()" class="p-1 rounded-lg hover:bg-slate-100 text-slate-500">✕</button>
+      </div>
+      <p id="toolModalDesc" class="text-xs text-slate-600 leading-relaxed mb-4"></p>
+      <div class="bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs space-y-2 mb-4">
+        <label class="flex items-center justify-between cursor-pointer">
+          <span class="text-slate-700 font-medium">Enable automated triage</span>
+          <input type="checkbox" checked class="accent-blue-600 w-4 h-4" />
+        </label>
+        <label class="flex items-center justify-between cursor-pointer">
+          <span class="text-slate-700 font-medium">Attach active CitC diff</span>
+          <input type="checkbox" checked class="accent-blue-600 w-4 h-4" />
+        </label>
+      </div>
+      <div class="flex justify-end gap-2">
+        <button onclick="closeToolModal()" class="px-3 py-1.5 rounded-lg text-xs font-medium text-slate-600 hover:bg-slate-100">Close</button>
+        <button onclick="showToast('Tool preferences saved!'); closeToolModal();" class="px-3.5 py-1.5 rounded-lg text-xs font-medium bg-blue-600 text-white hover:bg-blue-700">Save</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="fixed bottom-4 left-1/2 -translate-x-1/2 bg-slate-900 text-white text-xs px-4 py-2 rounded-full shadow-lg opacity-0 pointer-events-none transition-opacity duration-200 z-[60]">
+    Saved!
+  </div>
+
+  <script>
+    // =========================================================
+    // 1. SPREADSHEET DATA
+    // =========================================================
+    const sheetRows = [
+      { id: 'BUG-501047815', count: 9, status: 'Assigned', onda: '10:30-12:30 (EST Leste)', updated: 'Dec 22' },
+      { id: 'BUG-501048102', count: 8, status: 'Accepted', onda: '13:30-14:00 (MST Montanhas)', updated: 'Dec 21' },
+      { id: 'BUG-501049004', count: 13, status: 'Accepted', onda: '14:00-16:30 (PST Oeste)', updated: 'Dec 21' },
+      { id: 'BUG-501049411', count: 0, status: 'Accepted', onda: '10:30-12:30 (EST Leste)', updated: 'Dec 20' },
+      { id: 'BUG-501049880', count: 6, status: 'Assigned', onda: '14:00-16:30 (PST Oeste)', updated: 'Dec 19' }
+    ];
+
+    function renderSheet() {
+      const tbody = document.getElementById('sheetTableBody');
+      tbody.innerHTML = sheetRows.map((row, idx) => {
+        const statusClass = row.status === 'Accepted'
+          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+          : 'bg-amber-50 text-amber-700 border-amber-200';
+        return `
+          <tr class="hover:bg-blue-50/40 transition-colors">
+            <td class="border border-slate-200 bg-[#f8f9fa] text-center text-slate-400 py-1.5">${idx + 1}</td>
+            <td tabindex="0" onclick="focusCell('A${idx+1}', '${row.id}')" class="sheet-cell border border-slate-200 px-2.5 py-1.5 font-mono text-blue-700 hover:underline cursor-pointer">${row.id}</td>
+            <td tabindex="0" onclick="focusCell('B${idx+1}', '${row.count}')" class="sheet-cell border border-slate-200 px-2.5 py-1.5 text-center font-medium">${row.count}</td>
+            <td tabindex="0" onclick="focusCell('C${idx+1}', '${row.status}')" class="sheet-cell border border-slate-200 px-2.5 py-1.5">
+              <span class="px-2 py-0.5 rounded-full border text-[10px] font-semibold ${statusClass}">${row.status}</span>
+            </td>
+            <td tabindex="0" onclick="focusCell('D${idx+1}', '${row.onda}')" class="sheet-cell border border-slate-200 px-2.5 py-1.5 text-slate-600">${row.onda}</td>
+            <td tabindex="0" onclick="focusCell('E${idx+1}', '${row.updated}')" class="sheet-cell border border-slate-200 px-2.5 py-1.5 text-slate-400">${row.updated}</td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    function focusCell(ref, value) {
+      document.getElementById('activeCellRef').textContent = ref;
+      document.getElementById('formulaBarInput').value = value;
+    }
+
+    function summarizeSheetData() {
+      const input = document.getElementById('composerInput');
+      input.value = 'Summarize the Wipeout Alerts Tracker statuses and strikes.';
+      sendUserMessage();
+    }
+
+    // =========================================================
+    // 2. CHAT HISTORY DATA
+    // =========================================================
+    const chatGroups = [
+      {
+        date: 'Dec 21',
+        items: [
+          { id: 'c1', icon: '📝', title: 'Draft Bug 501047815 Update' },
+          { id: 'c2', icon: '📊', title: 'Analyze Wipeout Violation Ticket' }
+        ]
+      },
+      {
+        date: 'Dec 14',
+        items: [
+          { id: 'c3', icon: '🛠️', title: 'Fix mass-jobs TTL bug' },
+          { id: 'c4', icon: '📈', title: 'Analyze Wipeout SLO Tickets' }
+        ]
+      },
+      {
+        date: 'Dec 8',
+        items: [
+          { id: 'c5', icon: '🦩', title: 'Fix Wipeout Bug' }
+        ]
+      },
+      {
+        date: 'Dec 7',
+        items: [
+          { id: 'c6', icon: '🐞', title: 'Analisar Hotlist de Bugs' }
+        ]
+      },
+      {
+        date: 'Dec 3',
+        items: [
+          { id: 'c7', icon: '🐼', title: 'y - Analyze Wipeout Tickets' }
+        ]
+      },
+      {
+        date: 'Dec 2',
+        items: [
+          { id: 'c8', icon: '🦊', title: 'Casual Chat' }
+        ]
+      },
+      {
+        date: 'Dec 1',
+        items: [
+          { id: 'c9', icon: '☀️', title: 'Draft Bom Dia Greeting' }
+        ]
+      },
+      {
+        date: 'Nov 27',
+        items: [
+          { id: 'c10', icon: '🦋', title: 'Draft Greeting' }
+        ]
+      }
+    ];
+
+    function renderChatHistory(filter = '') {
+      const list = document.getElementById('chatHistoryList');
+      const q = filter.toLowerCase();
+      list.innerHTML = chatGroups.map(group => {
+        const matched = group.items.filter(i => i.title.toLowerCase().includes(q));
+        if (!matched.length) return '';
+        return `
+          <div>
+            <div class="px-2 py-1 text-[10px] font-semibold text-slate-400 uppercase tracking-wider">${group.date}</div>
+            <div class="space-y-0.5">
+              ${matched.map(item => `
+                <button onclick="selectChat('${item.title.replace(/'/g, "\\'")}')" class="w-full px-2.5 py-2 rounded-lg text-left text-xs text-slate-700 hover:bg-slate-100 flex items-center gap-2 transition">
+                  <span class="shrink-0">${item.icon}</span>
+                  <span class="truncate font-medium">${item.title}</span>
+                </button>
+              `).join('')}
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function selectChat(title) {
+      document.getElementById('activeChatTitle').textContent = title;
+      toggleDrawer(false);
+      showToast(`Loaded chat: ${title}`);
+    }
+
+    // =========================================================
+    // 3. CHAT STREAM & REASONING ANIMATION
+    // =========================================================
+    let speedMultiplier = 1;
+
+    function loadInitialConversation() {
+      const area = document.getElementById('chatScrollArea');
+      area.innerHTML = `
+        <!-- User Bubble -->
+        <div class="flex flex-col items-end">
+          <div class="bg-[#e8f0fe] text-slate-800 rounded-2xl rounded-tr-sm px-3.5 py-2.5 max-w-[85%] leading-relaxed shadow-xs">
+            sim pode redigir sempre se tiver alguma acao pendente
+          </div>
+          <span class="text-[10px] text-slate-400 mt-1 mr-1">Sent at: 07:56</span>
+        </div>
+
+        <!-- Ubi Chat Assistant Block -->
+        <div class="space-y-3">
+          <div class="flex items-center gap-2 text-xs font-semibold text-slate-700">
+            <span class="w-5 h-5 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center text-[11px]">✦</span>
+            <span>Ubi Chat</span>
+            <span class="text-slate-400 text-[10px]">⌄</span>
+          </div>
+
+          <!-- Expandable Step -->
+          <div class="border border-slate-200 rounded-xl overflow-hidden bg-slate-50/60">
+            <button onclick="this.nextElementSibling.classList.toggle('hidden')" class="w-full px-3 py-2 flex items-center justify-between text-xs text-slate-600 hover:bg-slate-100/80 transition">
+              <span class="flex items-center gap-2 font-medium">
+                <span class="text-slate-400">⚙</span> Executing F1 Query
+              </span>
+              <span class="text-[10px] text-slate-400">Details ▾</span>
+            </button>
+            <div class="hidden px-3 py-2 text-[11px] text-slate-500 border-t border-slate-200 font-mono bg-white">
+              Diagnosing F1 query failure before drafting global memory options.<br/>
+              Verifying metric formulas and SQRT-weighted schemas...
+            </div>
+          </div>
+
+          <!-- TIP Callout Card 1 -->
+          <div class="bg-amber-50/80 border border-amber-200/80 rounded-xl p-3 text-xs text-amber-900 leading-relaxed flex gap-2">
+            <span class="shrink-0">💡</span>
+            <div>
+              <strong>TIP:</strong> Pinning a CitC workspace using the <code class="bg-amber-100 px-1 rounded font-mono text-[11px]">citc/</code> autocomplete provides the model with a diff of all your modified files, rather than just an overview.
+            </div>
+          </div>
+
+          <!-- Response Text -->
+          <div class="text-slate-700 leading-relaxed text-[0.95em]">
+            Done! I saved that preference to memory (<code class="bg-slate-100 px-1 rounded text-[0.9em]">always_draft_action_reviews</code>). Whenever there are pending actions in the <strong>Wipeout Alerts Tracker</strong>, I will automatically draft the review update for you.
+          </div>
+
+          <!-- TIP Callout Card 2 -->
+          <div class="bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-[11px] text-slate-600 flex gap-2">
+            <span>⌨️</span>
+            <span><strong>TIP:</strong> Use <kbd class="px-1 bg-white border border-slate-300 rounded">Ctrl-Shift-Y</kbd> to toggle the extension UI.</span>
+          </div>
+        </div>
+      `;
+    }
+
+    function startNewChat() {
+      document.getElementById('activeChatTitle').textContent = 'New Chat';
+      document.getElementById('chatScrollArea').innerHTML = `
+        <div class="h-full flex flex-col items-center justify-center text-center text-slate-400 px-6">
+          <div class="w-12 h-12 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center text-2xl mb-3">✦</div>
+          <div class="text-sm font-semibold text-slate-700 mb-1">Start a new conversation</div>
+          <p class="text-xs leading-relaxed">Ask about the Wipeout Alerts Tracker, run an F1 query, or select a CitC workspace below.</p>
+        </div>
+      `;
+      showToast('Started a fresh chat session.');
+    }
+
+    function handleComposerKey(e) {
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        sendUserMessage();
+      }
+    }
+
+    function sendUserMessage() {
+      const input = document.getElementById('composerInput');
+      const text = input.value.trim();
+      if (!text) return;
+      input.value = '';
+
+      const area = document.getElementById('chatScrollArea');
+      if (area.textContent.includes('Start a new conversation')) area.innerHTML = '';
+
+      const now = new Date();
+      const timeStr = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+      // Append User Bubble
+      const userEl = document.createElement('div');
+      userEl.className = 'flex flex-col items-end';
+      userEl.innerHTML = `
+        <div class="bg-[#e8f0fe] text-slate-800 rounded-2xl rounded-tr-sm px-3.5 py-2.5 max-w-[85%] leading-relaxed shadow-xs">
+          ${escapeHtml(text)}
+        </div>
+        <span class="text-[10px] text-slate-400 mt-1 mr-1">Sent at: ${timeStr}</span>
+      `;
+      area.appendChild(userEl);
+      area.scrollTop = area.scrollHeight;
+
+      // Append Animated Ubi Chat Block
+      const assistantId = 'ast-' + Date.now();
+      const astEl = document.createElement('div');
+      astEl.id = assistantId;
+      astEl.className = 'space-y-2.5';
+      astEl.innerHTML = `
+        <div class="flex items-center gap-2 text-xs font-semibold text-slate-700">
+          <span class="w-5 h-5 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center text-[11px]">✦</span>
+          <span>Ubi Chat</span>
+        </div>
+        <div class="step-box border border-slate-200 rounded-xl px-3 py-2 bg-slate-50 text-xs text-slate-600 flex items-center gap-2">
+          <span class="step-loading text-blue-600">●</span>
+          <span class="step-text font-medium">Executing F1 Query...</span>
+        </div>
+        <div class="reply-body hidden text-slate-700 leading-relaxed text-[0.95em]"></div>
+      `;
+      area.appendChild(astEl);
+      area.scrollTop = area.scrollHeight;
+
+      const stepText = astEl.querySelector('.step-text');
+      const stepBox = astEl.querySelector('.step-box');
+      const replyBody = astEl.querySelector('.reply-body');
+
+      const delay = (ms) => ms / speedMultiplier;
+
+      setTimeout(() => {
+        stepText.textContent = 'Verifying metric formulas & tracker rows...';
+      }, delay(850));
+
+      setTimeout(() => {
+        stepText.textContent = 'Saving memory & drafting response...';
+      }, delay(1700));
+
+      setTimeout(() => {
+        stepBox.innerHTML = `<span class="text-emerald-600">✓</span> <span class="font-medium text-slate-600">Completed 3 steps</span>`;
+        replyBody.classList.remove('hidden');
+        replyBody.innerHTML = `
+          I analyzed the <strong>Wipeout Alerts Tracker</strong> (5 active rows displayed):<br/>
+          • <strong>2 Assigned</strong> tickets (total 15 strikes)<br/>
+          • <strong>3 Accepted</strong> tickets (total 21 strikes)<br/>
+          Using model <strong>${selectedModel}</strong>. Ready to draft the next status update whenever you are!
+        `;
+        area.scrollTop = area.scrollHeight;
+        speedMultiplier = 1;
+      }, delay(2550));
+    }
+
+    function triggerAnswerFaster() {
+      speedMultiplier = 3;
+      showToast('⚡ Prioritizing faster response!');
+    }
+
+    // =========================================================
+    // 4. UI CONTROLS (DRAWER, POPUPS, ZOOM, MODALS)
+    // =========================================================
+    function toggleDrawer(open) {
+      const drawer = document.getElementById('historyDrawer');
+      const backdrop = document.getElementById('drawerBackdrop');
+      if (open) {
+        drawer.classList.remove('-translate-x-full');
+        backdrop.classList.remove('hidden');
+        document.getElementById('drawerSearchInput').focus();
+      } else {
+        drawer.classList.add('-translate-x-full');
+        backdrop.classList.add('hidden');
+      }
+    }
+
+    function toggleMoreMenu(e) {
+      e.stopPropagation();
+      const menu = document.getElementById('moreOptionsMenu');
+      const isHidden = menu.classList.contains('hidden');
+      closeAllPopups();
+      if (isHidden) menu.classList.remove('hidden');
+    }
+
+    function togglePopup(e, id) {
+      e.stopPropagation();
+      const el = document.getElementById(id);
+      const isHidden = el.classList.contains('hidden');
+      closeAllPopups();
+      if (isHidden) el.classList.remove('hidden');
+    }
+
+    function closeAllPopups() {
+      document.getElementById('moreOptionsMenu').classList.add('hidden');
+      document.getElementById('codePopup').classList.add('hidden');
+      document.getElementById('modelPopup').classList.add('hidden');
+    }
+
+    let selectedModel = 'Default Model';
+    function selectModel(name) {
+      selectedModel = name;
+      document.getElementById('currentModelLabel').textContent = name.replace(' Model', '');
+      document.querySelectorAll('.model-opt .check').forEach(el => {
+        el.classList.toggle('hidden', el.dataset.model !== name);
+      });
+      closeAllPopups();
+      showToast(`Switched model to ${name}`);
+    }
+
+    let currentZoom = 1;
+    function adjustZoom(delta) {
+      currentZoom = Math.min(1.4, Math.max(0.8, +(currentZoom + delta).toFixed(1)));
+      applyZoom();
+    }
+    function resetZoom() {
+      currentZoom = 1;
+      applyZoom();
+    }
+    function applyZoom() {
+      document.getElementById('chatScrollArea').style.setProperty('--chat-zoom', currentZoom);
+      document.getElementById('zoomLabel').textContent = Math.round(currentZoom * 100) + '%';
+    }
+
+    function openToolModal(title, desc) {
+      closeAllPopups();
+      document.getElementById('toolModalTitle').textContent = title;
+      document.getElementById('toolModalDesc').textContent = desc;
+      document.getElementById('toolModal').classList.remove('hidden');
+    }
+
+    function closeToolModal() {
+      document.getElementById('toolModal').classList.add('hidden');
+    }
+
+    function toggleSpreadsheetMobile() {
+      const sheet = document.getElementById('spreadsheetPane');
+      const ext = document.getElementById('extensionPane');
+      const btn = document.getElementById('mobileToggleSheetBtn');
+      const showingSheet = !sheet.classList.contains('hidden');
+      if (showingSheet) {
+        sheet.classList.add('hidden');
+        ext.classList.remove('hidden');
+        btn.textContent = 'Sheet';
+      } else {
+        sheet.classList.remove('hidden');
+        sheet.classList.add('flex', 'w-full');
+        ext.classList.add('hidden');
+        btn.textContent = 'Chat';
+      }
+    }
+
+    let toastTimer;
+    function showToast(msg) {
+      const t = document.getElementById('toast');
+      t.textContent = msg;
+      t.classList.remove('opacity-0');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => t.classList.add('opacity-0'), 2200);
+    }
+
+    function escapeHtml(str) {
+      return str.replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));
+    }
+
+    // Keyboard shortcuts (Ctrl+K for Drawer)
+    document.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        toggleDrawer(true);
+      }
+      if (e.key === 'Escape') {
+        closeAllPopups();
+        toggleDrawer(false);
+        closeToolModal();
+      }
+    });
+
+    document.addEventListener('click', (e) => {
+      if (!e.target.closest('#moreOptionsMenu') && !e.target.closest('#moreOptionsBtn') &&
+          !e.target.closest('#codePopup') && !e.target.closest('#codeBtn') &&
+          !e.target.closest('#modelPopup') && !e.target.closest('#modelBtn')) {
+        closeAllPopups();
+      }
+    });
+
+    // Init
+    window.onload = function () {
+      renderSheet();
+      renderChatHistory();
+      loadInitialConversation();
+    };
+  </script>
+</body>
+</html>

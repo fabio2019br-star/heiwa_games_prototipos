@@ -1,0 +1,495 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GFX / GPX Track Editor Simulator</title>
+  <style>
+    :root {
+      --bg-win: #ece9d8;
+      --bg-panel: #f8fafc;
+      --bg-bar: #e2e8f0;
+      --border: #94a3b8;
+      --text: #0f172a;
+      --muted: #475569;
+      --accent: #2563eb;
+      --mono: "Consolas", "Cascadia Mono", monospace;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; height: 100%; overflow: hidden;
+      background: var(--bg-bar); color: var(--text);
+      font-family: "Tahoma", "Segoe UI", sans-serif; font-size: 11px;
+      user-select: none;
+    }
+    .app { display: flex; flex-direction: column; height: 100vh; }
+
+    /* Menubar & Toolbar */
+    .menubar {
+      background: #f1f5f9; border-bottom: 1px solid var(--border);
+      padding: 3px 8px; display: flex; gap: 12px;
+    }
+    .menubar span { cursor: pointer; }
+    .menubar span:hover { text-decoration: underline; }
+
+    .toolbar {
+      background: var(--bg-bar); border-bottom: 1px solid var(--border);
+      padding: 4px 8px; display: flex; gap: 5px; flex-wrap: wrap; align-items: center;
+    }
+    button, select, input {
+      background: #fff; color: var(--text); border: 1px solid #64748b;
+      border-radius: 2px; padding: 3px 8px; font-size: 11px; cursor: pointer;
+    }
+    input[type="number"], input[type="text"] { cursor: text; }
+    button:hover { background: #e2e8f0; }
+    button.active { background: var(--accent); color: #fff; border-color: #1d4ed8; font-weight: 700; }
+
+    /* Layout */
+    .main {
+      flex: 1; display: grid; grid-template-columns: 205px 1fr 290px;
+      gap: 2px; padding: 2px; min-height: 0;
+    }
+    .col-stack { display: flex; flex-direction: column; gap: 2px; min-height: 0; }
+    .pane {
+      background: var(--bg-panel); border: 1px solid var(--border);
+      display: flex; flex-direction: column; min-height: 0; overflow: hidden;
+    }
+    .pane-hdr {
+      background: linear-gradient(180deg, #f8fafc, #cbd5e1);
+      border-bottom: 1px solid var(--border);
+      padding: 4px 7px; font-weight: 700; display: flex; justify-content: space-between;
+    }
+
+    /* Track List */
+    .track-item {
+      padding: 6px 8px; border-bottom: 1px solid #e2e8f0; cursor: pointer;
+      display: flex; align-items: center; gap: 6px;
+    }
+    .track-item.active { background: #dbeafe; font-weight: 700; }
+    .meta-box { padding: 7px; font-family: var(--mono); font-size: 10px; line-height: 1.5; }
+
+    /* Viewport */
+    .vp-wrap { position: relative; background: #6b6e70; overflow: hidden; }
+    canvas#vp { width: 100%; height: 100%; display: block; cursor: grab; }
+    canvas#vp:active { cursor: grabbing; }
+    .vp-hud {
+      position: absolute; bottom: 8px; left: 10px; right: 10px;
+      display: flex; justify-content: space-between; align-items: flex-end; pointer-events: none;
+      color: #fff; font-family: var(--mono); font-size: 10.5px; text-shadow: 0 1px 2px #000;
+    }
+    .scale-bar { width: 92px; height: 8px; border: 1px solid #fff; background: linear-gradient(90deg, #fff 50%, #1e293b 50%); }
+
+    /* Point Table */
+    .tbl-wrap { flex: 1; overflow: auto; }
+    table { width: 100%; border-collapse: collapse; font-family: var(--mono); font-size: 10px; }
+    th, td { padding: 3px 6px; border-bottom: 1px solid #e2e8f0; text-align: right; }
+    th { position: sticky; top: 0; background: #e2e8f0; text-align: right; }
+    tr { cursor: pointer; }
+    tr:hover { background: #eff6ff; }
+    tr.active { background: #bfdbfe; font-weight: 700; }
+
+    /* Point Properties */
+    .prop-grid { padding: 7px; display: grid; grid-template-columns: 95px 1fr; gap: 4px 6px; align-items: center; }
+    .prop-grid input { width: 100%; font-family: var(--mono); }
+
+    /* Statusbar */
+    .statusbar {
+      background: var(--bg-bar); border-top: 1px solid var(--border);
+      padding: 3px 10px; display: flex; justify-content: space-between; font-family: var(--mono);
+    }
+
+    /* Filter Modal */
+    .modal { display: none; position: fixed; inset: 0; background: rgba(15,23,42,0.55); align-items: center; justify-content: center; z-index: 40; }
+    .modal.open { display: flex; }
+    .modal-card {
+      width: min(460px, 92vw); background: var(--bg-win); border: 2px solid #475569;
+      padding: 10px; display: flex; flex-direction: column; gap: 8px; box-shadow: 0 12px 28px rgba(0,0,0,0.35);
+    }
+    .filter-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .filter-grid label { display: flex; flex-direction: column; gap: 3px; font-size: 10.5px; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="menubar">
+      <span onclick="document.getElementById('fileInput').click()">File</span>
+      <span onclick="resetView()">View</span>
+      <span onclick="openFilter()">Filter</span>
+      <span onclick="exportGpx()">Export GPX</span>
+    </div>
+
+    <div class="toolbar">
+      <button class="active" id="btnPan" onclick="setMode('pan')">✋ Pan</button>
+      <button id="btnEdit" onclick="setMode('edit')">✎ Move Pt</button>
+      <button onclick="openFilter()">🔍 Filter by Value</button>
+      <button onclick="document.getElementById('fileInput').click()">📂 Import GPX/KML</button>
+      <button onclick="exportGpx()">💾 Export GPX</button>
+      <button onclick="exportJson()">JSON</button>
+      <select id="colorMode" onchange="drawTrack()">
+        <option value="avg">Color by average speed</option>
+        <option value="max">Color by maximum speed</option>
+        <option value="alt">Color by altitude</option>
+        <option value="seg">Color by segments</option>
+      </select>
+      <input id="fileInput" type="file" accept=".gpx,.kml,.json" style="display:none;" onchange="importTrackFile(event)" />
+    </div>
+
+    <div class="main">
+      <!-- Track List + File Params -->
+      <div class="col-stack">
+        <div class="pane" style="flex: 1.1;">
+          <div class="pane-hdr"><span>Track List</span><span id="trackCount">2</span></div>
+          <div style="flex:1;overflow:auto;" id="trackList"></div>
+        </div>
+        <div class="pane" style="flex: 0.9;">
+          <div class="pane-hdr"><span>File &amp; Parameters</span></div>
+          <div class="meta-box" id="fileMeta"></div>
+        </div>
+      </div>
+
+      <!-- Canvas Viewport -->
+      <div class="pane vp-wrap">
+        <canvas id="vp"></canvas>
+        <div class="vp-hud">
+          <div>
+            <div id="scaleLabel">0.2 mi</div>
+            <div class="scale-bar"></div>
+          </div>
+          <div id="pxScaleLabel">7.9 ft/px</div>
+        </div>
+      </div>
+
+      <!-- Point List + Point Properties -->
+      <div class="col-stack">
+        <div class="pane" style="flex: 1.25;">
+          <div class="pane-hdr"><span>Point List</span><span id="ptCount">0 pts</span></div>
+          <div class="tbl-wrap">
+            <table>
+              <thead>
+                <tr><th>#</th><th>Speed</th><th>Heading</th><th>Alt</th></tr>
+              </thead>
+              <tbody id="ptTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+        <div class="pane" style="flex: 0.95;">
+          <div class="pane-hdr"><span>Point Properties</span></div>
+          <div class="prop-grid" id="propGrid"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="statusbar">
+      <span id="sbReady">Ready</span>
+      <span id="sbStats">Avg: 0.0 mph • Max: 0.0 mph</span>
+    </div>
+  </div>
+
+  <!-- Filter by Value Modal -->
+  <div class="modal" id="filterModal">
+    <div class="modal-card">
+      <div class="pane-hdr"><span>Filter by Value</span><button onclick="closeFilter()">✕</button></div>
+      <div class="filter-grid">
+        <label>Minimum distance (ft)<input id="fMinDist" type="number" value="0" /></label>
+        <label>Maximum forward acceleration (ft/s²)<input id="fMaxAccel" type="number" value="50" /></label>
+        <label>Minimum speed (mph)<input id="fMinSpeed" type="number" value="0" /></label>
+        <label>Maximum speed (mph)<input id="fMaxSpeed" type="number" value="140" /></label>
+      </div>
+      <div style="display:flex;gap:8px;justify-content:flex-end;">
+        <button onclick="resetFilter()">Reset</button>
+        <button class="active" onclick="applyFilter()">OK</button>
+        <button onclick="closeFilter()">Cancel</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    function makeSampleTrack(name, source, loopStyle) {
+      const pts = [];
+      const total = 90;
+      for (let i = 0; i < total; i++) {
+        const t = i / (total - 1);
+        let x, y;
+        if (loopStyle === "circuit") {
+          const angle = t * Math.PI * 4.2;
+          x = Math.sin(angle) * 120 + Math.cos(t * Math.PI * 2) * 55;
+          y = -Math.cos(angle * 0.85) * 145 + (t - 0.5) * 110;
+        } else {
+          x = -150 + t * 310 + Math.sin(t * 18) * 18;
+          y = 140 - t * 280 + Math.cos(t * 24) * 16;
+        }
+        const prev = pts[i - 1];
+        const distFt = prev ? Math.hypot(x - prev.x, y - prev.y) * 0.7 : 0;
+        const speed = loopStyle === "circuit"
+          ? 24 + Math.sin(t * Math.PI * 5) * 18 + (i % 7)
+          : 5 + Math.abs(Math.cos(t * Math.PI * 3)) * 55;
+        const heading = prev ? ((Math.atan2(x - prev.x, -(y - prev.y)) * 180 / Math.PI) + 360) % 360 : 0;
+        const accel = prev ? Number(((speed - prev.speed) * 0.45).toFixed(2)) : 0;
+        const alt = Math.round(210 + Math.sin(t * Math.PI * 3) * 28);
+        pts.push({ idx: 1690 + i, x, y, lon: -122.4 + x * 0.0001, lat: 37.7 - y * 0.0001, speed: Number(speed.toFixed(1)), heading: Math.round(heading), alt, distFt: Number(distFt.toFixed(1)), accel });
+      }
+      return { id: name, name, source, points: pts, filtered: pts.slice() };
+    }
+
+    let tracks = [
+      makeSampleTrack("16Jul11_Magellan.gpx", "Magellan GPS", "circuit"),
+      makeSampleTrack("FranceTrip.log*", "NMEA Logger", "road")
+    ];
+    let activeTrackId = tracks[0].id;
+    let selectedPtIdx = 5;
+    let mode = "pan";
+    let zoom = 1.0, panX = 0, panY = 0;
+    let dragging = false, draggingPt = false, lx = 0, ly = 0;
+
+    function activeTrack() { return tracks.find(t => t.id === activeTrackId) || tracks[0]; }
+
+    function setMode(m) {
+      mode = m;
+      document.getElementById("btnPan").classList.toggle("active", m === "pan");
+      document.getElementById("btnEdit").classList.toggle("active", m === "edit");
+      document.getElementById("sbReady").textContent = m === "edit" ? "Mode: Move Point" : "Ready";
+    }
+
+    function renderTracks() {
+      document.getElementById("trackCount").textContent = String(tracks.length);
+      document.getElementById("trackList").innerHTML = tracks.map(t => `
+        <div class="track-item ${t.id === activeTrackId ? "active" : ""}" onclick="selectTrack('${t.id}')">
+          <span>📍</span>
+          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${t.name}</span>
+        </div>
+      `).join("");
+      renderMeta();
+      renderPoints();
+      renderProperties();
+      drawTrack();
+    }
+
+    function selectTrack(id) {
+      activeTrackId = id;
+      selectedPtIdx = 0;
+      renderTracks();
+    }
+
+    function renderMeta() {
+      const t = activeTrack();
+      const pts = t.filtered;
+      const speeds = pts.map(p => p.speed);
+      const avg = speeds.length ? (speeds.reduce((a, b) => a + b, 0) / speeds.length).toFixed(1) : "0.0";
+      const max = speeds.length ? Math.max(...speeds).toFixed(1) : "0.0";
+      document.getElementById("fileMeta").innerHTML =
+        `Name: ${t.name}<br/>Source: ${t.source}<br/>Points: ${pts.length} / ${t.points.length}<br/>Avg Speed: ${avg} mph<br/>Max Speed: ${max} mph`;
+      document.getElementById("sbStats").textContent = `Avg: ${avg} mph • Max: ${max} mph`;
+    }
+
+    function renderPoints() {
+      const pts = activeTrack().filtered;
+      document.getElementById("ptCount").textContent = `${pts.length} pts`;
+      document.getElementById("ptTableBody").innerHTML = pts.slice(0, 120).map((p, i) => `
+        <tr class="${i === selectedPtIdx ? "active" : ""}" onclick="selectPoint(${i})">
+          <td>${p.idx}</td><td>${p.speed.toFixed(1)}</td><td>${p.heading}°</td><td>${p.alt}</td>
+        </tr>
+      `).join("");
+    }
+
+    function selectPoint(i) {
+      selectedPtIdx = Math.max(0, Math.min(activeTrack().filtered.length - 1, i));
+      renderPoints();
+      renderProperties();
+      drawTrack();
+    }
+
+    function renderProperties() {
+      const p = activeTrack().filtered[selectedPtIdx];
+      if (!p) { document.getElementById("propGrid").innerHTML = "No point"; return; }
+      document.getElementById("propGrid").innerHTML = `
+        <label>Number</label><input type="number" value="${p.idx}" disabled />
+        <label>Speed (mph)</label><input type="number" step="0.1" value="${p.speed}" onchange="updatePt('speed',this.value)" />
+        <label>Heading (deg)</label><input type="number" value="${p.heading}" onchange="updatePt('heading',this.value)" />
+        <label>Altitude (ft)</label><input type="number" value="${p.alt}" onchange="updatePt('alt',this.value)" />
+        <label>Accel (ft/s²)</label><input type="number" step="0.1" value="${p.accel}" onchange="updatePt('accel',this.value)" />
+      `;
+    }
+
+    function updatePt(key, val) {
+      const p = activeTrack().filtered[selectedPtIdx];
+      if (!p) return;
+      p[key] = parseFloat(val) || 0;
+      renderMeta(); renderPoints(); drawTrack();
+    }
+
+    function speedColor(val, min, max, modeKey) {
+      if (modeKey === "seg") return "#38bdf8";
+      const ratio = Math.max(0, Math.min(1, (val - min) / Math.max(0.001, max - min)));
+      const hue = (1 - ratio) * 120; // 120 green -> 0 red
+      return `hsl(${hue}, 92%, 48%)`;
+    }
+
+    function toScreen(p, w, h) {
+      return [w * 0.5 + panX + p.x * zoom, h * 0.5 + panY + p.y * zoom];
+    }
+
+    function drawTrack() {
+      const canvas = document.getElementById("vp");
+      const r = canvas.parentElement.getBoundingClientRect();
+      canvas.width = r.width; canvas.height = r.height;
+      const ctx = canvas.getContext("2d");
+      const w = canvas.width, h = canvas.height;
+
+      ctx.fillStyle = "#6b6e70";
+      ctx.fillRect(0, 0, w, h);
+
+      const pts = activeTrack().filtered;
+      if (pts.length < 2) return;
+
+      const modeKey = document.getElementById("colorMode").value;
+      const vals = pts.map(p => modeKey === "alt" ? p.alt : p.speed);
+      const minV = Math.min(...vals), maxV = Math.max(...vals);
+
+      for (let i = 1; i < pts.length; i++) {
+        const a = toScreen(pts[i - 1], w, h);
+        const b = toScreen(pts[i], w, h);
+        const v = modeKey === "max" ? Math.max(pts[i - 1].speed, pts[i].speed) : vals[i];
+        ctx.strokeStyle = speedColor(v, minV, maxV, modeKey);
+        ctx.lineWidth = 4.5;
+        ctx.lineCap = "round";
+        ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+      }
+
+      const sel = pts[selectedPtIdx];
+      if (sel) {
+        const [sx, sy] = toScreen(sel, w, h);
+        ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 2.5;
+        ctx.beginPath(); ctx.arc(sx, sy, 8, 0, Math.PI * 2); ctx.stroke();
+      }
+
+      document.getElementById("pxScaleLabel").textContent = `${(7.9 / zoom).toFixed(1)} ft/px`;
+    }
+
+    const vp = document.getElementById("vp");
+    vp.addEventListener("mousedown", e => {
+      const rect = vp.getBoundingClientRect();
+      const sx = e.clientX - rect.left, sy = e.clientY - rect.top;
+      const pts = activeTrack().filtered;
+
+      if (mode === "edit") {
+        const hitIdx = pts.findIndex(p => {
+          const [px, py] = toScreen(p, rect.width, rect.height);
+          return Math.hypot(px - sx, py - sy) < 12;
+        });
+        if (hitIdx !== -1) { selectedPtIdx = hitIdx; draggingPt = true; renderPoints(); renderProperties(); return; }
+      }
+      dragging = true; lx = e.clientX; ly = e.clientY;
+    });
+
+    window.addEventListener("mouseup", () => { dragging = false; draggingPt = false; });
+    window.addEventListener("mousemove", e => {
+      const rect = vp.getBoundingClientRect();
+      const sx = e.clientX - rect.left, sy = e.clientY - rect.top;
+      if (draggingPt) {
+        const p = activeTrack().filtered[selectedPtIdx];
+        if (p) { p.x = (sx - rect.width * 0.5 - panX) / zoom; p.y = (sy - rect.height * 0.5 - panY) / zoom; drawTrack(); }
+        return;
+      }
+      if (!dragging) return;
+      panX += e.clientX - lx; panY += e.clientY - ly;
+      lx = e.clientX; ly = e.clientY;
+      drawTrack();
+    });
+    vp.addEventListener("wheel", e => {
+      e.preventDefault();
+      zoom = Math.max(0.4, Math.min(4.0, zoom * (e.deltaY < 0 ? 1.15 : 0.87)));
+      drawTrack();
+    }, { passive: false });
+
+    function resetView() { zoom = 1.0; panX = 0; panY = 0; drawTrack(); }
+    function openFilter() { document.getElementById("filterModal").classList.add("open"); }
+    function closeFilter() { document.getElementById("filterModal").classList.remove("open"); }
+    function applyFilter() {
+      const minD = parseFloat(document.getElementById("fMinDist").value) || 0;
+      const maxA = parseFloat(document.getElementById("fMaxAccel").value) || 999;
+      const minS = parseFloat(document.getElementById("fMinSpeed").value) || 0;
+      const maxS = parseFloat(document.getElementById("fMaxSpeed").value) || 999;
+      const t = activeTrack();
+      t.filtered = t.points.filter((p, i) => i === 0 || (p.distFt >= minD && Math.abs(p.accel) <= maxA && p.speed >= minS && p.speed <= maxS));
+      selectedPtIdx = 0;
+      closeFilter();
+      renderTracks();
+    }
+    function resetFilter() {
+      const t = activeTrack();
+      t.filtered = t.points.slice();
+      selectedPtIdx = 0;
+      closeFilter();
+      renderTracks();
+    }
+
+    function importTrackFile(ev) {
+      const file = ev.target.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const txt = String(reader.result || "");
+        const doc = new DOMParser().parseFromString(txt, "application/xml");
+        const trkpts = Array.from(doc.getElementsByTagName("trkpt"));
+        const coords = Array.from(doc.getElementsByTagName("coordinates"));
+        let pts = [];
+
+        if (trkpts.length) {
+          pts = trkpts.map((el, i) => ({
+            idx: i + 1,
+            lon: parseFloat(el.getAttribute("lon")) || 0,
+            lat: parseFloat(el.getAttribute("lat")) || 0,
+            x: (i - trkpts.length / 2) * 4,
+            y: Math.sin(i * 0.25) * 90,
+            speed: 25 + (i % 35),
+            heading: (i * 17) % 360,
+            alt: Math.round(parseFloat(el.getElementsByTagName("ele")[0]?.textContent) || 200),
+            distFt: 12,
+            accel: 0.5
+          }));
+        } else if (coords.length) {
+          const pairs = coords[0].textContent.trim().split(/\s+/).map(s => s.split(",").map(Number)).filter(c => c.length >= 2);
+          pts = pairs.map((c, i) => ({
+            idx: i + 1, lon: c[0], lat: c[1],
+            x: (c[0] - pairs[0][0]) * 3200, y: -(c[1] - pairs[0][1]) * 3200,
+            speed: 20 + (i % 40), heading: (i * 23) % 360, alt: Math.round(c[2] || 180), distFt: 15, accel: 0.2
+          }));
+        }
+        if (!pts.length) { alert("Sem pontos GPX/KML reconhecidos."); return; }
+        const nt = { id: file.name + "_" + Date.now(), name: file.name, source: "Imported", points: pts, filtered: pts.slice() };
+        tracks.unshift(nt);
+        activeTrackId = nt.id;
+        selectedPtIdx = 0;
+        renderTracks();
+      };
+      reader.readAsText(file);
+      ev.target.value = "";
+    }
+
+    function exportGpx() {
+      const t = activeTrack();
+      const body = t.filtered.map(p =>
+        `      <trkpt lat="${p.lat.toFixed(6)}" lon="${p.lon.toFixed(6)}"><ele>${p.alt}</ele><extensions><speed>${p.speed}</speed></extensions></trkpt>`
+      ).join("\n");
+      const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="GFX Track Editor">\n  <trk><name>${t.name}</name><trkseg>\n${body}\n  </trkseg></trk>\n</gpx>`;
+      downloadBlob(xml, "application/gpx+xml", t.name.replace(/\.[^.]+$/, "") + "_edited.gpx");
+    }
+
+    function exportJson() {
+      const t = activeTrack();
+      downloadBlob(JSON.stringify(t, null, 2), "application/json", "gfx_track_edited.json");
+    }
+
+    function downloadBlob(content, mime, filename) {
+      const blob = new Blob([content], { type: mime });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a"); a.href = url; a.download = filename;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
+    window.addEventListener("resize", drawTrack);
+    renderTracks();
+  </script>
+</body>
+</html>

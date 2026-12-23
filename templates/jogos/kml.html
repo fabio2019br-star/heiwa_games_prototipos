@@ -1,0 +1,570 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Editor de KML — Web Studio</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --panel: #162032;
+      --panel-2: #1e293b;
+      --border: #334155;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --mono: "Consolas", "Cascadia Mono", monospace;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; height: 100%; overflow: hidden;
+      background: var(--bg); color: var(--text);
+      font-family: "Segoe UI", Tahoma, sans-serif; font-size: 12px;
+    }
+    .app { display: flex; flex-direction: column; height: 100vh; }
+
+    /* Toolbar */
+    .toolbar {
+      display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+      padding: 8px 12px; background: var(--panel); border-bottom: 1px solid var(--border);
+    }
+    .brand { font-weight: 800; color: var(--accent); margin-right: 4px; }
+    button, input[type="text"], input[type="number"], input[type="color"] {
+      background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
+      border-radius: 5px; padding: 5px 9px; font-size: 12px; cursor: pointer;
+    }
+    input[type="text"], input[type="number"] { cursor: text; }
+    input[type="color"] { width: 34px; height: 28px; padding: 1px 2px; }
+    button:hover { border-color: var(--accent); }
+    button.active { background: var(--accent); color: #082f49; border-color: #7dd3fc; font-weight: 700; }
+    button.primary { background: #0284c7; border-color: #38bdf8; color: #fff; font-weight: 700; }
+    button.danger { background: #7f1d1d; border-color: #ef4444; color: #fecaca; }
+    .sep { width: 1px; height: 22px; background: var(--border); margin: 0 2px; }
+
+    /* Grid */
+    .main {
+      flex: 1; display: grid; grid-template-columns: 265px 1fr 360px;
+      min-height: 0;
+    }
+    .pane {
+      display: flex; flex-direction: column; min-height: 0;
+      background: var(--panel); border-right: 1px solid var(--border);
+    }
+    .pane:last-child { border-right: none; border-left: 1px solid var(--border); }
+    .pane-hdr {
+      padding: 8px 10px; font-weight: 700; background: var(--panel-2);
+      border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center;
+    }
+
+    /* Feature List */
+    .feat-list { flex: 1; overflow: auto; padding: 6px; display: flex; flex-direction: column; gap: 4px; }
+    .feat-item {
+      padding: 7px 9px; border-radius: 6px; border: 1px solid transparent;
+      background: rgba(15,23,42,0.45); cursor: pointer; display: flex; align-items: center; gap: 8px;
+    }
+    .feat-item:hover { border-color: #475569; }
+    .feat-item.selected { border-color: var(--accent); background: rgba(56,189,248,0.14); }
+    .dot { width: 11px; height: 11px; border-radius: 50%; flex-shrink: 0; }
+    .feat-meta { font-size: 10px; color: var(--muted); font-family: var(--mono); }
+
+    /* Inspector */
+    .inspector { padding: 10px; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 7px; background: #111a2b; }
+    .row { display: grid; grid-template-columns: 74px 1fr; gap: 6px; align-items: center; }
+    .coords-box {
+      height: 105px; width: 100%; resize: vertical; font-family: var(--mono); font-size: 11px;
+      background: #090f1a; color: #bae6fd; border: 1px solid var(--border); border-radius: 5px; padding: 6px;
+    }
+
+    /* Map */
+    .map-wrap { position: relative; background: #0b1220; overflow: hidden; }
+    canvas#map { width: 100%; height: 100%; display: block; cursor: grab; }
+    canvas#map.draw-mode { cursor: crosshair; }
+    .hud {
+      position: absolute; left: 10px; bottom: 10px;
+      background: rgba(15,23,42,0.88); border: 1px solid var(--border);
+      border-radius: 6px; padding: 5px 10px; font-family: var(--mono); font-size: 11px;
+      display: flex; gap: 14px;
+    }
+    .draft-tip {
+      position: absolute; top: 10px; left: 50%; transform: translateX(-50%);
+      background: rgba(245,158,11,0.95); color: #0f172a; font-weight: 700;
+      padding: 5px 12px; border-radius: 999px; display: none;
+    }
+    .draft-tip.show { display: block; }
+
+    /* XML Code Editor */
+    .code-wrap { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+    textarea#xmlEditor {
+      flex: 1; width: 100%; resize: none; border: none; outline: none;
+      background: #090f1a; color: #86efac; font-family: var(--mono); font-size: 11.5px;
+      padding: 10px; line-height: 1.45;
+    }
+    .status-bar {
+      padding: 6px 10px; background: var(--panel-2); border-top: 1px solid var(--border);
+      font-family: var(--mono); font-size: 11px; display: flex; justify-content: space-between;
+    }
+    .ok { color: var(--ok); }
+    .err { color: #f87171; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="toolbar">
+      <span class="brand">KML Editor</span>
+      <button onclick="document.getElementById('kmlFile').click()">📂 Importar .kml</button>
+      <button class="primary" onclick="downloadKml()">💾 Exportar .kml</button>
+      <button onclick="downloadGeoJson()">Exportar GeoJSON</button>
+      <div class="sep"></div>
+      <button class="active" data-tool="select" onclick="setTool('select')">✋ Selecionar / Mover</button>
+      <button data-tool="point" onclick="setTool('point')">📍 Ponto</button>
+      <button data-tool="line" onclick="setTool('line')">📏 Linha</button>
+      <button data-tool="polygon" onclick="setTool('polygon')">🔷 Polígono</button>
+      <button onclick="finishDraft()">✓ Concluir</button>
+      <div class="sep"></div>
+      <button onclick="resetView()">🗺 Centrar</button>
+      <button class="danger" onclick="deleteSelected()">🗑 Remover</button>
+      <input id="kmlFile" type="file" accept=".kml,.xml" style="display:none;" onchange="importFile(event)" />
+    </div>
+
+    <div class="main">
+      <!-- Placemarks & Inspector -->
+      <div class="pane">
+        <div class="pane-hdr"><span>Placemarks</span><span id="featCount">0</span></div>
+        <div class="feat-list" id="featList"></div>
+        <div class="inspector" id="inspector">
+          <div class="row"><label>Nome</label><input id="fName" type="text" oninput="updateSelectedMeta()" /></div>
+          <div class="row"><label>Cor</label><input id="fColor" type="color" oninput="updateSelectedMeta()" /></div>
+          <div class="row"><label>Descrição</label><input id="fDesc" type="text" oninput="updateSelectedMeta()" /></div>
+          <label style="color:var(--muted);font-size:11px;">Coordenadas (lon,lat por linha):</label>
+          <textarea id="fCoords" class="coords-box" onchange="applyCoordsFromInspector()"></textarea>
+        </div>
+      </div>
+
+      <!-- Map Canvas -->
+      <div class="map-wrap">
+        <canvas id="map"></canvas>
+        <div class="draft-tip" id="draftTip">Clique para adicionar vértices • Duplo clique (ou Concluir) para finalizar</div>
+        <div class="hud">
+          <span id="hudCoord">lon: -49.2733, lat: -25.4284</span>
+          <span id="hudZoom">zoom: 1.00x</span>
+          <span id="hudTool">ferramenta: select</span>
+        </div>
+      </div>
+
+      <!-- KML XML Code -->
+      <div class="pane">
+        <div class="pane-hdr">
+          <span>Código KML (XML)</span>
+          <button onclick="applyXmlToMap()" style="padding:2px 8px;">Aplicar ao Mapa ↻</button>
+        </div>
+        <div class="code-wrap">
+          <textarea id="xmlEditor" spellcheck="false"></textarea>
+        </div>
+        <div class="status-bar">
+          <span id="xmlStatus" class="ok">KML válido</span>
+          <span id="docTitleLabel">Documento</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let docName = "Rota_Curitiba_KML";
+    let features = [
+      {
+        id: "pm_1",
+        name: "Marco Zero",
+        type: "Point",
+        color: "#38bdf8",
+        description: "Ponto inicial de referência",
+        coords: [[-49.2733, -25.4284]]
+      },
+      {
+        id: "pm_2",
+        name: "Eixo Viário",
+        type: "LineString",
+        color: "#f59e0b",
+        description: "Trajeto simulado",
+        coords: [[-49.295, -25.445], [-49.273, -25.428], [-49.245, -25.415]]
+      },
+      {
+        id: "pm_3",
+        name: "Zona de Estudo",
+        type: "Polygon",
+        color: "#22c55e",
+        description: "Área delimitada em KML",
+        coords: [[-49.285, -25.41], [-49.255, -25.412], [-49.258, -25.438], [-49.288, -25.435]]
+      }
+    ];
+
+    let selectedId = "pm_1";
+    let tool = "select";
+    let draft = null; // { type, coords }
+    let centerLon = -49.2733, centerLat = -25.4284;
+    let scale = 6800; // px por grau
+    let panning = false, draggingVertex = null, lx = 0, ly = 0;
+
+    function setTool(t) {
+      if (draft) finishDraft();
+      tool = t;
+      draft = (t === "line" || t === "polygon") ? { type: t === "line" ? "LineString" : "Polygon", coords: [] } : null;
+      document.querySelectorAll(".toolbar button[data-tool]").forEach(b => b.classList.toggle("active", b.dataset.tool === t));
+      document.getElementById("map").classList.toggle("draw-mode", t !== "select");
+      document.getElementById("draftTip").classList.toggle("show", Boolean(draft));
+      document.getElementById("hudTool").textContent = `ferramenta: ${t}`;
+      drawMap();
+    }
+
+    function lonLatToScreen(lon, lat, w, h) {
+      return [w / 2 + (lon - centerLon) * scale, h / 2 - (lat - centerLat) * scale];
+    }
+
+    function screenToLonLat(sx, sy, w, h) {
+      return [centerLon + (sx - w / 2) / scale, centerLat - (sy - h / 2) / scale];
+    }
+
+    function renderFeatures() {
+      document.getElementById("featCount").textContent = String(features.length);
+      document.getElementById("featList").innerHTML = features.map(f => `
+        <div class="feat-item ${f.id === selectedId ? "selected" : ""}" onclick="selectFeature('${f.id}')">
+          <span class="dot" style="background:${f.color};"></span>
+          <div style="min-width:0;flex:1;">
+            <div style="font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(f.name)}</div>
+            <div class="feat-meta">${f.type} • ${f.coords.length} pts</div>
+          </div>
+        </div>
+      `).join("");
+      syncInspector();
+    }
+
+    function selectFeature(id) {
+      selectedId = id;
+      renderFeatures();
+      drawMap();
+    }
+
+    function syncInspector() {
+      const f = features.find(x => x.id === selectedId);
+      const disabled = !f;
+      ["fName", "fColor", "fDesc", "fCoords"].forEach(id => { document.getElementById(id).disabled = disabled; });
+      if (!f) {
+        document.getElementById("fName").value = "";
+        document.getElementById("fDesc").value = "";
+        document.getElementById("fCoords").value = "";
+        return;
+      }
+      document.getElementById("fName").value = f.name;
+      document.getElementById("fColor").value = f.color;
+      document.getElementById("fDesc").value = f.description || "";
+      document.getElementById("fCoords").value = f.coords.map(c => `${c[0].toFixed(6)},${c[1].toFixed(6)}`).join("\n");
+    }
+
+    function updateSelectedMeta() {
+      const f = features.find(x => x.id === selectedId);
+      if (!f) return;
+      f.name = document.getElementById("fName").value || "Sem nome";
+      f.color = document.getElementById("fColor").value;
+      f.description = document.getElementById("fDesc").value;
+      renderFeatures();
+      syncXmlFromFeatures();
+      drawMap();
+    }
+
+    function applyCoordsFromInspector() {
+      const f = features.find(x => x.id === selectedId);
+      if (!f) return;
+      const parsed = document.getElementById("fCoords").value
+        .split(/\r?\n/)
+        .map(line => line.trim().split(/[\s,;]+/).map(Number))
+        .filter(pair => pair.length >= 2 && !Number.isNaN(pair[0]) && !Number.isNaN(pair[1]))
+        .map(pair => [pair[0], pair[1]]);
+      if (parsed.length) {
+        f.coords = parsed;
+        renderFeatures();
+        syncXmlFromFeatures();
+        drawMap();
+      }
+    }
+
+    function deleteSelected() {
+      if (!selectedId) return;
+      features = features.filter(f => f.id !== selectedId);
+      selectedId = features[0]?.id || null;
+      renderFeatures();
+      syncXmlFromFeatures();
+      drawMap();
+    }
+
+    function finishDraft() {
+      if (!draft) return;
+      const minPts = draft.type === "Polygon" ? 3 : 2;
+      if (draft.coords.length >= minPts) {
+        const nf = {
+          id: "pm_" + Date.now(),
+          name: `${draft.type}_${features.length + 1}`,
+          type: draft.type,
+          color: draft.type === "Polygon" ? "#22c55e" : "#f59e0b",
+          description: "",
+          coords: draft.coords.slice()
+        };
+        features.push(nf);
+        selectedId = nf.id;
+        renderFeatures();
+        syncXmlFromFeatures();
+      }
+      draft = null;
+      document.getElementById("draftTip").classList.remove("show");
+      setTool("select");
+    }
+
+    function resetView() { centerLon = -49.2733; centerLat = -25.4284; scale = 6800; drawMap(); }
+
+    function drawMap() {
+      const canvas = document.getElementById("map");
+      const r = canvas.parentElement.getBoundingClientRect();
+      canvas.width = r.width; canvas.height = r.height;
+      const ctx = canvas.getContext("2d");
+      const w = canvas.width, h = canvas.height;
+
+      ctx.fillStyle = "#0b1220";
+      ctx.fillRect(0, 0, w, h);
+
+      // Grelha de coordenadas
+      ctx.strokeStyle = "rgba(148,163,184,0.14)";
+      ctx.lineWidth = 1;
+      for (let gx = 0; gx < w; gx += 70) { ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, h); ctx.stroke(); }
+      for (let gy = 0; gy < h; gy += 70) { ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(w, gy); ctx.stroke(); }
+
+      features.forEach(f => {
+        const isSel = f.id === selectedId;
+        if (!f.coords.length) return;
+        const pts = f.coords.map(([lon, lat]) => lonLatToScreen(lon, lat, w, h));
+
+        ctx.beginPath();
+        pts.forEach(([x, y], i) => { if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y); });
+        if (f.type === "Polygon") {
+          ctx.closePath();
+          ctx.fillStyle = f.color + (isSel ? "55" : "2b");
+          ctx.fill();
+        }
+        ctx.strokeStyle = isSel ? "#ffffff" : f.color;
+        ctx.lineWidth = isSel ? 2.6 : 1.8;
+        ctx.stroke();
+
+        pts.forEach(([x, y]) => {
+          ctx.fillStyle = f.color;
+          ctx.beginPath(); ctx.arc(x, y, f.type === "Point" ? 6 : 4, 0, Math.PI * 2); ctx.fill();
+          ctx.strokeStyle = "#0f172a"; ctx.lineWidth = 1.5; ctx.stroke();
+        });
+
+        ctx.fillStyle = "#f8fafc";
+        ctx.font = "11px 'Segoe UI', sans-serif";
+        ctx.fillText(f.name, pts[0][0] + 8, pts[0][1] - 6);
+      });
+
+      if (draft && draft.coords.length) {
+        const pts = draft.coords.map(([lon, lat]) => lonLatToScreen(lon, lat, w, h));
+        ctx.beginPath();
+        pts.forEach(([x, y], i) => { if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y); });
+        if (draft.type === "Polygon") ctx.closePath();
+        ctx.strokeStyle = "#fde047"; ctx.lineWidth = 2; ctx.setLineDash([5, 4]); ctx.stroke(); ctx.setLineDash([]);
+        pts.forEach(([x, y]) => { ctx.fillStyle = "#fde047"; ctx.beginPath(); ctx.arc(x, y, 4, 0, Math.PI * 2); ctx.fill(); });
+      }
+
+      document.getElementById("hudZoom").textContent = `zoom: ${(scale / 6800).toFixed(2)}x`;
+    }
+
+    const mapCanvas = document.getElementById("map");
+    mapCanvas.addEventListener("mousedown", e => {
+      const rect = mapCanvas.getBoundingClientRect();
+      const sx = e.clientX - rect.left, sy = e.clientY - rect.top;
+      const [lon, lat] = screenToLonLat(sx, sy, rect.width, rect.height);
+
+      if (tool === "point") {
+        const nf = { id: "pm_" + Date.now(), name: `Ponto_${features.length + 1}`, type: "Point", color: "#38bdf8", description: "", coords: [[lon, lat]] };
+        features.push(nf); selectedId = nf.id;
+        renderFeatures(); syncXmlFromFeatures(); drawMap(); setTool("select");
+        return;
+      }
+
+      if (draft) {
+        draft.coords.push([lon, lat]);
+        drawMap();
+        return;
+      }
+
+      // Verifica vértice próximo da feição selecionada
+      const sel = features.find(f => f.id === selectedId);
+      if (sel) {
+        const idx = sel.coords.findIndex(([cLon, cLat]) => {
+          const [px, py] = lonLatToScreen(cLon, cLat, rect.width, rect.height);
+          return Math.hypot(px - sx, py - sy) < 9;
+        });
+        if (idx !== -1) { draggingVertex = { featureId: sel.id, idx }; return; }
+      }
+
+      panning = true; lx = e.clientX; ly = e.clientY;
+    });
+
+    mapCanvas.addEventListener("dblclick", () => { if (draft) finishDraft(); });
+
+    window.addEventListener("mouseup", () => {
+      if (draggingVertex) { draggingVertex = null; syncXmlFromFeatures(); syncInspector(); }
+      panning = false;
+    });
+
+    window.addEventListener("mousemove", e => {
+      const rect = mapCanvas.getBoundingClientRect();
+      const sx = e.clientX - rect.left, sy = e.clientY - rect.top;
+      const [lon, lat] = screenToLonLat(sx, sy, rect.width, rect.height);
+      document.getElementById("hudCoord").textContent = `lon: ${lon.toFixed(4)}, lat: ${lat.toFixed(4)}`;
+
+      if (draggingVertex) {
+        const f = features.find(x => x.id === draggingVertex.featureId);
+        if (f) { f.coords[draggingVertex.idx] = [lon, lat]; drawMap(); }
+        return;
+      }
+      if (!panning) return;
+      centerLon -= (e.clientX - lx) / scale;
+      centerLat += (e.clientY - ly) / scale;
+      lx = e.clientX; ly = e.clientY;
+      drawMap();
+    });
+
+    mapCanvas.addEventListener("wheel", e => {
+      e.preventDefault();
+      scale = Math.max(900, Math.min(80000, scale * (e.deltaY < 0 ? 1.15 : 0.87)));
+      drawMap();
+    }, { passive: false });
+
+    // --- KML XML Sync ---
+    function toKmlHexColor(hex) {
+      const clean = (hex || "#38bdf8").replace("#", "");
+      const r = clean.slice(0, 2) || "38", g = clean.slice(2, 4) || "bd", b = clean.slice(4, 6) || "f8";
+      return `ff${b}${g}${r}`;
+    }
+    function fromKmlHexColor(kmlCol) {
+      const t = (kmlCol || "").trim();
+      if (t.length >= 6) {
+        const b = t.slice(-6, -4), g = t.slice(-4, -2), r = t.slice(-2);
+        return `#${r}${g}${b}`;
+      }
+      return "#38bdf8";
+    }
+
+    function buildKmlString() {
+      const items = features.map(f => {
+        const col = toKmlHexColor(f.color);
+        const coordsStr = f.coords.map(c => `${c[0].toFixed(6)},${c[1].toFixed(6)},0`).join(" ");
+        let geom = "";
+        if (f.type === "Point") {
+          geom = `<Point><coordinates>${coordsStr}</coordinates></Point>`;
+        } else if (f.type === "LineString") {
+          geom = `<LineString><tessellate>1</tessellate><coordinates>${coordsStr}</coordinates></LineString>`;
+        } else {
+          const ring = f.coords.length ? `${coordsStr} ${f.coords[0][0].toFixed(6)},${f.coords[0][1].toFixed(6)},0` : "";
+          geom = `<Polygon><outerBoundaryIs><LinearRing><coordinates>${ring}</coordinates></LinearRing></outerBoundaryIs></Polygon>`;
+        }
+        return `    <Placemark>\n      <name>${escapeXml(f.name)}</name>\n      <description>${escapeXml(f.description || "")}</description>\n      <Style><LineStyle><color>${col}</color><width>2</width></LineStyle><PolyStyle><color>66${col.slice(2)}</color></PolyStyle></LineStyle>\n      ${geom}\n    </Placemark>`;
+      }).join("\n");
+      return `<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2">\n  <Document>\n    <name>${escapeXml(docName)}</name>\n${items}\n  </Document>\n</kml>`;
+    }
+
+    function syncXmlFromFeatures() {
+      document.getElementById("xmlEditor").value = buildKmlString();
+      document.getElementById("docTitleLabel").textContent = docName;
+      document.getElementById("xmlStatus").className = "ok";
+      document.getElementById("xmlStatus").textContent = "KML sincronizado";
+    }
+
+    function applyXmlToMap() {
+      const xml = document.getElementById("xmlEditor").value;
+      const doc = new DOMParser().parseFromString(xml, "application/xml");
+      if (doc.getElementsByTagName("parsererror").length) {
+        document.getElementById("xmlStatus").className = "err";
+        document.getElementById("xmlStatus").textContent = "Erro de sintaxe XML";
+        return;
+      }
+      const nName = doc.getElementsByTagName("Document")[0]?.getElementsByTagName("name")[0]?.textContent?.trim();
+      if (nName) docName = nName;
+
+      const parsed = [];
+      Array.from(doc.getElementsByTagName("Placemark")).forEach((pm, i) => {
+        const name = pm.getElementsByTagName("name")[0]?.textContent?.trim() || `Placemark_${i + 1}`;
+        const description = pm.getElementsByTagName("description")[0]?.textContent?.trim() || "";
+        const color = fromKmlHexColor(pm.getElementsByTagName("color")[0]?.textContent);
+        const parseCoords = txt => (txt || "").trim().split(/\s+/).map(p => p.split(",").map(Number)).filter(c => c.length >= 2 && !Number.isNaN(c[0]) && !Number.isNaN(c[1])).map(c => [c[0], c[1]]);
+
+        if (pm.getElementsByTagName("Point")[0]) {
+          const coords = parseCoords(pm.getElementsByTagName("coordinates")[0]?.textContent);
+          if (coords.length) parsed.push({ id: "pm_" + Date.now() + "_" + i, name, type: "Point", color, description, coords: [coords[0]] });
+        } else if (pm.getElementsByTagName("LineString")[0]) {
+          const coords = parseCoords(pm.getElementsByTagName("coordinates")[0]?.textContent);
+          if (coords.length) parsed.push({ id: "pm_" + Date.now() + "_" + i, name, type: "LineString", color, description, coords });
+        } else if (pm.getElementsByTagName("Polygon")[0]) {
+          const coords = parseCoords(pm.getElementsByTagName("coordinates")[0]?.textContent);
+          if (coords.length) parsed.push({ id: "pm_" + Date.now() + "_" + i, name, type: "Polygon", color, description, coords });
+        }
+      });
+
+      features = parsed;
+      selectedId = features[0]?.id || null;
+      if (features[0]?.coords[0]) { centerLon = features[0].coords[0][0]; centerLat = features[0].coords[0][1]; }
+      renderFeatures();
+      syncXmlFromFeatures();
+      drawMap();
+    }
+
+    function importFile(ev) {
+      const file = ev.target.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        document.getElementById("xmlEditor").value = String(reader.result || "");
+        docName = file.name.replace(/\.(kml|xml)$/i, "");
+        applyXmlToMap();
+      };
+      reader.readAsText(file);
+      ev.target.value = "";
+    }
+
+    function downloadKml() {
+      const blob = new Blob([buildKmlString()], { type: "application/vnd.google-earth.kml+xml" });
+      triggerDownload(blob, `${docName || "mapa"}.kml`);
+    }
+
+    function downloadGeoJson() {
+      const gj = {
+        type: "FeatureCollection",
+        name: docName,
+        features: features.map(f => ({
+          type: "Feature",
+          properties: { name: f.name, description: f.description || "", color: f.color },
+          geometry: {
+            type: f.type,
+            coordinates: f.type === "Point" ? f.coords[0] : f.type === "Polygon" ? [[...f.coords, f.coords[0]]] : f.coords
+          }
+        }))
+      };
+      triggerDownload(new Blob([JSON.stringify(gj, null, 2)], { type: "application/geo+json" }), `${docName || "mapa"}.geojson`);
+    }
+
+    function triggerDownload(blob, filename) {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a"); a.href = url; a.download = filename;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
+    function escapeHtml(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
+    function escapeXml(s) { return escapeHtml(s); }
+
+    window.addEventListener("resize", drawMap);
+    renderFeatures();
+    syncXmlFromFeatures();
+    drawMap();
+  </script>
+</body>
+</html>

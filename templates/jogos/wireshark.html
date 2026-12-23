@@ -1,0 +1,386 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Wireshark Simulator — tv-netflix-problems-2011-07-06.pcap</title>
+  <style>
+    :root {
+      --bg: #f0f2f5;
+      --panel: #ffffff;
+      --bar: #e4e7ec;
+      --border: #b8c0cc;
+      --text: #111827;
+      --muted: #5b6472;
+      --sel: #cde2ff;
+      --sel-border: #2563eb;
+      --proto-dns: #daf2ff;
+      --proto-http: #e4f7dc;
+      --proto-tcp: #eef2ff;
+      --proto-tls: #f3e8ff;
+      --font-ui: "Segoe UI", Tahoma, Arial, sans-serif;
+      --font-mono: "Cascadia Mono", "Consolas", "Lucida Console", monospace;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; height: 100%; overflow: hidden;
+      background: var(--bg); color: var(--text);
+      font-family: var(--font-ui); font-size: 12px;
+    }
+    .app { display: flex; flex-direction: column; height: 100vh; }
+    .menubar, .toolbar, .filterbar {
+      display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+      padding: 4px 8px; background: var(--bar); border-bottom: 1px solid var(--border);
+    }
+    .title { font-weight: 700; margin-right: 8px; }
+    button, select, input {
+      font-family: inherit; font-size: 11px;
+      border: 1px solid var(--border); background: #fff; color: var(--text);
+      padding: 3px 7px; border-radius: 2px;
+    }
+    button { cursor: pointer; }
+    button.active { background: #1d4ed8; color: #fff; border-color: #1d4ed8; }
+    .filterbar input { flex: 1; min-width: 240px; font-family: var(--font-mono); }
+    .filterbar input.invalid { border-color: #dc2626; background: #fef2f2; }
+
+    .split-v { flex: 1; display: grid; grid-template-rows: 1.15fr 0.95fr 0.72fr 0.65fr; gap: 4px; padding: 4px; min-height: 0; }
+    .pane { background: var(--panel); border: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+    .pane-hdr {
+      background: #dbe2ec; color: #0f172a; font-weight: 600; font-size: 11px;
+      padding: 3px 8px; border-bottom: 1px solid var(--border);
+      display: flex; justify-content: space-between; align-items: center;
+    }
+    .scroll { flex: 1; overflow: auto; }
+
+    table { width: 100%; border-collapse: collapse; font-family: var(--font-mono); font-size: 11px; }
+    th {
+      position: sticky; top: 0; background: #f1f5f9; border-bottom: 1px solid var(--border);
+      border-right: 1px solid #e2e8f0; text-align: left; padding: 3px 6px; font-family: var(--font-ui);
+    }
+    td { padding: 2px 6px; white-space: nowrap; border-bottom: 1px solid rgba(0,0,0,0.04); cursor: pointer; }
+    tr.p-dns  { background: var(--proto-dns); }
+    tr.p-http { background: var(--proto-http); }
+    tr.p-tcp  { background: var(--proto-tcp); }
+    tr.p-tls  { background: var(--proto-tls); }
+    tr.selected { background: var(--sel) !important; outline: 1px solid var(--sel-border); }
+
+    .tree { padding: 6px 10px; font-family: var(--font-mono); font-size: 11px; }
+    .tree details { margin-left: 12px; }
+    .tree summary { cursor: pointer; padding: 1px 0; }
+    .tree .field { padding: 1px 0 1px 18px; color: #1f2937; }
+    .tree .field.hl { background: var(--sel); font-weight: 600; }
+
+    .hex-grid { padding: 6px 10px; font-family: var(--font-mono); font-size: 11px; line-height: 1.45; }
+    .hex-line { display: flex; gap: 14px; }
+    .hex-off { color: var(--muted); }
+    .hex-byte { padding: 0 1px; border-radius: 2px; }
+    .hex-byte.hl { background: #2563eb; color: #fff; }
+
+    .console-log { flex: 1; overflow: auto; padding: 5px 8px; font-family: var(--font-mono); font-size: 11px; background: #0b1020; color: #d1fae5; white-space: pre-wrap; }
+    .console-cmd { display: flex; border-top: 1px solid var(--border); background: #111827; }
+    .console-cmd span { color: #38bdf8; padding: 4px 8px; font-family: var(--font-mono); font-weight: 700; }
+    .console-cmd input { flex: 1; border: none; outline: none; background: #0b1020; color: #f8fafc; font-family: var(--font-mono); }
+
+    .statusbar {
+      display: flex; gap: 14px; padding: 3px 10px; background: var(--bar);
+      border-top: 1px solid var(--border); font-size: 11px; color: var(--muted);
+    }
+    .modal { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.5); align-items: center; justify-content: center; z-index: 50; }
+    .modal.open { display: flex; }
+    .modal-card { width: min(760px, 92vw); background: #fff; border: 1px solid var(--border); padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+    .modal-card textarea { width: 100%; height: 320px; font-family: var(--font-mono); font-size: 11px; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="menubar">
+      <span class="title">tv-netflix-problems-2011-07-06.pcap</span>
+      <button id="btnCapture" class="active" onclick="toggleCapture()">▶ Captura: ON</button>
+      <button onclick="injectBurst()">+ Rajada DNS/HTTP</button>
+      <button onclick="clearPackets()">Limpar</button>
+      <button onclick="openJson()">Exportar JSON</button>
+      <select id="profileSelect" onchange="applyProfile(this.value)">
+        <option value="netflix">Perfil: TV Netflix DNS/302</option>
+        <option value="loss">Perfil: Perda TCP / Retransmissão</option>
+        <option value="lan">Perfil: LAN / ARP + HTTP</option>
+      </select>
+    </div>
+
+    <div class="filterbar">
+      <input id="filterInput" type="text" placeholder="Filtro: dns | http | tcp | ip.addr == 192.168.0.21 | port == 53" onkeydown="if(event.key==='Enter')applyFilter()" />
+      <button class="active" onclick="applyFilter()">Aplicar</button>
+      <button onclick="resetFilter()">Limpar filtro</button>
+    </div>
+
+    <div class="split-v">
+      <div class="pane">
+        <div class="pane-hdr"><span>Lista de Pacotes</span><span id="pktSummary">0 pacotes</span></div>
+        <div class="scroll">
+          <table>
+            <thead>
+              <tr><th>No.</th><th>Time</th><th>Source</th><th>Destination</th><th>Protocol</th><th>Length</th><th>Info</th></tr>
+            </thead>
+            <tbody id="pktTbody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="pane">
+        <div class="pane-hdr"><span>Detalhes do Quadro (Dissector)</span><span id="detailMeta">-</span></div>
+        <div class="scroll tree" id="detailTree"></div>
+      </div>
+
+      <div class="pane">
+        <div class="pane-hdr"><span>Hex / ASCII Dump</span><span id="hexRange">dns.id</span></div>
+        <div class="scroll hex-grid" id="hexView"></div>
+      </div>
+
+      <div class="pane">
+        <div class="pane-hdr"><span>Console de Rede (netsh / pcap-cli)</span><span>digite 'help'</span></div>
+        <div class="console-log" id="netLog"></div>
+        <div class="console-cmd">
+          <span>net&gt;</span>
+          <input id="netCmd" type="text" placeholder="help | filter dns | ping 174.129.249.228 | burst | stats | export" onkeydown="if(event.key==='Enter'){runNetCmd(this.value);this.value='';}" />
+        </div>
+      </div>
+    </div>
+
+    <div class="statusbar">
+      <span id="sbStatus">Pronto</span>
+      <span id="sbStats">Displayed: 0/0</span>
+      <span>Simulador educativo (dados fictícios)</span>
+    </div>
+  </div>
+
+  <div class="modal" id="jsonModal">
+    <div class="modal-card">
+      <div class="pane-hdr"><span>Captura Filtrada (JSON)</span><button onclick="closeJson()">✕</button></div>
+      <textarea id="jsonBox" readonly></textarea>
+      <div style="display:flex;gap:6px;justify-content:flex-end;">
+        <button onclick="copyJson()">Copiar</button>
+        <button class="active" onclick="downloadJson()">Baixar .json</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const INITIAL_PACKETS = [
+      { no: 343, time: 65.142415, src: "192.168.0.21", dst: "174.129.249.228", proto: "TCP", len: 66, info: "40555 → 80 [ACK] Seq=1 Ack=1 Win=5888 Len=0", hl: [20, 22], payload: "450000421c4640004006b1e6c0a80015ae81f9e49e7b0050000000010000000150101700" },
+      { no: 344, time: 65.142715, src: "192.168.0.21", dst: "174.129.249.228", proto: "HTTP", len: 253, info: "GET /clients/netflix/flash/application.swf?flash_version=flash_lite_2.1", hl: [36, 40], payload: "474554202f636c69656e74732f6e6574666c69782f666c61736820485454502f312e310d0a" },
+      { no: 345, time: 65.230738, src: "174.129.249.228", dst: "192.168.0.21", proto: "TCP", len: 66, info: "80 → 40555 [ACK] Seq=1 Ack=188 Win=6864 Len=0", hl: [22, 24], payload: "450000428a10400037064c1cae81f9e4c0a8001500509e7b00000001000000bc50101ad0" },
+      { no: 346, time: 65.240742, src: "174.129.249.228", dst: "192.168.0.21", proto: "HTTP", len: 828, info: "HTTP/1.1 302 Moved Temporarily", hl: [36, 44], payload: "485454502f312e3120333032204d6f7665642054656d706f726172696c790d0a4c6f63617469" },
+      { no: 348, time: 65.242532, src: "192.168.0.21", dst: "192.168.0.1", proto: "DNS", len: 77, info: "Standard query 0x2188 A cdn-0.nflximg.com", hl: [28, 30], dnsId: "0x2188", query: "cdn-0.nflximg.com", answer: "-", payload: "0015003584f401c7833f2188818000010004000900090563646e2d30076e666c78696d6703636f6d" },
+      { no: 349, time: 65.276870, src: "192.168.0.1", dst: "192.168.0.21", proto: "DNS", len: 489, info: "Standard query response 0x2188 A cdn-0.nflximg.com CNAME images.netflix.com", hl: [28, 30], dnsId: "0x2188", query: "cdn-0.nflximg.com", answer: "images.netflix.com.edgesuite.net", payload: "0015003584f401c7833f2188818000010004000900090563646e2d30076e666c78696d6703636f6d" },
+      { no: 350, time: 65.277992, src: "192.168.0.21", dst: "63.80.242.48", proto: "TCP", len: 74, info: "37063 → 80 [SYN] Seq=0 Win=5840 Len=0 MSS=1460", hl: [20, 22], payload: "4500004a3b12400040069210c0a800153f50f23090c700500000000000000000a00216d0" },
+      { no: 353, time: 65.298687, src: "192.168.0.21", dst: "63.80.242.48", proto: "HTTP", len: 153, info: "GET /us/nrd/clients/flash/814540.bun HTTP/1.1", hl: [36, 42], payload: "474554202f75732f6e72642f636c69656e74732f666c6173682f3831343534302e62756e2048545450" }
+    ];
+
+    let packets = structuredClone(INITIAL_PACKETS);
+    let filtered = [...packets];
+    let selectedNo = 349;
+    let capturing = true;
+    let timer = null;
+    let nextNo = 356;
+    let nextTime = 65.34;
+
+    function logNet(msg) {
+      const el = document.getElementById("netLog");
+      el.textContent += `[${new Date().toTimeString().slice(0,8)}] ${msg}\n`;
+      el.scrollTop = el.scrollHeight;
+    }
+
+    function matchesFilter(p, raw) {
+      const f = raw.trim().toLowerCase();
+      if (!f) return true;
+      const ipMatch = f.match(/^ip\.addr\s*==\s*([0-9.]+)$/);
+      if (ipMatch) return p.src === ipMatch[1] || p.dst === ipMatch[1];
+      const portMatch = f.match(/^port\s*==\s*(\d+)$/);
+      if (portMatch) return p.info.includes(portMatch[1]);
+      if (["dns", "http", "tcp", "tls"].includes(f)) return p.proto.toLowerCase() === f;
+      return `${p.src} ${p.dst} ${p.proto} ${p.info}`.toLowerCase().includes(f);
+    }
+
+    function applyFilter() {
+      const input = document.getElementById("filterInput");
+      const raw = input.value;
+      input.classList.remove("invalid");
+      filtered = packets.filter(p => matchesFilter(p, raw));
+      renderTable();
+      logNet(`Filtro aplicado: "${raw || "*"}" (${filtered.length}/${packets.length})`);
+    }
+
+    function resetFilter() {
+      document.getElementById("filterInput").value = "";
+      applyFilter();
+    }
+
+    function renderTable() {
+      const tb = document.getElementById("pktTbody");
+      tb.innerHTML = filtered.map(p => {
+        const cls = `p-${p.proto.toLowerCase()} ${p.no === selectedNo ? "selected" : ""}`;
+        return `<tr class="${cls}" onclick="selectPacket(${p.no})">
+          <td>${p.no}</td><td>${p.time.toFixed(6)}</td><td>${p.src}</td><td>${p.dst}</td>
+          <td>${p.proto}</td><td>${p.len}</td><td>${p.info}</td>
+        </tr>`;
+      }).join("");
+      document.getElementById("pktSummary").textContent = `${filtered.length} exibidos / ${packets.length} total`;
+      document.getElementById("sbStats").textContent = `Displayed: ${filtered.length}/${packets.length}`;
+      renderDetails();
+    }
+
+    function selectPacket(no) {
+      selectedNo = no;
+      renderTable();
+    }
+
+    function renderDetails() {
+      const p = packets.find(x => x.no === selectedNo) || filtered[0];
+      const tree = document.getElementById("detailTree");
+      const hex = document.getElementById("hexView");
+      if (!p) {
+        tree.innerHTML = "Nenhum pacote selecionado.";
+        hex.innerHTML = "";
+        return;
+      }
+      document.getElementById("detailMeta").textContent = `Frame ${p.no} • ${p.proto}`;
+      tree.innerHTML = `
+        <details open><summary>Frame ${p.no}: ${p.len} bytes on wire (${p.len * 8} bits)</summary>
+          <div class="field">Epoch Time: ${p.time.toFixed(6)} seconds</div>
+          <div class="field">Protocols in frame: eth:ethertype:ip:${p.proto.toLowerCase()}</div>
+        </details>
+        <details open><summary>Ethernet II, Src: Globalsc_00:3b:0a, Dst: Vizio_14:8a:e1</summary>
+          <div class="field">Type: IPv4 (0x0800)</div>
+        </details>
+        <details open><summary>Internet Protocol Version 4, Src: ${p.src}, Dst: ${p.dst}</summary>
+          <div class="field">Protocol: ${p.proto}</div>
+        </details>
+        <details open><summary>${p.proto} Layer</summary>
+          <div class="field hl">${p.info}</div>
+          ${p.dnsId ? `<div class="field">Transaction ID: ${p.dnsId} • Query: ${p.query} • Answer: ${p.answer}</div>` : ""}
+        </details>
+      `;
+
+      const bytes = (p.payload.match(/.{1,2}/g) || []).map(h => parseInt(h, 16));
+      const [sIdx, eIdx] = p.hl || [0, 2];
+      let lines = "";
+      for (let i = 0; i < bytes.length; i += 16) {
+        const chunk = bytes.slice(i, i + 16);
+        const hexCells = chunk.map((b, j) => {
+          const idx = i + j;
+          const hl = idx >= sIdx && idx < eIdx ? "hl" : "";
+          return `<span class="hex-byte ${hl}">${b.toString(16).padStart(2, "0")}</span>`;
+        }).join(" ");
+        const ascii = chunk.map(b => (b >= 32 && b < 127 ? String.fromCharCode(b) : ".")).join("");
+        lines += `<div class="hex-line"><span class="hex-off">${i.toString(16).padStart(4, "0")}</span><span>${hexCells}</span><span>${ascii}</span></div>`;
+      }
+      hex.innerHTML = lines;
+    }
+
+    function toggleCapture() {
+      capturing = !capturing;
+      const btn = document.getElementById("btnCapture");
+      btn.textContent = capturing ? "▶ Captura: ON" : "⏸ Captura: OFF";
+      btn.classList.toggle("active", capturing);
+      logNet(capturing ? "Captura retomada." : "Captura pausada.");
+    }
+
+    function injectBurst() {
+      const templates = [
+        { src: "192.168.0.21", dst: "192.168.0.1", proto: "DNS", len: 82, info: "Standard query A api-global.netflix.com", dnsId: "0x4410", query: "api-global.netflix.com", answer: "-" },
+        { src: "192.168.0.1", dst: "192.168.0.21", proto: "DNS", len: 210, info: "Standard query response A api-global.netflix.com 54.230.10.22", dnsId: "0x4410", query: "api-global.netflix.com", answer: "54.230.10.22" },
+        { src: "192.168.0.21", dst: "54.230.10.22", proto: "HTTP", len: 312, info: "GET /manifest/hd/v2/playlist.m3u8 HTTP/1.1" }
+      ];
+      templates.forEach(t => {
+        nextTime += 0.025;
+        packets.push({ ...t, no: nextNo++, time: nextTime, hl: [28, 30], payload: "474554202f6d616e69666573742f68642f76322f706c61796c6973740d0a486f73743a206e657466" });
+      });
+      applyFilter();
+      logNet("Rajada DNS/HTTP injetada.");
+    }
+
+    function applyProfile(profile) {
+      packets = structuredClone(INITIAL_PACKETS);
+      if (profile === "loss") {
+        packets.push({ no: nextNo++, time: 65.41, src: "192.168.0.21", dst: "63.80.242.48", proto: "TCP", len: 66, info: "[TCP Retransmission] 37063 → 80 [SYN] Seq=0", hl: [20, 22], payload: "4500004a3b12400040069210c0a800153f50f230" });
+      } else if (profile === "lan") {
+        packets.unshift({ no: 340, time: 65.01, src: "192.168.0.1", dst: "192.168.0.21", proto: "TLS", len: 194, info: "Client Hello (SNI: portal.local)", hl: [36, 40], payload: "16030100c2010000be0303" });
+      }
+      selectedNo = packets[0].no;
+      applyFilter();
+      logNet(`Perfil carregado: ${profile}`);
+    }
+
+    function clearPackets() {
+      packets = [];
+      filtered = [];
+      selectedNo = null;
+      renderTable();
+      logNet("Buffer de pacotes limpo.");
+    }
+
+    function runNetCmd(raw) {
+      const p = raw.trim().split(/\s+/);
+      const c = (p[0] || "").toLowerCase();
+      if (!c) return;
+      if (c === "help") logNet("Comandos: help | filter <expr> | ping <ip> | burst | stats | export");
+      else if (c === "filter") { document.getElementById("filterInput").value = p.slice(1).join(" "); applyFilter(); }
+      else if (c === "burst") injectBurst();
+      else if (c === "stats") logNet(`Total=${packets.length} | Exibidos=${filtered.length} | Captura=${capturing ? "ON" : "OFF"}`);
+      else if (c === "ping" && p[1]) logNet(`PING ${p[1]}: 64 bytes icmp_seq=1 ttl=55 time=${(12 + Math.random()*28).toFixed(1)} ms (simulado)`);
+      else if (c === "export") openJson();
+      else logNet(`Comando não reconhecido: ${raw}`);
+    }
+
+    function openJson() {
+      document.getElementById("jsonBox").value = JSON.stringify({
+        capture_file: "tv-netflix-problems-2011-07-06.pcap",
+        exported_at: new Date().toISOString(),
+        displayed_count: filtered.length,
+        packets: filtered
+      }, null, 2);
+      document.getElementById("jsonModal").classList.add("open");
+    }
+    function closeJson() { document.getElementById("jsonModal").classList.remove("open"); }
+    function copyJson() {
+      const ta = document.getElementById("jsonBox");
+      ta.select();
+      navigator.clipboard?.writeText(ta.value).catch(() => document.execCommand("copy"));
+      logNet("JSON copiado.");
+    }
+    function downloadJson() {
+      const blob = new Blob([document.getElementById("jsonBox").value], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "tv_netflix_capture.json";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      logNet("Download iniciado: tv_netflix_capture.json");
+    }
+
+    timer = setInterval(() => {
+      if (!capturing || packets.length === 0) return;
+      nextTime += 0.08;
+      packets.push({
+        no: nextNo++,
+        time: nextTime,
+        src: "192.168.0.21",
+        dst: "174.129.249.228",
+        proto: "TCP",
+        len: 66,
+        info: `40555 → 80 [ACK] Seq=${nextNo} Ack=1 Win=5888 Len=0`,
+        hl: [20, 22],
+        payload: "450000421c4640004006b1e6c0a80015ae81f9e4"
+      });
+      if (packets.length > 250) packets.shift();
+      const f = document.getElementById("filterInput").value;
+      if (!f || matchesFilter(packets[packets.length - 1], f)) applyFilter();
+    }, 2400);
+
+    applyFilter();
+    logNet("Console de rede pronto. Experimente: filter dns | ping 174.129.249.228 | burst");
+  </script>
+</body>
+</html>

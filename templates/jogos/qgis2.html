@@ -1,0 +1,562 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>QGIS KML Simulator — Web Edition</title>
+  <style>
+    :root {
+      --bg-bar: #f0f0f0;
+      --bg-panel: #ffffff;
+      --border: #b8b8b8;
+      --text: #1e293b;
+      --accent: #3b78b8;
+      --mono: "Consolas", "Cascadia Mono", monospace;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; height: 100%; overflow: hidden;
+      background: var(--bg-bar); color: var(--text);
+      font-family: "Segoe UI", Tahoma, sans-serif; font-size: 11px;
+      user-select: none;
+    }
+    .app { display: flex; flex-direction: column; height: 100vh; }
+
+    .titlebar {
+      background: #e5e7eb; border-bottom: 1px solid var(--border);
+      padding: 4px 10px; font-weight: 600; display: flex; justify-content: space-between;
+    }
+    .menubar {
+      background: #f5f5f5; border-bottom: 1px solid #d4d4d4;
+      padding: 2px 10px; display: flex; gap: 12px; color: #334155;
+    }
+    .menubar span { cursor: pointer; }
+    .menubar span:hover { text-decoration: underline; }
+
+    .toolbar {
+      background: var(--bg-bar); border-bottom: 1px solid var(--border);
+      padding: 3px 6px; display: flex; gap: 4px; flex-wrap: wrap; align-items: center;
+    }
+    button {
+      background: #fff; color: var(--text); border: 1px solid #9aa5b1;
+      border-radius: 2px; padding: 2px 7px; font-size: 11px; cursor: pointer;
+    }
+    button:hover { background: #e2e8f0; }
+    button.active { background: var(--accent); color: #fff; border-color: #255a92; font-weight: 700; }
+    .sep { width: 1px; height: 18px; background: var(--border); margin: 0 2px; }
+
+    .workspace { flex: 1; display: grid; grid-template-columns: 255px 1fr; min-height: 0; }
+    .left-stack { display: flex; flex-direction: column; border-right: 1px solid var(--border); background: var(--bg-panel); min-height: 0; }
+    .pane { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+    .pane + .pane { border-top: 1px solid var(--border); }
+    .pane-hdr {
+      background: #e6e8ec; border-bottom: 1px solid var(--border);
+      padding: 4px 8px; font-weight: 700; display: flex; justify-content: space-between;
+    }
+    .tree { flex: 1; overflow: auto; padding: 4px; }
+    .tree-item {
+      padding: 3px 6px; border-radius: 2px; cursor: pointer;
+      display: flex; align-items: center; gap: 6px;
+    }
+    .tree-item:hover { background: #eef2f7; }
+    .tree-item.selected { background: #3b78b8; color: #fff; }
+    .swatch { width: 12px; height: 12px; border: 1px solid rgba(0,0,0,0.45); flex-shrink: 0; }
+
+    .map-wrap { position: relative; background: #ffffff; overflow: hidden; }
+    canvas#map { width: 100%; height: 100%; display: block; cursor: grab; }
+    canvas#map:active { cursor: grabbing; }
+
+    .info-pop {
+      position: absolute; top: 10px; right: 10px; width: 270px;
+      background: rgba(255,255,255,0.96); border: 1px solid #64748b;
+      border-radius: 4px; padding: 8px 10px; box-shadow: 0 8px 20px rgba(0,0,0,0.18);
+      display: none;
+    }
+    .info-pop.open { display: block; }
+
+    .statusbar {
+      background: #f0f0f0; border-top: 1px solid var(--border);
+      padding: 4px 10px; display: flex; gap: 10px; flex-wrap: wrap; align-items: center;
+      font-family: var(--mono); font-size: 10.5px;
+    }
+    .statusbar input[type="text"] {
+      border: 1px solid #b8b8b8; padding: 2px 6px; font-family: var(--mono); font-size: 10.5px;
+    }
+
+    .modal { display: none; position: fixed; inset: 0; background: rgba(15,23,42,0.55); align-items: center; justify-content: center; z-index: 40; }
+    .modal.open { display: flex; }
+    .modal-card { width: min(740px, 92vw); background: #fff; border: 1px solid #64748b; border-radius: 4px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+    .modal-card textarea { width: 100%; height: 270px; font-family: var(--mono); font-size: 11px; background: #0f172a; color: #a7f3d0; padding: 8px; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="titlebar">
+      <span>*Untitled Project - QGIS (KML Ready)</span>
+      <span id="editState" style="color:#475569;font-weight:500;">Leitura</span>
+    </div>
+    <div class="menubar">
+      <span onclick="document.getElementById('kmlFileInput').click()">Project</span>
+      <span onclick="openKmlModal('import')">Layer (KML)</span>
+      <span onclick="openKmlModal('export')">Export KML</span>
+      <span onclick="resetView()">View</span>
+    </div>
+
+    <div class="toolbar">
+      <button onclick="document.getElementById('kmlFileInput').click()">📂 Abrir .kml</button>
+      <button onclick="openKmlModal('import')">📥 Colar KML</button>
+      <button onclick="downloadKml()">💾 Guardar .kml</button>
+      <div class="sep"></div>
+      <button class="active" data-tool="pan" onclick="setTool('pan')">✋ Pan</button>
+      <button data-tool="identify" onclick="setTool('identify')">ℹ Identify</button>
+      <button data-tool="draw_poly" onclick="setTool('draw_poly')">📐 Polígono</button>
+      <div class="sep"></div>
+      <button id="btnEdit" onclick="toggleEditing()">✏ Toggle Editing</button>
+      <button onclick="resetView()">🗺 Zoom Full</button>
+      <input id="kmlFileInput" type="file" accept=".kml,.xml" style="display:none;" onchange="handleKmlFile(event)" />
+    </div>
+
+    <div class="workspace">
+      <div class="left-stack">
+        <div class="pane">
+          <div class="pane-hdr"><span>Browser</span><span>KML</span></div>
+          <div class="tree" id="browserTree"></div>
+        </div>
+        <div class="pane">
+          <div class="pane-hdr"><span>Layers</span><span id="layerCount">3</span></div>
+          <div class="tree" id="layersTree"></div>
+        </div>
+      </div>
+
+      <div class="map-wrap">
+        <canvas id="map"></canvas>
+        <div class="info-pop" id="infoPop">
+          <div style="display:flex;justify-content:space-between;font-weight:700;margin-bottom:4px;">
+            <span id="popTitle">Feature</span>
+            <button onclick="closePop()" style="padding:0 5px;">✕</button>
+          </div>
+          <div id="popBody" style="font-family:var(--mono);line-height:1.5;"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="statusbar">
+      <input id="searchBox" type="text" placeholder="Type to locate (Ctrl+K)" style="width:170px;" oninput="filterFeatures()" />
+      <span id="sbCoord">20.2255,-34.0416</span>
+      <span id="sbScale">1:119950</span>
+      <span>100%</span>
+      <span>0.0 °</span>
+      <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;">
+        <input type="checkbox" id="chkRender" checked onchange="drawMap()" /> Render
+      </label>
+      <span>EPSG:4326</span>
+    </div>
+  </div>
+
+  <div class="modal" id="kmlModal">
+    <div class="modal-card">
+      <div class="pane-hdr"><span id="kmlModalTitle">KML XML</span><button onclick="closeKmlModal()">✕</button></div>
+      <textarea id="kmlTextarea"></textarea>
+      <div style="display:flex;gap:6px;justify-content:flex-end;" id="kmlModalActions"></div>
+    </div>
+  </div>
+
+  <script>
+    const SAMPLE_KML = `<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2">
+  <Document>
+    <name>Camada_Exemplo_KML</name>
+    <Placemark>
+      <name>Reserva Norte KML</name>
+      <Polygon>
+        <outerBoundaryIs>
+          <LinearRing>
+            <coordinates>
+              19.85,-33.65,0 20.45,-33.62,0 20.55,-33.86,0 19.95,-33.89,0 19.85,-33.65,0
+            </coordinates>
+          </LinearRing>
+        </outerBoundaryIs>
+      </Polygon>
+    </Placemark>
+    <Placemark>
+      <name>Rota Sul KML</name>
+      <LineString>
+        <coordinates>
+          20.05,-34.25,0 20.32,-34.05,0 20.62,-33.95,0
+        </coordinates>
+      </LineString>
+    </Placemark>
+  </Document>
+</kml>`;
+
+    // Coordenadas em graus (EPSG:4326) próximas da captura
+    let layers = [
+      {
+        id: "protected_areas",
+        name: "protected_areas",
+        visible: true,
+        color: "#f48b94",
+        stroke: "#7f1d1d",
+        type: "Polygon",
+        features: [
+          {
+            name: "Protected Area North",
+            type: "Polygon",
+            coords: [
+              [19.55, -33.64], [19.72, -33.81], [20.05, -33.98], [20.38, -33.94],
+              [20.85, -33.97], [20.68, -33.90], [20.92, -33.84], [20.35, -33.76]
+            ]
+          },
+          {
+            name: "Protected Area South",
+            type: "Polygon",
+            coords: [
+              [20.24, -34.28], [20.34, -34.14], [20.52, -34.11], [20.76, -34.14],
+              [20.86, -34.24], [20.74, -34.35], [20.58, -34.32], [20.41, -34.38]
+            ]
+          }
+        ]
+      },
+      {
+        id: "buildings",
+        name: "buildings",
+        visible: true,
+        color: "#7f1d1d",
+        stroke: "#450a0a",
+        type: "Polygon",
+        features: buildGridBuildings()
+      },
+      {
+        id: "roads",
+        name: "roads",
+        visible: true,
+        color: "#8c7a6b",
+        stroke: "#8c7a6b",
+        type: "LineString",
+        features: [
+          { name: "Highway West", type: "LineString", coords: [[19.55, -33.96], [19.88, -34.04], [20.28, -34.06]] },
+          { name: "Highway South", type: "LineString", coords: [[20.38, -34.06], [20.34, -34.34], [20.26, -34.62]] },
+          { name: "Ring East", type: "LineString", coords: [[20.42, -34.06], [20.78, -34.02], [20.96, -34.16]] }
+        ]
+      }
+    ];
+
+    function buildGridBuildings() {
+      const out = [];
+      for (let r = 0; r < 14; r++) {
+        for (let c = 0; c < 12; c++) {
+          const lon = 20.28 + c * 0.016 + ((r % 3) * 0.002);
+          const lat = -33.98 - r * 0.011;
+          out.push({
+            name: `BLD_${r}_${c}`,
+            type: "Polygon",
+            coords: [
+              [lon, lat], [lon + 0.011, lat], [lon + 0.011, lat - 0.007], [lon, lat - 0.007]
+            ]
+          });
+        }
+      }
+      return out;
+    }
+
+    let selectedLayerId = "protected_areas";
+    let tool = "pan";
+    let editing = false;
+    let searchQuery = "";
+    let scaleFactor = 1.0, panX = 0, panY = 0;
+    let dragging = false, lx = 0, ly = 0;
+    let pickedFeature = null;
+
+    function renderBrowser() {
+      document.getElementById("browserTree").innerHTML = `
+        <div class="tree-item">📁 .VirtualBox</div>
+        <div class="tree-item">📁 .vscode</div>
+        <div class="tree-item">📁 3D Objects</div>
+        <div class="tree-item">📁 Anaconda3</div>
+        <div class="tree-item">📁 Desktop</div>
+        <div class="tree-item">📁 Documents</div>
+        <div class="tree-item">📁 Downloads</div>
+      `;
+    }
+
+    function renderLayers() {
+      document.getElementById("layerCount").textContent = String(layers.length);
+      document.getElementById("layersTree").innerHTML = layers.map(l => `
+        <div class="tree-item ${l.id === selectedLayerId ? "selected" : ""}" onclick="selectedLayerId='${l.id}';renderLayers()">
+          <input type="checkbox" ${l.visible ? "checked" : ""} onclick="event.stopPropagation();toggleLayer('${l.id}')" />
+          <span class="swatch" style="background:${l.color};"></span>
+          <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${l.name}</span>
+        </div>
+      `).join("");
+    }
+
+    function toggleLayer(id) {
+      const l = layers.find(x => x.id === id);
+      if (l) { l.visible = !l.visible; drawMap(); }
+    }
+
+    function setTool(t) {
+      tool = t;
+      document.querySelectorAll(".toolbar button[data-tool]").forEach(b => b.classList.toggle("active", b.dataset.tool === t));
+    }
+
+    function toggleEditing() {
+      editing = !editing;
+      document.getElementById("btnEdit").classList.toggle("active", editing);
+      document.getElementById("editState").textContent = editing ? "Edição ativa" : "Leitura";
+    }
+
+    function filterFeatures() {
+      searchQuery = (document.getElementById("searchBox").value || "").trim().toLowerCase();
+      drawMap();
+    }
+
+    function resetView() { scaleFactor = 1.0; panX = 0; panY = 0; drawMap(); }
+    function closePop() { document.getElementById("infoPop").classList.remove("open"); }
+
+    function lonLatToScreen(lon, lat, w, h) {
+      const baseX = (lon - 20.2255) * 440 * scaleFactor;
+      const baseY = -(lat - (-34.0416)) * 440 * scaleFactor;
+      return [w * 0.54 + panX + baseX, h * 0.52 + panY + baseY];
+    }
+
+    function screenToLonLat(sx, sy, w, h) {
+      const baseX = sx - (w * 0.54 + panX);
+      const baseY = sy - (h * 0.52 + panY);
+      return [20.2255 + baseX / (440 * scaleFactor), -34.0416 - baseY / (440 * scaleFactor)];
+    }
+
+    function drawMap() {
+      const canvas = document.getElementById("map");
+      const r = canvas.parentElement.getBoundingClientRect();
+      canvas.width = r.width; canvas.height = r.height;
+      const ctx = canvas.getContext("2d");
+      const w = canvas.width, h = canvas.height;
+
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, w, h);
+
+      if (!document.getElementById("chkRender").checked) return;
+
+      layers.forEach(l => {
+        if (!l.visible) return;
+        l.features.forEach(f => {
+          const matchesSearch = !searchQuery || f.name.toLowerCase().includes(searchQuery);
+          const isPicked = pickedFeature === f;
+          if (!f.coords || f.coords.length < 2) return;
+
+          ctx.beginPath();
+          f.coords.forEach(([lon, lat], i) => {
+            const [sx, sy] = lonLatToScreen(lon, lat, w, h);
+            if (i === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+          });
+
+          if (f.type === "Polygon") {
+            ctx.closePath();
+            ctx.fillStyle = isPicked ? "#ef4444" : (matchesSearch ? l.color : "#e2e8f0");
+            ctx.fill();
+            ctx.strokeStyle = isPicked ? "#0f172a" : l.stroke;
+            ctx.lineWidth = l.id === "protected_areas" ? 2.2 : 0.9;
+            ctx.stroke();
+          } else if (f.type === "LineString") {
+            ctx.strokeStyle = isPicked ? "#2563eb" : l.stroke;
+            ctx.lineWidth = isPicked ? 3 : 1.4;
+            ctx.stroke();
+          } else if (f.type === "Point") {
+            const [sx, sy] = lonLatToScreen(f.coords[0][0], f.coords[0][1], w, h);
+            ctx.fillStyle = "#0284c7";
+            ctx.beginPath(); ctx.arc(sx, sy, 5, 0, Math.PI * 2); ctx.fill();
+          }
+        });
+      });
+
+      document.getElementById("sbScale").textContent = `1:${Math.round(119950 / scaleFactor)}`;
+    }
+
+    // --- Parser & Gerador KML ---
+    function parseKmlText(xmlText, layerName = "Camada_KML") {
+      const doc = new DOMParser().parseFromString(xmlText, "application/xml");
+      const placemarks = Array.from(doc.getElementsByTagName("Placemark"));
+      const features = [];
+
+      const parseCoords = txt => (txt || "")
+        .trim()
+        .split(/\s+/)
+        .map(pair => pair.split(",").map(Number))
+        .filter(c => c.length >= 2 && !Number.isNaN(c[0]) && !Number.isNaN(c[1]))
+        .map(c => [c[0], c[1]]);
+
+      placemarks.forEach((pm, idx) => {
+        const name = (pm.getElementsByTagName("name")[0]?.textContent || `Placemark_${idx + 1}`).trim();
+        const poly = pm.getElementsByTagName("Polygon")[0];
+        const line = pm.getElementsByTagName("LineString")[0];
+        const pt = pm.getElementsByTagName("Point")[0];
+
+        if (poly) {
+          const coords = parseCoords(poly.getElementsByTagName("coordinates")[0]?.textContent);
+          if (coords.length >= 3) features.push({ name, type: "Polygon", coords });
+        } else if (line) {
+          const coords = parseCoords(line.getElementsByTagName("coordinates")[0]?.textContent);
+          if (coords.length >= 2) features.push({ name, type: "LineString", coords });
+        } else if (pt) {
+          const coords = parseCoords(pt.getElementsByTagName("coordinates")[0]?.textContent);
+          if (coords.length >= 1) features.push({ name, type: "Point", coords: [coords[0]] });
+        }
+      });
+
+      const docName = (doc.getElementsByTagName("Document")[0]?.getElementsByTagName("name")[0]?.textContent || layerName).trim();
+      return {
+        id: "kml_" + Date.now(),
+        name: `${docName}.kml`,
+        visible: true,
+        color: "#60a5fa",
+        stroke: "#1d4ed8",
+        type: "KML",
+        features
+      };
+    }
+
+    function buildKmlXml() {
+      const pmXml = [];
+      layers.forEach(l => {
+        if (!l.visible) return;
+        l.features.forEach(f => {
+          const coordStr = f.coords.map(c => `${c[0].toFixed(6)},${c[1].toFixed(6)},0`).join(" ");
+          if (f.type === "Polygon") {
+            const ring = `${coordStr} ${f.coords[0][0].toFixed(6)},${f.coords[0][1].toFixed(6)},0`;
+            pmXml.push(`    <Placemark><name>${escapeXml(f.name)}</name><Polygon><outerBoundaryIs><LinearRing><coordinates>${ring}</coordinates></LinearRing></outerBoundaryIs></Polygon></Placemark>`);
+          } else if (f.type === "LineString") {
+            pmXml.push(`    <Placemark><name>${escapeXml(f.name)}</name><LineString><coordinates>${coordStr}</coordinates></LineString></Placemark>`);
+          } else if (f.type === "Point") {
+            pmXml.push(`    <Placemark><name>${escapeXml(f.name)}</name><Point><coordinates>${coordStr}</coordinates></Point></Placemark>`);
+          }
+        });
+      });
+      return `<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2">\n  <Document>\n    <name>QGIS_Export_EPSG4326</name>\n${pmXml.join("\n")}\n  </Document>\n</kml>`;
+    }
+
+    function escapeXml(s) {
+      return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    }
+
+    function handleKmlFile(ev) {
+      const file = ev.target.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const layer = parseKmlText(String(reader.result || ""), file.name.replace(/\.kml$/i, ""));
+        if (!layer.features.length) { alert("Nenhum Placemark válido encontrado no KML."); return; }
+        layers.unshift(layer);
+        selectedLayerId = layer.id;
+        renderLayers();
+        drawMap();
+      };
+      reader.readAsText(file);
+      ev.target.value = "";
+    }
+
+    function openKmlModal(mode) {
+      const title = document.getElementById("kmlModalTitle");
+      const ta = document.getElementById("kmlTextarea");
+      const actions = document.getElementById("kmlModalActions");
+      if (mode === "import") {
+        title.textContent = "Importar KML (XML)";
+        ta.readOnly = false;
+        ta.value = SAMPLE_KML;
+        actions.innerHTML = `<button class="active" onclick="applyPastedKml()">Carregar Camada KML</button>`;
+      } else {
+        title.textContent = "Exportar KML (EPSG:4326)";
+        ta.readOnly = true;
+        ta.value = buildKmlXml();
+        actions.innerHTML = `<button class="active" onclick="downloadKml()">Baixar .kml</button>`;
+      }
+      document.getElementById("kmlModal").classList.add("open");
+    }
+
+    function applyPastedKml() {
+      const xml = document.getElementById("kmlTextarea").value;
+      const layer = parseKmlText(xml, "Colado_KML");
+      if (!layer.features.length) { alert("KML sem geometrias suportadas."); return; }
+      layers.unshift(layer);
+      selectedLayerId = layer.id;
+      closeKmlModal();
+      renderLayers();
+      drawMap();
+    }
+
+    function downloadKml() {
+      const blob = new Blob([buildKmlXml()], { type: "application/vnd.google-earth.kml+xml" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url; a.download = "qgis_export.kml";
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
+    function closeKmlModal() { document.getElementById("kmlModal").classList.remove("open"); }
+
+    const mapCanvas = document.getElementById("map");
+    mapCanvas.addEventListener("mousedown", e => {
+      const rect = mapCanvas.getBoundingClientRect();
+      const sx = e.clientX - rect.left, sy = e.clientY - rect.top;
+      const [lon, lat] = screenToLonLat(sx, sy, rect.width, rect.height);
+
+      if (tool === "draw_poly") {
+        if (!editing) { alert("Ativa 'Toggle Editing' para criar polígonos."); return; }
+        const target = layers.find(l => l.id === selectedLayerId) || layers[0];
+        const poly = {
+          name: `KML_Poly_${target.features.length + 1}`,
+          type: "Polygon",
+          coords: [[lon - 0.04, lat + 0.03], [lon + 0.04, lat + 0.03], [lon + 0.04, lat - 0.03], [lon - 0.04, lat - 0.03]]
+        };
+        target.features.push(poly);
+        pickedFeature = poly;
+        drawMap();
+        return;
+      }
+
+      if (tool === "identify") {
+        for (const l of layers) {
+          if (!l.visible) continue;
+          const hit = l.features.find(f => f.coords && f.coords.some(c => Math.hypot(c[0] - lon, c[1] - lat) < 0.08));
+          if (hit) {
+            pickedFeature = hit;
+            document.getElementById("popTitle").textContent = hit.name;
+            document.getElementById("popBody").innerHTML = `Camada: ${l.name}<br/>Tipo: ${hit.type}<br/>Vértices: ${hit.coords.length}<br/>Coord: ${lon.toFixed(4)}, ${lat.toFixed(4)}`;
+            document.getElementById("infoPop").classList.add("open");
+            drawMap();
+            return;
+          }
+        }
+      }
+
+      dragging = true; lx = e.clientX; ly = e.clientY;
+    });
+
+    window.addEventListener("mouseup", () => dragging = false);
+    window.addEventListener("mousemove", e => {
+      const rect = mapCanvas.getBoundingClientRect();
+      const sx = e.clientX - rect.left, sy = e.clientY - rect.top;
+      const [lon, lat] = screenToLonLat(sx, sy, rect.width, rect.height);
+      document.getElementById("sbCoord").textContent = `${lon.toFixed(4)},${lat.toFixed(4)}`;
+
+      if (!dragging) return;
+      panX += e.clientX - lx;
+      panY += e.clientY - ly;
+      lx = e.clientX; ly = e.clientY;
+      drawMap();
+    });
+
+    mapCanvas.addEventListener("wheel", e => {
+      e.preventDefault();
+      scaleFactor = Math.max(0.35, Math.min(5.0, scaleFactor - e.deltaY * 0.0012));
+      drawMap();
+    }, { passive: false });
+
+    window.addEventListener("resize", drawMap);
+    renderBrowser();
+    renderLayers();
+    drawMap();
+  </script>
+</body>
+</html>

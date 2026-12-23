@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BASIC 3D Fractal Resonance — Jogo</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #050d0a;
+      color: #9ff7c8;
+      font-family: "Courier New", monospace;
+      overflow: hidden;
+      user-select: none;
+    }
+    canvas { display: block; width: 100vw; height: 100vh; }
+    /* Efeito CRT leve */
+    .crt::after {
+      content: "";
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      background: repeating-linear-gradient(
+        to bottom,
+        rgba(0, 0, 0, 0) 0px,
+        rgba(0, 0, 0, 0) 2px,
+        rgba(0, 0, 0, 0.22) 3px,
+        rgba(0, 0, 0, 0.22) 4px
+      );
+    }
+    #hud {
+      position: fixed;
+      top: 14px;
+      left: 14px;
+      width: min(360px, calc(100vw - 28px));
+      background: rgba(6, 18, 13, 0.82);
+      border: 1px solid rgba(159, 247, 200, 0.35);
+      padding: 12px 14px;
+      border-radius: 6px;
+      backdrop-filter: blur(4px);
+      z-index: 10;
+    }
+    .row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .title { font-weight: 700; letter-spacing: 0.08em; font-size: 14px; }
+    .badge { font-size: 11px; padding: 2px 6px; border: 1px solid #5eead4; border-radius: 4px; }
+    .code-box {
+      margin-top: 8px;
+      font-size: 11px;
+      line-height: 1.35;
+      color: #6ee7b7;
+      white-space: pre-line;
+      border-left: 2px solid #34d399;
+      padding-left: 8px;
+    }
+    .controls { margin-top: 10px; display: grid; gap: 8px; font-size: 12px; }
+    label { display: flex; flex-direction: column; gap: 4px; }
+    input[type="range"] { width: 100%; accent-color: #34d399; }
+    .btns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+    button {
+      background: #0d2b20;
+      color: #a7f3d0;
+      border: 1px solid #34d399;
+      padding: 5px 8px;
+      font-family: inherit;
+      font-size: 11px;
+      cursor: pointer;
+      border-radius: 4px;
+    }
+    button.active, button:hover { background: #10b981; color: #04130d; font-weight: 700; }
+    #status { margin-top: 8px; font-size: 12px; color: #fde68a; }
+    #help {
+      position: fixed;
+      bottom: 12px;
+      left: 14px;
+      font-size: 11px;
+      color: rgba(159, 247, 200, 0.75);
+      background: rgba(6, 18, 13, 0.7);
+      padding: 6px 10px;
+      border-radius: 4px;
+    }
+  </style>
+</head>
+<body class="crt">
+  <div id="hud">
+    <div class="row">
+      <span class="title">READY. 3D FRACTAL RESONANCE</span>
+      <span class="badge" id="scoreBadge">0 / 5 LOCKED</span>
+    </div>
+    <div class="code-box" id="basicListing"></div>
+
+    <div class="btns" id="modeButtons"></div>
+
+    <div class="controls">
+      <label>
+        <span>Fase / Parâmetro (alvo: <strong id="targetVal">0.50</strong> | atual: <strong id="curVal">0.15</strong>)</span>
+        <input id="paramSlider" type="range" min="0" max="1" step="0.01" value="0.15" />
+      </label>
+      <div class="row">
+        <button id="lockBtn">Lock Resonance [SPACE]</button>
+        <button id="resetBtn">Reset</button>
+      </div>
+    </div>
+    <div id="status">Alinha a câmara e o parâmetro para travar o padrão.</div>
+  </div>
+
+  <div id="help">
+    Arrastar: orbitar | Scroll: zoom | WASD/Setas: mover | 1-5: trocar fractal | SPACE: travar
+  </div>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.169.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.169.0/examples/jsm/"
+      }
+    }
+  </script>
+  <script type="module">
+    import * as THREE from "three";
+    import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+
+    const MODES = [
+      {
+        id: "sierpinski",
+        name: "SIERPINSKI",
+        targetParam: 0.42,
+        targetCam: [0, 4, 18],
+        code: "10 X=0:Y=0:Z=0\n20 K=INT(RND(1)*4)\n30 P=(P+V(K))/2\n40 PLOT3D P:GOTO 20"
+      },
+      {
+        id: "fern",
+        name: "FERN",
+        targetParam: 0.68,
+        targetCam: [4, 7, 16],
+        code: "10 X=0:Y=0:Z=0:R=RND(1)\n20 IFS_3D R -> A,B,C,D\n30 PLOT3D X,Y,Z:GOTO 10"
+      },
+      {
+        id: "hopalong",
+        name: "HOPALONG",
+        targetParam: 0.31,
+        targetCam: [0, 0, 22],
+        code: "10 N=Y-SGN(X)*SQR(ABS(B*X-C))\n20 Y=A-X:X=N\n30 PSET3D X,Y,Z,COL"
+      },
+      {
+        id: "drum",
+        name: "THE DRUM",
+        targetParam: 0.55,
+        targetCam: [12, 10, 14],
+        code: "10 R=SQR(X*X+Z*Z)\n20 Y=COS(R/7)*EXP(-R/90)\n30 DRAW3D X,Y,Z:GOTO 10"
+      },
+      {
+        id: "gingerbread",
+        name: "GINGERBREAD",
+        targetParam: 0.79,
+        targetCam: [-8, 6, 17],
+        code: "10 N=1-Y+ABS(X)\n20 Y=X:X=N\n30 PLOT3D X,Y,Z:GOTO 10"
+      }
+    ];
+
+    const COUNT = 28000;
+    const scene = new THREE.Scene();
+    scene.fog = new THREE.FogExp2(0x050d0a, 0.022);
+
+    const camera = new THREE.PerspectiveCamera(55, innerWidth / innerHeight, 0.1, 200);
+    camera.position.set(0, 4, 18);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(innerWidth, innerHeight);
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    document.body.appendChild(renderer.domElement);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+
+    const geometry = new THREE.BufferGeometry();
+    const positions = new Float32Array(COUNT * 3);
+    const colors = new Float32Array(COUNT * 3);
+    geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+    geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+
+    const material = new THREE.PointsMaterial({
+      size: 0.14,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.92,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    });
+
+    const points = new THREE.Points(geometry, material);
+    scene.add(points);
+
+    // Grelha de referência 3D discreta
+    const grid = new THREE.GridHelper(28, 28, 0x14532d, 0x0b291a);
+    grid.position.y = -8;
+    scene.add(grid);
+
+    let modeIndex = 0;
+    const locked = new Array(MODES.length).fill(false);
+
+    const modeButtonsEl = document.getElementById("modeButtons");
+    const basicListingEl = document.getElementById("basicListing");
+    const sliderEl = document.getElementById("paramSlider");
+    const targetValEl = document.getElementById("targetVal");
+    const curValEl = document.getElementById("curVal");
+    const scoreBadgeEl = document.getElementById("scoreBadge");
+    const statusEl = document.getElementById("status");
+
+    MODES.forEach((m, i) => {
+      const btn = document.createElement("button");
+      btn.textContent = `${i + 1}:${m.name.split(" ")[0]}`;
+      btn.onclick = () => selectMode(i);
+      modeButtonsEl.appendChild(btn);
+    });
+
+    function updateHUD() {
+      const m = MODES[modeIndex];
+      basicListingEl.textContent = m.code;
+      targetValEl.textContent = m.targetParam.toFixed(2);
+      curValEl.textContent = Number(sliderEl.value).toFixed(2);
+      const countLocked = locked.filter(Boolean).length;
+      scoreBadgeEl.textContent = `${countLocked} / ${MODES.length} LOCKED`;
+      [...modeButtonsEl.children].forEach((b, idx) => {
+        b.classList.toggle("active", idx === modeIndex);
+        b.style.borderColor = locked[idx] ? "#fde047" : "#34d399";
+      });
+    }
+
+    function generateFractal(time) {
+      const m = MODES[modeIndex];
+      const param = Number(sliderEl.value);
+      const pos = geometry.attributes.position.array;
+      const col = geometry.attributes.color.array;
+      const c = new THREE.Color();
+
+      let x = 0.1, y = 0.1, z = 0.1;
+      const verts3D = [
+        new THREE.Vector3(0, 7, 0),
+        new THREE.Vector3(-7, -5, -5),
+        new THREE.Vector3(7, -5, -5),
+        new THREE.Vector3(0, -5, 7)
+      ];
+
+      for (let i = 0; i < COUNT; i++) {
+        const r = Math.random();
+        if (m.id === "sierpinski") {
+          const v = verts3D[(Math.random() * 4) | 0];
+          const ratio = 0.42 + param * 0.22;
+          x = THREE.MathUtils.lerp(x, v.x, ratio);
+          y = THREE.MathUtils.lerp(y, v.y, ratio);
+          z = THREE.MathUtils.lerp(z, v.z, ratio);
+        } else if (m.id === "fern") {
+          let nx, ny, nz;
+          const twist = (param - 0.5) * 0.45;
+          if (r < 0.02) { nx = 0; ny = 0.16 * y; nz = 0; }
+          else if (r < 0.86) {
+            nx = 0.85 * x + 0.04 * y;
+            ny = -0.04 * x + 0.85 * y + 1.6;
+            nz = 0.85 * z + Math.sin(y * 0.4 + time) * twist;
+          } else if (r < 0.93) {
+            nx = 0.2 * x - 0.26 * y;
+            ny = 0.23 * x + 0.22 * y + 1.6;
+            nz = -z * 0.5;
+          } else {
+            nx = -0.15 * x + 0.28 * y;
+            ny = 0.26 * x + 0.24 * y + 0.44;
+            nz = z * 0.5;
+          }
+          x = nx; y = ny; z = nz;
+        } else if (m.id === "hopalong") {
+          const a = 2.0 + param * 4.0;
+          const b = 0.8 + time * 0.03;
+          const cParam = 1.0;
+          const nx = y - Math.sign(x) * Math.sqrt(Math.abs(b * x - cParam));
+          const ny = a - x;
+          z = Math.sin(nx * 0.35 + ny * 0.35) * 5.0;
+          x = nx; y = ny;
+        } else if (m.id === "drum") {
+          const side = 12;
+          x = (Math.random() * 2 - 1) * side;
+          z = (Math.random() * 2 - 1) * side;
+          const dist = Math.hypot(x, z);
+          const freq = 0.45 + param * 0.9;
+          y = Math.cos(dist * freq - time * 1.4) * Math.exp(-dist * 0.08) * 9;
+        } else {
+          const scale = 0.8 + param * 0.8;
+          const nx = 1 - y + Math.abs(x);
+          const ny = x;
+          z = Math.cos(nx * 0.7 + time * 0.4) * 4.5;
+          x = nx * scale; y = ny * scale;
+        }
+
+        const idx = i * 3;
+        const spread = m.id === "fern" ? 1.35 : (m.id === "hopalong" ? 0.55 : 1.0);
+        pos[idx] = x * spread;
+        pos[idx + 1] = (m.id === "fern" ? y - 5.5 : y) * (m.id === "hopalong" ? 0.55 : 1.0);
+        pos[idx + 2] = z * spread;
+
+        // Gradiente ciano -> azul -> violeta inspirado no vídeo
+        const hue = (0.45 + (i / COUNT) * 0.38 + time * 0.03 + param * 0.2) % 1;
+        c.setHSL(hue, 0.9, 0.58);
+        col[idx] = c.r; col[idx + 1] = c.g; col[idx + 2] = c.b;
+      }
+
+      geometry.attributes.position.needsUpdate = true;
+      geometry.attributes.color.needsUpdate = true;
+    }
+
+    function selectMode(idx) {
+      modeIndex = idx;
+      generateFractal(performance.now() * 0.001);
+      updateHUD();
+    }
+
+    function tryLock() {
+      const m = MODES[modeIndex];
+      const paramDiff = Math.abs(Number(sliderEl.value) - m.targetParam);
+      const targetVec = new THREE.Vector3(...m.targetCam);
+      const camDist = camera.position.distanceTo(targetVec);
+
+      if (paramDiff <= 0.08 && camDist <= 9.5) {
+        locked[modeIndex] = true;
+        statusEl.textContent = `Ressonância travada em ${m.name}!`;
+      } else {
+        statusEl.textContent =
+          `Ajusta mais: Δparâmetro=${paramDiff.toFixed(2)} (≤0.08) | dist. câmara=${camDist.toFixed(1)} (≤9.5)`;
+      }
+      updateHUD();
+      if (locked.every(Boolean)) {
+        statusEl.textContent = "VITÓRIA: Os 5 fractais 3D entraram em ressonância!";
+        material.size = 0.22;
+      }
+    }
+
+    sliderEl.addEventListener("input", () => {
+      generateFractal(performance.now() * 0.001);
+      updateHUD();
+    });
+    document.getElementById("lockBtn").onclick = tryLock;
+    document.getElementById("resetBtn").onclick = () => {
+      locked.fill(false);
+      material.size = 0.14;
+      sliderEl.value = 0.15;
+      camera.position.set(0, 4, 18);
+      statusEl.textContent = "Estado reiniciado.";
+      selectMode(0);
+    };
+
+    const keys = new Set();
+    addEventListener("keydown", (e) => {
+      keys.add(e.code);
+      if (e.code === "Space") { e.preventDefault(); tryLock(); }
+      if (e.code.startsWith("Digit")) {
+        const n = Number(e.code.replace("Digit", "")) - 1;
+        if (n >= 0 && n < MODES.length) selectMode(n);
+      }
+    });
+    addEventListener("keyup", (e) => keys.delete(e.code));
+    addEventListener("resize", () => {
+      camera.aspect = innerWidth / innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(innerWidth, innerHeight);
+    });
+
+    let lastGen = 0;
+    function animate(now) {
+      requestAnimationFrame(animate);
+      const t = now * 0.001;
+
+      const speed = 0.22;
+      const forward = new THREE.Vector3();
+      camera.getWorldDirection(forward);
+      forward.y = 0; forward.normalize();
+      const right = new THREE.Vector3().crossVectors(forward, camera.up).normalize();
+
+      if (keys.has("KeyW") || keys.has("ArrowUp")) camera.position.addScaledVector(forward, speed);
+      if (keys.has("KeyS") || keys.has("ArrowDown")) camera.position.addScaledVector(forward, -speed);
+      if (keys.has("KeyD") || keys.has("ArrowRight")) camera.position.addScaledVector(right, speed);
+      if (keys.has("KeyA") || keys.has("ArrowLeft")) camera.position.addScaledVector(right, -speed);
+
+      if (now - lastGen > 90 && (modeIndex === 2 || modeIndex === 3)) {
+        generateFractal(t);
+        lastGen = now;
+      }
+
+      controls.update();
+      renderer.render(scene, camera);
+    }
+
+    selectMode(0);
+    animate(0);
+  </script>
+</body>
+</html>

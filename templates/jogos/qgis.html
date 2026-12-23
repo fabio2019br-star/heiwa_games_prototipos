@@ -1,0 +1,521 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>QGIS 2.14.5 Essen Simulator — CBD Cartography Edition</title>
+  <style>
+    :root {
+      --bg-bar: #ececec;
+      --bg-panel: #f7f7f7;
+      --border: #b8b8b8;
+      --text: #1e293b;
+      --muted: #555e68;
+      --accent: #3b78b8;
+      --mono: "Consolas", "Cascadia Mono", monospace;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; height: 100%; overflow: hidden;
+      background: var(--bg-bar); color: var(--text);
+      font-family: "Segoe UI", Tahoma, sans-serif; font-size: 11px;
+      user-select: none;
+    }
+    .app { display: flex; flex-direction: column; height: 100vh; }
+
+    .titlebar {
+      background: #dfe4ea; border-bottom: 1px solid var(--border);
+      padding: 4px 10px; font-weight: 700; display: flex; justify-content: space-between;
+    }
+    .toolbar {
+      background: var(--bg-bar); border-bottom: 1px solid var(--border);
+      padding: 3px 6px; display: flex; gap: 4px; flex-wrap: wrap; align-items: center;
+    }
+    button, select, input[type="color"] {
+      background: #fff; color: var(--text); border: 1px solid #9aa5b1;
+      border-radius: 2px; padding: 2px 7px; font-size: 11px; cursor: pointer;
+    }
+    input[type="color"] { padding: 0 2px; width: 28px; height: 22px; }
+    button:hover { background: #e2e8f0; }
+    button.active { background: var(--accent); color: #fff; border-color: #255a92; font-weight: 700; }
+    .sep { width: 1px; height: 18px; background: var(--border); margin: 0 2px; }
+
+    .workspace { flex: 1; display: grid; grid-template-columns: 38px 245px 1fr; min-height: 0; }
+    .left-dock {
+      background: #dcdcdc; border-right: 1px solid var(--border);
+      display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px 2px;
+    }
+    .dock-ico {
+      width: 28px; height: 28px; border-radius: 3px; border: 1px solid transparent;
+      background: transparent; display: flex; align-items: center; justify-content: center;
+      font-weight: 700; cursor: pointer;
+    }
+    .dock-ico.active { background: #fff; border-color: var(--accent); color: var(--accent); }
+
+    .layers-pane {
+      background: var(--bg-panel); border-right: 1px solid var(--border);
+      display: flex; flex-direction: column; min-height: 0;
+    }
+    .pane-hdr {
+      background: #e2e6ec; border-bottom: 1px solid var(--border);
+      padding: 5px 8px; font-weight: 700; display: flex; justify-content: space-between;
+    }
+    .layer-list { flex: 1; overflow: auto; padding: 4px; }
+    .layer-row {
+      display: flex; align-items: center; gap: 6px; padding: 5px 6px;
+      border-radius: 2px; cursor: pointer; border: 1px solid transparent; margin-bottom: 2px;
+    }
+    .layer-row:hover { background: #e6eef7; }
+    .layer-row.selected { background: #3b78b8; color: #fff; }
+    .pane-tabs { display: flex; border-top: 1px solid var(--border); background: #e5e7eb; }
+    .ptab { flex: 1; text-align: center; padding: 4px; cursor: pointer; font-weight: 600; }
+    .ptab.active { background: var(--bg-panel); }
+
+    .map-wrap { position: relative; background: #f5f3ee; overflow: hidden; }
+    canvas#map { width: 100%; height: 100%; display: block; cursor: grab; }
+    canvas#map:active { cursor: grabbing; }
+
+    .info-pop {
+      position: absolute; top: 10px; right: 10px; width: 265px;
+      background: rgba(255,255,255,0.96); border: 1px solid #64748b;
+      border-radius: 4px; padding: 8px 10px; box-shadow: 0 8px 22px rgba(0,0,0,0.22);
+      display: none; font-size: 11px;
+    }
+    .info-pop.open { display: block; }
+
+    .statusbar {
+      background: #e5e7eb; border-top: 1px solid var(--border);
+      padding: 4px 10px; display: flex; gap: 14px; flex-wrap: wrap; align-items: center;
+      font-family: var(--mono); font-size: 10.5px;
+    }
+    .statusbar label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+
+    .modal { display: none; position: fixed; inset: 0; background: rgba(15,23,42,0.55); align-items: center; justify-content: center; z-index: 40; }
+    .modal.open { display: flex; }
+    .modal-card { width: min(720px, 92vw); background: #fff; border: 1px solid #64748b; border-radius: 4px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+    .modal-card textarea { width: 100%; height: 260px; background: #0f172a; color: #86efac; font-family: var(--mono); font-size: 11px; padding: 8px; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="titlebar">
+      <span>QGIS 2.14.5-Essen — CBD Cartography &amp; Transport Simulator</span>
+      <span id="editBadge" style="color:#475569;font-weight:500;">Modo: Leitura</span>
+    </div>
+
+    <div class="toolbar">
+      <button onclick="resetView()">🗺 Zoom Full</button>
+      <button class="active" data-tool="pan" onclick="setTool('pan')">✋ Pan</button>
+      <button data-tool="identify" onclick="setTool('identify')">ℹ Identify</button>
+      <button data-tool="add_bldg" onclick="setTool('add_bldg')">➕ Edifício</button>
+      <div class="sep"></div>
+      <button id="btnEdit" onclick="toggleEditing()">✏ Toggle Editing</button>
+      <button id="btnLabels" class="active" onclick="toggleLabels()">🏷 Rótulos</button>
+      <label style="display:inline-flex;align-items:center;gap:4px;">
+        Cor: <input type="color" id="bldgColor" value="#7f1d1d" onchange="changeActiveLayerColor(this.value)" />
+      </label>
+      <button onclick="openJson()">Exportar GeoJSON</button>
+      <span style="margin-left:auto;color:var(--muted);font-family:var(--mono);">EPSG:3857 • Carto-HD</span>
+    </div>
+
+    <div class="workspace">
+      <div class="left-dock">
+        <button class="dock-ico active" title="Camadas" onclick="switchPaneTab('layers')">L</button>
+        <button class="dock-ico" title="Browser" onclick="switchPaneTab('browser')">B</button>
+        <button class="dock-ico" title="GeoJSON" onclick="openJson()">J</button>
+      </div>
+
+      <div class="layers-pane">
+        <div class="pane-hdr"><span id="paneTitle">Layers Panel</span><span id="bldgCount">0</span></div>
+        <div class="layer-list" id="layerList"></div>
+        <div class="pane-tabs">
+          <div class="ptab active" id="pt-layers" onclick="switchPaneTab('layers')">Layers Panel</div>
+          <div class="ptab" id="pt-browser" onclick="switchPaneTab('browser')">Browser Panel</div>
+        </div>
+      </div>
+
+      <div class="map-wrap">
+        <canvas id="map"></canvas>
+        <div class="info-pop" id="infoPop">
+          <div style="display:flex;justify-content:space-between;font-weight:700;margin-bottom:4px;">
+            <span id="popTitle">Feature Info</span>
+            <button onclick="closePop()" style="padding:0 5px;">✕</button>
+          </div>
+          <div id="popBody" style="font-family:var(--mono);line-height:1.5;"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="statusbar">
+      <span id="sbCoord">Coordinate: 4097676,-142432</span>
+      <span id="sbScale">Scale: 1:9 877</span>
+      <span id="sbRot">Rotation: 0,0</span>
+      <label><input type="checkbox" id="chkRender" checked onchange="drawMap()" /> Render</label>
+      <span>EPSG:3857 (OTF)</span>
+    </div>
+  </div>
+
+  <div class="modal" id="jsonModal">
+    <div class="modal-card">
+      <div class="pane-hdr"><span>GeoJSON &amp; Projeto QGIS</span><button onclick="closeJson()">✕</button></div>
+      <textarea id="jsonBox" readonly></textarea>
+      <div style="display:flex;gap:6px;justify-content:flex-end;">
+        <button onclick="copyJson()">Copiar</button>
+        <button class="active" onclick="downloadJson()">Baixar .geojson</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let layers = [
+      { id: "buildings", name: "BuildingsCBD_m...", visible: true, color: "#7f1d1d", type: "Polygon" },
+      { id: "transport", name: "OSMTF Transport", visible: true, color: "#64748b", type: "LineString" },
+      { id: "railways", name: "Railways_CBD", visible: true, color: "#1f2937", type: "MultiLineString" },
+      { id: "parks", name: "Parks_Water", visible: true, color: "#86efac", type: "Polygon" }
+    ];
+
+    // Grelha de quarteirões + edifícios densos
+    let buildings = [];
+    (function seedCBD() {
+      const cols = [-240, -192, -144, -96, -48, 0, 48, 96, 144, 192];
+      const rows = [-170, -124, -78, -32, 14, 60, 106];
+      let idx = 1;
+      rows.forEach((ry, r) => {
+        cols.forEach((cx, c) => {
+          // Deixa espaço para a estação/linhas no canto inferior direito
+          if (r >= 5 && c >= 6) return;
+          const sub = (r + c) % 2 === 0 ? 2 : 1;
+          for (let k = 0; k < sub; k++) {
+            const w = sub === 2 ? 18 : 34;
+            const h = (r * 7 + c * 11 + k * 5) % 14 + 22;
+            const x = cx + k * 21;
+            const y = ry + ((c * 3) % 8);
+            const highlight = r === 3 && c === 1 && k === 0;
+            buildings.push({
+              id: `BLD-${String(idx++).padStart(3, "0")}`,
+              name: highlight ? "Landmark Block" : `CBD Parcel ${idx}`,
+              x, y, w, h,
+              floors: 4 + ((r * 5 + c * 9 + k * 7) % 24),
+              highlight
+            });
+          }
+        });
+      });
+    })();
+
+    const parks = [
+      { x: -135, y: 120, w: 58, h: 42, fill: "#bbf7d0" },
+      { x: -58, y: 132, w: 28, h: 24, fill: "#7dd3fc" },
+      { x: 185, y: -150, w: 54, h: 36, fill: "#dcfce7" }
+    ];
+
+    const roads = [
+      { pts: [[-380, -210], [310, 185]], w: 12, name: "Uhuru Highway", major: true },
+      { pts: [[-340, 165], [270, -220]], w: 10, name: "Kenyatta Avenue", major: true },
+      { pts: [[-210, -250], [-110, 250]], w: 7, name: "Parliament Way", major: false },
+      { pts: [[-65, -250], [35, 250]], w: 7, name: "City Hall Way", major: false },
+      { pts: [[85, -250], [185, 250]], w: 8, name: "Moi Avenue", major: true },
+      { pts: [[-340, -90], [340, -70]], w: 6, name: "University Way", major: false },
+      { pts: [[-340, 12], [340, 32]], w: 6, name: "Kimathi St", major: false },
+      { pts: [[-340, 108], [340, 128]], w: 6, name: "Haile Selassie", major: false }
+    ];
+
+    const roundabouts = [
+      [-150, -35], [14, 52], [158, 134], [-96, -125]
+    ];
+
+    let selectedLayer = "buildings";
+    let paneTab = "layers";
+    let tool = "pan";
+    let editing = false;
+    let showLabels = true;
+    let zoom = 1.05, offsetX = 20, offsetY = -10;
+    let dragging = false, lx = 0, ly = 0;
+    let picked = null;
+
+    function switchPaneTab(tab) {
+      paneTab = tab;
+      document.getElementById("pt-layers").classList.toggle("active", tab === "layers");
+      document.getElementById("pt-browser").classList.toggle("active", tab === "browser");
+      document.getElementById("paneTitle").textContent = tab === "layers" ? "Layers Panel" : "Browser Panel";
+      renderLayers();
+    }
+
+    function renderLayers() {
+      document.getElementById("bldgCount").textContent = `${buildings.length} feat`;
+      const el = document.getElementById("layerList");
+      if (paneTab === "browser") {
+        el.innerHTML = `
+          <div class="layer-row">📁 GeoPackages / CBD_Nairobi.gpkg</div>
+          <div class="layer-row">🗺 OSMTF_Transport.shp</div>
+          <div class="layer-row">🚆 Railways_Central.shp</div>
+          <div class="layer-row">📐 EPSG_3857_Grid.prj</div>
+        `;
+        return;
+      }
+      el.innerHTML = layers.map(l => `
+        <div class="layer-row ${l.id === selectedLayer ? "selected" : ""}" onclick="onSelectLayer('${l.id}')">
+          <input type="checkbox" ${l.visible ? "checked" : ""} onclick="event.stopPropagation();toggleLayer('${l.id}')" />
+          <span style="width:12px;height:12px;border:1px solid rgba(0,0,0,0.45);background:${l.color};flex-shrink:0;"></span>
+          <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${l.name}</span>
+        </div>
+      `).join("");
+    }
+
+    function onSelectLayer(id) {
+      selectedLayer = id;
+      const l = layers.find(x => x.id === id);
+      if (l) document.getElementById("bldgColor").value = l.color;
+      renderLayers();
+    }
+
+    function changeActiveLayerColor(hex) {
+      const l = layers.find(x => x.id === selectedLayer);
+      if (l) { l.color = hex; renderLayers(); drawMap(); }
+    }
+
+    function toggleLayer(id) {
+      const l = layers.find(x => x.id === id);
+      if (l) { l.visible = !l.visible; drawMap(); }
+    }
+
+    function setTool(t) {
+      tool = t;
+      document.querySelectorAll(".toolbar button[data-tool]").forEach(b => b.classList.toggle("active", b.dataset.tool === t));
+    }
+
+    function toggleEditing() {
+      editing = !editing;
+      document.getElementById("btnEdit").classList.toggle("active", editing);
+      document.getElementById("editBadge").textContent = editing ? "Modo: Edição ativa" : "Modo: Leitura";
+    }
+
+    function toggleLabels() {
+      showLabels = !showLabels;
+      document.getElementById("btnLabels").classList.toggle("active", showLabels);
+      drawMap();
+    }
+
+    function resetView() { zoom = 1.05; offsetX = 20; offsetY = -10; drawMap(); }
+    function closePop() { document.getElementById("infoPop").classList.remove("open"); }
+
+    function screenToWorld(sx, sy, w, h) {
+      return [(sx - w / 2 - offsetX) / zoom, (sy - h / 2 - offsetY) / zoom];
+    }
+
+    function drawMap() {
+      const canvas = document.getElementById("map");
+      const r = canvas.parentElement.getBoundingClientRect();
+      canvas.width = r.width; canvas.height = r.height;
+      const ctx = canvas.getContext("2d");
+      const w = canvas.width, h = canvas.height;
+
+      // Fundo cartográfico suave
+      ctx.fillStyle = "#f4f2ed";
+      ctx.fillRect(0, 0, w, h);
+
+      if (!document.getElementById("chkRender").checked) return;
+
+      ctx.save();
+      ctx.translate(w / 2 + offsetX, h / 2 + offsetY);
+      ctx.scale(zoom, zoom);
+
+      // Grelha UTM subtil
+      ctx.strokeStyle = "rgba(148,163,184,0.22)";
+      ctx.lineWidth = 1;
+      for (let g = -420; g <= 420; g += 80) {
+        ctx.beginPath(); ctx.moveTo(g, -300); ctx.lineTo(g, 300); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(-420, g); ctx.lineTo(420, g); ctx.stroke();
+      }
+
+      // Parks & Water
+      const pLayer = layers.find(l => l.id === "parks");
+      if (pLayer && pLayer.visible) {
+        parks.forEach(p => {
+          ctx.fillStyle = p.fill;
+          ctx.fillRect(p.x, p.y, p.w, p.h);
+          ctx.strokeStyle = "#64748b";
+          ctx.lineWidth = 0.8;
+          ctx.strokeRect(p.x, p.y, p.w, p.h);
+        });
+      }
+
+      // Transport (casing + core)
+      const trLayer = layers.find(l => l.id === "transport");
+      if (trLayer && trLayer.visible) {
+        roads.forEach(rd => {
+          ctx.lineCap = "round";
+          ctx.strokeStyle = "#cbd5e1";
+          ctx.lineWidth = rd.w + 3;
+          ctx.beginPath(); ctx.moveTo(...rd.pts[0]); ctx.lineTo(...rd.pts[1]); ctx.stroke();
+
+          ctx.strokeStyle = rd.major ? "#ffffff" : "#f8fafc";
+          ctx.lineWidth = rd.w;
+          ctx.beginPath(); ctx.moveTo(...rd.pts[0]); ctx.lineTo(...rd.pts[1]); ctx.stroke();
+
+          ctx.strokeStyle = rd.major ? "#dc2626" : trLayer.color;
+          ctx.lineWidth = rd.major ? 1.2 : 0.7;
+          ctx.beginPath(); ctx.moveTo(...rd.pts[0]); ctx.lineTo(...rd.pts[1]); ctx.stroke();
+        });
+
+        roundabouts.forEach(([rx, ry]) => {
+          ctx.fillStyle = "#f4f2ed";
+          ctx.strokeStyle = "#dc2626";
+          ctx.lineWidth = 2.2;
+          ctx.beginPath(); ctx.arc(rx, ry, 10, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        });
+      }
+
+      // Railways (linhas paralelas + dormentes)
+      const railLayer = layers.find(l => l.id === "railways");
+      if (railLayer && railLayer.visible) {
+        for (let i = 0; i < 6; i++) {
+          const y0 = 120 + i * 13;
+          ctx.strokeStyle = "#334155";
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.moveTo(95 + i * 14, 240);
+          ctx.quadraticCurveTo(210 + i * 8, y0, 380, y0 - 28);
+          ctx.stroke();
+
+          ctx.setLineDash([4, 6]);
+          ctx.strokeStyle = "#94a3b8";
+          ctx.beginPath();
+          ctx.moveTo(95 + i * 14, 243);
+          ctx.quadraticCurveTo(210 + i * 8, y0 + 3, 380, y0 - 25);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+      }
+
+      // Buildings com sombra projetada sutil
+      const bLayer = layers.find(l => l.id === "buildings");
+      if (bLayer && bLayer.visible) {
+        buildings.forEach(b => {
+          const isPicked = picked && picked.id === b.id;
+          ctx.fillStyle = "rgba(15,23,42,0.16)";
+          ctx.fillRect(b.x + 2.5, b.y + 2.5, b.w, b.h);
+
+          ctx.fillStyle = isPicked ? "#ef4444" : b.highlight ? "#dc2626" : bLayer.color;
+          ctx.fillRect(b.x, b.y, b.w, b.h);
+
+          ctx.strokeStyle = isPicked ? "#fde047" : "#3b0a0a";
+          ctx.lineWidth = isPicked ? 2.4 : 0.9;
+          ctx.strokeRect(b.x, b.y, b.w, b.h);
+        });
+      }
+
+      // Rótulos de vias
+      if (showLabels) {
+        ctx.font = "600 10px 'Segoe UI', sans-serif";
+        ctx.fillStyle = "#334155";
+        roads.forEach(rd => {
+          const [a, b] = rd.pts;
+          const mx = (a[0] + b[0]) / 2;
+          const my = (a[1] + b[1]) / 2 - 4;
+          ctx.fillText(rd.name, mx, my);
+        });
+      }
+
+      ctx.restore();
+
+      // Barra de escala gráfica no canto inferior esquerdo do mapa
+      const barPx = Math.round(90 * zoom);
+      ctx.fillStyle = "rgba(255,255,255,0.88)";
+      ctx.fillRect(14, h - 38, barPx + 24, 26);
+      ctx.strokeStyle = "#1e293b";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(22, h - 18); ctx.lineTo(22 + barPx, h - 18);
+      ctx.moveTo(22, h - 24); ctx.lineTo(22, h - 16);
+      ctx.moveTo(22 + barPx, h - 24); ctx.lineTo(22 + barPx, h - 16);
+      ctx.stroke();
+      ctx.fillStyle = "#0f172a";
+      ctx.font = "10px Consolas, monospace";
+      ctx.fillText(`${Math.round(500 / zoom)} m`, 24, h - 26);
+
+      document.getElementById("sbScale").textContent = `Scale: 1:${Math.round(9877 / zoom).toLocaleString("pt-PT")}`;
+    }
+
+    const mapCanvas = document.getElementById("map");
+    mapCanvas.addEventListener("mousedown", e => {
+      const rect = mapCanvas.getBoundingClientRect();
+      const sx = e.clientX - rect.left, sy = e.clientY - rect.top;
+      const [wx, wy] = screenToWorld(sx, sy, rect.width, rect.height);
+
+      if (tool === "add_bldg") {
+        if (!editing) { alert("Ativa 'Toggle Editing' para adicionar edifícios."); return; }
+        const nb = { id: `BLD-${String(buildings.length + 1).padStart(3, "0")}`, name: "New Parcel", x: wx - 16, y: wy - 14, w: 32, h: 28, floors: 7 };
+        buildings.push(nb);
+        picked = nb;
+        renderLayers();
+        drawMap();
+        return;
+      }
+
+      if (tool === "identify") {
+        const hit = buildings.find(b => wx >= b.x && wx <= b.x + b.w && wy >= b.y && wy <= b.y + b.h);
+        if (hit) {
+          picked = hit;
+          document.getElementById("popTitle").textContent = `${hit.id} — ${hit.name}`;
+          document.getElementById("popBody").innerHTML = `Camada: BuildingsCBD_m...<br/>Andares: ${hit.floors}<br/>Área: ${Math.round(hit.w * hit.h * 4)} m²`;
+          document.getElementById("infoPop").classList.add("open");
+          drawMap();
+        }
+        return;
+      }
+
+      dragging = true; lx = e.clientX; ly = e.clientY;
+    });
+
+    window.addEventListener("mouseup", () => dragging = false);
+    window.addEventListener("mousemove", e => {
+      const rect = mapCanvas.getBoundingClientRect();
+      const sx = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
+      const sy = Math.max(0, Math.min(rect.height, e.clientY - rect.top));
+      const cx = Math.round(4097676 + (sx - rect.width / 2) * 18);
+      const cy = Math.round(-142432 - (sy - rect.height / 2) * 18);
+      document.getElementById("sbCoord").textContent = `Coordinate: ${cx},${cy}`;
+
+      if (!dragging) return;
+      offsetX += e.clientX - lx;
+      offsetY += e.clientY - ly;
+      lx = e.clientX; ly = e.clientY;
+      drawMap();
+    });
+
+    mapCanvas.addEventListener("wheel", e => {
+      e.preventDefault();
+      zoom = Math.max(0.55, Math.min(3.2, zoom - e.deltaY * 0.0012));
+      drawMap();
+    }, { passive: false });
+
+    function openJson() {
+      const geojson = {
+        type: "FeatureCollection",
+        crs: { type: "name", properties: { name: "EPSG:3857" } },
+        metadata: { simulator: "QGIS 2.14.5-Essen Cartography HD", editing, layers },
+        features: buildings.map(b => ({
+          type: "Feature",
+          properties: { id: b.id, name: b.name, floors: b.floors },
+          geometry: { type: "Polygon", coordinates: [[[b.x, b.y], [b.x + b.w, b.y], [b.x + b.w, b.y + b.h], [b.x, b.y + b.h], [b.x, b.y]]] }
+        }))
+      };
+      document.getElementById("jsonBox").value = JSON.stringify(geojson, null, 2);
+      document.getElementById("jsonModal").classList.add("open");
+    }
+    function closeJson() { document.getElementById("jsonModal").classList.remove("open"); }
+    function copyJson() { const ta = document.getElementById("jsonBox"); ta.select(); navigator.clipboard?.writeText(ta.value).catch(() => document.execCommand("copy")); }
+    function downloadJson() {
+      const blob = new Blob([document.getElementById("jsonBox").value], { type: "application/geo+json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a"); a.href = url; a.download = "qgis_cbd_hd.geojson";
+      document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
+    window.addEventListener("resize", drawMap);
+    renderLayers();
+    drawMap();
+  </script>
+</body>
+</html>
