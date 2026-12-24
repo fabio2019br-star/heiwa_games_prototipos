@@ -1,0 +1,629 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>JEPA Storm Drone Simulator</title>
+  <style>
+    :root {
+      --bg: #070b12;
+      --panel: rgba(11, 18, 30, 0.86);
+      --border: rgba(120, 195, 255, 0.22);
+      --text: #e6f1ff;
+      --muted: #8ca4c2;
+      --cyan: #38e8ff;
+      --coral: #ff5d73;
+      --amber: #ffbe3b;
+      --green: #38f29b;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      width: 100%; height: 100%; overflow: hidden;
+      background: var(--bg); color: var(--text);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+    #app { position: relative; width: 100vw; height: 100vh; display: flex; flex-direction: column; }
+    #top-split {
+      position: relative; flex: 1 1 auto; min-height: 0;
+      display: grid; grid-template-rows: 42% 58%;
+    }
+    #latent-pane {
+      position: relative; background: #060d18;
+      border-bottom: 1px solid var(--border); overflow: hidden;
+    }
+    #latent-canvas { width: 100%; height: 100%; display: block; }
+    #world-pane { position: relative; width: 100%; height: 100%; overflow: hidden; }
+    #world-canvas { width: 100%; height: 100%; display: block; }
+
+    .hud-chip {
+      position: absolute; top: 10px; left: 10px; z-index: 10;
+      background: var(--panel); border: 1px solid var(--border);
+      border-radius: 8px; padding: 8px 12px; backdrop-filter: blur(8px);
+      display: flex; flex-direction: column; gap: 4px; pointer-events: none;
+    }
+    .hud-title { font-size: 12px; font-weight: 700; letter-spacing: 0.06em; color: var(--cyan); }
+    .hud-sub { font-size: 11px; color: var(--muted); }
+    .hud-stats {
+      position: absolute; top: 10px; right: 10px; z-index: 10;
+      background: var(--panel); border: 1px solid var(--border);
+      border-radius: 8px; padding: 8px 12px; backdrop-filter: blur(8px);
+      display: flex; gap: 14px; font-size: 11px; pointer-events: none;
+    }
+    .stat b { display: block; font-size: 14px; color: var(--text); }
+
+    #controls {
+      position: relative; z-index: 20;
+      background: var(--panel); border-top: 1px solid var(--border);
+      padding: 8px 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+      backdrop-filter: blur(10px);
+    }
+    .mode-group { display: flex; flex-wrap: wrap; gap: 6px; }
+    button, .pill {
+      background: rgba(255,255,255,0.05); color: var(--text);
+      border: 1px solid var(--border); border-radius: 6px;
+      padding: 7px 11px; font-size: 11px; font-family: inherit;
+      cursor: pointer; transition: 0.15s ease;
+    }
+    button:hover { background: rgba(56, 232, 255, 0.14); }
+    button.active {
+      background: rgba(56, 232, 255, 0.22);
+      border-color: var(--cyan); color: #fff; font-weight: 700;
+    }
+    .slider-wrap {
+      display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted);
+      padding: 0 4px;
+    }
+    input[type="range"] { width: 82px; accent-color: var(--cyan); }
+    .spacer { flex: 1 1 auto; }
+    .status-banner {
+      position: absolute; bottom: 68px; left: 50%; transform: translateX(-50%);
+      z-index: 15; padding: 7px 16px; border-radius: 999px;
+      background: rgba(8, 13, 22, 0.9); border: 1px solid var(--border);
+      font-size: 12px; letter-spacing: 0.04em; pointer-events: none;
+      opacity: 0; transition: opacity 0.2s ease;
+    }
+    .status-banner.show { opacity: 1; }
+    @media (max-width: 760px) {
+      #top-split { grid-template-rows: 36% 64%; }
+      .hud-stats { display: none; }
+      input[type="range"] { width: 64px; }
+    }
+  </style>
+</head>
+<body>
+<div id="app">
+  <div id="top-split">
+    <div id="latent-pane">
+      <canvas id="latent-canvas"></canvas>
+      <div class="hud-chip">
+        <div class="hud-title" id="arch-label">ARQUITETURA: JEPA (EMA)</div>
+        <div class="hud-sub" id="arch-desc">Encoder → Vetor Latente → Preditor (stop-gradient + EMA)</div>
+      </div>
+    </div>
+    <div id="world-pane">
+      <canvas id="world-canvas"></canvas>
+      <div class="hud-stats">
+        <div class="stat"><span>DISTÂNCIA</span><b id="st-dist">0 m</b></div>
+        <div class="stat"><span>DESVIOS</span><b id="st-dodge">0</b></div>
+        <div class="stat"><span>COLISÕES</span><b id="st-crash">0</b></div>
+        <div class="stat"><span>LOSS</span><b id="st-loss">0.00</b></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="status-banner" id="banner">COLISÃO — A REINICIAR</div>
+
+  <div id="controls">
+    <div class="mode-group" id="mode-buttons">
+      <button data-mode="reactive">1. Piloto Reativo</button>
+      <button data-mode="pixel">2. Preditor de Píxeis</button>
+      <button data-mode="collapsed">3. JEPA Colapsado</button>
+      <button data-mode="jepa" class="active">4. JEPA (EMA)</button>
+    </div>
+    <div class="slider-wrap">
+      <span>Tempestade</span>
+      <input id="storm-slider" type="range" min="0" max="100" value="75" />
+    </div>
+    <div class="slider-wrap">
+      <span>Ramos</span>
+      <input id="branch-slider" type="range" min="1" max="5" value="3" />
+    </div>
+    <div class="spacer"></div>
+    <button id="grid-btn">Grelha Tática</button>
+    <button id="reset-btn">Reiniciar</button>
+    <button id="dl-btn">Guardar .HTML</button>
+  </div>
+</div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js"
+  }
+}
+</script>
+<script type="module">
+import * as THREE from 'three';
+
+const MODES = {
+  reactive: {
+    name: 'PILOTO AUTOMÁTICO REATIVO',
+    desc: 'Reage apenas após o ramo entrar na zona curta — atraso crítico na tempestade.',
+    accent: '#ff5d73',
+    horizon: 0.25,
+    errorBase: 0.62,
+    collapse: 0
+  },
+  pixel: {
+    name: 'PREDITOR DE PÍXEIS (MSE)',
+    desc: 'Tenta prever o próximo fotograma inteiro: chuva e folhas geram ruído/desfoques.',
+    accent: '#ffbe3b',
+    horizon: 0.45,
+    errorBase: 0.88,
+    collapse: 0
+  },
+  collapsed: {
+    name: 'JEPA COLAPSADO (SEM EMA)',
+    desc: 'Representação colapsada: todos os frames produzem vetores quase idênticos.',
+    accent: '#b47cff',
+    horizon: 0.35,
+    errorBase: 0.74,
+    collapse: 0.96
+  },
+  jepa: {
+    name: 'JEPA — JOINT EMBEDDING PREDICTIVE',
+    desc: 'Prevê o estado latente futuro do ramo (ignora chuva/folhas) e manobra com antecedência.',
+    accent: '#38f29b',
+    horizon: 1.35,
+    errorBase: 0.08,
+    collapse: 0
+  }
+};
+
+let mode = 'jepa';
+let stormIntensity = 0.75;
+let branchCount = 3;
+let tacticalGrid = false;
+
+let distance = 0;
+let dodges = 0;
+let crashes = 0;
+let crashCooldown = 0;
+let simTime = 0;
+
+// --- THREE.JS SETUP ---
+const worldPane = document.getElementById('world-pane');
+const worldCanvas = document.getElementById('world-canvas');
+const renderer = new THREE.WebGLRenderer({ canvas: worldCanvas, antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0b1622);
+scene.fog = new THREE.FogExp2(0x0b1622, 0.022);
+
+const camera = new THREE.PerspectiveCamera(58, 1, 0.1, 140);
+camera.position.set(0, 3.6, 8.2);
+
+const hemiLight = new THREE.HemisphereLight(0x8ec5ff, 0x1a281d, 1.15);
+scene.add(hemiLight);
+const dirLight = new THREE.DirectionalLight(0xffffff, 1.3);
+dirLight.position.set(6, 14, 8);
+scene.add(dirLight);
+
+// Ground + Tactical Grid
+const groundGeo = new THREE.PlaneGeometry(60, 140);
+const groundMat = new THREE.MeshStandardMaterial({ color: 0x16241b, roughness: 0.95 });
+const ground = new THREE.Mesh(groundGeo, groundMat);
+ground.rotation.x = -Math.PI / 2;
+ground.position.z = -35;
+scene.add(ground);
+
+const gridHelper = new THREE.GridHelper(60, 48, 0x38e8ff, 0x15364d);
+gridHelper.position.y = 0.03;
+gridHelper.position.z = -20;
+gridHelper.visible = false;
+scene.add(gridHelper);
+
+// Drone
+const drone = new THREE.Group();
+const bodyMesh = new THREE.Mesh(
+  new THREE.BoxGeometry(0.65, 0.22, 1.05),
+  new THREE.MeshStandardMaterial({ color: 0xff6b35, roughness: 0.35, metalness: 0.2 })
+);
+drone.add(bodyMesh);
+
+const armMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.6, roughness: 0.3 });
+const arm1 = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.08, 0.14), armMat);
+arm1.rotation.y = Math.PI / 4;
+const arm2 = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.08, 0.14), armMat);
+arm2.rotation.y = -Math.PI / 4;
+drone.add(arm1, arm2);
+
+const rotors = [];
+const rotorOffsets = [
+  [-0.75, 0.14, -0.75], [0.75, 0.14, -0.75],
+  [-0.75, 0.14, 0.75],  [0.75, 0.14, 0.75]
+];
+rotorOffsets.forEach(([x, y, z], i) => {
+  const ring = new THREE.Mesh(
+    new THREE.TorusGeometry(0.36, 0.045, 8, 24),
+    new THREE.MeshBasicMaterial({ color: i < 2 ? 0x38e8ff : 0xff5d73 })
+  );
+  ring.rotation.x = Math.PI / 2;
+  ring.position.set(x, y, z);
+  drone.add(ring);
+
+  const blade = new THREE.Mesh(
+    new THREE.BoxGeometry(0.64, 0.02, 0.07),
+    new THREE.MeshBasicMaterial({ color: 0xe2e8f0 })
+  );
+  blade.position.set(x, y + 0.02, z);
+  drone.add(blade);
+  rotors.push(blade);
+});
+drone.position.set(0, 2.0, 2.0);
+scene.add(drone);
+
+// Predicted ghost bounding box (JEPA anticipation)
+const ghostBox = new THREE.Mesh(
+  new THREE.BoxGeometry(1.4, 0.7, 1.5),
+  new THREE.MeshBasicMaterial({ color: 0x38f29b, wireframe: true, transparent: true, opacity: 0.55 })
+);
+scene.add(ghostBox);
+
+// Forest trees
+const trees = [];
+const trunkMat = new THREE.MeshStandardMaterial({ color: 0x2c221e, roughness: 0.9 });
+const foliageMat = new THREE.MeshStandardMaterial({ color: 0x173a29, roughness: 0.85 });
+for (let i = 0; i < 64; i++) {
+  const side = i % 2 === 0 ? -1 : 1;
+  const x = side * (4.8 + Math.random() * 17) + (Math.random() - 0.5) * 3;
+  const z = -Math.random() * 85 + 12;
+  const h = 7 + Math.random() * 9;
+  const tree = new THREE.Group();
+  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.36, h, 7), trunkMat);
+  trunk.position.y = h / 2;
+  const crown = new THREE.Mesh(new THREE.ConeGeometry(1.9 + Math.random() * 1.1, 4.5, 7), foliageMat);
+  crown.position.y = h;
+  tree.add(trunk, crown);
+  tree.position.set(x, 0, z);
+  scene.add(tree);
+  trees.push(tree);
+}
+
+// Moving storm branches (obstacles)
+const branches = [];
+const branchMat = new THREE.MeshStandardMaterial({ color: 0x5c3d28, roughness: 0.8 });
+const leafMat = new THREE.MeshStandardMaterial({ color: 0x4ca64c, roughness: 0.7 });
+
+function createBranch(idx) {
+  const g = new THREE.Group();
+  const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.17, 4.2, 7), branchMat);
+  bar.rotation.z = Math.PI / 2;
+  g.add(bar);
+  for (let l = 0; l < 6; l++) {
+    const leaf = new THREE.Mesh(new THREE.DodecahedronGeometry(0.28, 0), leafMat);
+    leaf.position.set((l - 2.5) * 0.65, (Math.random() - 0.5) * 0.4, (Math.random() - 0.5) * 0.3);
+    g.add(leaf);
+  }
+  const state = {
+    mesh: g,
+    z: -14 - idx * 16,
+    baseY: 1.5 + Math.random() * 1.8,
+    phase: Math.random() * Math.PI * 2,
+    speed: 1.4 + Math.random() * 1.1,
+    ampX: 2.2 + Math.random() * 1.6,
+    dodged: false
+  };
+  g.position.set(0, state.baseY, state.z);
+  scene.add(g);
+  return state;
+}
+
+function rebuildBranches() {
+  branches.forEach(b => scene.remove(b.mesh));
+  branches.length = 0;
+  for (let i = 0; i < branchCount; i++) branches.push(createBranch(i));
+}
+rebuildBranches();
+
+// Rain particles
+const RAIN_COUNT = 1600;
+const rainGeo = new THREE.BufferGeometry();
+const rainPos = new Float32Array(RAIN_COUNT * 3);
+for (let i = 0; i < RAIN_COUNT; i++) {
+  rainPos[i * 3] = (Math.random() - 0.5) * 28;
+  rainPos[i * 3 + 1] = Math.random() * 18;
+  rainPos[i * 3 + 2] = (Math.random() - 0.5) * 45;
+}
+rainGeo.setAttribute('position', new THREE.BufferAttribute(rainPos, 3));
+const rainMat = new THREE.PointsMaterial({ color: 0x9fd8ff, size: 0.14, transparent: true, opacity: 0.65 });
+const rain = new THREE.Points(rainGeo, rainMat);
+scene.add(rain);
+
+// --- LATENT / ARCHITECTURE CANVAS ---
+const latentPane = document.getElementById('latent-pane');
+const latentCanvas = document.getElementById('latent-canvas');
+const lctx = latentCanvas.getContext('2d');
+
+const latentVec = new Array(16).fill(0).map((_, i) => Math.sin(i * 0.7) * 0.5);
+const predVec = [...latentVec];
+
+function drawLatentPane(nearestBranch) {
+  const w = latentCanvas.width;
+  const h = latentCanvas.height;
+  lctx.clearRect(0, 0, w, h);
+
+  const cfg = MODES[mode];
+  const pad = 18;
+  const boxW = Math.min(180, w * 0.22);
+  const boxH = Math.min(130, h - pad * 2);
+  const y0 = (h - boxH) / 2;
+
+  lctx.strokeStyle = 'rgba(148,163,184,0.45)';
+  lctx.lineWidth = 1.5;
+  lctx.strokeRect(pad, y0, boxW, boxH);
+  lctx.fillStyle = '#0f1c2e';
+  lctx.fillRect(pad + 1, y0 + 1, boxW - 2, boxH - 2);
+
+  const rainLines = Math.floor(14 + stormIntensity * 45);
+  lctx.strokeStyle = 'rgba(159,216,255,0.35)';
+  for (let i = 0; i < rainLines; i++) {
+    const rx = pad + ((i * 37 + simTime * 120) % (boxW - 4)) + 2;
+    const ry = y0 + ((i * 23 + simTime * 340) % (boxH - 12));
+    lctx.beginPath();
+    lctx.moveTo(rx, ry);
+    lctx.lineTo(rx - 4, ry + 12);
+    lctx.stroke();
+  }
+  if (nearestBranch) {
+    const bx = pad + boxW / 2 + nearestBranch.mesh.position.x * 12;
+    const by = y0 + boxH - (nearestBranch.mesh.position.y / 4.2) * boxH;
+    lctx.fillStyle = '#ffbe3b';
+    lctx.fillRect(bx - 22, by - 4, 44, 8);
+  }
+  lctx.fillStyle = '#94a3b8';
+  lctx.font = '11px monospace';
+  lctx.fillText('FRAME ATUAL', pad, y0 - 6);
+
+  const midX = pad + boxW + 34;
+  const rightX = w - pad - boxW;
+
+  if (mode === 'pixel') {
+    lctx.strokeStyle = cfg.accent;
+    lctx.strokeRect(rightX, y0, boxW, boxH);
+    const cells = 22;
+    const cw = boxW / cells;
+    const ch = boxH / cells;
+    for (let gx = 0; gx < cells; gx++) {
+      for (let gy = 0; gy < cells; gy++) {
+        const n = Math.abs(Math.sin(gx * 12.9898 + gy * 78.233 + simTime * 19.0));
+        const v = Math.floor(n * (90 + stormIntensity * 140));
+        lctx.fillStyle = `rgb(${v},${Math.floor(v * 0.92)},${Math.floor(v * 0.72)})`;
+        lctx.fillRect(rightX + gx * cw, y0 + gy * ch, cw + 0.5, ch + 0.5);
+      }
+    }
+    lctx.fillStyle = cfg.accent;
+    lctx.fillText('PREDIÇÃO DE PÍXEIS (MSE)', rightX, y0 - 6);
+  } else {
+    const barCount = 16;
+    const barW = Math.max(5, Math.min(12, (rightX - midX - 40) / (barCount * 2.4)));
+    const totalBarW = barCount * (barW + 3);
+    const encX = midX + 12;
+    const predBarX = rightX - totalBarW - 12;
+
+    lctx.fillStyle = '#cbd5e1';
+    lctx.fillText('ENCODER z_t', encX, y0 - 6);
+    lctx.fillStyle = cfg.accent;
+    lctx.fillText('PREDITOR ẑ_{t+Δ}', predBarX, y0 - 6);
+
+    for (let i = 0; i < barCount; i++) {
+      const targetVal = cfg.collapse > 0.5
+        ? 0.25 + Math.sin(simTime * 0.4) * 0.03
+        : Math.sin(simTime * 2.2 + i * 0.65) * 0.45 * (nearestBranch ? 1 : 0.4);
+      latentVec[i] += (targetVal - latentVec[i]) * 0.2;
+
+      const predTarget = mode === 'jepa'
+        ? targetVal
+        : (cfg.collapse > 0.5 ? latentVec[i] : latentVec[i] * 0.35 + Math.sin(simTime * 9 + i) * 0.35);
+      predVec[i] += (predTarget - predVec[i]) * (mode === 'jepa' ? 0.16 : 0.3);
+
+      const cy = y0 + boxH / 2;
+      const eh = latentVec[i] * (boxH * 0.42);
+      const ph = predVec[i] * (boxH * 0.42);
+
+      lctx.fillStyle = '#38e8ff';
+      lctx.fillRect(encX + i * (barW + 3), cy - Math.max(0, eh), barW, Math.abs(eh) + 2);
+
+      lctx.fillStyle = cfg.accent;
+      lctx.fillRect(predBarX + i * (barW + 3), cy - Math.max(0, ph), barW, Math.abs(ph) + 2);
+    }
+  }
+}
+
+// --- RESIZE ---
+function resize() {
+  const rw = worldPane.clientWidth;
+  const rh = worldPane.clientHeight;
+  renderer.setSize(rw, rh, false);
+  camera.aspect = rw / Math.max(1, rh);
+  camera.updateProjectionMatrix();
+
+  latentCanvas.width = latentPane.clientWidth;
+  latentCanvas.height = latentPane.clientHeight;
+}
+window.addEventListener('resize', resize);
+resize();
+
+// --- UI CONTROLS ---
+const archLabel = document.getElementById('arch-label');
+const archDesc = document.getElementById('arch-desc');
+const banner = document.getElementById('banner');
+
+function setMode(nextMode) {
+  mode = nextMode;
+  const cfg = MODES[mode];
+  archLabel.textContent = `ARQUITETURA: ${cfg.name}`;
+  archLabel.style.color = cfg.accent;
+  archDesc.textContent = cfg.desc;
+  ghostBox.material.color.set(cfg.accent);
+  document.querySelectorAll('#mode-buttons button').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.mode === mode);
+  });
+}
+
+document.querySelectorAll('#mode-buttons button').forEach(btn => {
+  btn.addEventListener('click', () => setMode(btn.dataset.mode));
+});
+
+document.getElementById('storm-slider').addEventListener('input', e => {
+  stormIntensity = Number(e.target.value) / 100;
+});
+document.getElementById('branch-slider').addEventListener('input', e => {
+  branchCount = Number(e.target.value);
+  rebuildBranches();
+});
+document.getElementById('grid-btn').addEventListener('click', e => {
+  tacticalGrid = !tacticalGrid;
+  gridHelper.visible = tacticalGrid;
+  e.currentTarget.classList.toggle('active', tacticalGrid);
+});
+document.getElementById('reset-btn').addEventListener('click', () => {
+  distance = 0; dodges = 0; crashes = 0;
+  drone.position.set(0, 2.0, 2.0);
+  rebuildBranches();
+});
+document.getElementById('dl-btn').addEventListener('click', () => {
+  const blob = new Blob([document.documentElement.outerHTML], { type: 'text/html;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'jepa-storm-drone-simulator.html';
+  a.click();
+  URL.revokeObjectURL(a.href);
+});
+
+function showBanner(text, color) {
+  banner.textContent = text;
+  banner.style.borderColor = color;
+  banner.style.color = color;
+  banner.classList.add('show');
+  clearTimeout(showBanner._t);
+  showBanner._t = setTimeout(() => banner.classList.remove('show'), 1200);
+}
+
+// --- MAIN LOOP ---
+const clock = new THREE.Clock();
+let targetX = 0;
+let targetY = 2.0;
+
+function animate() {
+  requestAnimationFrame(animate);
+  const dt = Math.min(clock.getDelta(), 0.05);
+  simTime += dt;
+  if (crashCooldown > 0) crashCooldown -= dt;
+
+  const cfg = MODES[mode];
+  const forwardSpeed = 10.5;
+  distance += forwardSpeed * dt;
+
+  rainMat.opacity = 0.15 + stormIntensity * 0.65;
+  const rAttr = rainGeo.attributes.position;
+  for (let i = 0; i < RAIN_COUNT; i++) {
+    let y = rAttr.getY(i) - (16 + stormIntensity * 22) * dt;
+    let x = rAttr.getX(i) - stormIntensity * 5.5 * dt;
+    if (y < 0) { y = 18; x = (Math.random() - 0.5) * 28; }
+    rAttr.setXYZ(i, x, y, rAttr.getZ(i));
+  }
+  rAttr.needsUpdate = true;
+
+  trees.forEach(t => {
+    t.position.z += forwardSpeed * dt;
+    if (t.position.z > 14) t.position.z -= 98;
+  });
+
+  let nearest = null;
+  let nearestDist = Infinity;
+
+  branches.forEach((b) => {
+    b.z += forwardSpeed * dt;
+    const swayX = Math.sin(simTime * b.speed + b.phase) * b.ampX * (0.4 + stormIntensity * 0.8);
+    const swayY = b.baseY + Math.cos(simTime * 1.7 + b.phase) * 0.45;
+    b.mesh.position.set(swayX, swayY, b.z);
+    b.mesh.rotation.z = Math.sin(simTime * b.speed + b.phase) * 0.16;
+
+    const dToDrone = b.z - drone.position.z;
+    if (dToDrone > -2.5 && dToDrone < nearestDist) {
+      nearestDist = dToDrone;
+      nearest = b;
+    }
+
+    if (b.z > drone.position.z + 1.4 && !b.dodged && crashCooldown <= 0) {
+      b.dodged = true;
+      dodges++;
+    }
+
+    if (b.z > 11) {
+      b.z = -branchCount * 16 + (Math.random() - 0.5) * 4;
+      b.dodged = false;
+    }
+
+    const dx = Math.abs(drone.position.x - b.mesh.position.x);
+    const dy = Math.abs(drone.position.y - b.mesh.position.y);
+    const dz = Math.abs(drone.position.z - b.mesh.position.z);
+    if (dx < 2.25 && dy < 0.58 && dz < 0.72 && crashCooldown <= 0) {
+      crashes++;
+      crashCooldown = 1.1;
+      drone.rotation.z += 0.7;
+      showBanner('COLISÃO COM RAMO — RETOMANDO ROTA', '#ff5d73');
+    }
+  });
+
+  if (nearest && nearestDist < 19 * cfg.horizon) {
+    const futureT = Math.max(0.05, nearestDist / forwardSpeed);
+    const noiseAmp = mode === 'pixel' ? 1.85 * stormIntensity
+      : mode === 'collapsed' ? 1.35
+      : mode === 'reactive' ? 0.55
+      : 0.08;
+    const predX = Math.sin(simTime * nearest.speed + nearest.phase + futureT * nearest.speed) * nearest.ampX
+      + Math.sin(simTime * 17 + nearest.phase) * noiseAmp;
+    const predY = nearest.baseY + Math.cos(simTime * 1.7 + nearest.phase + futureT * 1.7) * 0.45;
+
+    const shouldAct = mode === 'reactive' ? nearestDist < 4.4 : true;
+    if (shouldAct) {
+      targetX = predX >= 0 ? -2.4 : 2.4;
+      targetY = predY > 2.2 ? 1.15 : 3.05;
+    }
+    ghostBox.visible = true;
+    ghostBox.position.set(predX, predY, nearest.z - futureT * forwardSpeed * 0.25);
+  } else {
+    targetX = Math.sin(simTime * 0.6) * 0.9;
+    targetY = 2.05 + Math.cos(simTime * 0.9) * 0.2;
+    ghostBox.visible = false;
+  }
+
+  const steerSpeed = mode === 'jepa' ? 5.2 : mode === 'reactive' ? 3.2 : 2.6;
+  drone.position.x += (targetX - drone.position.x) * Math.min(1, steerSpeed * dt);
+  drone.position.y += (targetY - drone.position.y) * Math.min(1, steerSpeed * dt);
+  drone.rotation.z += ((targetX - drone.position.x) * -0.22 - drone.rotation.z) * Math.min(1, 7 * dt);
+  drone.rotation.x += (0.08 - drone.rotation.x) * Math.min(1, 5 * dt);
+
+  rotors.forEach((r, i) => { r.rotation.y += (i % 2 === 0 ? 36 : -36) * dt; });
+
+  camera.position.x += (drone.position.x * 0.55 - camera.position.x) * Math.min(1, 3.5 * dt);
+  camera.position.y += (drone.position.y + 1.55 - camera.position.y) * Math.min(1, 3.5 * dt);
+  camera.lookAt(drone.position.x * 0.4, drone.position.y - 0.15, -10);
+
+  renderer.render(scene, camera);
+  drawLatentPane(nearest);
+
+  const loss = cfg.errorBase + stormIntensity * (mode === 'jepa' ? 0.04 : 0.22) + Math.sin(simTime * 6) * 0.02;
+  document.getElementById('st-dist').textContent = `${Math.floor(distance)} m`;
+  document.getElementById('st-dodge').textContent = String(dodges);
+  document.getElementById('st-crash').textContent = String(crashes);
+  document.getElementById('st-loss').textContent = Math.max(0.01, loss).toFixed(2);
+}
+
+animate();
+</script>
+</body>
+</html>

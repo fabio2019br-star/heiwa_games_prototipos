@@ -1,0 +1,984 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Simulador 3D de Filtro de Kalman Tático</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script src="https://unpkg.com/three@0.160.0/build/three.min.js" onerror="window.__threeFailed = true"></script>
+  <style>
+    :root {
+      --bg-0: #071019;
+      --bg-1: #0d1c2b;
+      --glass: rgba(9, 19, 30, 0.82);
+      --border: rgba(125, 211, 252, 0.18);
+    }
+
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: radial-gradient(circle at 30% 15%, var(--bg-1), var(--bg-0) 70%);
+      color: #e2e8f0;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    }
+
+    .font-mono-tech {
+      font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+
+    #viewport {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+      touch-action: none;
+    }
+
+    .glass {
+      background: var(--glass);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid var(--border);
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
+    }
+
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 5px;
+      border-radius: 999px;
+      background: rgba(148, 163, 184, 0.25);
+      outline: none;
+    }
+
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 16px;
+      height: 16px;
+      border-radius: 999px;
+      background: #38bdf8;
+      border: 2px solid #071019;
+      cursor: pointer;
+      box-shadow: 0 0 10px rgba(56, 189, 248, 0.7);
+    }
+
+    input[type="range"]::-moz-range-thumb {
+      width: 16px;
+      height: 16px;
+      border-radius: 999px;
+      background: #38bdf8;
+      border: 2px solid #071019;
+      cursor: pointer;
+    }
+
+    .scroll-thin::-webkit-scrollbar { width: 5px; }
+    .scroll-thin::-webkit-scrollbar-thumb {
+      background: rgba(148, 163, 184, 0.28);
+      border-radius: 999px;
+    }
+  </style>
+</head>
+<body>
+  <!-- 3D WebGL / Fallback Canvas -->
+  <canvas id="viewport"></canvas>
+
+  <!-- Top Tactical Bar -->
+  <header class="fixed top-3 left-3 right-3 z-20 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+    <div class="glass rounded-2xl px-3.5 py-2 flex items-center gap-3 pointer-events-auto">
+      <span class="relative flex h-2.5 w-2.5">
+        <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+        <span class="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-400"></span>
+      </span>
+      <div>
+        <h1 id="t_title" class="text-xs sm:text-sm font-semibold tracking-wide text-slate-100 leading-tight">
+          Filtro de Kalman Tático 3D
+        </h1>
+        <p id="t_subtitle" class="text-[10px] font-mono-tech text-sky-300/80 leading-tight">
+          ESTADO [x, z, vx, vz] • COVARIÂNCIA 4×4
+        </p>
+      </div>
+
+      <div class="hidden lg:flex items-center gap-3 pl-3 border-l border-slate-700/70 text-[11px] font-mono-tech">
+        <span class="flex items-center gap-1.5 text-sky-300">
+          <i class="w-2.5 h-2.5 rounded-full bg-sky-400 inline-block"></i>
+          <span id="t_leg_truth">Verdade</span>
+        </span>
+        <span class="flex items-center gap-1.5 text-rose-400">
+          <i class="w-2.5 h-2.5 rounded-full bg-rose-400 inline-block"></i>
+          <span id="t_leg_drift">Drift</span>
+        </span>
+        <span class="flex items-center gap-1.5 text-emerald-300">
+          <i class="w-2.5 h-2.5 rounded-full bg-emerald-400 inline-block"></i>
+          <span id="t_leg_kf">Kalman</span>
+        </span>
+      </div>
+    </div>
+
+    <div class="glass rounded-2xl px-2 py-1.5 flex flex-wrap items-center gap-1 pointer-events-auto">
+      <button data-cam="overview" class="cam-btn px-2.5 py-1.5 rounded-xl text-[11px] font-medium bg-sky-500/20 text-sky-200 border border-sky-400/40 transition">
+        <span id="t_cam_over">Visão Geral</span>
+      </button>
+      <button data-cam="chase" class="cam-btn px-2.5 py-1.5 rounded-xl text-[11px] font-medium bg-slate-800/80 text-slate-300 border border-slate-700/70 hover:bg-slate-700/80 transition">
+        <span id="t_cam_chase">Perseguição</span>
+      </button>
+      <button data-cam="top" class="cam-btn px-2.5 py-1.5 rounded-xl text-[11px] font-medium bg-slate-800/80 text-slate-300 border border-slate-700/70 hover:bg-slate-700/80 transition">
+        <span id="t_cam_top">Topo Tático</span>
+      </button>
+      <button id="btnPanel" class="px-2.5 py-1.5 rounded-xl text-[11px] font-medium bg-slate-800/80 text-violet-200 border border-violet-400/35 hover:bg-slate-700/80 transition">
+        HUD
+      </button>
+      <button id="btnLang" class="px-2.5 py-1.5 rounded-xl text-[11px] font-mono-tech font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-400/35 hover:bg-emerald-500/25 transition">
+        PT / EN
+      </button>
+    </div>
+  </header>
+
+  <!-- Collapsible Side Inspector -->
+  <aside id="sidePanel" class="fixed top-16 right-3 bottom-24 z-20 w-[calc(100vw-1.5rem)] sm:w-80 md:w-92 flex flex-col gap-2.5 overflow-y-auto scroll-thin pointer-events-auto pr-0.5">
+    <!-- RMSE & Gain Cards -->
+    <div class="glass rounded-2xl p-3 grid grid-cols-3 gap-2">
+      <div class="rounded-xl bg-slate-950/70 border border-slate-800 p-2">
+        <div id="t_rmse_kf" class="text-[10px] font-mono-tech uppercase text-emerald-300/80">RMSE KF</div>
+        <div id="valRmseKf" class="text-sm font-mono-tech font-semibold text-emerald-300 mt-0.5">0.0 m</div>
+      </div>
+      <div class="rounded-xl bg-slate-950/70 border border-slate-800 p-2">
+        <div id="t_rmse_dr" class="text-[10px] font-mono-tech uppercase text-rose-300/80">RMSE Drift</div>
+        <div id="valRmseDrift" class="text-sm font-mono-tech font-semibold text-rose-400 mt-0.5">0.0 m</div>
+      </div>
+      <div class="rounded-xl bg-slate-950/70 border border-slate-800 p-2">
+        <div id="t_gain_k" class="text-[10px] font-mono-tech uppercase text-amber-300/80">Ganho K</div>
+        <div id="valGainK" class="text-sm font-mono-tech font-semibold text-amber-300 mt-0.5">0.00</div>
+      </div>
+    </div>
+
+    <!-- Gaussian PDFs (Position & Velocity) -->
+    <div class="glass rounded-2xl p-3">
+      <div class="flex items-center justify-between mb-1.5">
+        <span id="t_pdf_title" class="text-[11px] font-mono-tech uppercase tracking-wider text-slate-300">
+          PDF Gaussiana (Posição & Velocidade)
+        </span>
+        <span id="modeBadge" class="text-[10px] font-mono-tech px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-400/30">
+          3D WEBGL
+        </span>
+      </div>
+      <canvas id="pdfCanvas" class="w-full h-28 rounded-xl bg-slate-950/85 border border-slate-800/80 block"></canvas>
+      <div class="mt-1.5 flex items-center justify-between text-[10px] font-mono-tech text-slate-400">
+        <span class="flex items-center gap-1"><i class="w-2 h-2 rounded-full bg-violet-400 inline-block"></i><span id="t_pdf_pos">Pos σ</span></span>
+        <span class="flex items-center gap-1"><i class="w-2 h-2 rounded-full bg-emerald-400 inline-block"></i><span id="t_pdf_vel">Vel σ</span></span>
+        <span class="flex items-center gap-1"><i class="w-2 h-2 rounded-full bg-sky-300 inline-block"></i><span id="t_pdf_meas">Sensor R</span></span>
+      </div>
+    </div>
+
+    <!-- Compact Covariance Matrix P Readout -->
+    <div class="glass rounded-2xl p-3">
+      <div class="flex items-center justify-between mb-1.5">
+        <span id="t_cov_title" class="text-[11px] font-mono-tech uppercase tracking-wider text-slate-300">
+          Matriz de Covariância P (4×4)
+        </span>
+        <span id="covTrace" class="text-[10px] font-mono-tech text-violet-300">tr(P) = 0.0</span>
+      </div>
+      <div id="matrixGrid" class="grid grid-cols-4 gap-1 text-[10px] font-mono-tech bg-slate-950/85 border border-slate-800/80 rounded-xl p-2 text-center"></div>
+    </div>
+
+    <!-- Parameter Sliders -->
+    <div class="glass rounded-2xl p-3 space-y-2.5">
+      <div>
+        <div class="flex justify-between text-[11px] font-mono-tech mb-1">
+          <label for="slQ" id="t_sl_q" class="text-slate-300">Ruído Processo (Q)</label>
+          <span id="outQ" class="text-violet-300">1.10</span>
+        </div>
+        <input id="slQ" type="range" min="0.2" max="3.5" step="0.05" value="1.10" />
+      </div>
+      <div>
+        <div class="flex justify-between text-[11px] font-mono-tech mb-1">
+          <label for="slR" id="t_sl_r" class="text-slate-300">Ruído Sensor (R)</label>
+          <span id="outR" class="text-sky-300">2.20</span>
+        </div>
+        <input id="slR" type="range" min="0.4" max="6.0" step="0.1" value="2.20" />
+      </div>
+      <div>
+        <div class="flex justify-between text-[11px] font-mono-tech mb-1">
+          <label for="slInt" id="t_sl_int" class="text-slate-300">Intervalo Sensor</label>
+          <span id="outInt" class="text-emerald-300">1.1 s</span>
+        </div>
+        <input id="slInt" type="range" min="0.3" max="3.0" step="0.1" value="1.1" />
+      </div>
+      <div>
+        <div class="flex justify-between text-[11px] font-mono-tech mb-1">
+          <label for="slTurn" id="t_sl_turn" class="text-slate-300">Taxa de Curva</label>
+          <span id="outTurn" class="text-amber-300">0.36 rad/s</span>
+        </div>
+        <input id="slTurn" type="range" min="-1.0" max="1.0" step="0.02" value="0.36" />
+      </div>
+    </div>
+  </aside>
+
+  <!-- Bottom Transport Controls -->
+  <nav class="fixed bottom-3 left-1/2 -translate-x-1/2 z-20 glass rounded-2xl px-3 py-2 flex flex-wrap items-center justify-center gap-2 max-w-[96vw]">
+    <button id="btnPlay" class="px-3.5 py-2 rounded-xl text-xs font-semibold bg-sky-400 hover:bg-sky-300 text-slate-950 transition shadow-lg shadow-sky-500/25">
+      <span id="t_pause">Pausar</span>
+    </button>
+    <button id="btnStep" class="px-3 py-2 rounded-xl text-xs font-medium bg-slate-800/90 hover:bg-slate-700 text-slate-100 border border-slate-700 transition">
+      <span id="t_step">Passo Único</span>
+    </button>
+    <button id="btnPulse" class="px-3 py-2 rounded-xl text-xs font-medium bg-violet-500/20 hover:bg-violet-500/35 text-violet-200 border border-violet-400/40 transition">
+      <span id="t_pulse">Medir Agora</span>
+    </button>
+    <button id="btnReset" class="px-3 py-2 rounded-xl text-xs font-medium bg-slate-800/90 hover:bg-slate-700 text-rose-200 border border-rose-500/30 transition">
+      <span id="t_reset">Reset</span>
+    </button>
+  </nav>
+
+  <!-- Toast Banner -->
+  <div id="toast" class="fixed top-16 left-1/2 -translate-x-1/2 z-30 glass rounded-full px-3.5 py-1 text-[11px] font-mono-tech text-emerald-300 border border-emerald-400/30 opacity-0 pointer-events-none transition-opacity duration-300">
+    SENSOR UPDATE
+  </div>
+
+  <script>
+    (() => {
+      // =========================================================
+      // 1. I18N (PT default, EN toggle)
+      // =========================================================
+      const I18N = {
+        pt: {
+          title: 'Filtro de Kalman Tático 3D',
+          subtitle: 'ESTADO [x, z, vx, vz] • COVARIÂNCIA 4×4',
+          legTruth: 'Verdade', legDrift: 'Drift', legKf: 'Kalman',
+          camOver: 'Visão Geral', camChase: 'Perseguição', camTop: 'Topo Tático',
+          rmseKf: 'RMSE KF', rmseDr: 'RMSE Drift', gainK: 'Ganho K',
+          pdfTitle: 'PDF Gaussiana (Posição & Velocidade)',
+          pdfPos: 'Pos σ', pdfVel: 'Vel σ', pdfMeas: 'Sensor R',
+          covTitle: 'Matriz de Covariância P (4×4)',
+          slQ: 'Ruído Processo (Q)', slR: 'Ruído Sensor (R)',
+          slInt: 'Intervalo Sensor', slTurn: 'Taxa de Curva',
+          pause: 'Pausar', play: 'Iniciar', step: 'Passo Único',
+          pulse: 'Medir Agora', reset: 'Reset',
+          toastUpdate: 'ATUALIZAÇÃO DE MEDIÇÃO (K APLICADO)',
+          toastReset: 'SIMULAÇÃO REINICIADA'
+        },
+        en: {
+          title: '3D Tactical Kalman Filter',
+          subtitle: 'STATE [x, z, vx, vz] • 4×4 COVARIANCE',
+          legTruth: 'Truth', legDrift: 'Drift', legKf: 'Kalman',
+          camOver: 'Overview', camChase: 'KF Chase', camTop: 'Tactical Top',
+          rmseKf: 'KF RMSE', rmseDr: 'Drift RMSE', gainK: 'Gain K',
+          pdfTitle: 'Gaussian PDF (Position & Velocity)',
+          pdfPos: 'Pos σ', pdfVel: 'Vel σ', pdfMeas: 'Sensor R',
+          covTitle: 'Covariance Matrix P (4×4)',
+          slQ: 'Process Noise (Q)', slR: 'Sensor Noise (R)',
+          slInt: 'Sensor Interval', slTurn: 'Turn Rate',
+          pause: 'Pause', play: 'Play', step: 'Single Step',
+          pulse: 'Measure Now', reset: 'Reset',
+          toastUpdate: 'SENSOR MEASUREMENT UPDATE (K APPLIED)',
+          toastReset: 'SIMULATION RESET'
+        }
+      };
+
+      let lang = 'pt';
+      let running = true;
+
+      function applyLang() {
+        const d = I18N[lang];
+        document.getElementById('t_title').textContent = d.title;
+        document.getElementById('t_subtitle').textContent = d.subtitle;
+        document.getElementById('t_leg_truth').textContent = d.legTruth;
+        document.getElementById('t_leg_drift').textContent = d.legDrift;
+        document.getElementById('t_leg_kf').textContent = d.legKf;
+        document.getElementById('t_cam_over').textContent = d.camOver;
+        document.getElementById('t_cam_chase').textContent = d.camChase;
+        document.getElementById('t_cam_top').textContent = d.camTop;
+        document.getElementById('t_rmse_kf').textContent = d.rmseKf;
+        document.getElementById('t_rmse_dr').textContent = d.rmseDr;
+        document.getElementById('t_gain_k').textContent = d.gainK;
+        document.getElementById('t_pdf_title').textContent = d.pdfTitle;
+        document.getElementById('t_pdf_pos').textContent = d.pdfPos;
+        document.getElementById('t_pdf_vel').textContent = d.pdfVel;
+        document.getElementById('t_pdf_meas').textContent = d.pdfMeas;
+        document.getElementById('t_cov_title').textContent = d.covTitle;
+        document.getElementById('t_sl_q').textContent = d.slQ;
+        document.getElementById('t_sl_r').textContent = d.slR;
+        document.getElementById('t_sl_int').textContent = d.slInt;
+        document.getElementById('t_sl_turn').textContent = d.slTurn;
+        document.getElementById('t_pause').textContent = running ? d.pause : d.play;
+        document.getElementById('t_step').textContent = d.step;
+        document.getElementById('t_pulse').textContent = d.pulse;
+        document.getElementById('t_reset').textContent = d.reset;
+      }
+
+      function showToast(msg) {
+        const el = document.getElementById('toast');
+        el.textContent = msg;
+        el.style.opacity = '1';
+        clearTimeout(showToast._t);
+        showToast._t = setTimeout(() => { el.style.opacity = '0'; }, 950);
+      }
+
+      // =========================================================
+      // 2. COUPLED 4x4 KALMAN FILTER ENGINE ([x, z, vx, vz])
+      // =========================================================
+      function randn() {
+        let u = 0, v = 0;
+        while (u === 0) u = Math.random();
+        while (v === 0) v = Math.random();
+        return Math.sqrt(-2.0 * Math.log(u)) * Math.cos(2.0 * Math.PI * v);
+      }
+
+      // Small 4x4 matrix utilities
+      const mat4 = {
+        zeros: () => Array.from({ length: 4 }, () => [0, 0, 0, 0]),
+        identity: () => [
+          [1, 0, 0, 0],
+          [0, 1, 0, 0],
+          [0, 0, 1, 0],
+          [0, 0, 0, 1]
+        ],
+        mul: (A, B) => {
+          const C = mat4.zeros();
+          for (let i = 0; i < 4; i++)
+            for (let j = 0; j < 4; j++)
+              for (let k = 0; k < 4; k++) C[i][j] += A[i][k] * B[k][j];
+          return C;
+        },
+        transpose: (A) => A[0].map((_, j) => A.map(row => row[j])),
+        add: (A, B) => A.map((r, i) => r.map((v, j) => v + B[i][j])),
+        sub: (A, B) => A.map((r, i) => r.map((v, j) => v - B[i][j]))
+      };
+
+      const params = {
+        q: 1.10,
+        r: 2.20,
+        interval: 1.1,
+        turnRate: 0.36
+      };
+
+      const sim = {
+        t: 0,
+        sensorTimer: 0,
+        heading: 0.2,
+        truth: { x: -35, z: 20, vx: 14, vz: 3 },
+        drift: { x: -35, z: 20, vx: 14, vz: 3 },
+        kf: {
+          state: [-35, 20, 14, 3],
+          P: [
+            [9.0, 0.0, 2.2, 0.0],
+            [0.0, 9.0, 0.0, 2.2],
+            [2.2, 0.0, 4.0, 0.0],
+            [0.0, 2.2, 0.0, 4.0]
+          ],
+          K: [0.4, 0.4, 0.5, 0.5],
+          lastMeas: [-35, 20],
+          pulse: 0
+        },
+        truthTrail: [],
+        driftTrail: [],
+        kfTrail: [],
+        pulses: [],
+        sqErrKf: 0,
+        sqErrDrift: 0,
+        samples: 0,
+        particles: Array.from({ length: 64 }, () => ({
+          u: randn(),
+          v: randn(),
+          y: (Math.random() - 0.5) * 2.2
+        }))
+      };
+
+      function resetSim() {
+        sim.t = 0;
+        sim.sensorTimer = 0;
+        sim.heading = 0.2;
+        sim.truth = { x: -35, z: 20, vx: 14, vz: 3 };
+        sim.drift = { x: -35, z: 20, vx: 14, vz: 3 };
+        sim.kf.state = [-35, 20, 14, 3];
+        sim.kf.P = [
+          [9.0, 0.0, 2.2, 0.0],
+          [0.0, 9.0, 0.0, 2.2],
+          [2.2, 0.0, 4.0, 0.0],
+          [0.0, 2.2, 0.0, 4.0]
+        ];
+        sim.kf.K = [0.4, 0.4, 0.5, 0.5];
+        sim.kf.lastMeas = [-35, 20];
+        sim.kf.pulse = 0;
+        sim.truthTrail = [{ x: sim.truth.x, z: sim.truth.z }];
+        sim.driftTrail = [{ x: sim.drift.x, z: sim.drift.z }];
+        sim.kfTrail = [{ x: sim.kf.state[0], z: sim.kf.state[1] }];
+        sim.pulses = [];
+        sim.sqErrKf = 0;
+        sim.sqErrDrift = 0;
+        sim.samples = 0;
+        showToast(I18N[lang].toastReset);
+      }
+
+      function stepKalman(dt) {
+        sim.t += dt;
+        sim.sensorTimer += dt;
+
+        // Ground truth boat motion
+        sim.heading += params.turnRate * dt;
+        const speed = 15.5 + Math.sin(sim.t * 0.4) * 2.2;
+        sim.truth.vx = Math.cos(sim.heading) * speed;
+        sim.truth.vz = Math.sin(sim.heading) * speed;
+        sim.truth.x += sim.truth.vx * dt;
+        sim.truth.z += sim.truth.vz * dt;
+
+        // Noisy IMU acceleration
+        const ax = -Math.sin(sim.heading) * speed * params.turnRate + randn() * params.q * 0.65;
+        const az = Math.cos(sim.heading) * speed * params.turnRate + randn() * params.q * 0.65;
+
+        // Dead-reckoning (IMU only)
+        sim.drift.vx += ax * dt;
+        sim.drift.vz += az * dt;
+        sim.drift.x += sim.drift.vx * dt;
+        sim.drift.z += sim.drift.vz * dt;
+
+        // Transition matrix F (constant velocity)
+        const F = [
+          [1, 0, dt, 0],
+          [0, 1, 0, dt],
+          [0, 0, 1, 0],
+          [0, 0, 0, 1]
+        ];
+
+        // Process noise Q (coupled pos-vel)
+        const q2 = params.q * params.q;
+        const dt2 = dt * dt;
+        const dt3 = dt2 * dt;
+        const Q = [
+          [q2 * dt3 / 3, 0, q2 * dt2 / 2, 0],
+          [0, q2 * dt3 / 3, 0, q2 * dt2 / 2],
+          [q2 * dt2 / 2, 0, q2 * dt, 0],
+          [0, q2 * dt2 / 2, 0, q2 * dt]
+        ];
+
+        // Predict state & covariance
+        const [x, z, vx, vz] = sim.kf.state;
+        sim.kf.state = [
+          x + vx * dt + 0.5 * ax * dt2,
+          z + vz * dt + 0.5 * az * dt2,
+          vx + ax * dt,
+          vz + az * dt
+        ];
+        const FP = mat4.mul(F, sim.kf.P);
+        sim.kf.P = mat4.add(mat4.mul(FP, mat4.transpose(F)), Q);
+
+        if (sim.sensorTimer >= params.interval) {
+          sim.sensorTimer = 0;
+          measureUpdate();
+        }
+
+        // Trails & error accumulators
+        if (Math.random() < 0.6) {
+          sim.truthTrail.push({ x: sim.truth.x, z: sim.truth.z });
+          sim.driftTrail.push({ x: sim.drift.x, z: sim.drift.z });
+          sim.kfTrail.push({ x: sim.kf.state[0], z: sim.kf.state[1] });
+          if (sim.truthTrail.length > 220) sim.truthTrail.shift();
+          if (sim.driftTrail.length > 220) sim.driftTrail.shift();
+          if (sim.kfTrail.length > 220) sim.kfTrail.shift();
+        }
+
+        const errKf = Math.hypot(sim.kf.state[0] - sim.truth.x, sim.kf.state[1] - sim.truth.z);
+        const errDr = Math.hypot(sim.drift.x - sim.truth.x, sim.drift.z - sim.truth.z);
+        sim.sqErrKf += errKf * errKf;
+        sim.sqErrDrift += errDr * errDr;
+        sim.samples += 1;
+      }
+
+      function measureUpdate() {
+        const rVar = params.r * params.r;
+        const zx = sim.truth.x + randn() * params.r;
+        const zz = sim.truth.z + randn() * params.r;
+        sim.kf.lastMeas = [zx, zz];
+
+        const P = sim.kf.P;
+        const sx = P[0][0] + rVar;
+        const sz = P[1][1] + rVar;
+
+        // Coupled Kalman gain columns for position observations [x, z]
+        const kx0 = P[0][0] / sx, kx1 = P[1][0] / sx, kx2 = P[2][0] / sx, kx3 = P[3][0] / sx;
+        const kz0 = P[0][1] / sz, kz1 = P[1][1] / sz, kz2 = P[2][1] / sz, kz3 = P[3][1] / sz;
+
+        const innovX = zx - sim.kf.state[0];
+        const innovZ = zz - sim.kf.state[1];
+
+        sim.kf.state[0] += kx0 * innovX + kz0 * innovZ;
+        sim.kf.state[1] += kx1 * innovX + kz1 * innovZ;
+        sim.kf.state[2] += kx2 * innovX + kz2 * innovZ;
+        sim.kf.state[3] += kx3 * innovX + kz3 * innovZ;
+
+        // Update covariance P = (I - K H) P
+        const K = [
+          [kx0, kz0, 0, 0],
+          [kx1, kz1, 0, 0],
+          [kx2, kz2, 0, 0],
+          [kx3, kz3, 0, 0]
+        ];
+        const H = [
+          [1, 0, 0, 0],
+          [0, 1, 0, 0],
+          [0, 0, 0, 0],
+          [0, 0, 0, 0]
+        ];
+        const IKH = mat4.sub(mat4.identity(), mat4.mul(K, H));
+        sim.kf.P = mat4.mul(IKH, P);
+
+        sim.kf.K = [kx0, kz1, kx2, kz3];
+        sim.kf.pulse = 1.0;
+        sim.pulses.push({ x: sim.kf.state[0], z: sim.kf.state[1], age: 0 });
+        showToast(I18N[lang].toastUpdate);
+      }
+
+      // =========================================================
+      // 3. THREE.JS 3D SCENE (with graceful 2D fallback)
+      // =========================================================
+      const canvas = document.getElementById('viewport');
+      const useThree = typeof window.THREE !== 'undefined' && !window.__threeFailed;
+      document.getElementById('modeBadge').textContent = useThree ? '3D WEBGL' : '2D FALLBACK';
+
+      let scene, camera, renderer, oceanGeo, oceanPos, radarGroup;
+      let boatTruth, boatDrift, boatKf, covMesh, particlePoints;
+      let lineTruth, lineDrift, lineKf;
+      const pulseMeshes = [];
+
+      const camRig = {
+        mode: 'overview',
+        theta: 0.65,
+        phi: 0.85,
+        distance: 92,
+        dragging: false,
+        lastX: 0,
+        lastY: 0,
+        target: { x: -20, y: 0, z: 10 }
+      };
+
+      function buildBoatMesh(colorHex, emissiveHex, scale = 1) {
+        const g = new THREE.Group();
+        const hullMat = new THREE.MeshStandardMaterial({
+          color: colorHex,
+          emissive: emissiveHex,
+          emissiveIntensity: 0.35,
+          roughness: 0.35,
+          metalness: 0.4
+        });
+        const hull = new THREE.Mesh(new THREE.ConeGeometry(1.5, 6.2, 4), hullMat);
+        hull.rotation.x = Math.PI / 2;
+        hull.rotation.y = Math.PI / 4;
+        hull.scale.set(0.85, 1, 0.55);
+        hull.position.y = 0.8;
+        g.add(hull);
+
+        const cabin = new THREE.Mesh(
+          new THREE.BoxGeometry(1.4, 1.1, 2.2),
+          new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.4 })
+        );
+        cabin.position.set(0, 1.5, 0.2);
+        g.add(cabin);
+
+        g.scale.setScalar(scale);
+        return g;
+      }
+
+      function initThree() {
+        scene = new THREE.Scene();
+        scene.fog = new THREE.FogExp2(0x071019, 0.0055);
+
+        camera = new THREE.PerspectiveCamera(48, window.innerWidth / window.innerHeight, 0.5, 600);
+        renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        renderer.setSize(window.innerWidth, window.innerHeight);
+
+        // Lights
+        scene.add(new THREE.AmbientLight(0x7dd3fc, 0.65));
+        const dirLight = new THREE.DirectionalLight(0xe0f2fe, 1.35);
+        dirLight.position.set(60, 95, 45);
+        scene.add(dirLight);
+
+        // Animated Ocean + Tactical Grid
+        oceanGeo = new THREE.PlaneGeometry(420, 420, 64, 64);
+        oceanGeo.rotateX(-Math.PI / 2);
+        oceanPos = oceanGeo.attributes.position;
+        const oceanMat = new THREE.MeshStandardMaterial({
+          color: 0x0b2236,
+          roughness: 0.72,
+          metalness: 0.25,
+          transparent: true,
+          opacity: 0.92
+        });
+        scene.add(new THREE.Mesh(oceanGeo, oceanMat));
+
+        const grid = new THREE.GridHelper(420, 42, 0x38bdf8, 0x16334d);
+        grid.position.y = 0.08;
+        grid.material.transparent = true;
+        grid.material.opacity = 0.35;
+        scene.add(grid);
+
+        // Reference Destroyer with Rotating Radar
+        const destroyer = new THREE.Group();
+        const dMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.6, roughness: 0.35 });
+        const dHull = new THREE.Mesh(new THREE.BoxGeometry(7.5, 3.6, 36), dMat);
+        dHull.position.y = 1.6;
+        destroyer.add(dHull);
+
+        const dBridge = new THREE.Mesh(new THREE.BoxGeometry(5.2, 5.2, 11), dMat);
+        dBridge.position.set(0, 5.6, -2);
+        destroyer.add(dBridge);
+
+        const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.6, 11, 8), dMat);
+        mast.position.set(0, 11, -3);
+        destroyer.add(mast);
+
+        radarGroup = new THREE.Group();
+        radarGroup.position.set(0, 16.2, -3);
+        const radarBar = new THREE.Mesh(
+          new THREE.BoxGeometry(5.2, 0.6, 0.5),
+          new THREE.MeshBasicMaterial({ color: 0x38bdf8 })
+        );
+        radarGroup.add(radarBar);
+        destroyer.add(radarGroup);
+
+        destroyer.position.set(10, 0, -48);
+        scene.add(destroyer);
+
+        // Vessels
+        boatTruth = buildBoatMesh(0x38bdf8, 0x0284c7, 1.15);
+        boatDrift = buildBoatMesh(0xfb7185, 0xe11d48, 0.95);
+        boatKf = buildBoatMesh(0x34d399, 0x059669, 1.05);
+        scene.add(boatTruth, boatDrift, boatKf);
+
+        // Trails
+        const makeLine = (hex) => new THREE.Line(
+          new THREE.BufferGeometry(),
+          new THREE.LineBasicMaterial({ color: hex })
+        );
+        lineTruth = makeLine(0x38bdf8);
+        lineDrift = makeLine(0xfb7185);
+        lineKf = makeLine(0x34d399);
+        scene.add(lineTruth, lineDrift, lineKf);
+
+        // 3D Covariance Ellipsoid (oriented by 2D covariance eigenvectors)
+        covMesh = new THREE.Mesh(
+          new THREE.SphereGeometry(1, 24, 18),
+          new THREE.MeshBasicMaterial({
+            color: 0xa78bfa,
+            wireframe: true,
+            transparent: true,
+            opacity: 0.42
+          })
+        );
+        scene.add(covMesh);
+
+        // Particle Cloud around Kalman estimate
+        const pGeo = new THREE.BufferGeometry();
+        pGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(sim.particles.length * 3), 3));
+        particlePoints = new THREE.Points(
+          pGeo,
+          new THREE.PointsMaterial({ color: 0xc4b5fd, size: 0.85, transparent: true, opacity: 0.85 })
+        );
+        scene.add(particlePoints);
+      }
+
+      function updateThree(dt) {
+        // Ocean wave animation
+        for (let i = 0; i < oceanPos.count; i++) {
+          const px = oceanPos.getX(i);
+          const pz = oceanPos.getZ(i);
+          const wave = Math.sin(px * 0.06 + sim.t * 1.8) * 0.45 + Math.cos(pz * 0.06 + sim.t * 1.4) * 0.35;
+          oceanPos.setY(i, wave);
+        }
+        oceanPos.needsUpdate = true;
+
+        if (radarGroup) radarGroup.rotation.y += dt * 2.6;
+
+        // Vessel transforms
+        boatTruth.position.set(sim.truth.x, 0.3, sim.truth.z);
+        boatTruth.rotation.y = -sim.heading + Math.PI / 2;
+
+        boatDrift.position.set(sim.drift.x, 0.25, sim.drift.z);
+        boatDrift.rotation.y = -Math.atan2(sim.drift.vz, sim.drift.vx) + Math.PI / 2;
+
+        boatKf.position.set(sim.kf.state[0], 0.4, sim.kf.state[1]);
+        boatKf.rotation.y = -Math.atan2(sim.kf.state[3], sim.kf.state[2]) + Math.PI / 2;
+
+        // Trails
+        const setTrailGeo = (line, arr, y) => {
+          const pts = arr.map(p => new THREE.Vector3(p.x, y, p.z));
+          line.geometry.dispose();
+          line.geometry = new THREE.BufferGeometry().setFromPoints(pts);
+        };
+        setTrailGeo(lineTruth, sim.truthTrail, 0.55);
+        setTrailGeo(lineDrift, sim.driftTrail, 0.45);
+        setTrailGeo(lineKf, sim.kfTrail, 0.72);
+
+        // Covariance ellipsoid from P[0..1][0..1] eigen-decomposition
+        const P = sim.kf.P;
+        const a = P[0][0], b = P[0][1], c = P[1][1];
+        const trace = a + c;
+        const diff = Math.sqrt(Math.max(0, (a - c) * (a - c) + 4 * b * b));
+        const l1 = Math.max(0.8, 0.5 * (trace + diff));
+        const l2 = Math.max(0.8, 0.5 * (trace - diff));
+        const angle = 0.5 * Math.atan2(2 * b, a - c);
+
+        covMesh.position.set(sim.kf.state[0], 1.6, sim.kf.state[1]);
+        covMesh.rotation.set(0, -angle, 0);
+        covMesh.scale.set(Math.sqrt(l1) * 1.15, Math.max(0.7, Math.sqrt(P[2][2] + P[3][3]) * 0.7), Math.sqrt(l2) * 1.15);
+
+        // Particle cloud
+        const posAttr = particlePoints.geometry.attributes.position;
+        const sx = Math.sqrt(l1) * 0.65;
+        const sz = Math.sqrt(l2) * 0.65;
+        for (let i = 0; i < sim.particles.length; i++) {
+          const pt = sim.particles[i];
+          const rotX = pt.u * Math.cos(angle) - pt.v * Math.sin(angle);
+          const rotZ = pt.u * Math.sin(angle) + pt.v * Math.cos(angle);
+          posAttr.setXYZ(
+            i,
+            sim.kf.state[0] + rotX * sx,
+            1.4 + pt.y * 0.6,
+            sim.kf.state[1] + rotZ * sz
+          );
+        }
+        posAttr.needsUpdate = true;
+
+        // Measurement pulse rings
+        while (sim.pulses.length > 0) {
+          const pulse = sim.pulses.shift();
+          const ring = new THREE.Mesh(
+            new THREE.RingGeometry(1.5, 2.2, 32),
+            new THREE.MeshBasicMaterial({ color: 0x34d399, side: THREE.DoubleSide, transparent: true, opacity: 0.9 })
+          );
+          ring.rotation.x = -Math.PI / 2;
+          ring.position.set(pulse.x, 0.6, pulse.z);
+          ring.userData.age = 0;
+          scene.add(ring);
+          pulseMeshes.push(ring);
+        }
+        for (let i = pulseMeshes.length - 1; i >= 0; i--) {
+          const r = pulseMeshes[i];
+          r.userData.age += dt;
+          const s = 1 + r.userData.age * 16;
+          r.scale.setScalar(s);
+          r.material.opacity = Math.max(0, 0.9 - r.userData.age * 1.1);
+          if (r.userData.age > 0.85) {
+            scene.remove(r);
+            r.geometry.dispose();
+            r.material.dispose();
+            pulseMeshes.splice(i, 1);
+          }
+        }
+
+        // Camera presets
+        const target = camRig.target;
+        if (camRig.mode === 'chase') {
+          target.x += (sim.kf.state[0] - target.x) * 0.08;
+          target.z += (sim.kf.state[1] - target.z) * 0.08;
+          camRig.distance = 44;
+          camRig.phi = 0.72;
+        } else if (camRig.mode === 'top') {
+          target.x += (sim.truth.x - target.x) * 0.08;
+          target.z += (sim.truth.z - target.z) * 0.08;
+          camRig.distance = 115;
+          camRig.phi = 0.08;
+        } else {
+          target.x += (sim.truth.x * 0.45 - target.x) * 0.03;
+          target.z += (sim.truth.z * 0.45 - target.z) * 0.03;
+        }
+
+        const cx = target.x + camRig.distance * Math.sin(camRig.phi) * Math.sin(camRig.theta);
+        const cy = Math.max(6, target.y + camRig.distance * Math.cos(camRig.phi));
+        const cz = target.z + camRig.distance * Math.sin(camRig.phi) * Math.cos(camRig.theta);
+        camera.position.set(cx, cy, cz);
+        camera.lookAt(target.x, 0, target.z);
+
+        renderer.render(scene, camera);
+      }
+
+      // 2D fallback renderer if WebGL/CDN is unavailable
+      function drawFallback2D() {
+        const c2 = canvas.getContext('2d');
+        const w = window.innerWidth, h = window.innerHeight;
+        c2.clearRect(0, 0, w, h);
+        const scale = 5.5;
+        const ox = w * 0.45 - sim.kf.state[0] * scale;
+        const oy = h * 0.55 - sim.kf.state[1] * scale;
+        const drawPath = (arr, color) => {
+          if (arr.length < 2) return;
+          c2.strokeStyle = color; c2.lineWidth = 2; c2.beginPath();
+          arr.forEach((p, i) => {
+            const x = ox + p.x * scale, y = oy + p.z * scale;
+            if (i === 0) c2.moveTo(x, y); else c2.lineTo(x, y);
+          });
+          c2.stroke();
+        };
+        drawPath(sim.truthTrail, '#38bdf8');
+        drawPath(sim.driftTrail, '#fb7185');
+        drawPath(sim.kfTrail, '#34d399');
+      }
+
+      // =========================================================
+      // 4. HUD INSPECTORS (PDF + 4x4 P Matrix + RMSE)
+      // =========================================================
+      const pdfCanvas = document.getElementById('pdfCanvas');
+      const pCtx = pdfCanvas.getContext('2d');
+
+      function drawPdfInspector() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const rect = pdfCanvas.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        pdfCanvas.width = Math.floor(rect.width * dpr);
+        pdfCanvas.height = Math.floor(rect.height * dpr);
+        pCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+        const w = rect.width, h = rect.height, base = h - 10;
+        pCtx.clearRect(0, 0, w, h);
+
+        const plot = (sigma, color) => {
+          pCtx.beginPath();
+          for (let px = 0; px <= w; px += 2) {
+            const z = ((px - w * 0.5) / (w * 0.14)) / Math.max(0.3, sigma);
+            const y = base - Math.exp(-0.5 * z * z) * (h * 0.72);
+            if (px === 0) pCtx.moveTo(px, y); else pCtx.lineTo(px, y);
+          }
+          pCtx.strokeStyle = color;
+          pCtx.lineWidth = 2;
+          pCtx.stroke();
+        };
+
+        const posSigma = Math.sqrt(sim.kf.P[0][0]) * 0.35;
+        const velSigma = Math.sqrt(sim.kf.P[2][2]) * 0.65;
+        plot(posSigma, '#a78bfa');
+        plot(velSigma, '#34d399');
+        plot(params.r * 0.45, '#38bdf8');
+      }
+
+      function updateHud() {
+        const n = Math.max(1, sim.samples);
+        const rmseKf = Math.sqrt(sim.sqErrKf / n);
+        const rmseDr = Math.sqrt(sim.sqErrDrift / n);
+        const kAvg = (sim.kf.K[0] + sim.kf.K[1]) * 0.5;
+
+        document.getElementById('valRmseKf').textContent = `${rmseKf.toFixed(1)} m`;
+        document.getElementById('valRmseDrift').textContent = `${rmseDr.toFixed(1)} m`;
+        document.getElementById('valGainK').textContent = kAvg.toFixed(2);
+
+        const P = sim.kf.P;
+        const trace = P[0][0] + P[1][1] + P[2][2] + P[3][3];
+        document.getElementById('covTrace').textContent = `tr(P) = ${trace.toFixed(1)}`;
+
+        const grid = document.getElementById('matrixGrid');
+        grid.innerHTML = P.flat().map(v =>
+          `<div class="py-0.5 rounded bg-slate-900/80 text-slate-200">${v.toFixed(1)}</div>`
+        ).join('');
+      }
+
+      // =========================================================
+      // 5. EVENTS & LOOP
+      // =========================================================
+      document.getElementById('btnPlay').addEventListener('click', () => {
+        running = !running;
+        document.getElementById('t_pause').textContent = running ? I18N[lang].pause : I18N[lang].play;
+      });
+      document.getElementById('btnStep').addEventListener('click', () => {
+        running = false;
+        document.getElementById('t_pause').textContent = I18N[lang].play;
+        stepKalman(0.12);
+      });
+      document.getElementById('btnPulse').addEventListener('click', measureUpdate);
+      document.getElementById('btnReset').addEventListener('click', resetSim);
+      document.getElementById('btnLang').addEventListener('click', () => {
+        lang = lang === 'pt' ? 'en' : 'pt';
+        applyLang();
+      });
+      document.getElementById('btnPanel').addEventListener('click', () => {
+        document.getElementById('sidePanel').classList.toggle('hidden');
+      });
+
+      document.querySelectorAll('.cam-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          camRig.mode = btn.dataset.cam;
+          document.querySelectorAll('.cam-btn').forEach(b => {
+            b.className = 'cam-btn px-2.5 py-1.5 rounded-xl text-[11px] font-medium bg-slate-800/80 text-slate-300 border border-slate-700/70 hover:bg-slate-700/80 transition';
+          });
+          btn.className = 'cam-btn px-2.5 py-1.5 rounded-xl text-[11px] font-medium bg-sky-500/20 text-sky-200 border border-sky-400/40 transition';
+        });
+      });
+
+      const bindRange = (id, key, outId, unit = '') => {
+        const el = document.getElementById(id);
+        const out = document.getElementById(outId);
+        el.addEventListener('input', () => {
+          params[key] = parseFloat(el.value);
+          out.textContent = `${params[key].toFixed(key === 'interval' ? 1 : 2)}${unit}`;
+        });
+      };
+      bindRange('slQ', 'q', 'outQ');
+      bindRange('slR', 'r', 'outR');
+      bindRange('slInt', 'interval', 'outInt', ' s');
+      bindRange('slTurn', 'turnRate', 'outTurn', ' rad/s');
+
+      canvas.addEventListener('pointerdown', e => {
+        camRig.dragging = true;
+        camRig.lastX = e.clientX;
+        camRig.lastY = e.clientY;
+      });
+      window.addEventListener('pointermove', e => {
+        if (!camRig.dragging) return;
+        const dx = e.clientX - camRig.lastX;
+        const dy = e.clientY - camRig.lastY;
+        camRig.lastX = e.clientX;
+        camRig.lastY = e.clientY;
+        camRig.mode = 'overview';
+        camRig.theta -= dx * 0.008;
+        camRig.phi = Math.max(0.12, Math.min(1.42, camRig.phi - dy * 0.008));
+      });
+      window.addEventListener('pointerup', () => { camRig.dragging = false; });
+      canvas.addEventListener('wheel', e => {
+        e.preventDefault();
+        camRig.distance = Math.max(18, Math.min(190, camRig.distance + e.deltaY * 0.05));
+      }, { passive: false });
+
+      window.addEventListener('resize', () => {
+        if (!useThree) {
+          canvas.width = window.innerWidth;
+          canvas.height = window.innerHeight;
+          return;
+        }
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+      });
+
+      if (useThree) initThree();
+      else { canvas.width = window.innerWidth; canvas.height = window.innerHeight; }
+
+      applyLang();
+      resetSim();
+
+      let last = performance.now();
+      function frame(now) {
+        const dt = Math.min(0.05, (now - last) / 1000);
+        last = now;
+        if (running) stepKalman(dt);
+
+        if (useThree) updateThree(dt);
+        else drawFallback2D();
+
+        drawPdfInspector();
+        updateHud();
+        requestAnimationFrame(frame);
+      }
+      requestAnimationFrame(frame);
+    })();
+  </script>
+</body>
+</html>

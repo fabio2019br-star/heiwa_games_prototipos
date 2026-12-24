@@ -1,0 +1,1211 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Enxame Descentralizado de Drones — Simulador</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      color-scheme: dark;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #07090d;
+      color: #e6edf3;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    }
+    .mono {
+      font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+    }
+    /* Barras de deslocação discretas */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: rgba(15, 23, 42, 0.4);
+    }
+    ::-webkit-scrollbar-thumb {
+      background: rgba(148, 163, 184, 0.25);
+      border-radius: 9999px;
+    }
+    input[type="range"] {
+      accent-color: #8b5cf6;
+    }
+  </style>
+</head>
+<body class="bg-[#07090d] text-slate-100 select-none">
+  <!-- Contentor principal responsivo -->
+  <div class="flex flex-col lg:flex-row w-full h-full overflow-hidden">
+    <!-- Área do Canvas 2.5D -->
+    <div class="relative flex-1 min-h-[320px] h-full overflow-hidden bg-[#06080c]">
+      <canvas id="simCanvas" class="block w-full h-full cursor-grab active:cursor-grabbing"></canvas>
+
+      <!-- Cabeçalho flutuante sobre o canvas -->
+      <div class="pointer-events-none absolute top-3 left-3 right-3 flex flex-wrap items-start justify-between gap-2">
+        <div class="pointer-events-auto flex flex-wrap items-center gap-2 bg-slate-950/80 backdrop-blur-md border border-slate-800/80 rounded-xl px-3 py-2 shadow-xl">
+          <span class="inline-flex h-2.5 w-2.5 rounded-full bg-violet-500 shadow-[0_0_10px_#8b5cf6]"></span>
+          <span class="text-xs sm:text-sm font-semibold tracking-tight text-slate-100">Enxame Descentralizado</span>
+          <span id="algoBadge" class="mono text-[11px] px-2 py-0.5 rounded-md bg-violet-500/15 text-violet-300 border border-violet-500/30">
+            PLANOS (T+Δ)
+          </span>
+        </div>
+
+        <!-- Telemetria ao vivo -->
+        <div class="pointer-events-auto grid grid-cols-3 gap-2 bg-slate-950/80 backdrop-blur-md border border-slate-800/80 rounded-xl px-3 py-2 shadow-xl">
+          <div class="text-center">
+            <div class="text-[10px] uppercase tracking-wider text-slate-400">Quase-Colisões</div>
+            <div id="metricNearMiss" class="mono text-sm font-semibold text-amber-400">0</div>
+          </div>
+          <div class="text-center border-x border-slate-800/80 px-2">
+            <div class="text-[10px] uppercase tracking-wider text-slate-400">Oscilação</div>
+            <div id="metricOsc" class="mono text-sm font-semibold text-rose-400">0%</div>
+          </div>
+          <div class="text-center">
+            <div class="text-[10px] uppercase tracking-wider text-slate-400">Cobertura 2×</div>
+            <div id="metricCov" class="mono text-sm font-semibold text-emerald-400">100%</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Barra inferior de reprodução e dica de interação -->
+      <div class="absolute bottom-3 left-3 right-3 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+        <div class="pointer-events-auto flex items-center gap-1.5 bg-slate-950/85 backdrop-blur-md border border-slate-800/80 rounded-xl p-1.5 shadow-xl">
+          <button id="btnPlay" class="px-3 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-xs font-medium transition">
+            Pausar
+          </button>
+          <button id="btnStep" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium transition">
+            Passo
+          </button>
+          <button id="btnReset" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium transition">
+            Reiniciar
+          </button>
+          <div class="flex items-center gap-1 pl-1 border-l border-slate-800">
+            <button data-speed="0.5" class="speed-btn px-2 py-1 rounded-md text-xs mono text-slate-400 hover:text-white">0.5×</button>
+            <button data-speed="1" class="speed-btn px-2 py-1 rounded-md text-xs mono bg-slate-800 text-violet-300">1×</button>
+            <button data-speed="2" class="speed-btn px-2 py-1 rounded-md text-xs mono text-slate-400 hover:text-white">2×</button>
+          </div>
+        </div>
+
+        <div class="pointer-events-auto flex items-center gap-2 bg-slate-950/80 backdrop-blur-md border border-slate-800/80 rounded-xl px-3 py-2 text-[11px] text-slate-300 shadow-xl">
+          <span class="text-violet-400 font-medium">Dica:</span>
+          <span>Arraste troncos para mover · Clique duplo adiciona tronco · Shift+Arraste orbita câmara</span>
+        </div>
+      </div>
+
+      <!-- Caixa de aviso sem alert() -->
+      <div id="toastMsg" class="hidden absolute top-16 left-1/2 -translate-x-1/2 bg-slate-900/95 border border-violet-500/40 text-violet-200 text-xs px-3.5 py-2 rounded-lg shadow-2xl"></div>
+    </div>
+
+    <!-- Painel Lateral de Controlos -->
+    <aside class="w-full lg:w-[350px] max-h-[48vh] lg:max-h-full overflow-y-auto bg-slate-950/95 border-t lg:border-t-0 lg:border-l border-slate-800/90 p-4 space-y-4">
+      <!-- Algoritmo -->
+      <section class="space-y-2">
+        <div class="flex items-center justify-between">
+          <h2 class="text-xs font-semibold uppercase tracking-wider text-slate-400">Algoritmo de Evasão</h2>
+        </div>
+        <div class="grid grid-cols-3 gap-1.5 bg-slate-900/90 p-1 rounded-xl border border-slate-800">
+          <button data-algo="positions" class="algo-btn py-2 px-2 rounded-lg text-xs font-medium text-slate-300 hover:text-white transition">
+            Posições
+          </button>
+          <button data-algo="orca" class="algo-btn py-2 px-2 rounded-lg text-xs font-medium text-slate-300 hover:text-white transition">
+            ORCA
+          </button>
+          <button data-algo="plans" class="algo-btn py-2 px-2 rounded-lg text-xs font-medium bg-violet-600 text-white shadow transition">
+            Planos
+          </button>
+        </div>
+        <p id="algoDesc" class="text-[11px] leading-relaxed text-slate-400 bg-slate-900/50 border border-slate-800/70 rounded-lg p-2.5">
+          Cada drone transmite a trajetória futura carimbada com relógio sincronizado. Os vizinhos avaliam separação no mesmo instante e contornam curvas com segurança.
+        </p>
+      </section>
+
+      <!-- Cenários / Presets -->
+      <section class="space-y-2">
+        <h2 class="text-xs font-semibold uppercase tracking-wider text-slate-400">Cenários de Teste</h2>
+        <div class="grid grid-cols-3 gap-1.5">
+          <button data-preset="opposite" class="preset-btn py-1.5 px-2 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-[11px] font-medium text-slate-200 transition">
+            Contorno Oposto
+          </button>
+          <button data-preset="bamboo" class="preset-btn py-1.5 px-2 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-[11px] font-medium text-slate-200 transition">
+            Bambu Denso
+          </button>
+          <button data-preset="crossing" class="preset-btn py-1.5 px-2 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-[11px] font-medium text-slate-200 transition">
+            Cruzamentos
+          </button>
+        </div>
+      </section>
+
+      <!-- Parâmetros físicos e de rádio -->
+      <section class="space-y-3 bg-slate-900/40 border border-slate-800/70 rounded-xl p-3">
+        <h2 class="text-xs font-semibold uppercase tracking-wider text-slate-400">Parâmetros do Enxame</h2>
+
+        <div>
+          <div class="flex justify-between text-xs mb-1">
+            <span class="text-slate-300">Número de drones</span>
+            <span id="valDrones" class="mono text-violet-300">10</span>
+          </div>
+          <input id="sliderDrones" type="range" min="4" max="14" value="10" class="w-full" />
+        </div>
+
+        <div>
+          <div class="flex justify-between text-xs mb-1">
+            <span class="text-slate-300">Alcance de rádio</span>
+            <span id="valRadio" class="mono text-violet-300">260 px</span>
+          </div>
+          <input id="sliderRadio" type="range" min="110" max="460" value="260" class="w-full" />
+          <!-- Indicador visual vs 2x horizonte do plano -->
+          <div class="mt-1.5 space-y-1">
+            <div class="flex justify-between text-[10px] text-slate-400 mono">
+              <span>2× Horizonte do Plano: <span id="valHorizon2x">240 px</span></span>
+              <span id="radioStatus" class="text-emerald-400">OK (≥ 2×)</span>
+            </div>
+            <div class="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden relative">
+              <div id="radioBar" class="h-full bg-emerald-500 transition-all duration-150" style="width: 75%"></div>
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <div class="flex justify-between text-xs mb-1">
+            <span class="text-slate-300">Latência / Erro de relógio</span>
+            <span id="valLatency" class="mono text-amber-300">0.45 s</span>
+          </div>
+          <input id="sliderLatency" type="range" min="0" max="1.4" step="0.05" value="0.45" class="w-full" />
+        </div>
+
+        <div>
+          <div class="flex justify-between text-xs mb-1">
+            <span class="text-slate-300">Distância segura</span>
+            <span id="valSafeDist" class="mono text-sky-300">54 px</span>
+          </div>
+          <input id="sliderSafeDist" type="range" min="28" max="95" value="54" class="w-full" />
+        </div>
+
+        <div>
+          <div class="flex justify-between text-xs mb-1">
+            <span class="text-slate-300">Densidade de troncos</span>
+            <span id="valDensity" class="mono text-emerald-300">Média</span>
+          </div>
+          <input id="sliderDensity" type="range" min="1" max="26" value="9" class="w-full" />
+        </div>
+      </section>
+
+      <!-- Sobreposições visuais -->
+      <section class="space-y-2">
+        <h2 class="text-xs font-semibold uppercase tracking-wider text-slate-400">Camadas Visuais</h2>
+        <div class="grid grid-cols-2 gap-2 text-xs">
+          <label class="flex items-center gap-2 bg-slate-900/70 border border-slate-800 rounded-lg px-2.5 py-2 cursor-pointer">
+            <input id="toggleTraj" type="checkbox" checked class="rounded accent-violet-500" />
+            <span>Trajetórias</span>
+          </label>
+          <label class="flex items-center gap-2 bg-slate-900/70 border border-slate-800 rounded-lg px-2.5 py-2 cursor-pointer">
+            <input id="toggleRadio" type="checkbox" checked class="rounded accent-violet-500" />
+            <span>Anéis Rádio</span>
+          </label>
+          <label class="flex items-center gap-2 bg-slate-900/70 border border-slate-800 rounded-lg px-2.5 py-2 cursor-pointer">
+            <input id="toggleClocks" type="checkbox" checked class="rounded accent-violet-500" />
+            <span>Mini Relógios</span>
+          </label>
+          <label class="flex items-center gap-2 bg-slate-900/70 border border-slate-800 rounded-lg px-2.5 py-2 cursor-pointer">
+            <input id="toggleConflicts" type="checkbox" checked class="rounded accent-amber-500" />
+            <span>Conflitos (Laranja)</span>
+          </label>
+          <label class="col-span-2 flex items-center gap-2 bg-slate-900/70 border border-slate-800 rounded-lg px-2.5 py-2 cursor-pointer">
+            <input id="toggleRays" type="checkbox" checked class="rounded accent-sky-500" />
+            <span>Raios de Velocidade (ORCA / Direção)</span>
+          </label>
+        </div>
+      </section>
+
+      <!-- Legenda rápida -->
+      <section class="text-[11px] text-slate-400 space-y-1.5 border-t border-slate-800/80 pt-3">
+        <div class="flex items-center gap-2">
+          <span class="w-3 h-3 rounded-full bg-violet-500 inline-block"></span>
+          <span>Drone herói (destaque violeta)</span>
+        </div>
+        <div class="flex items-center gap-2">
+          <span class="w-3 h-3 rounded-full bg-slate-100 inline-block"></span>
+          <span>Drones do enxame</span>
+        </div>
+        <div class="flex items-center gap-2">
+          <span class="w-3 h-3 rounded-full border-2 border-amber-400 inline-block"></span>
+          <span>Proximidade abaixo da distância segura</span>
+        </div>
+      </section>
+    </aside>
+  </div>
+
+  <script>
+    /**
+     * Simulador Descentralizado de Enxame de Drones em Floresta de Bambu
+     * Implementa três estratégias:
+     *  1. 'positions' : Difusão de posições atrasadas (causa ultrapassagem e oscilação)
+     *  2. 'orca'      : Extrapolação linear de velocidade (falha em curvas em torno de troncos)
+     *  3. 'plans'     : Difusão de trajetórias futuras carimbadas com relógio sincronizado
+     */
+    (function () {
+      const canvas = document.getElementById('simCanvas');
+      const ctx = canvas.getContext('2d');
+
+      // Estado global da simulação
+      const state = {
+        algo: 'plans',
+        playing: true,
+        speed: 1.0,
+        simTime: 0,
+        droneCount: 10,
+        radioRange: 260,
+        latency: 0.45,
+        safeDist: 54,
+        treeCount: 9,
+        preset: 'opposite',
+
+        // Camadas visuais
+        showTraj: true,
+        showRadio: true,
+        showClocks: true,
+        showConflicts: true,
+        showRays: true,
+
+        // Câmara 2.5D (inclinação e rotação suave)
+        camYaw: -0.25,
+        camPitch: 0.62,
+        camZoom: 1.0,
+        panX: 0,
+        panY: 0,
+
+        // Entidades
+        drones: [],
+        trees: [],
+        conflicts: [], // {a, b, x, y, dist}
+        nearMissCount: 0,
+        nearMissCooldown: new Map(),
+
+        // Interação com rato/toque
+        draggingTree: null,
+        orbiting: false,
+        lastPointer: { x: 0, y: 0 },
+        width: 800,
+        height: 600,
+        dpr: 1
+      };
+
+      const PLAN_HORIZON = 2.4; // segundos
+      const PLAN_STEPS = 12;
+      const WORLD_RADIUS = 460;
+
+      // Utilitários matemáticos
+      const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+      const dist2D = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
+
+      function showToast(msg) {
+        const el = document.getElementById('toastMsg');
+        el.textContent = msg;
+        el.classList.remove('hidden');
+        clearTimeout(showToast._t);
+        showToast._t = setTimeout(() => el.classList.add('hidden'), 2400);
+      }
+
+      // Projeção 2.5D (x, y no plano do chão; z altura)
+      function project(x, y, z = 0) {
+        const cosY = Math.cos(state.camYaw);
+        const sinY = Math.sin(state.camYaw);
+        const rx = x * cosY - y * sinY;
+        const ry = x * sinY + y * cosY;
+
+        const screenX = state.width * 0.5 + state.panX + rx * state.camZoom;
+        const screenY = state.height * 0.54 + state.panY + (ry * state.camPitch - z) * state.camZoom;
+        const depth = ry;
+        return { x: screenX, y: screenY, depth };
+      }
+
+      function unprojectGround(sx, sy) {
+        const cosY = Math.cos(state.camYaw);
+        const sinY = Math.sin(state.camYaw);
+        const rx = (sx - state.width * 0.5 - state.panX) / state.camZoom;
+        const ry = ((sy - state.height * 0.54 - state.panY) / state.camZoom) / state.camPitch;
+        const x = rx * cosY + ry * sinY;
+        const y = -rx * sinY + ry * cosY;
+        return { x, y };
+      }
+
+      // Geração de cenários
+      function buildTrees(count, preset) {
+        state.trees = [];
+        if (preset === 'opposite') {
+          // Tronco central marcante para contorno em lados opostos
+          state.trees.push({ x: 0, y: 0, r: 34, h: 340, seed: 0.1 });
+          const ring = Math.max(0, count - 1);
+          for (let i = 0; i < ring; i++) {
+            const ang = (i / ring) * Math.PI * 2 + 0.4;
+            const rad = 240 + (i % 2) * 120;
+            state.trees.push({
+              x: Math.cos(ang) * rad,
+              y: Math.sin(ang) * rad,
+              r: 18 + (i % 3) * 6,
+              h: 260 + (i % 4) * 55,
+              seed: i * 1.37
+            });
+          }
+        } else if (preset === 'bamboo') {
+          for (let i = 0; i < count; i++) {
+            const ang = i * 2.39996; // espiral dourada
+            const rad = 65 + Math.sqrt(i / Math.max(1, count)) * 360;
+            state.trees.push({
+              x: Math.cos(ang) * rad,
+              y: Math.sin(ang) * rad,
+              r: 14 + (i % 3) * 5,
+              h: 310 + (i % 5) * 40,
+              seed: i * 0.73
+            });
+          }
+        } else {
+          // Corredores de cruzamento
+          const cols = Math.ceil(Math.sqrt(count));
+          for (let i = 0; i < count; i++) {
+            const gx = (i % cols) - (cols - 1) / 2;
+            const gy = Math.floor(i / cols) - (cols - 1) / 2;
+            state.trees.push({
+              x: gx * 155 + ((i % 2) - 0.5) * 35,
+              y: gy * 155,
+              r: 22,
+              h: 290,
+              seed: i * 2.1
+            });
+          }
+        }
+      }
+
+      function createDrones(count, preset) {
+        state.drones = [];
+        state.nearMissCount = 0;
+        state.nearMissCooldown.clear();
+
+        for (let i = 0; i < count; i++) {
+          let x, y, goalX, goalY;
+          if (preset === 'opposite') {
+            // Metade de um lado, metade do outro, forçando contorno oposto ao tronco central
+            const side = i % 2 === 0 ? -1 : 1;
+            const lane = Math.floor(i / 2) - (count / 4 - 0.5);
+            x = side * 310;
+            y = lane * 44;
+            goalX = -side * 310;
+            goalY = -lane * 36;
+          } else if (preset === 'crossing') {
+            const angle = (i / count) * Math.PI * 2;
+            x = Math.cos(angle) * 320;
+            y = Math.sin(angle) * 320;
+            goalX = -Math.cos(angle) * 320;
+            goalY = -Math.sin(angle) * 320;
+          } else {
+            const angle = (i / count) * Math.PI * 2;
+            x = Math.cos(angle) * 330;
+            y = Math.sin(angle) * 330;
+            goalX = Math.cos(angle + Math.PI * 0.85) * 310;
+            goalY = Math.sin(angle + Math.PI * 0.85) * 310;
+          }
+
+          const angleToGoal = Math.atan2(goalY - y, goalX - x);
+          const speed = 78;
+          const drone = {
+            id: i,
+            isHero: i === 0,
+            x,
+            y,
+            z: 58 + (i % 3) * 10,
+            vx: Math.cos(angleToGoal) * speed,
+            vy: Math.sin(angleToGoal) * speed,
+            goalX,
+            goalY,
+            clockOffset: (Math.random() - 0.5) * 0.08,
+            history: [], // {t, x, y, vx, vy}
+            plan: null, // {startTime, points: [{t, x, y}]}
+            broadcastQueue: [], // {deliverAt, type, payload}
+            knownPositions: new Map(), // id -> {x, y, vx, vy, stamp}
+            knownPlans: new Map(), // id -> plan
+            oscScore: 0,
+            lastHeading: angleToGoal,
+            rotorPhase: Math.random() * Math.PI * 2
+          };
+          drone.plan = computePlannedTrajectory(drone, state.simTime);
+          state.drones.push(drone);
+        }
+      }
+
+      // Gera uma trajetória futura carimbada com o relógio local
+      function computePlannedTrajectory(drone, now) {
+        const points = [];
+        let px = drone.x;
+        let py = drone.y;
+        let vx = drone.vx;
+        let vy = drone.vy;
+        const dt = PLAN_HORIZON / PLAN_STEPS;
+
+        for (let s = 0; s <= PLAN_STEPS; s++) {
+          const t = now + s * dt;
+          points.push({ t, x: px, y: py });
+
+          // Atração suave ao objetivo + desvio de troncos
+          let ax = (drone.goalX - px) * 0.55;
+          let ay = (drone.goalY - py) * 0.55;
+
+          for (const tree of state.trees) {
+            const dx = px - tree.x;
+            const dy = py - tree.y;
+            const d = Math.hypot(dx, dy) || 0.001;
+            const clearR = tree.r + 34;
+            if (d < clearR * 2.2) {
+              const force = ((clearR * 2.2 - d) / (clearR * 2.2)) * 220;
+              ax += (dx / d) * force;
+              ay += (dy / d) * force;
+              // Tangente suave para contornar o tronco
+              const sign = (drone.id % 2 === 0 ? 1 : -1);
+              ax += (-dy / d) * force * 0.45 * sign;
+              ay += (dx / d) * force * 0.45 * sign;
+            }
+          }
+
+          // Penalização de proximidade no mesmo carimbo temporal (para o algoritmo Planos)
+          if (state.algo === 'plans') {
+            for (const [otherId, otherPlan] of drone.knownPlans.entries()) {
+              if (otherId === drone.id || !otherPlan || !otherPlan.points.length) continue;
+              const op = samplePlanAt(otherPlan, t);
+              const dx = px - op.x;
+              const dy = py - op.y;
+              const d = Math.hypot(dx, dy) || 0.001;
+              if (d < state.safeDist * 1.35) {
+                const pen = ((state.safeDist * 1.35 - d) / (state.safeDist * 1.35)) * 260;
+                ax += (dx / d) * pen;
+                ay += (dy / d) * pen;
+              }
+            }
+          }
+
+          vx += ax * dt;
+          vy += ay * dt;
+          const spd = Math.hypot(vx, vy) || 1;
+          const maxSpd = 98;
+          if (spd > maxSpd) {
+            vx = (vx / spd) * maxSpd;
+            vy = (vy / spd) * maxSpd;
+          }
+          px += vx * dt;
+          py += vy * dt;
+        }
+
+        return { startTime: now, points };
+      }
+
+      function samplePlanAt(plan, t) {
+        const pts = plan.points;
+        if (t <= pts[0].t) return pts[0];
+        if (t >= pts[pts.length - 1].t) return pts[pts.length - 1];
+        for (let i = 0; i < pts.length - 1; i++) {
+          const a = pts[i];
+          const b = pts[i + 1];
+          if (t >= a.t && t <= b.t) {
+            const alpha = (t - a.t) / Math.max(1e-5, b.t - a.t);
+            return {
+              t,
+              x: a.x + (b.x - a.x) * alpha,
+              y: a.y + (b.y - a.y) * alpha
+            };
+          }
+        }
+        return pts[pts.length - 1];
+      }
+
+      // Difusão descentralizada via rádio com alcance e latência
+      function broadcastAndReceive(drone, now) {
+        const period = 0.25;
+        if (!drone._lastTx || now - drone._lastTx >= period) {
+          drone._lastTx = now;
+          const payload =
+            state.algo === 'plans'
+              ? { kind: 'plan', plan: computePlannedTrajectory(drone, now + drone.clockOffset) }
+              : { kind: 'pos', x: drone.x, y: drone.y, vx: drone.vx, vy: drone.vy, stamp: now };
+
+          for (const other of state.drones) {
+            if (other.id === drone.id) continue;
+            const d = dist2D(drone.x, drone.y, other.x, other.y);
+            if (d <= state.radioRange) {
+              other.broadcastQueue.push({
+                fromId: drone.id,
+                deliverAt: now + state.latency,
+                payload
+              });
+            }
+          }
+        }
+
+        // Entregar pacotes que já chegaram
+        const remaining = [];
+        for (const pkt of drone.broadcastQueue) {
+          if (now >= pkt.deliverAt) {
+            if (pkt.payload.kind === 'plan') {
+              drone.knownPlans.set(pkt.fromId, pkt.payload.plan);
+            } else {
+              drone.knownPositions.set(pkt.fromId, pkt.payload);
+            }
+          } else {
+            remaining.push(pkt);
+          }
+        }
+        drone.broadcastQueue = remaining;
+      }
+
+      // Passo físico da simulação
+      function stepSimulation(dt) {
+        state.simTime += dt;
+        const now = state.simTime;
+
+        for (const d of state.drones) {
+          broadcastAndReceive(d, now);
+        }
+
+        state.conflicts = [];
+
+        for (const d of state.drones) {
+          // Trocar objetivo quando se aproxima para manter fluxo contínuo
+          if (dist2D(d.x, d.y, d.goalX, d.goalY) < 42) {
+            const tmpX = d.goalX;
+            const tmpY = d.goalY;
+            const jitterAngle = (Math.random() - 0.5) * 0.55;
+            const cos = Math.cos(jitterAngle);
+            const sin = Math.sin(jitterAngle);
+            const cx = -tmpX * 0.85;
+            const cy = -tmpY * 0.85;
+            d.goalX = clamp(cx * cos - cy * sin, -360, 360);
+            d.goalY = clamp(cx * sin + cy * cos, -360, 360);
+          }
+
+          let ax = (d.goalX - d.x) * 0.7;
+          let ay = (d.goalY - d.y) * 0.7;
+
+          // Evasão de troncos
+          for (const tree of state.trees) {
+            const dx = d.x - tree.x;
+            const dy = d.y - tree.y;
+            const dist = Math.hypot(dx, dy) || 0.001;
+            const minR = tree.r + 22;
+            if (dist < minR * 2.1) {
+              const str = ((minR * 2.1 - dist) / (minR * 2.1)) * 280;
+              ax += (dx / dist) * str;
+              ay += (dy / dist) * str;
+            }
+          }
+
+          // Estratégia selecionada
+          if (state.algo === 'positions') {
+            // Reage a posições atrasadas -> ultrapassagem e oscilação
+            for (const [otherId, pos] of d.knownPositions.entries()) {
+              if (otherId === d.id) continue;
+              const dx = d.x - pos.x;
+              const dy = d.y - pos.y;
+              const dist = Math.hypot(dx, dy) || 0.001;
+              if (dist < state.safeDist * 1.65) {
+                const rep = ((state.safeDist * 1.65 - dist) / (state.safeDist * 1.65)) * 310;
+                ax += (dx / dist) * rep;
+                ay += (dy / dist) * rep;
+              }
+            }
+          } else if (state.algo === 'orca') {
+            // Extrapola velocidade atual dos vizinhos (falha em curvas)
+            const lookAhead = 1.1;
+            for (const other of state.drones) {
+              if (other.id === d.id) continue;
+              const distNow = dist2D(d.x, d.y, other.x, other.y);
+              if (distNow > state.radioRange) continue;
+              const predX = other.x + other.vx * lookAhead;
+              const predY = other.y + other.vy * lookAhead;
+              const dx = (d.x + d.vx * 0.45) - predX;
+              const dy = (d.y + d.vy * 0.45) - predY;
+              const dist = Math.hypot(dx, dy) || 0.001;
+              if (dist < state.safeDist * 1.55) {
+                const rep = ((state.safeDist * 1.55 - dist) / (state.safeDist * 1.55)) * 260;
+                ax += (dx / dist) * rep;
+                ay += (dy / dist) * rep;
+              }
+            }
+          } else {
+            // Planos carimbados no tempo: lê o plano do vizinho no instante atual
+            const myPlan = d.plan || computePlannedTrajectory(d, now);
+            const mySample = samplePlanAt(myPlan, now + 0.35);
+            for (const [otherId, plan] of d.knownPlans.entries()) {
+              if (otherId === d.id || !plan) continue;
+              const otherSample = samplePlanAt(plan, now + 0.35);
+              const dx = mySample.x - otherSample.x;
+              const dy = mySample.y - otherSample.y;
+              const dist = Math.hypot(dx, dy) || 0.001;
+              if (dist < state.safeDist * 1.45) {
+                const rep = ((state.safeDist * 1.45 - dist) / (state.safeDist * 1.45)) * 240;
+                ax += (dx / dist) * rep;
+                ay += (dy / dist) * rep;
+              }
+            }
+          }
+
+          d.vx += ax * dt;
+          d.vy += ay * dt;
+
+          const spd = Math.hypot(d.vx, d.vy) || 1;
+          const maxSpd = 96;
+          if (spd > maxSpd) {
+            d.vx = (d.vx / spd) * maxSpd;
+            d.vy = (d.vy / spd) * maxSpd;
+          }
+
+          d.x += d.vx * dt;
+          d.y += d.vy * dt;
+
+          // Manter dentro do perímetro da floresta
+          const rad = Math.hypot(d.x, d.y);
+          if (rad > WORLD_RADIUS) {
+            d.x = (d.x / rad) * WORLD_RADIUS;
+            d.y = (d.y / rad) * WORLD_RADIUS;
+          }
+
+          // Medir oscilação (variação brusca de rumo)
+          const heading = Math.atan2(d.vy, d.vx);
+          let diff = Math.abs(heading - d.lastHeading);
+          if (diff > Math.PI) diff = Math.PI * 2 - diff;
+          d.oscScore = d.oscScore * 0.94 + diff * 18;
+          d.lastHeading = heading;
+
+          d.rotorPhase += dt * 42;
+          d.history.push({ t: now, x: d.x, y: d.y });
+          if (d.history.length > 48) d.history.shift();
+
+          if (state.algo === 'plans') {
+            d.plan = computePlannedTrajectory(d, now);
+          }
+        }
+
+        // Detetar conflitos de proximidade em tempo real
+        for (let i = 0; i < state.drones.length; i++) {
+          for (let j = i + 1; j < state.drones.length; j++) {
+            const a = state.drones[i];
+            const b = state.drones[j];
+            const dist = dist2D(a.x, a.y, b.x, b.y);
+            if (dist < state.safeDist) {
+              state.conflicts.push({
+                a,
+                b,
+                x: (a.x + b.x) * 0.5,
+                y: (a.y + b.y) * 0.5,
+                dist
+              });
+              const key = `${a.id}-${b.id}`;
+              const last = state.nearMissCooldown.get(key) || -10;
+              if (now - last > 1.2) {
+                state.nearMissCount++;
+                state.nearMissCooldown.set(key, now);
+              }
+            }
+          }
+        }
+      }
+
+      // Desenho da grelha escura
+      function drawGrid() {
+        const step = 64;
+        const extent = 560;
+        ctx.lineWidth = 1;
+
+        for (let x = -extent; x <= extent; x += step) {
+          const p1 = project(x, -extent, 0);
+          const p2 = project(x, extent, 0);
+          ctx.strokeStyle = x === 0 ? 'rgba(139, 92, 246, 0.22)' : 'rgba(148, 163, 184, 0.08)';
+          ctx.beginPath();
+          ctx.moveTo(p1.x, p1.y);
+          ctx.lineTo(p2.x, p2.y);
+          ctx.stroke();
+        }
+        for (let y = -extent; y <= extent; y += step) {
+          const p1 = project(-extent, y, 0);
+          const p2 = project(extent, y, 0);
+          ctx.strokeStyle = y === 0 ? 'rgba(139, 92, 246, 0.22)' : 'rgba(148, 163, 184, 0.08)';
+          ctx.beginPath();
+          ctx.moveTo(p1.x, p1.y);
+          ctx.lineTo(p2.x, p2.y);
+          ctx.stroke();
+        }
+      }
+
+      function drawTree(tree) {
+        const base = project(tree.x, tree.y, 0);
+        const top = project(tree.x, tree.y, tree.h);
+        const rBase = tree.r * state.camZoom;
+        const rTop = tree.r * 0.88 * state.camZoom;
+
+        // Sombra no chão
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
+        ctx.beginPath();
+        ctx.ellipse(base.x, base.y, rBase * 1.35, rBase * 0.65, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Cilindro escuro com contorno subtil
+        const grad = ctx.createLinearGradient(base.x - rBase, base.y, base.x + rBase, base.y);
+        grad.addColorStop(0, '#0b0f17');
+        grad.addColorStop(0.45, '#151c28');
+        grad.addColorStop(1, '#080b10');
+
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.moveTo(base.x - rBase, base.y);
+        ctx.lineTo(top.x - rTop, top.y);
+        ctx.lineTo(top.x + rTop, top.y);
+        ctx.lineTo(base.x + rBase, base.y);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.strokeStyle = state.draggingTree === tree ? 'rgba(167, 139, 250, 0.85)' : 'rgba(203, 213, 225, 0.22)';
+        ctx.lineWidth = state.draggingTree === tree ? 2 : 1.1;
+        ctx.stroke();
+
+        // Anéis de bambu subtis
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.12)';
+        ctx.lineWidth = 1;
+        for (let k = 1; k <= 4; k++) {
+          const frac = k / 5;
+          const cy = base.y + (top.y - base.y) * frac;
+          const cr = rBase + (rTop - rBase) * frac;
+          ctx.beginPath();
+          ctx.ellipse(base.x, cy, cr, cr * 0.26, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      }
+
+      function drawDrone(d) {
+        const ground = project(d.x, d.y, 0);
+        const pos = project(d.x, d.y, d.z);
+
+        // Linha vertical de referência ao chão
+        ctx.strokeStyle = d.isHero ? 'rgba(139, 92, 246, 0.35)' : 'rgba(148, 163, 184, 0.14)';
+        ctx.setLineDash([3, 4]);
+        ctx.beginPath();
+        ctx.moveTo(ground.x, ground.y);
+        ctx.lineTo(pos.x, pos.y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Anel de rádio no plano do drone
+        if (state.showRadio && (d.isHero || state.droneCount <= 8)) {
+          ctx.strokeStyle = d.isHero ? 'rgba(167, 139, 250, 0.42)' : 'rgba(148, 163, 184, 0.16)';
+          ctx.lineWidth = d.isHero ? 1.5 : 1;
+          ctx.beginPath();
+          ctx.ellipse(pos.x, pos.y, state.radioRange * state.camZoom, state.radioRange * state.camPitch * state.camZoom, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+
+        // Trajetória passada + plano futuro
+        if (state.showTraj) {
+          if (d.history.length > 1) {
+            ctx.strokeStyle = d.isHero ? 'rgba(167, 139, 250, 0.7)' : 'rgba(226, 232, 240, 0.32)';
+            ctx.lineWidth = d.isHero ? 2 : 1.2;
+            ctx.beginPath();
+            d.history.forEach((h, idx) => {
+              const p = project(h.x, h.y, d.z);
+              if (idx === 0) ctx.moveTo(p.x, p.y);
+              else ctx.lineTo(p.x, p.y);
+            });
+            ctx.stroke();
+          }
+
+          if (state.algo === 'plans' && d.plan) {
+            ctx.strokeStyle = d.isHero ? 'rgba(196, 181, 253, 0.9)' : 'rgba(148, 163, 184, 0.45)';
+            ctx.lineWidth = 1.4;
+            ctx.setLineDash([4, 4]);
+            ctx.beginPath();
+            d.plan.points.forEach((pt, idx) => {
+              const p = project(pt.x, pt.y, d.z);
+              if (idx === 0) ctx.moveTo(p.x, p.y);
+              else ctx.lineTo(p.x, p.y);
+            });
+            ctx.stroke();
+            ctx.setLineDash([]);
+
+            // Waypoints carimbados
+            for (let i = 2; i < d.plan.points.length; i += 3) {
+              const p = project(d.plan.points[i].x, d.plan.points[i].y, d.z);
+              ctx.fillStyle = d.isHero ? '#c4b5fd' : '#cbd5e1';
+              ctx.beginPath();
+              ctx.arc(p.x, p.y, 2.2, 0, Math.PI * 2);
+              ctx.fill();
+            }
+          }
+        }
+
+        // Raio de velocidade / extrapolação ORCA
+        if (state.showRays) {
+          const tip = project(d.x + d.vx * 0.95, d.y + d.vy * 0.95, d.z);
+          ctx.strokeStyle = state.algo === 'orca' ? 'rgba(56, 189, 248, 0.78)' : 'rgba(226, 232, 240, 0.4)';
+          ctx.lineWidth = 1.4;
+          ctx.setLineDash([5, 4]);
+          ctx.beginPath();
+          ctx.moveTo(pos.x, pos.y);
+          ctx.lineTo(tip.x, tip.y);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+
+        // Corpo do quadricóptero
+        const heading = Math.atan2(d.vy, d.vx);
+        const arm = 13 * state.camZoom;
+        ctx.save();
+        ctx.translate(pos.x, pos.y);
+
+        // Braços em X
+        ctx.strokeStyle = d.isHero ? '#a78bfa' : '#e2e8f0';
+        ctx.lineWidth = 2.2;
+        const corners = [
+          [-arm, -arm * 0.65],
+          [arm, -arm * 0.65],
+          [arm, arm * 0.65],
+          [-arm, arm * 0.65]
+        ];
+        for (const [cx, cy] of corners) {
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.lineTo(cx, cy);
+          ctx.stroke();
+
+          // Disco de rotor
+          ctx.strokeStyle = d.isHero ? 'rgba(196, 181, 253, 0.55)' : 'rgba(248, 250, 252, 0.35)';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.ellipse(cx, cy, 5.2 * state.camZoom, 2.6 * state.camZoom, 0, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.strokeStyle = d.isHero ? '#a78bfa' : '#e2e8f0';
+        }
+
+        // Fuselagem
+        ctx.fillStyle = d.isHero ? '#8b5cf6' : '#f8fafc';
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 7.5 * state.camZoom, 4.5 * state.camZoom, heading * 0.35, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Mini relógio sincronizado acima do drone
+        if (state.showClocks) {
+          const clkY = -24 * state.camZoom;
+          const r = 8 * state.camZoom;
+          ctx.fillStyle = 'rgba(7, 9, 13, 0.88)';
+          ctx.strokeStyle = d.isHero ? '#a78bfa' : 'rgba(148, 163, 184, 0.65)';
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.arc(0, clkY, r, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+
+          const tLocal = (state.simTime + d.clockOffset) * 2.2;
+          ctx.strokeStyle = d.isHero ? '#c4b5fd' : '#f8fafc';
+          ctx.beginPath();
+          ctx.moveTo(0, clkY);
+          ctx.lineTo(Math.cos(tLocal) * r * 0.75, clkY + Math.sin(tLocal) * r * 0.75);
+          ctx.stroke();
+        }
+
+        ctx.restore();
+      }
+
+      function render() {
+        ctx.clearRect(0, 0, state.width, state.height);
+
+        // Fundo radial subtil
+        const bg = ctx.createRadialGradient(
+          state.width * 0.5,
+          state.height * 0.45,
+          40,
+          state.width * 0.5,
+          state.height * 0.5,
+          Math.max(state.width, state.height) * 0.72
+        );
+        bg.addColorStop(0, '#0f1622');
+        bg.addColorStop(1, '#05070b');
+        ctx.fillStyle = bg;
+        ctx.fillRect(0, 0, state.width, state.height);
+
+        drawGrid();
+
+        // Anéis de conflito (laranja)
+        if (state.showConflicts) {
+          for (const c of state.conflicts) {
+            const p = project(c.x, c.y, 58);
+            ctx.strokeStyle = 'rgba(251, 146, 60, 0.85)';
+            ctx.lineWidth = 2.2;
+            ctx.beginPath();
+            ctx.ellipse(p.x, p.y, state.safeDist * 0.55 * state.camZoom, state.safeDist * 0.35 * state.camZoom, 0, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+        }
+
+        // Ordenação por profundidade (troncos + drones)
+        const items = [
+          ...state.trees.map((t) => ({ type: 'tree', obj: t, depth: project(t.x, t.y, 0).depth })),
+          ...state.drones.map((d) => ({ type: 'drone', obj: d, depth: project(d.x, d.y, 0).depth }))
+        ];
+        items.sort((a, b) => a.depth - b.depth);
+
+        for (const it of items) {
+          if (it.type === 'tree') drawTree(it.obj);
+          else drawDrone(it.obj);
+        }
+
+        updateTelemetry();
+      }
+
+      function updateTelemetry() {
+        document.getElementById('metricNearMiss').textContent = String(state.nearMissCount);
+        const avgOsc =
+          state.drones.reduce((acc, d) => acc + d.oscScore, 0) / Math.max(1, state.drones.length);
+        const oscPct = clamp(Math.round(avgOsc * 1.4), 0, 100);
+        document.getElementById('metricOsc').textContent = `${oscPct}%`;
+
+        const horizon2x = Math.round(96 * PLAN_HORIZON * 1.05);
+        document.getElementById('valHorizon2x').textContent = `${horizon2x} px`;
+        const ratio = state.radioRange / horizon2x;
+        const covPct = clamp(Math.round(ratio * 100), 0, 100);
+        document.getElementById('metricCov').textContent = `${covPct}%`;
+
+        const bar = document.getElementById('radioBar');
+        const status = document.getElementById('radioStatus');
+        bar.style.width = `${covPct}%`;
+        if (ratio >= 1) {
+          bar.className = 'h-full bg-emerald-500 transition-all duration-150';
+          status.className = 'text-emerald-400';
+          status.textContent = 'OK (≥ 2×)';
+        } else {
+          bar.className = 'h-full bg-amber-400 transition-all duration-150';
+          status.className = 'text-amber-400';
+          status.textContent = 'CURTO (< 2×)';
+        }
+      }
+
+      // Ligação de eventos UI
+      const algoMeta = {
+        positions: {
+          badge: 'POSIÇÕES (ATRASO)',
+          desc: 'Cada drone transmite a sua posição com latência. Ao contornar troncos em lados opostos, os dados antigos causam ultrapassagem e oscilação.'
+        },
+        orca: {
+          badge: 'ORCA (VELOCIDADE)',
+          desc: 'Assume que os vizinhos mantêm a velocidade atual (raios tracejados). Funciona em linha reta, mas falha em curvas em torno de árvores.'
+        },
+        plans: {
+          badge: 'PLANOS (T+Δ)',
+          desc: 'Cada drone transmite a trajetória futura carimbada com relógio sincronizado. Os vizinhos avaliam separação no mesmo instante e contornam curvas com segurança.'
+        }
+      };
+
+      function setAlgorithm(algo) {
+        state.algo = algo;
+        document.querySelectorAll('.algo-btn').forEach((btn) => {
+          const active = btn.dataset.algo === algo;
+          btn.className = active
+            ? 'algo-btn py-2 px-2 rounded-lg text-xs font-medium bg-violet-600 text-white shadow transition'
+            : 'algo-btn py-2 px-2 rounded-lg text-xs font-medium text-slate-300 hover:text-white transition';
+        });
+        document.getElementById('algoBadge').textContent = algoMeta[algo].badge;
+        document.getElementById('algoDesc').textContent = algoMeta[algo].desc;
+      }
+
+      function resizeCanvas() {
+        const rect = canvas.parentElement.getBoundingClientRect();
+        state.dpr = Math.min(window.devicePixelRatio || 1, 2);
+        state.width = Math.max(300, rect.width);
+        state.height = Math.max(240, rect.height);
+        canvas.width = Math.floor(state.width * state.dpr);
+        canvas.height = Math.floor(state.height * state.dpr);
+        ctx.setTransform(state.dpr, 0, 0, state.dpr, 0, 0);
+      }
+
+      function initEvents() {
+        window.addEventListener('resize', resizeCanvas);
+
+        document.querySelectorAll('.algo-btn').forEach((btn) => {
+          btn.addEventListener('click', () => setAlgorithm(btn.dataset.algo));
+        });
+
+        document.querySelectorAll('.preset-btn').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            state.preset = btn.dataset.preset;
+            buildTrees(state.treeCount, state.preset);
+            createDrones(state.droneCount, state.preset);
+            showToast(`Cenário carregado: ${btn.textContent.trim()}`);
+          });
+        });
+
+        document.getElementById('btnPlay').addEventListener('click', (e) => {
+          state.playing = !state.playing;
+          e.target.textContent = state.playing ? 'Pausar' : 'Retomar';
+        });
+
+        document.getElementById('btnStep').addEventListener('click', () => {
+          state.playing = false;
+          document.getElementById('btnPlay').textContent = 'Retomar';
+          stepSimulation(0.05);
+        });
+
+        document.getElementById('btnReset').addEventListener('click', () => {
+          state.simTime = 0;
+          buildTrees(state.treeCount, state.preset);
+          createDrones(state.droneCount, state.preset);
+          showToast('Simulação reiniciada.');
+        });
+
+        document.querySelectorAll('.speed-btn').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            state.speed = parseFloat(btn.dataset.speed);
+            document.querySelectorAll('.speed-btn').forEach((b) => {
+              b.className = 'speed-btn px-2 py-1 rounded-md text-xs mono text-slate-400 hover:text-white';
+            });
+            btn.className = 'speed-btn px-2 py-1 rounded-md text-xs mono bg-slate-800 text-violet-300';
+          });
+        });
+
+        const sDrones = document.getElementById('sliderDrones');
+        sDrones.addEventListener('input', () => {
+          state.droneCount = parseInt(sDrones.value, 10);
+          document.getElementById('valDrones').textContent = String(state.droneCount);
+          createDrones(state.droneCount, state.preset);
+        });
+
+        const sRadio = document.getElementById('sliderRadio');
+        sRadio.addEventListener('input', () => {
+          state.radioRange = parseInt(sRadio.value, 10);
+          document.getElementById('valRadio').textContent = `${state.radioRange} px`;
+        });
+
+        const sLat = document.getElementById('sliderLatency');
+        sLat.addEventListener('input', () => {
+          state.latency = parseFloat(sLat.value);
+          document.getElementById('valLatency').textContent = `${state.latency.toFixed(2)} s`;
+        });
+
+        const sSafe = document.getElementById('sliderSafeDist');
+        sSafe.addEventListener('input', () => {
+          state.safeDist = parseInt(sSafe.value, 10);
+          document.getElementById('valSafeDist').textContent = `${state.safeDist} px`;
+        });
+
+        const sDens = document.getElementById('sliderDensity');
+        sDens.addEventListener('input', () => {
+          state.treeCount = parseInt(sDens.value, 10);
+          const lbl = state.treeCount <= 5 ? 'Baixa' : state.treeCount <= 14 ? 'Média' : 'Alta';
+          document.getElementById('valDensity').textContent = `${lbl} (${state.treeCount})`;
+          buildTrees(state.treeCount, state.preset);
+        });
+
+        const bindCheck = (id, key) => {
+          document.getElementById(id).addEventListener('change', (e) => {
+            state[key] = e.target.checked;
+          });
+        };
+        bindCheck('toggleTraj', 'showTraj');
+        bindCheck('toggleRadio', 'showRadio');
+        bindCheck('toggleClocks', 'showClocks');
+        bindCheck('toggleConflicts', 'showConflicts');
+        bindCheck('toggleRays', 'showRays');
+
+        // Interação no canvas: arrastar troncos, adicionar tronco com duplo clique, orbitar com Shift
+        canvas.addEventListener('pointerdown', (e) => {
+          const rect = canvas.getBoundingClientRect();
+          const sx = e.clientX - rect.left;
+          const sy = e.clientY - rect.top;
+          state.lastPointer = { x: sx, y: sy };
+
+          if (e.shiftKey) {
+            state.orbiting = true;
+            return;
+          }
+
+          const g = unprojectGround(sx, sy);
+          const hit = state.trees.find((t) => dist2D(g.x, g.y, t.x, t.y) <= t.r + 22);
+          if (hit) {
+            state.draggingTree = hit;
+          } else {
+            state.orbiting = true;
+          }
+        });
+
+        canvas.addEventListener('pointermove', (e) => {
+          const rect = canvas.getBoundingClientRect();
+          const sx = e.clientX - rect.left;
+          const sy = e.clientY - rect.top;
+          const dx = sx - state.lastPointer.x;
+          const dy = sy - state.lastPointer.y;
+          state.lastPointer = { x: sx, y: sy };
+
+          if (state.draggingTree) {
+            const g = unprojectGround(sx, sy);
+            state.draggingTree.x = clamp(g.x, -420, 420);
+            state.draggingTree.y = clamp(g.y, -420, 420);
+          } else if (state.orbiting) {
+            state.camYaw += dx * 0.007;
+            state.camPitch = clamp(state.camPitch + dy * 0.0025, 0.35, 0.92);
+          }
+        });
+
+        window.addEventListener('pointerup', () => {
+          state.draggingTree = null;
+          state.orbiting = false;
+        });
+
+        canvas.addEventListener('dblclick', (e) => {
+          const rect = canvas.getBoundingClientRect();
+          const g = unprojectGround(e.clientX - rect.left, e.clientY - rect.top);
+          state.trees.push({
+            x: clamp(g.x, -420, 420),
+            y: clamp(g.y, -420, 420),
+            r: 22,
+            h: 310,
+            seed: Math.random() * 10
+          });
+          state.treeCount = state.trees.length;
+          document.getElementById('sliderDensity').value = String(state.treeCount);
+          showToast('Novo tronco adicionado.');
+        });
+
+        canvas.addEventListener(
+          'wheel',
+          (e) => {
+            e.preventDefault();
+            state.camZoom = clamp(state.camZoom * (e.deltaY > 0 ? 0.92 : 1.08), 0.55, 1.85);
+          },
+          { passive: false }
+        );
+      }
+
+      // Ciclo principal
+      let lastFrame = performance.now();
+      function loop(now) {
+        const rawDt = Math.min(0.05, (now - lastFrame) / 1000);
+        lastFrame = now;
+
+        if (state.playing) {
+          stepSimulation(rawDt * state.speed);
+        }
+        render();
+        requestAnimationFrame(loop);
+      }
+
+      window.addEventListener('load', () => {
+        resizeCanvas();
+        initEvents();
+        buildTrees(state.treeCount, state.preset);
+        createDrones(state.droneCount, state.preset);
+        requestAnimationFrame(loop);
+      });
+    })();
+  </script>
+</body>
+</html>

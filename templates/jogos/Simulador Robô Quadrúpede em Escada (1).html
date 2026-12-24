@@ -1,0 +1,1103 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Simulador Robô Quadrúpede em Escada</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+
+    * {
+      box-sizing: border-box;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      background-color: #0b0d11;
+      color: #f3f4f6;
+    }
+
+    #canvas-container {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      cursor: grab;
+    }
+
+    canvas:active {
+      cursor: grabbing;
+    }
+
+    .glass-panel {
+      background: rgba(15, 18, 24, 0.72);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+    }
+
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      height: 6px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.16);
+      outline: none;
+    }
+
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: #ef4444;
+      border: 2px solid #ffffff;
+      cursor: pointer;
+      box-shadow: 0 0 10px rgba(239, 68, 68, 0.65);
+    }
+
+    .mode-btn.active {
+      background: linear-gradient(135deg, #dc2626, #991b1b);
+      border-color: rgba(255, 255, 255, 0.35);
+      color: #ffffff;
+      box-shadow: 0 4px 16px rgba(220, 38, 38, 0.35);
+    }
+  </style>
+</head>
+<body>
+  <div id="canvas-container"></div>
+
+  <!-- Top Bar: Title, Playback & Camera Presets -->
+  <header class="fixed top-3 left-3 right-3 z-20 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+    <div class="glass-panel rounded-2xl px-4 py-2.5 pointer-events-auto flex items-center gap-3">
+      <div class="w-3 h-3 rounded-full bg-red-500 shadow-[0_0_12px_rgba(239,68,68,0.9)]"></div>
+      <div>
+        <h1 class="text-sm sm:text-base font-semibold tracking-tight text-white leading-tight">
+          Simulador Quadrúpede • Escada
+        </h1>
+        <p class="text-[11px] text-zinc-400 hidden sm:block">
+          Arraste para orbitar • Scroll para zoom • Toque para mover
+        </p>
+      </div>
+    </div>
+
+    <div class="glass-panel rounded-2xl p-1.5 pointer-events-auto flex flex-wrap items-center gap-1.5">
+      <button id="btn-play" class="px-3 py-2 rounded-xl text-xs font-medium bg-white/10 hover:bg-white/20 text-white transition flex items-center gap-1.5">
+        <span id="play-icon">⏸</span>
+        <span id="play-label">Pausar</span>
+      </button>
+      <button id="btn-restart" class="px-3 py-2 rounded-xl text-xs font-medium bg-white/10 hover:bg-white/20 text-white transition">
+        Reiniciar
+      </button>
+      <button id="btn-replay-fall" class="px-3 py-2 rounded-xl text-xs font-medium bg-red-600/80 hover:bg-red-600 text-white transition">
+        Repetir Queda
+      </button>
+      <div class="h-5 w-px bg-white/15 mx-0.5 hidden sm:block"></div>
+      <button data-cam="34" class="cam-btn px-2.5 py-2 rounded-xl text-xs font-medium bg-red-500/25 border border-red-400/40 text-white transition">
+        3/4
+      </button>
+      <button data-cam="lateral" class="cam-btn px-2.5 py-2 rounded-xl text-xs font-medium bg-white/5 hover:bg-white/15 text-zinc-200 transition">
+        Lateral
+      </button>
+      <button data-cam="top" class="cam-btn px-2.5 py-2 rounded-xl text-xs font-medium bg-white/5 hover:bg-white/15 text-zinc-200 transition">
+        Topo
+      </button>
+    </div>
+  </header>
+
+  <!-- Left/Bottom Telemetry Panel -->
+  <aside class="fixed bottom-3 left-3 z-20 w-[calc(100%-1.5rem)] sm:w-80 glass-panel rounded-2xl p-3.5 pointer-events-auto">
+    <div class="flex items-center justify-between mb-2.5">
+      <span class="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">Telemetria</span>
+      <span id="phase-badge" class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-500/20 text-amber-300 border border-amber-400/30">
+        Aproximação
+      </span>
+    </div>
+
+    <div class="grid grid-cols-2 gap-2 text-xs mb-2.5">
+      <div class="bg-black/35 rounded-xl p-2 border border-white/5">
+        <div class="text-[10px] text-zinc-400">Pitch / Roll</div>
+        <div id="telemetry-angles" class="font-mono text-white mt-0.5">0.0° / 0.0°</div>
+      </div>
+      <div class="bg-black/35 rounded-xl p-2 border border-white/5">
+        <div class="text-[10px] text-zinc-400">Contatos Ativos</div>
+        <div id="telemetry-contacts" class="font-mono text-emerald-300 mt-0.5">4 / 4 patas</div>
+      </div>
+    </div>
+
+    <div class="bg-black/35 rounded-xl p-2 border border-white/5 text-[11px]">
+      <div class="flex justify-between text-zinc-400 mb-1">
+        <span>Aderência Efetiva</span>
+        <span id="telemetry-grip" class="font-mono text-zinc-200">0.42</span>
+      </div>
+      <div class="flex flex-wrap gap-1.5 mt-1.5" id="contact-pills">
+        <span id="pill-fl" class="px-2 py-0.5 rounded-md text-[10px] font-mono bg-white/10 text-zinc-300">FL: PISO</span>
+        <span id="pill-fr" class="px-2 py-0.5 rounded-md text-[10px] font-mono bg-white/10 text-zinc-300">FR: PISO</span>
+        <span id="pill-rl" class="px-2 py-0.5 rounded-md text-[10px] font-mono bg-white/10 text-zinc-300">RL: PISO</span>
+        <span id="pill-rr" class="px-2 py-0.5 rounded-md text-[10px] font-mono bg-white/10 text-zinc-300">RR: PISO</span>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Right/Top-Right Controls Panel -->
+  <section class="fixed bottom-3 right-3 sm:top-20 sm:bottom-auto z-20 w-[calc(100%-1.5rem)] sm:w-80 glass-panel rounded-2xl p-3.5 pointer-events-auto hidden md:block" id="controls-panel">
+    <div class="flex items-center justify-between mb-2">
+      <span class="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">Modo de Controle</span>
+      <button id="toggle-controls-mobile" class="text-xs text-zinc-400 hover:text-white md:hidden">Ocultar</button>
+    </div>
+
+    <div class="grid grid-cols-1 gap-1.5 mb-3">
+      <button data-mode="replay" class="mode-btn active w-full text-left px-3 py-2 rounded-xl text-xs font-medium border border-white/10 bg-white/5 hover:bg-white/10 transition">
+        Replay Video Sequence (Slip &amp; Fall)
+      </button>
+      <button data-mode="assist" class="mode-btn w-full text-left px-3 py-2 rounded-xl text-xs font-medium border border-white/10 bg-white/5 hover:bg-white/10 transition">
+        Auto-Climb Assist
+      </button>
+      <button data-mode="teleop" class="mode-btn w-full text-left px-3 py-2 rounded-xl text-xs font-medium border border-white/10 bg-white/5 hover:bg-white/10 transition">
+        Manual Teleop / Leg Gait
+      </button>
+    </div>
+
+    <div class="space-y-3 text-xs">
+      <div>
+        <div class="flex justify-between mb-1">
+          <label for="slider-height" class="text-zinc-300">Altura do Degrau</label>
+          <span id="val-height" class="font-mono text-zinc-200">0.22 m</span>
+        </div>
+        <input id="slider-height" type="range" min="0.16" max="0.28" step="0.01" value="0.22" class="w-full" />
+      </div>
+
+      <div>
+        <div class="flex justify-between mb-1">
+          <label for="slider-friction" class="text-zinc-300">Atrito / Aderência</label>
+          <span id="val-friction" class="font-mono text-zinc-200">0.42</span>
+        </div>
+        <input id="slider-friction" type="range" min="0.10" max="0.95" step="0.01" value="0.42" class="w-full" />
+      </div>
+
+      <!-- Manual Teleop Pads -->
+      <div id="teleop-pad" class="hidden pt-2 border-t border-white/10">
+        <div class="text-[11px] text-zinc-400 mb-2">Teleoperação Manual (WASD / Setas ou Toque)</div>
+        <div class="grid grid-cols-3 gap-1.5">
+          <div></div>
+          <button id="tele-fwd" class="py-2 rounded-lg bg-white/10 hover:bg-white/20 active:bg-red-600 font-semibold">▲</button>
+          <div></div>
+          <button id="tele-left" class="py-2 rounded-lg bg-white/10 hover:bg-white/20 active:bg-red-600 font-semibold">◄</button>
+          <button id="tele-back" class="py-2 rounded-lg bg-white/10 hover:bg-white/20 active:bg-red-600 font-semibold">▼</button>
+          <button id="tele-right" class="py-2 rounded-lg bg-white/10 hover:bg-white/20 active:bg-red-600 font-semibold">►</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Mobile Controls Drawer Toggle -->
+  <button id="mobile-ctrl-btn" class="fixed bottom-48 right-3 z-20 md:hidden glass-panel rounded-xl px-3 py-2 text-xs font-semibold text-white">
+    Controles
+  </button>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // ==========================================
+      // 1. CONFIGURAÇÃO E ESTADO DA SIMULAÇÃO
+      // ==========================================
+      const state = {
+        playing: true,
+        mode: 'replay', // 'replay' | 'assist' | 'teleop'
+        stepHeight: 0.22,
+        stepDepth: 0.34,
+        stepWidth: 1.25,
+        stepCount: 5,
+        friction: 0.42,
+        simTime: 0,
+        phase: 'Aproximação',
+        // Pose física do robô
+        pos: new THREE.Vector3(-1.35, 0.0, 0.0),
+        vel: new THREE.Vector3(0, 0, 0),
+        pitch: 0.0,       // rad: inclinação frontal/traseira
+        roll: 0.0,        // rad: inclinação lateral
+        yaw: 0.0,         // rad: rotação no plano horizontal
+        angVelPitch: 0.0,
+        angVelRoll: 0.0,
+        // Ângulos articulares das 4 pernas (hipPitch, kneePitch)
+        legs: {
+          fl: { hip: -0.25, knee: 0.55, contact: 'PISO' },
+          fr: { hip: -0.25, knee: 0.55, contact: 'PISO' },
+          rl: { hip: 0.22, knee: -0.45, contact: 'PISO' },
+          rr: { hip: 0.22, knee: -0.45, contact: 'PISO' }
+        },
+        // Câmera orbital
+        camPreset: '34',
+        camTheta: 0.62,
+        camPhi: 1.15,
+        camDist: 3.35,
+        camTarget: new THREE.Vector3(-0.35, 0.45, 0.0),
+        targetCamTheta: 0.62,
+        targetCamPhi: 1.15,
+        targetCamDist: 3.35,
+        targetCamTarget: new THREE.Vector3(-0.35, 0.45, 0.0),
+        // Input manual
+        keys: { fwd: false, back: false, left: false, right: false }
+      };
+
+      // ==========================================
+      // 2. CENA THREE.JS, MATERIAIS E ILUMINAÇÃO
+      // ==========================================
+      const container = document.getElementById('canvas-container');
+      const scene = new THREE.Scene();
+      scene.background = new THREE.Color(0x161920);
+      scene.fog = new THREE.FogExp2(0x161920, 0.065);
+
+      const camera = new THREE.PerspectiveCamera(
+        45,
+        window.innerWidth / window.innerHeight,
+        0.05,
+        60
+      );
+
+      const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.08;
+      container.appendChild(renderer.domElement);
+
+      // Luzes
+      const hemiLight = new THREE.HemisphereLight(0xf8fafc, 0x27272a, 0.9);
+      scene.add(hemiLight);
+
+      const dirLight = new THREE.DirectionalLight(0xfff7ed, 1.45);
+      dirLight.position.set(2.8, 5.2, 3.4);
+      dirLight.castShadow = true;
+      dirLight.shadow.mapSize.width = 2048;
+      dirLight.shadow.mapSize.height = 2048;
+      dirLight.shadow.camera.near = 0.5;
+      dirLight.shadow.camera.far = 16;
+      const d = 4.5;
+      dirLight.shadow.camera.left = -d;
+      dirLight.shadow.camera.right = d;
+      dirLight.shadow.camera.top = d;
+      dirLight.shadow.camera.bottom = -d;
+      dirLight.shadow.bias = -0.0005;
+      scene.add(dirLight);
+
+      const fillLight = new THREE.DirectionalLight(0x93c5fd, 0.35);
+      fillLight.position.set(-3.5, 2.0, -2.5);
+      scene.add(fillLight);
+
+      // Texturas procedurais (sem URLs externas)
+      function createTileTexture() {
+        const canvas = document.createElement('canvas');
+        canvas.width = 512;
+        canvas.height = 512;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#2d3138';
+        ctx.fillRect(0, 0, 512, 512);
+        // Variação sutil de ardósia escura
+        for (let i = 0; i < 2400; i++) {
+          const x = Math.random() * 512;
+          const y = Math.random() * 512;
+          const v = 36 + Math.floor(Math.random() * 22);
+          ctx.fillStyle = `rgba(${v},${v + 2},${v + 6},0.22)`;
+          ctx.fillRect(x, y, 3, 3);
+        }
+        ctx.strokeStyle = '#1b1e24';
+        ctx.lineWidth = 4;
+        for (let g = 0; g <= 512; g += 128) {
+          ctx.beginPath();
+          ctx.moveTo(g, 0);
+          ctx.lineTo(g, 512);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.moveTo(0, g);
+          ctx.lineTo(512, g);
+          ctx.stroke();
+        }
+        const tex = new THREE.CanvasTexture(canvas);
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.RepeatWrapping;
+        tex.repeat.set(8, 8);
+        return tex;
+      }
+
+      function createWoodTexture() {
+        const canvas = document.createElement('canvas');
+        canvas.width = 512;
+        canvas.height = 256;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#d4a373';
+        ctx.fillRect(0, 0, 512, 256);
+        for (let y = 0; y < 256; y += 2) {
+          const wave = Math.sin(y * 0.08) * 8;
+          const shade = 190 + Math.floor(Math.sin(y * 0.19 + wave * 0.05) * 18);
+          ctx.fillStyle = `rgb(${shade + 22}, ${shade - 12}, ${shade - 52})`;
+          ctx.fillRect(0, y, 512, 2);
+        }
+        const tex = new THREE.CanvasTexture(canvas);
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.RepeatWrapping;
+        return tex;
+      }
+
+      const tileTex = createTileTexture();
+      const woodTex = createWoodTexture();
+
+      const floorMat = new THREE.MeshStandardMaterial({
+        map: tileTex,
+        roughness: 0.62,
+        metalness: 0.12
+      });
+
+      const wallMat = new THREE.MeshStandardMaterial({
+        color: 0xe7e5e0,
+        roughness: 0.88,
+        metalness: 0.02
+      });
+
+      const baseboardMat = new THREE.MeshStandardMaterial({
+        color: 0x22252a,
+        roughness: 0.55,
+        metalness: 0.15
+      });
+
+      const woodMat = new THREE.MeshStandardMaterial({
+        map: woodTex,
+        roughness: 0.42,
+        metalness: 0.05
+      });
+
+      const steelMat = new THREE.MeshStandardMaterial({
+        color: 0xb6bec8,
+        roughness: 0.25,
+        metalness: 0.88
+      });
+
+      const darkMetalMat = new THREE.MeshStandardMaterial({
+        color: 0x23272e,
+        roughness: 0.45,
+        metalness: 0.65
+      });
+
+      const robotRedMat = new THREE.MeshStandardMaterial({
+        color: 0xe11d2a,
+        roughness: 0.26,
+        metalness: 0.18
+      });
+
+      const robotServoMat = new THREE.MeshStandardMaterial({
+        color: 0x181a1f,
+        roughness: 0.48,
+        metalness: 0.55
+      });
+
+      // Piso de cerâmica escura
+      const floorMesh = new THREE.Mesh(new THREE.PlaneGeometry(18, 18), floorMat);
+      floorMesh.rotation.x = -Math.PI / 2;
+      floorMesh.receiveShadow = true;
+      scene.add(floorMesh);
+
+      // Paredes off-white + rodapé
+      const backWall = new THREE.Mesh(new THREE.BoxGeometry(14, 5.5, 0.18), wallMat);
+      backWall.position.set(1.2, 2.75, -0.82);
+      backWall.receiveShadow = true;
+      scene.add(backWall);
+
+      const baseboard = new THREE.Mesh(new THREE.BoxGeometry(14, 0.12, 0.21), baseboardMat);
+      baseboard.position.set(1.2, 0.06, -0.81);
+      scene.add(baseboard);
+
+      const sideWall = new THREE.Mesh(new THREE.BoxGeometry(0.18, 5.5, 10), wallMat);
+      sideWall.position.set(-5.8, 2.75, 2.2);
+      scene.add(sideWall);
+
+      // ==========================================
+      // 3. CONSTRUÇÃO DINÂMICA DA ESCADA
+      // ==========================================
+      const stairGroup = new THREE.Group();
+      scene.add(stairGroup);
+
+      function buildStaircase() {
+        while (stairGroup.children.length > 0) {
+          stairGroup.remove(stairGroup.children[0]);
+        }
+
+        const h = state.stepHeight;
+        const d = state.stepDepth;
+        const w = state.stepWidth;
+        const treadThickness = 0.042;
+
+        for (let i = 0; i < state.stepCount; i++) {
+          const yTop = (i + 1) * h;
+          const xCenter = i * d + d * 0.5;
+
+          // Degrau de madeira clara
+          const tread = new THREE.Mesh(
+            new THREE.BoxGeometry(d + 0.03, treadThickness, w),
+            woodMat
+          );
+          tread.position.set(xCenter, yTop - treadThickness * 0.5, 0);
+          tread.castShadow = true;
+          tread.receiveShadow = true;
+          stairGroup.add(tread);
+
+          // Colunas tubulares metálicas frontais (lado +Z e lado -Z)
+          const postHeight = yTop;
+          const postGeo = new THREE.CylinderGeometry(0.028, 0.028, postHeight, 20);
+          const postFront = new THREE.Mesh(postGeo, steelMat);
+          postFront.position.set(xCenter + d * 0.34, postHeight * 0.5, w * 0.42);
+          postFront.castShadow = true;
+          stairGroup.add(postFront);
+
+          // Flange cromado na base do primeiro degrau
+          if (i === 0) {
+            const flange = new THREE.Mesh(
+              new THREE.CylinderGeometry(0.052, 0.058, 0.045, 20),
+              steelMat
+            );
+            flange.position.set(xCenter + d * 0.34, 0.0225, w * 0.42);
+            stairGroup.add(flange);
+          }
+
+          // Suporte traseiro na parede
+          const wallAnchor = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.024, 0.024, 0.24, 16),
+            steelMat
+          );
+          wallAnchor.rotation.x = Math.PI / 2;
+          wallAnchor.position.set(xCenter, yTop - h * 0.55, -w * 0.5 - 0.08);
+          stairGroup.add(wallAnchor);
+
+          const wallPlate = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.065, 0.065, 0.018, 20),
+            darkMetalMat
+          );
+          wallPlate.rotation.x = Math.PI / 2;
+          wallPlate.position.set(xCenter, yTop - h * 0.55, -0.72);
+          stairGroup.add(wallPlate);
+
+          // Viga central inclinada metálica
+          if (i > 0) {
+            const prevY = i * h - treadThickness * 0.5;
+            const prevX = (i - 1) * d + d * 0.5;
+            const dx = xCenter - prevX;
+            const dy = (yTop - treadThickness * 0.5) - prevY;
+            const len = Math.hypot(dx, dy);
+            const beam = new THREE.Mesh(new THREE.BoxGeometry(len, 0.09, 0.14), darkMetalMat);
+            beam.position.set((xCenter + prevX) * 0.5, (yTop - treadThickness * 0.5 + prevY) * 0.5 - 0.06, -0.05);
+            beam.rotation.z = Math.atan2(dy, dx);
+            beam.castShadow = true;
+            stairGroup.add(beam);
+          }
+        }
+      }
+
+      buildStaircase();
+
+      // ==========================================
+      // 4. CONSTRUÇÃO DO ROBÔ QUADRÚPEDE VERMELHO
+      // ==========================================
+      const robotRoot = new THREE.Group();
+      scene.add(robotRoot);
+
+      const torsoGroup = new THREE.Group();
+      robotRoot.add(torsoGroup);
+
+      // Corpo principal vermelho aerodinâmico
+      const torsoMain = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.14, 0.24), robotRedMat);
+      torsoMain.position.set(0, 0.03, 0);
+      torsoMain.castShadow = true;
+      torsoMain.receiveShadow = true;
+      torsoGroup.add(torsoMain);
+
+      const torsoShell = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.065, 0.21), robotRedMat);
+      torsoShell.position.set(0.01, 0.115, 0);
+      torsoShell.castShadow = true;
+      torsoGroup.add(torsoShell);
+
+      // Detalhes de sensores/cabos no topo
+      const sensorBar = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.025, 0.12), robotServoMat);
+      sensorBar.position.set(0.18, 0.105, 0);
+      torsoGroup.add(sensorBar);
+
+      function createLeg(name, mountX, mountZ) {
+        const hipPivot = new THREE.Group();
+        hipPivot.position.set(mountX, 0.0, mountZ);
+        torsoGroup.add(hipPivot);
+
+        // Servo do quadril
+        const hipServo = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.042, 0.042, 0.065, 16),
+          robotServoMat
+        );
+        hipServo.rotation.x = Math.PI / 2;
+        hipServo.castShadow = true;
+        hipPivot.add(hipServo);
+
+        // Coxa (upper leg)
+        const upperLen = 0.17;
+        const upperLeg = new THREE.Mesh(new THREE.BoxGeometry(0.075, upperLen, 0.065), robotRedMat);
+        upperLeg.position.set(0, -upperLen * 0.5, 0);
+        upperLeg.castShadow = true;
+        hipPivot.add(upperLeg);
+
+        const servoPlate = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.09, 0.02), robotServoMat);
+        servoPlate.position.set(0, -upperLen * 0.55, mountZ > 0 ? 0.032 : -0.032);
+        hipPivot.add(servoPlate);
+
+        // Articulação do joelho
+        const kneePivot = new THREE.Group();
+        kneePivot.position.set(0, -upperLen, 0);
+        hipPivot.add(kneePivot);
+
+        const kneeJoint = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.034, 0.034, 0.062, 14),
+          robotServoMat
+        );
+        kneeJoint.rotation.x = Math.PI / 2;
+        kneePivot.add(kneeJoint);
+
+        // Canela (lower leg)
+        const lowerLen = 0.16;
+        const lowerLeg = new THREE.Mesh(new THREE.BoxGeometry(0.062, lowerLen, 0.055), robotRedMat);
+        lowerLeg.position.set(0, -lowerLen * 0.5, 0);
+        lowerLeg.castShadow = true;
+        kneePivot.add(lowerLeg);
+
+        // Pé de borracha escura
+        const foot = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.032, 0.064), robotServoMat);
+        foot.position.set(0, -lowerLen - 0.01, 0);
+        foot.castShadow = true;
+        kneePivot.add(foot);
+
+        return { hipPivot, kneePivot, name };
+      }
+
+      const legMeshes = {
+        fl: createLeg('FL', 0.18, 0.145),
+        fr: createLeg('FR', 0.18, -0.145),
+        rl: createLeg('RL', -0.18, 0.145),
+        rr: createLeg('RR', -0.18, -0.145)
+      };
+
+      // ==========================================
+      // 5. FUNÇÕES DE ALTURA DA ESCADA E CONTATO
+      // ==========================================
+      function getSurfaceAtX(x) {
+        const h = state.stepHeight;
+        const d = state.stepDepth;
+        for (let i = state.stepCount - 1; i >= 0; i--) {
+          const xStart = i * d;
+          const xEnd = (i + 1) * d;
+          if (x >= xStart - 0.04 && x <= xEnd + 0.02) {
+            return { y: (i + 1) * h, label: `DEG ${i + 1}` };
+          }
+        }
+        return { y: 0.0, label: 'PISO' };
+      }
+
+      function resetSimulation(startAtFallAttempt = false) {
+        state.simTime = startAtFallAttempt ? 5.6 : 0.0;
+        state.vel.set(0, 0, 0);
+        state.angVelPitch = 0;
+        state.angVelRoll = 0;
+        state.yaw = 0;
+
+        if (state.mode === 'teleop') {
+          state.pos.set(-0.95, 0.24, 0);
+          state.pitch = 0;
+          state.roll = 0;
+          state.phase = 'Teleop Manual';
+        } else if (startAtFallAttempt) {
+          state.pos.set(0.28, state.stepHeight + 0.19, 0);
+          state.pitch = 0.26;
+          state.roll = 0.04;
+          state.phase = 'Tração no Degrau';
+        } else {
+          state.pos.set(-1.35, 0.24, 0);
+          state.pitch = 0.04;
+          state.roll = 0;
+          state.phase = 'Aproximação';
+        }
+      }
+
+      resetSimulation(false);
+
+      // ==========================================
+      // 6. LÓGICA DE FÍSICA E SEQUÊNCIA DO VÍDEO
+      // ==========================================
+      function updateReplaySequence(dt) {
+        const t = state.simTime;
+        const h = state.stepHeight;
+        const d = state.stepDepth;
+        const grip = state.friction;
+
+        // 0.0 - 1.5s: Aproximação no piso escuro
+        if (t < 1.5) {
+          state.phase = 'Aproximação';
+          const p = t / 1.5;
+          state.pos.x = THREE.MathUtils.lerp(-1.35, -0.34, p);
+          state.pos.y = h * 0.0 + 0.23 + Math.abs(Math.sin(t * 9.5)) * 0.025;
+          state.pitch = THREE.MathUtils.lerp(0.04, 0.14, p);
+          state.roll = Math.sin(t * 9.5) * 0.04;
+
+          const gait = Math.sin(t * 9.5);
+          state.legs.fl.hip = -0.35 + gait * 0.45;
+          state.legs.fr.hip = -0.35 - gait * 0.45;
+          state.legs.rl.hip = 0.25 - gait * 0.4;
+          state.legs.rr.hip = 0.25 + gait * 0.4;
+          state.legs.fl.knee = 0.55 + Math.max(0, -gait) * 0.35;
+          state.legs.fr.knee = 0.55 + Math.max(0, gait) * 0.35;
+          state.legs.rl.knee = -0.45;
+          state.legs.rr.knee = -0.45;
+        }
+        // 1.5 - 3.6s: Apoio frontal no 1º degrau e elevação
+        else if (t < 3.6) {
+          state.phase = 'Apoio Frontal';
+          const p = (t - 1.5) / 2.1;
+          state.pos.x = THREE.MathUtils.lerp(-0.34, 0.08, p);
+          state.pos.y = THREE.MathUtils.lerp(0.24, h + 0.19, p);
+          state.pitch = THREE.MathUtils.lerp(0.14, 0.46, p);
+          state.roll = Math.sin(t * 7.0) * 0.05;
+
+          // Patas frontais sobem e apoiam no topo do 1º degrau
+          state.legs.fl.hip = THREE.MathUtils.lerp(-0.4, -1.15, Math.min(1, p * 1.4));
+          state.legs.fr.hip = THREE.MathUtils.lerp(-0.4, -1.18, Math.min(1, p * 1.4));
+          state.legs.fl.knee = 0.65;
+          state.legs.fr.knee = 0.68;
+          state.legs.rl.hip = 0.35;
+          state.legs.rr.hip = 0.35;
+          state.legs.rl.knee = -0.5;
+          state.legs.rr.knee = -0.5;
+        }
+        // 3.6 - 6.4s: Tração no degrau e tentativa de alcançar o 2º degrau
+        else if (t < 6.4) {
+          state.phase = 'Tração no Degrau';
+          const p = (t - 3.6) / 2.8;
+          const struggle = Math.sin(t * 12.0) * 0.06;
+          state.pos.x = THREE.MathUtils.lerp(0.08, 0.36, p) + struggle * 0.25;
+          state.pos.y = h + 0.19 + Math.abs(Math.sin(t * 8.0)) * 0.025;
+          state.pitch = THREE.MathUtils.lerp(0.46, 0.24, p) + struggle * 0.4;
+          state.roll = Math.cos(t * 9.0) * 0.08;
+
+          state.legs.fl.hip = -0.95 + Math.sin(t * 11.0) * 0.25;
+          state.legs.fr.hip = -0.95 - Math.sin(t * 11.0) * 0.25;
+          state.legs.fl.knee = 0.78;
+          state.legs.fr.knee = 0.72;
+          state.legs.rl.hip = 0.28 + Math.cos(t * 10.0) * 0.2;
+          state.legs.rr.hip = 0.28 - Math.cos(t * 10.0) * 0.2;
+          state.legs.rl.knee = -0.55;
+          state.legs.rr.knee = -0.55;
+        }
+        // 6.4 - 7.5s: Perda de aderência na borda do degrau
+        else if (t < 7.5) {
+          state.phase = 'Perda de Aderência';
+          const slipFactor = (1.05 - grip) * 1.45;
+          const p = (t - 6.4) / 1.1;
+          state.vel.x = -0.65 * slipFactor * (0.4 + p);
+          state.vel.y = -0.25;
+          state.pos.x += state.vel.x * dt;
+          state.pos.y = Math.max(h * 0.65, state.pos.y + state.vel.y * dt);
+          state.pitch = THREE.MathUtils.lerp(0.24, -0.58, p);
+          state.roll = THREE.MathUtils.lerp(0.08, -0.34, p);
+
+          state.legs.fl.hip = -0.45;
+          state.legs.fr.hip = -0.35;
+          state.legs.rl.hip = 0.65;
+          state.legs.rr.hip = 0.55;
+        }
+        // 7.5s+: Queda livre e impacto no piso escuro
+        else {
+          state.phase = 'Queda';
+          const gravity = 9.81;
+          state.vel.y -= gravity * dt;
+          state.vel.x *= 0.992;
+          state.pos.x += state.vel.x * dt;
+          state.pos.y += state.vel.y * dt;
+
+          state.angVelPitch = -2.4;
+          state.angVelRoll = -1.2;
+          state.pitch += state.angVelPitch * dt;
+          state.roll += state.angVelRoll * dt;
+
+          const floorY = 0.13;
+          if (state.pos.y <= floorY) {
+            state.pos.y = floorY;
+            if (Math.abs(state.vel.y) > 0.6) {
+              state.vel.y = -state.vel.y * 0.22;
+              state.vel.x *= 0.55;
+            } else {
+              state.vel.y = 0;
+              state.vel.x *= 0.85;
+            }
+            // Acomoda de costas/lado no piso escuro
+            state.pitch = THREE.MathUtils.lerp(state.pitch, -1.42, 0.18);
+            state.roll = THREE.MathUtils.lerp(state.roll, -1.18, 0.16);
+          }
+
+          state.legs.fl.hip = THREE.MathUtils.lerp(state.legs.fl.hip, 0.45, 0.08);
+          state.legs.fr.hip = THREE.MathUtils.lerp(state.legs.fr.hip, 0.65, 0.08);
+          state.legs.rl.hip = THREE.MathUtils.lerp(state.legs.rl.hip, -0.35, 0.08);
+          state.legs.rr.hip = THREE.MathUtils.lerp(state.legs.rr.hip, -0.25, 0.08);
+        }
+
+        // Mantém dentro dos limites visíveis do piso
+        state.pos.x = THREE.MathUtils.clamp(state.pos.x, -2.5, state.stepCount * d - 0.1);
+      }
+
+      function updateAssistSequence(dt) {
+        const h = state.stepHeight;
+        const d = state.stepDepth;
+        const maxX = (state.stepCount - 0.5) * d;
+        const speed = 0.34 * (0.55 + state.friction * 0.65);
+
+        if (state.pos.x < maxX) {
+          state.pos.x += speed * dt;
+          const surf = getSurfaceAtX(state.pos.x + 0.12);
+          const targetY = surf.y + 0.21;
+          state.pos.y = THREE.MathUtils.lerp(state.pos.y, targetY, 0.14);
+
+          const nextSurf = getSurfaceAtX(state.pos.x + 0.26);
+          const slope = Math.atan2(nextSurf.y - surf.y, 0.26);
+          state.pitch = THREE.MathUtils.lerp(state.pitch, slope * 0.85, 0.15);
+          state.roll = Math.sin(state.simTime * 10) * 0.03;
+          state.phase = surf.y > 0.05 ? 'Tração no Degrau' : 'Aproximação';
+
+          const g = Math.sin(state.simTime * 10);
+          state.legs.fl.hip = -0.35 + g * 0.45;
+          state.legs.fr.hip = -0.35 - g * 0.45;
+          state.legs.rl.hip = 0.25 - g * 0.4;
+          state.legs.rr.hip = 0.25 + g * 0.4;
+        } else {
+          state.phase = 'Topo Alcançado';
+          state.pitch = THREE.MathUtils.lerp(state.pitch, 0, 0.1);
+          state.roll = THREE.MathUtils.lerp(state.roll, 0, 0.1);
+        }
+      }
+
+      function updateTeleopSequence(dt) {
+        state.phase = 'Teleop Manual';
+        const moveSpeed = 0.85;
+        let moveX = 0;
+        let turn = 0;
+        if (state.keys.fwd) moveX += 1;
+        if (state.keys.back) moveX -= 1;
+        if (state.keys.left) turn += 1;
+        if (state.keys.right) turn -= 1;
+
+        state.yaw += turn * 1.6 * dt;
+        state.pos.x += moveX * moveSpeed * dt;
+        state.pos.x = THREE.MathUtils.clamp(state.pos.x, -2.6, state.stepCount * state.stepDepth - 0.1);
+
+        const surf = getSurfaceAtX(state.pos.x);
+        const targetY = surf.y + 0.21;
+        state.pos.y = THREE.MathUtils.lerp(state.pos.y, targetY, 0.18);
+
+        const g = Math.sin(state.simTime * 11) * (Math.abs(moveX) > 0 ? 1 : 0);
+        state.legs.fl.hip = -0.35 + g * 0.45;
+        state.legs.fr.hip = -0.35 - g * 0.45;
+        state.legs.rl.hip = 0.25 - g * 0.4;
+        state.legs.rr.hip = 0.25 + g * 0.4;
+
+        // Se o atrito for muito baixo em degraus altos, escorrega levemente
+        if (surf.y > 0.3 && state.friction < 0.22 && moveX > 0) {
+          state.pitch = THREE.MathUtils.lerp(state.pitch, -0.45, 0.08);
+        } else {
+          state.pitch = THREE.MathUtils.lerp(state.pitch, 0, 0.12);
+        }
+        state.roll = THREE.MathUtils.lerp(state.roll, -turn * 0.14, 0.12);
+      }
+
+      function applyRobotTransforms() {
+        robotRoot.position.copy(state.pos);
+        robotRoot.rotation.set(state.roll, state.yaw, state.pitch, 'YXZ');
+
+        for (const key of ['fl', 'fr', 'rl', 'rr']) {
+          const leg = state.legs[key];
+          const mesh = legMeshes[key];
+          mesh.hipPivot.rotation.z = leg.hip;
+          mesh.kneePivot.rotation.z = leg.knee;
+
+          // Estimativa simples de contato no mundo para telemetria
+          const worldFootX = state.pos.x + (key.startsWith('f') ? 0.18 : -0.18) - Math.sin(leg.hip) * 0.24;
+          const surf = getSurfaceAtX(worldFootX);
+          const footY = state.pos.y - Math.cos(leg.hip) * 0.28;
+          leg.contact = Math.abs(footY - surf.y) < 0.16 ? surf.label : 'AR';
+        }
+      }
+
+      // ==========================================
+      // 7. HUD E TELEMETRIA
+      // ==========================================
+      const phaseBadge = document.getElementById('phase-badge');
+      const telemetryAngles = document.getElementById('telemetry-angles');
+      const telemetryContacts = document.getElementById('telemetry-contacts');
+      const telemetryGrip = document.getElementById('telemetry-grip');
+
+      function updateHUD() {
+        phaseBadge.textContent = state.phase;
+        const pitchDeg = THREE.MathUtils.radToDeg(state.pitch).toFixed(1);
+        const rollDeg = THREE.MathUtils.radToDeg(state.roll).toFixed(1);
+        telemetryAngles.textContent = `${pitchDeg}° / ${rollDeg}°`;
+
+        let activeContacts = 0;
+        for (const key of ['fl', 'fr', 'rl', 'rr']) {
+          const c = state.legs[key].contact;
+          const pill = document.getElementById(`pill-${key}`);
+          pill.textContent = `${key.toUpperCase()}: ${c}`;
+          if (c !== 'AR') {
+            activeContacts++;
+            pill.className = 'px-2 py-0.5 rounded-md text-[10px] font-mono bg-emerald-500/20 text-emerald-300 border border-emerald-400/30';
+          } else {
+            pill.className = 'px-2 py-0.5 rounded-md text-[10px] font-mono bg-white/5 text-zinc-400';
+          }
+        }
+        telemetryContacts.textContent = `${activeContacts} / 4 patas`;
+
+        const effGrip = state.phase === 'Perda de Aderência' || state.phase === 'Queda'
+          ? (state.friction * 0.35).toFixed(2)
+          : state.friction.toFixed(2);
+        telemetryGrip.textContent = effGrip;
+      }
+
+      // ==========================================
+      // 8. CÂMERA ORBITAL (MOUSE + TOUCH)
+      // ==========================================
+      let isDragging = false;
+      let lastX = 0;
+      let lastY = 0;
+
+      renderer.domElement.addEventListener('pointerdown', (e) => {
+        isDragging = true;
+        lastX = e.clientX;
+        lastY = e.clientY;
+      });
+
+      window.addEventListener('pointermove', (e) => {
+        if (!isDragging) return;
+        const dx = e.clientX - lastX;
+        const dy = e.clientY - lastY;
+        lastX = e.clientX;
+        lastY = e.clientY;
+
+        state.targetCamTheta -= dx * 0.008;
+        state.targetCamPhi = THREE.MathUtils.clamp(state.targetCamPhi - dy * 0.008, 0.22, Math.PI * 0.48);
+      });
+
+      window.addEventListener('pointerup', () => {
+        isDragging = false;
+      });
+
+      renderer.domElement.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        state.targetCamDist = THREE.MathUtils.clamp(state.targetCamDist + e.deltaY * 0.0025, 1.4, 7.5);
+      }, { passive: false });
+
+      function setCameraPreset(preset) {
+        state.camPreset = preset;
+        document.querySelectorAll('.cam-btn').forEach((btn) => {
+          const active = btn.dataset.cam === preset;
+          btn.className = active
+            ? 'cam-btn px-2.5 py-2 rounded-xl text-xs font-medium bg-red-500/25 border border-red-400/40 text-white transition'
+            : 'cam-btn px-2.5 py-2 rounded-xl text-xs font-medium bg-white/5 hover:bg-white/15 text-zinc-200 transition';
+        });
+
+        if (preset === 'lateral') {
+          state.targetCamTheta = 0.04;
+          state.targetCamPhi = 1.42;
+          state.targetCamDist = 3.1;
+          state.targetCamTarget.set(-0.2, 0.42, 0);
+        } else if (preset === 'top') {
+          state.targetCamTheta = 0.35;
+          state.targetCamPhi = 0.28;
+          state.targetCamDist = 3.6;
+          state.targetCamTarget.set(-0.1, 0.3, 0);
+        } else {
+          state.targetCamTheta = 0.62;
+          state.targetCamPhi = 1.15;
+          state.targetCamDist = 3.35;
+          state.targetCamTarget.set(-0.35, 0.45, 0);
+        }
+      }
+
+      // ==========================================
+      // 9. EVENTOS DA UI E TECLADO
+      // ==========================================
+      const btnPlay = document.getElementById('btn-play');
+      btnPlay.addEventListener('click', () => {
+        state.playing = !state.playing;
+        document.getElementById('play-icon').textContent = state.playing ? '⏸' : '▶';
+        document.getElementById('play-label').textContent = state.playing ? 'Pausar' : 'Continuar';
+      });
+
+      document.getElementById('btn-restart').addEventListener('click', () => {
+        resetSimulation(false);
+        state.playing = true;
+        document.getElementById('play-icon').textContent = '⏸';
+        document.getElementById('play-label').textContent = 'Pausar';
+      });
+
+      document.getElementById('btn-replay-fall').addEventListener('click', () => {
+        state.mode = 'replay';
+        syncModeButtons();
+        resetSimulation(true);
+        state.playing = true;
+        document.getElementById('play-icon').textContent = '⏸';
+        document.getElementById('play-label').textContent = 'Pausar';
+      });
+
+      document.querySelectorAll('.cam-btn').forEach((btn) => {
+        btn.addEventListener('click', () => setCameraPreset(btn.dataset.cam));
+      });
+
+      function syncModeButtons() {
+        document.querySelectorAll('.mode-btn').forEach((btn) => {
+          btn.classList.toggle('active', btn.dataset.mode === state.mode);
+        });
+        document.getElementById('teleop-pad').classList.toggle('hidden', state.mode !== 'teleop');
+      }
+
+      document.querySelectorAll('.mode-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.mode = btn.dataset.mode;
+          syncModeButtons();
+          resetSimulation(false);
+        });
+      });
+
+      const sliderHeight = document.getElementById('slider-height');
+      const valHeight = document.getElementById('val-height');
+      sliderHeight.addEventListener('input', (e) => {
+        state.stepHeight = parseFloat(e.target.value);
+        valHeight.textContent = `${state.stepHeight.toFixed(2)} m`;
+        buildStaircase();
+      });
+
+      const sliderFriction = document.getElementById('slider-friction');
+      const valFriction = document.getElementById('val-friction');
+      sliderFriction.addEventListener('input', (e) => {
+        state.friction = parseFloat(e.target.value);
+        valFriction.textContent = state.friction.toFixed(2);
+      });
+
+      // Mobile drawer toggle
+      const controlsPanel = document.getElementById('controls-panel');
+      document.getElementById('mobile-ctrl-btn').addEventListener('click', () => {
+        controlsPanel.classList.toggle('hidden');
+      });
+
+      // Teleop buttons
+      function bindHoldButton(id, key) {
+        const el = document.getElementById(id);
+        const set = (v) => { state.keys[key] = v; };
+        el.addEventListener('pointerdown', () => set(true));
+        el.addEventListener('pointerup', () => set(false));
+        el.addEventListener('pointerleave', () => set(false));
+      }
+      bindHoldButton('tele-fwd', 'fwd');
+      bindHoldButton('tele-back', 'back');
+      bindHoldButton('tele-left', 'left');
+      bindHoldButton('tele-right', 'right');
+
+      window.addEventListener('keydown', (e) => {
+        const k = e.key.toLowerCase();
+        if (k === 'w' || e.key === 'ArrowUp') state.keys.fwd = true;
+        if (k === 's' || e.key === 'ArrowDown') state.keys.back = true;
+        if (k === 'a' || e.key === 'ArrowLeft') state.keys.left = true;
+        if (k === 'd' || e.key === 'ArrowRight') state.keys.right = true;
+        if (e.code === 'Space') {
+          e.preventDefault();
+          btnPlay.click();
+        }
+      });
+
+      window.addEventListener('keyup', (e) => {
+        const k = e.key.toLowerCase();
+        if (k === 'w' || e.key === 'ArrowUp') state.keys.fwd = false;
+        if (k === 's' || e.key === 'ArrowDown') state.keys.back = false;
+        if (k === 'a' || e.key === 'ArrowLeft') state.keys.left = false;
+        if (k === 'd' || e.key === 'ArrowRight') state.keys.right = false;
+      });
+
+      window.addEventListener('resize', () => {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+      });
+
+      // ==========================================
+      // 10. LOOP PRINCIPAL
+      // ==========================================
+      let prevTime = performance.now();
+      let hudAccum = 0;
+
+      function animate(now) {
+        requestAnimationFrame(animate);
+        const dt = Math.min((now - prevTime) / 1000, 0.05);
+        prevTime = now;
+
+        if (state.playing) {
+          state.simTime += dt;
+          if (state.mode === 'replay') {
+            updateReplaySequence(dt);
+          } else if (state.mode === 'assist') {
+            updateAssistSequence(dt);
+          } else {
+            updateTeleopSequence(dt);
+          }
+        }
+
+        applyRobotTransforms();
+
+        // Suavização da câmera orbital
+        state.camTheta = THREE.MathUtils.lerp(state.camTheta, state.targetCamTheta, 0.1);
+        state.camPhi = THREE.MathUtils.lerp(state.camPhi, state.targetCamPhi, 0.1);
+        state.camDist = THREE.MathUtils.lerp(state.camDist, state.targetCamDist, 0.1);
+        state.camTarget.lerp(state.targetCamTarget, 0.1);
+
+        const sinPhi = Math.sin(state.camPhi);
+        camera.position.set(
+          state.camTarget.x + state.camDist * sinPhi * Math.sin(state.camTheta),
+          state.camTarget.y + state.camDist * Math.cos(state.camPhi),
+          state.camTarget.z + state.camDist * sinPhi * Math.cos(state.camTheta)
+        );
+        camera.lookAt(state.camTarget);
+
+        hudAccum += dt;
+        if (hudAccum >= 0.08) {
+          updateHUD();
+          hudAccum = 0;
+        }
+
+        renderer.render(scene, camera);
+      }
+
+      window.onload = function () {
+        applyRobotTransforms();
+        updateHUD();
+        requestAnimationFrame(animate);
+      };
+    })();
+  </script>
+</body>
+</html>

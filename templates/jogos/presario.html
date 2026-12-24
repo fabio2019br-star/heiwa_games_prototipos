@@ -1,0 +1,540 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Compaq Presario LAN 3D — Simulador HTML5 / Three.js</title>
+  <style>
+    :root {
+      --bg: #0b0d12;
+      --panel: rgba(18, 22, 31, 0.88);
+      --border: rgba(215, 194, 162, 0.28);
+      --accent: #e5b57c;
+      --net: #4be08a;
+      --warn: #ff7b54;
+      --text: #f5efe6;
+      --muted: #b8b0a4;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      width: 100%; height: 100%; overflow: hidden;
+      background: var(--bg); color: var(--text);
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    }
+    #viewport { position: relative; width: 100%; height: 100%; }
+    canvas { display: block; width: 100%; height: 100%; }
+
+    .hud-top {
+      position: absolute; top: 10px; left: 10px; right: 10px;
+      display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between;
+      pointer-events: none; z-index: 10;
+    }
+    .hud-group {
+      display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
+      background: var(--panel); border: 1px solid var(--border);
+      backdrop-filter: blur(8px); border-radius: 10px; padding: 6px 10px;
+      pointer-events: auto;
+    }
+    .badge { font-size: 12px; font-weight: 700; color: var(--accent); letter-spacing: 0.4px; }
+    .stat { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+    .stat strong { color: var(--text); }
+
+    button, select {
+      background: rgba(255,255,255,0.07); color: var(--text);
+      border: 1px solid var(--border); border-radius: 8px;
+      padding: 6px 10px; font-size: 12px; font-weight: 600; cursor: pointer;
+    }
+    button:hover { background: rgba(229,181,124,0.22); }
+    button.active { background: var(--accent); color: #16110b; border-color: var(--accent); }
+
+    .drawer {
+      position: absolute; top: 64px; right: 10px; width: 284px; max-height: calc(100% - 160px);
+      overflow-y: auto; background: var(--panel); border: 1px solid var(--border);
+      backdrop-filter: blur(10px); border-radius: 12px; padding: 12px;
+      z-index: 12; display: flex; flex-direction: column; gap: 10px;
+      transition: transform 0.2s ease, opacity 0.2s ease;
+    }
+    .drawer.collapsed { transform: translateX(320px); opacity: 0; pointer-events: none; }
+    .ctrl { display: flex; flex-direction: column; gap: 4px; }
+    .ctrl label { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); }
+    .ctrl input[type="range"] { width: 100%; accent-color: var(--accent); }
+
+    .touch-controls {
+      position: absolute; bottom: 14px; left: 14px; right: 14px;
+      display: flex; justify-content: space-between; align-items: flex-end;
+      pointer-events: none; z-index: 11;
+    }
+    .joy {
+      position: relative; width: 112px; height: 112px; border-radius: 50%;
+      background: var(--panel); border: 1px solid var(--border);
+      pointer-events: auto; touch-action: none;
+    }
+    .joy-knob {
+      position: absolute; width: 44px; height: 44px; border-radius: 50%;
+      left: 34px; top: 34px; background: rgba(229,181,124,0.92);
+      box-shadow: 0 2px 10px rgba(0,0,0,0.5);
+    }
+    .actions { display: flex; gap: 8px; pointer-events: auto; }
+    .act-btn {
+      width: 64px; height: 58px; border-radius: 14px; font-size: 11px;
+      display: flex; align-items: center; justify-content: center;
+      background: var(--panel); border: 1px solid var(--border);
+    }
+    .fallback-note {
+      position: absolute; bottom: 136px; left: 14px; max-width: 340px;
+      background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+      padding: 8px 10px; font-size: 11px; color: var(--muted); display: none; z-index: 12;
+    }
+  </style>
+</head>
+<body>
+  <div id="viewport">
+    <audio id="bgAudio" src="http://heiwa2026.pythonanywhere.com/static/audio/fatamorgana.mp3" loop preload="metadata" crossorigin="anonymous"></audio>
+
+    <div class="hud-top">
+      <div class="hud-group">
+        <span class="badge">PRESARIO LAN 3D · 3x CRT</span>
+        <span class="stat">Pacotes: <strong id="hudPackets">0</strong></span>
+        <span class="stat">Placar: <strong id="hudScore">0</strong></span>
+        <span class="stat">Colisões: <strong id="hudCollisions">0</strong></span>
+      </div>
+      <div class="hud-group">
+        <select id="trackSelect" title="Faixa de áudio">
+          <option value="fatamorgana">Fatamorgana</option>
+          <option value="habib">Habib</option>
+        </select>
+        <button id="camLAN" class="active">LAN</button>
+        <button id="camPC1">PC-1</button>
+        <button id="camPC2">PC-2</button>
+        <button id="camPC3">PC-3</button>
+        <button id="btnAudio">Áudio: OFF</button>
+        <button id="btnDrawer">Painel</button>
+      </div>
+    </div>
+
+    <aside id="drawer" class="drawer">
+      <div class="ctrl">
+        <label><span>Tráfego na Rede</span><span id="valTraffic">55%</span></label>
+        <input id="rngTraffic" type="range" min="10" max="100" step="1" value="55" />
+      </div>
+      <div class="ctrl">
+        <label><span>Velocidade dos Pacotes</span><span id="valSpeed">60%</span></label>
+        <input id="rngSpeed" type="range" min="15" max="150" step="1" value="60" />
+      </div>
+      <div class="ctrl">
+        <label><span>Latência / Ruído (BNC)</span><span id="valNoise">15%</span></label>
+        <input id="rngNoise" type="range" min="0" max="100" step="1" value="15" />
+      </div>
+      <div class="ctrl">
+        <label><span>Volume da Faixa</span><span id="valVolume">55%</span></label>
+        <input id="rngVolume" type="range" min="0" max="100" step="1" value="55" />
+      </div>
+      <div style="display:flex; gap:6px;">
+        <button id="btnPing" style="flex:1;">PING ALL</button>
+        <button id="btnReset" style="flex:1;">RESET</button>
+      </div>
+    </aside>
+
+    <div id="fallbackNote" class="fallback-note"></div>
+
+    <div class="touch-controls">
+      <div id="joy" class="joy"><div id="joyKnob" class="joy-knob"></div></div>
+      <div class="actions">
+        <button id="btnBurst" class="act-btn">BURST</button>
+        <button id="btnOrbit" class="act-btn">ÓRBITA</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module">
+    const AUDIO_TRACKS = {
+      fatamorgana: 'http://heiwa2026.pythonanywhere.com/static/audio/fatamorgana.mp3',
+      habib: 'http://heiwa2026.pythonanywhere.com/static/audio/habib.mp3'
+    };
+
+    const state = {
+      traffic: 55, speed: 60, noise: 15, volume: 0.55,
+      score: 0, packets: 0, collisions: 0,
+      autoOrbit: false, keys: {}, joy: { x: 0, y: 0 },
+      yaw: 0.0, pitch: 0.34, radius: 22,
+      target: { x: 0, y: 1.8, z: 0 }
+    };
+
+    const container = document.getElementById('viewport');
+    const note = document.getElementById('fallbackNote');
+    const bgAudio = document.getElementById('bgAudio');
+    const btnAudio = document.getElementById('btnAudio');
+    bgAudio.volume = state.volume;
+
+    async function playAudio() {
+      try {
+        await bgAudio.play();
+        btnAudio.textContent = 'Áudio: ON';
+        btnAudio.classList.add('active');
+      } catch {
+        btnAudio.textContent = 'Áudio: BLOQ';
+      }
+    }
+    btnAudio.onclick = async () => {
+      if (bgAudio.paused) await playAudio();
+      else { bgAudio.pause(); btnAudio.textContent = 'Áudio: OFF'; btnAudio.classList.remove('active'); }
+    };
+    document.getElementById('trackSelect').onchange = async e => {
+      const wasPlaying = !bgAudio.paused;
+      bgAudio.src = AUDIO_TRACKS[e.target.value] || AUDIO_TRACKS.fatamorgana;
+      bgAudio.load();
+      if (wasPlaying) await playAudio();
+    };
+    document.getElementById('rngVolume').oninput = e => {
+      state.volume = +e.target.value / 100;
+      bgAudio.volume = state.volume;
+      document.getElementById('valVolume').textContent = `${e.target.value}%`;
+    };
+    const unlockOnce = () => {
+      if (bgAudio.paused) playAudio();
+      window.removeEventListener('pointerdown', unlockOnce);
+      window.removeEventListener('keydown', unlockOnce);
+    };
+    window.addEventListener('pointerdown', unlockOnce, { once: true });
+    window.addEventListener('keydown', unlockOnce, { once: true });
+
+    let THREE;
+    try {
+      THREE = await import('https://unpkg.com/three@0.169.0/build/three.module.js');
+    } catch (err) {
+      note.style.display = 'block';
+      note.textContent = 'Sem acesso ao CDN do Three.js neste ambiente. Ligue à internet ou sirva o módulo Three.js localmente.';
+      throw err;
+    }
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(container.clientWidth, container.clientHeight);
+    renderer.shadowMap.enabled = true;
+    container.appendChild(renderer.domElement);
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x111520);
+    scene.fog = new THREE.FogExp2(0x111520, 0.022);
+
+    const camera = new THREE.PerspectiveCamera(52, container.clientWidth / container.clientHeight, 0.1, 200);
+
+    scene.add(new THREE.HemisphereLight(0xffe7c7, 0x1a2234, 1.0));
+    const keyLight = new THREE.DirectionalLight(0xfff1dc, 1.8);
+    keyLight.position.set(12, 18, 14);
+    keyLight.castShadow = true;
+    scene.add(keyLight);
+
+    // Mesa LAN escura + grade de piso
+    const desk = new THREE.Mesh(
+      new THREE.BoxGeometry(26, 0.6, 10),
+      new THREE.MeshStandardMaterial({ color: 0x262d3a, roughness: 0.75 })
+    );
+    desk.position.set(0, -0.3, 0);
+    desk.receiveShadow = true;
+    scene.add(desk);
+
+    // Hub / Switch central na rede
+    const hub = new THREE.Mesh(
+      new THREE.BoxGeometry(3.4, 0.6, 1.6),
+      new THREE.MeshStandardMaterial({ color: 0x3b4252, roughness: 0.5 })
+    );
+    hub.position.set(0, 0.3, -2.4);
+    scene.add(hub);
+
+    const ledMat = new THREE.MeshBasicMaterial({ color: 0x4be08a });
+    for (let i = -3; i <= 3; i++) {
+      const led = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.12, 0.12), ledMat);
+      led.position.set(i * 0.42, 0.62, -1.58);
+      scene.add(led);
+    }
+
+    // Cria tela 2D animada por computador (minijogo / tela viva)
+    function createScreenSystem(hostName, accentColor) {
+      const canvas = document.createElement('canvas');
+      canvas.width = 256; canvas.height = 192;
+      const g = canvas.getContext('2d');
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.colorSpace = THREE.SRGBColorSpace;
+
+      const game = {
+        name: hostName,
+        accent: accentColor,
+        canvas, g, tex,
+        px: 128, py: 120, vx: 1.8, vy: -1.4,
+        ballX: 60, ballY: 60, ballVx: 2.3, ballVy: 1.7,
+        barX: 90,
+        log: `${hostName} ONLINE`
+      };
+
+      game.update = (dt, noiseFactor) => {
+        const s = (state.speed / 60) * dt * 60;
+        game.ballX += game.ballVx * s;
+        game.ballY += game.ballVy * s;
+        if (game.ballX < 14 || game.ballX > 242) game.ballVx *= -1;
+        if (game.ballY < 32) game.ballVy *= -1;
+        if (game.ballY > 164) {
+          if (Math.abs(game.ballX - game.barX) < 34) {
+            game.ballVy = -Math.abs(game.ballVy);
+            state.score += 10;
+            game.log = 'PONG HIT +10';
+          } else {
+            game.ballY = 60;
+            game.log = 'MISS -> RESET';
+          }
+        }
+        game.barX += (game.ballX - game.barX) * 0.08;
+
+        // Desenha UI estilo Windows 95 / Presario
+        g.fillStyle = '#0f2744';
+        g.fillRect(0, 0, 256, 192);
+        g.fillStyle = '#c0c7d0';
+        g.fillRect(6, 6, 244, 18);
+        g.fillStyle = '#1b2b44';
+        g.font = 'bold 11px monospace';
+        g.fillText(`${hostName} · LAN.EXE`, 14, 19);
+
+        // Arena do minijogo
+        g.strokeStyle = accentColor;
+        g.strokeRect(14, 30, 228, 134);
+        g.fillStyle = '#4be08a';
+        g.fillRect(game.barX - 28, 154, 56, 6);
+        g.beginPath();
+        g.arc(game.ballX, game.ballY, 5, 0, Math.PI * 2);
+        g.fill();
+
+        g.fillStyle = '#f5efe6';
+        g.font = '10px monospace';
+        g.fillText(game.log, 16, 180);
+
+        if (noiseFactor > 0.25 && Math.random() < noiseFactor * 0.4) {
+          g.fillStyle = 'rgba(255,255,255,0.16)';
+          g.fillRect(0, Math.random() * 180, 256, 5);
+        }
+        tex.needsUpdate = true;
+      };
+
+      return game;
+    }
+
+    // 3 computadores Compaq Presario em rede
+    const beigeMat = new THREE.MeshStandardMaterial({ color: 0xc8b598, roughness: 0.72 });
+    const darkBezelMat = new THREE.MeshStandardMaterial({ color: 0x3b352e, roughness: 0.8 });
+    const keyMat = new THREE.MeshStandardMaterial({ color: 0xded4c3, roughness: 0.8 });
+
+    const pcConfigs = [
+      { x: -7.5, name: 'PC-01', color: '#4be08a' },
+      { x: 0.0,  name: 'PC-02', color: '#58b8e8' },
+      { x: 7.5,  name: 'PC-03', color: '#ff9f43' }
+    ];
+
+    const pcs = pcConfigs.map(cfg => {
+      const grp = new THREE.Group();
+      grp.position.set(cfg.x, 0, 0);
+
+      // Gabinete desktop base
+      const desktop = new THREE.Mesh(new THREE.BoxGeometry(5.6, 1.4, 4.4), beigeMat);
+      desktop.position.set(0, 0.7, 0);
+      desktop.castShadow = true;
+      grp.add(desktop);
+
+      // Monitor CRT em cima do gabinete
+      const monitor = new THREE.Mesh(new THREE.BoxGeometry(4.8, 4.0, 4.1), beigeMat);
+      monitor.position.set(0, 3.4, -0.1);
+      monitor.castShadow = true;
+      grp.add(monitor);
+
+      // Tela animada
+      const sys = createScreenSystem(cfg.name, cfg.color);
+      const screen = new THREE.Mesh(
+        new THREE.PlaneGeometry(3.8, 2.9),
+        new THREE.MeshBasicMaterial({ map: sys.tex })
+      );
+      screen.position.set(0, 3.45, 1.97);
+      grp.add(screen);
+
+      // Teclado e mouse
+      const keyboard = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.25, 1.3), keyMat);
+      keyboard.position.set(0, 0.13, 3.3);
+      grp.add(keyboard);
+      const mouse = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.35, 1.0), keyMat);
+      mouse.position.set(2.8, 0.18, 3.3);
+      grp.add(mouse);
+
+      scene.add(grp);
+      return { group: grp, sys, anchor: new THREE.Vector3(cfg.x, 0.6, -1.6) };
+    });
+
+    // Cabos de rede visíveis até o hub
+    const cableMat = new THREE.MeshStandardMaterial({ color: 0x3b82f6, roughness: 0.5 });
+    pcs.forEach(pc => {
+      const curve = new THREE.CatmullRomCurve3([
+        pc.anchor.clone(),
+        new THREE.Vector3(pc.anchor.x * 0.5, 0.15, -2.0),
+        new THREE.Vector3(0, 0.45, -2.3)
+      ]);
+      const tube = new THREE.Mesh(new THREE.TubeGeometry(curve, 16, 0.08, 8, false), cableMat);
+      scene.add(tube);
+    });
+
+    // Pacotes de rede animados viajando entre os 3 PCs via hub
+    const packetGeo = new THREE.OctahedronGeometry(0.28, 0);
+    const packetMat = new THREE.MeshBasicMaterial({ color: 0x4be08a });
+    const packets = [];
+    for (let i = 0; i < 24; i++) {
+      const mesh = new THREE.Mesh(packetGeo, packetMat);
+      scene.add(mesh);
+      packets.push({
+        mesh,
+        from: i % 3,
+        to: (i + 1 + (i % 2)) % 3,
+        t: Math.random(),
+        speed: 0.3 + Math.random() * 0.45
+      });
+    }
+
+    // Presets de câmara
+    const presets = {
+      LAN: { target: [0, 2.0, 0], radius: 21, yaw: 0.0, pitch: 0.30 },
+      'PC-1': { target: [-7.5, 2.8, 0.5], radius: 8.5, yaw: 0.15, pitch: 0.15 },
+      'PC-2': { target: [0.0, 2.8, 0.5], radius: 8.5, yaw: 0.0, pitch: 0.15 },
+      'PC-3': { target: [7.5, 2.8, 0.5], radius: 8.5, yaw: -0.15, pitch: 0.15 }
+    };
+    function setCam(key) {
+      const p = presets[key];
+      state.target.x = p.target[0]; state.target.y = p.target[1]; state.target.z = p.target[2];
+      state.radius = p.radius; state.yaw = p.yaw; state.pitch = p.pitch;
+      ['camLAN', 'camPC1', 'camPC2', 'camPC3'].forEach(id => document.getElementById(id).classList.remove('active'));
+      const map = { LAN: 'camLAN', 'PC-1': 'camPC1', 'PC-2': 'camPC2', 'PC-3': 'camPC3' };
+      document.getElementById(map[key]).classList.add('active');
+    }
+
+    let dragging = false, lastX = 0, lastY = 0;
+    renderer.domElement.addEventListener('pointerdown', e => { dragging = true; lastX = e.clientX; lastY = e.clientY; });
+    window.addEventListener('pointermove', e => {
+      if (!dragging) return;
+      state.yaw -= (e.clientX - lastX) * 0.006;
+      state.pitch = Math.max(0.06, Math.min(1.15, state.pitch + (e.clientY - lastY) * 0.006));
+      lastX = e.clientX; lastY = e.clientY;
+    });
+    window.addEventListener('pointerup', () => dragging = false);
+    renderer.domElement.addEventListener('wheel', e => {
+      e.preventDefault();
+      state.radius = Math.max(5.5, Math.min(42, state.radius + e.deltaY * 0.02));
+    }, { passive: false });
+
+    const joy = document.getElementById('joy');
+    const knob = document.getElementById('joyKnob');
+    let joyActive = false;
+    const setJoy = (cx, cy) => {
+      const r = joy.getBoundingClientRect();
+      let dx = cx - (r.left + r.width / 2);
+      let dy = cy - (r.top + r.height / 2);
+      const dist = Math.hypot(dx, dy);
+      if (dist > 34) { dx = (dx / dist) * 34; dy = (dy / dist) * 34; }
+      knob.style.transform = `translate(${dx}px, ${dy}px)`;
+      state.joy.x = dx / 34; state.joy.y = dy / 34;
+    };
+    joy.addEventListener('pointerdown', e => { joyActive = true; joy.setPointerCapture(e.pointerId); setJoy(e.clientX, e.clientY); });
+    joy.addEventListener('pointermove', e => { if (joyActive) setJoy(e.clientX, e.clientY); });
+    const endJoy = () => { joyActive = false; knob.style.transform = 'translate(0,0)'; state.joy = { x: 0, y: 0 }; };
+    joy.addEventListener('pointerup', endJoy); joy.addEventListener('pointercancel', endJoy);
+
+    window.addEventListener('keydown', e => state.keys[e.code] = true);
+    window.addEventListener('keyup', e => state.keys[e.code] = false);
+
+    document.getElementById('camLAN').onclick = () => setCam('LAN');
+    document.getElementById('camPC1').onclick = () => setCam('PC-1');
+    document.getElementById('camPC2').onclick = () => setCam('PC-2');
+    document.getElementById('camPC3').onclick = () => setCam('PC-3');
+    document.getElementById('btnDrawer').onclick = () => document.getElementById('drawer').classList.toggle('collapsed');
+    document.getElementById('btnOrbit').onclick = e => { state.autoOrbit = !state.autoOrbit; e.target.classList.toggle('active', state.autoOrbit); };
+    document.getElementById('btnPing').onclick = () => {
+      state.score += 30;
+      pcs.forEach(p => { p.sys.log = 'PING OK (1ms)'; });
+      packets.forEach(pk => { pk.t = 0; pk.mesh.material.color.setHex(0x58b8e8); });
+    };
+    document.getElementById('btnBurst').onclick = () => {
+      packets.forEach(pk => { pk.speed = 1.35; });
+      setTimeout(() => packets.forEach(pk => { pk.speed = 0.45; }), 1600);
+    };
+    document.getElementById('btnReset').onclick = () => {
+      state.score = 0; state.packets = 0; state.collisions = 0;
+      setCam('LAN');
+    };
+
+    document.getElementById('rngTraffic').oninput = e => { state.traffic = +e.target.value; document.getElementById('valTraffic').textContent = `${e.target.value}%`; };
+    document.getElementById('rngSpeed').oninput = e => { state.speed = +e.target.value; document.getElementById('valSpeed').textContent = `${e.target.value}%`; };
+    document.getElementById('rngNoise').oninput = e => { state.noise = +e.target.value; document.getElementById('valNoise').textContent = `${e.target.value}%`; };
+
+    window.addEventListener('resize', () => {
+      camera.aspect = container.clientWidth / container.clientHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(container.clientWidth, container.clientHeight);
+    });
+
+    let last = performance.now();
+    function animate(now) {
+      const dt = Math.min(0.05, (now - last) / 1000);
+      last = now;
+
+      const mv = 10 * dt;
+      const mx = (state.joy.x || 0) + ((state.keys['KeyD'] || state.keys['ArrowRight']) ? 1 : 0) - ((state.keys['KeyA'] || state.keys['ArrowLeft']) ? 1 : 0);
+      const mz = (state.joy.y || 0) + ((state.keys['KeyS'] || state.keys['ArrowDown']) ? 1 : 0) - ((state.keys['KeyW'] || state.keys['ArrowUp']) ? 1 : 0);
+      state.target.x += Math.cos(state.yaw) * mx * mv - Math.sin(state.yaw) * mz * mv;
+      state.target.z += Math.sin(state.yaw) * mx * mv + Math.cos(state.yaw) * mz * mv;
+      if (state.autoOrbit && !dragging) state.yaw += dt * 0.25;
+
+      const noiseFactor = state.noise / 100;
+      pcs.forEach(p => p.sys.update(dt, noiseFactor));
+
+      // Pacotes de rede via hub central
+      const activePackets = Math.max(2, Math.round((state.traffic / 100) * packets.length));
+      const hubPos = new THREE.Vector3(0, 1.0, -2.2);
+      packets.forEach((pk, idx) => {
+        const visible = idx < activePackets;
+        pk.mesh.visible = visible;
+        if (!visible) return;
+        pk.t += pk.speed * (state.speed / 60) * dt;
+        if (pk.t >= 1) {
+          pk.t = 0;
+          state.packets++;
+          if (Math.random() < noiseFactor * 0.5) {
+            state.collisions++;
+            pk.mesh.material.color.setHex(0xff7b54);
+            pcs[pk.to].sys.log = 'COLLISION RETRY';
+          } else {
+            pk.mesh.material.color.setHex(0x4be08a);
+            pcs[pk.to].sys.log = `RX FROM ${pcs[pk.from].sys.name}`;
+          }
+          pk.from = pk.to;
+          pk.to = (pk.from + 1 + Math.floor(Math.random() * 2)) % 3;
+        }
+        const pFrom = pcs[pk.from].anchor;
+        const pTo = pcs[pk.to].anchor;
+        if (pk.t < 0.5) {
+          pk.mesh.position.lerpVectors(pFrom, hubPos, pk.t * 2);
+        } else {
+          pk.mesh.position.lerpVectors(hubPos, pTo, (pk.t - 0.5) * 2);
+        }
+        pk.mesh.rotation.y += dt * 5;
+      });
+
+      camera.position.set(
+        state.target.x + Math.sin(state.yaw) * Math.cos(state.pitch) * state.radius,
+        state.target.y + Math.sin(state.pitch) * state.radius,
+        state.target.z + Math.cos(state.yaw) * Math.cos(state.pitch) * state.radius
+      );
+      camera.lookAt(state.target.x, state.target.y, state.target.z);
+
+      document.getElementById('hudPackets').textContent = state.packets;
+      document.getElementById('hudScore').textContent = state.score;
+      document.getElementById('hudCollisions').textContent = state.collisions;
+
+      renderer.render(scene, camera);
+      requestAnimationFrame(animate);
+    }
+    requestAnimationFrame(animate);
+  </script>
+</body>
+</html>

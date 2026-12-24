@@ -1,0 +1,829 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>PDC Disaster Alert — Clone Web Interativo</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg-app: #f4f6f9;
+      --bg-surface: #ffffff;
+      --bg-elevated: #eef2f6;
+      --text-main: #0f172a;
+      --text-muted: #475569;
+      --border-subtle: rgba(15, 23, 42, 0.12);
+      --accent: #0284c7;
+    }
+    html.dark {
+      --bg-app: #070b12;
+      --bg-surface: #0e1522;
+      --bg-elevated: #162033;
+      --text-main: #f1f5f9;
+      --text-muted: #94a3b8;
+      --border-subtle: rgba(148, 163, 184, 0.18);
+      --accent: #38bdf8;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg-app);
+      color: var(--text-main);
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      -webkit-tap-highlight-color: transparent;
+    }
+    #map {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 1;
+      background: #0b1220;
+    }
+    .leaflet-control-attribution {
+      font-size: 9px !important;
+      background: rgba(15, 23, 42, 0.65) !important;
+      color: #cbd5e1 !important;
+      backdrop-filter: blur(6px);
+    }
+    .leaflet-control-attribution a { color: #7dd3fc !important; }
+
+    /* Marcadores personalizados de perigos */
+    .hazard-marker {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 9999px;
+      box-shadow: 0 6px 18px rgba(0,0,0,0.38);
+      border: 2px solid #ffffff;
+      transition: transform 0.15s ease;
+    }
+    .hazard-marker:hover { transform: scale(1.12); }
+
+    @keyframes spinSlow {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+    .cyclone-spin {
+      animation: spinSlow 9s linear infinite;
+    }
+
+    /* Gaveta deslizante (bottom sheet) */
+    .bottom-sheet {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 64px;
+      z-index: 30;
+      background: var(--bg-surface);
+      border-top-left-radius: 20px;
+      border-top-right-radius: 20px;
+      border-top: 1px solid var(--border-subtle);
+      box-shadow: 0 -10px 35px rgba(0,0,0,0.28);
+      transition: height 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+      display: flex;
+      flex-direction: column;
+      max-width: 760px;
+      margin: 0 auto;
+    }
+    @media (min-width: 1024px) {
+      .bottom-sheet {
+        left: 16px;
+        right: auto;
+        bottom: 16px;
+        width: 410px;
+        max-height: calc(100vh - 96px);
+        border-radius: 20px;
+        border: 1px solid var(--border-subtle);
+      }
+      .bottom-nav {
+        max-width: 410px;
+        left: 16px !important;
+        right: auto !important;
+        border-radius: 16px;
+        bottom: 16px !important;
+        border: 1px solid var(--border-subtle);
+      }
+    }
+    .bottom-nav {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 64px;
+      z-index: 40;
+      background: var(--bg-surface);
+      border-top: 1px solid var(--border-subtle);
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+    }
+  </style>
+</head>
+<body class="dark">
+  <!-- Ecrã de arranque breve -->
+  <div id="splashScreen" class="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#060d1b] text-white transition-opacity duration-500">
+    <div class="flex items-center gap-3 mb-2">
+      <div class="w-11 h-11 rounded-full bg-sky-500/20 border border-sky-400/50 flex items-center justify-center">
+        <svg class="w-6 h-6 text-sky-400" viewBox="0 0 24 24" fill="currentColor">
+          <path d="M12 3L2 20h20L12 3zm0 4.4L18.4 18H5.6L12 7.4z"/>
+        </svg>
+      </div>
+      <span class="text-2xl font-extrabold tracking-tight">PDC</span>
+    </div>
+    <div class="text-xl font-bold tracking-tight">Disaster Alert<sup class="text-xs font-semibold text-sky-400 ml-0.5">TM</sup></div>
+    <p class="text-xs text-slate-400 mt-1">Decisões mais rápidas e informadas · Modo Offline</p>
+  </div>
+
+  <!-- Mapa interativo Leaflet -->
+  <div id="map"></div>
+
+  <!-- Faixa superior de notificações / modo de dados -->
+  <div class="fixed top-3 left-3 right-3 z-20 flex items-center justify-between gap-2 max-w-[760px] mx-auto pointer-events-none">
+    <div id="notifBanner" class="pointer-events-auto flex items-center gap-2.5 bg-slate-900/90 dark:bg-slate-950/90 text-white backdrop-blur-md border border-slate-700/70 rounded-2xl px-3.5 py-2 shadow-xl flex-1 min-w-0">
+      <span class="w-6 h-6 rounded-full bg-amber-400/20 text-amber-300 flex items-center justify-center text-xs font-bold shrink-0">!</span>
+      <div class="min-w-0 flex-1">
+        <div id="notifTitle" class="text-xs font-semibold truncate">24 Novas notificações</div>
+        <div id="notifSub" class="text-[10px] text-slate-300 truncate">Dados de demonstração · Clique para alternar</div>
+      </div>
+      <button id="btnDismissNotif" class="text-slate-400 hover:text-white text-xs px-1.5 py-0.5" aria-label="Fechar notificação">✕</button>
+    </div>
+
+    <button id="btnThemeToggle" class="pointer-events-auto h-10 px-3 rounded-2xl bg-slate-900/90 text-white backdrop-blur-md border border-slate-700/70 shadow-xl text-xs font-semibold flex items-center gap-1.5 shrink-0" title="Alternar modo claro/escuro">
+      <span id="themeIcon">☀️</span>
+      <span id="themeLabel" class="hidden sm:inline">Claro</span>
+    </button>
+  </div>
+
+  <!-- Gaveta deslizante (Bottom Sheet) -->
+  <section id="bottomSheet" class="bottom-sheet" style="height: 48vh;">
+    <!-- Pega para expandir / recolher -->
+    <div id="sheetHandle" class="pt-2 pb-1.5 px-4 cursor-pointer flex flex-col items-center border-b border-[var(--border-subtle)]">
+      <div class="w-10 h-1.5 rounded-full bg-slate-400/40 mb-1.5"></div>
+      <div class="w-full flex items-center justify-between">
+        <span id="sheetTitle" class="text-sm font-bold tracking-tight">Perigos</span>
+        <span id="sheetCount" class="text-[11px] font-medium px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-500 dark:text-sky-300">0 ativos</span>
+      </div>
+    </div>
+
+    <!-- Conteúdo dinâmico por separador -->
+    <div id="sheetBody" class="flex-1 overflow-y-auto px-3.5 py-3 space-y-3"></div>
+  </section>
+
+  <!-- Barra inferior com 5 separadores -->
+  <nav class="bottom-nav" aria-label="Navegação principal">
+    <button data-tab="hazards" class="nav-tab flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold text-sky-500">
+      <span class="text-base leading-none">⚠️</span>
+      <span>Perigos</span>
+    </button>
+    <button data-tab="layers" class="nav-tab flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium text-[var(--text-muted)]">
+      <span class="text-base leading-none">🗂️</span>
+      <span>Camadas</span>
+    </button>
+    <button data-tab="legend" class="nav-tab flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium text-[var(--text-muted)]">
+      <span class="text-base leading-none">💬</span>
+      <span>Lenda</span>
+    </button>
+    <button data-tab="favorites" class="nav-tab flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium text-[var(--text-muted)]">
+      <span class="text-base leading-none">⭐</span>
+      <span>Favoritos</span>
+    </button>
+    <button data-tab="more" class="nav-tab flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium text-[var(--text-muted)]">
+      <span class="text-base leading-none">•••</span>
+      <span>Mais</span>
+    </button>
+  </nav>
+
+  <!-- Input oculto para carregar GeoJSON / JSON -->
+  <input id="geojsonInput" type="file" accept=".json,.geojson,application/geo+json,application/json" class="hidden" />
+
+  <script>
+    (function () {
+      // Dados de demonstração realistas (funcionam 100% offline)
+      const DEMO_HAZARDS = [
+        {
+          id: 'hz-1',
+          type: 'cyclone',
+          category: 'Furacão / Tufão',
+          severity: 'EXTREMA',
+          title: 'Furacão / Tufão — Ventos > 240 km/h',
+          location: 'Pacífico Sul · Oeste de Fiji',
+          updated: 'Atualizado há 12 min',
+          reported: 'Denunciado há 6 horas',
+          coords: [-17.8, 177.2],
+          track: [
+            [-15.2, 173.0],
+            [-16.4, 175.1],
+            [-17.8, 177.2],
+            [-19.5, 179.4]
+          ],
+          forecast: [
+            [-17.8, 177.2],
+            [-19.5, 179.4],
+            [-21.8, -178.5]
+          ],
+          summary: 'Sistema tropical de categoria 5 com previsão de intensificação costeira e maré de tempestade severa.'
+        },
+        {
+          id: 'hz-2',
+          type: 'storm',
+          category: 'Tempestade',
+          severity: 'ALTA',
+          title: 'Tempestade — Nordeste e Centro-Oeste do Brasil',
+          location: 'Maranhão e Mato Grosso, Brasil',
+          updated: 'Atualizado há 18 min',
+          reported: 'Denunciado há 8 horas',
+          coords: [-5.6, -45.2],
+          track: [[-4.1, -47.0], [-5.6, -45.2]],
+          forecast: [[-5.6, -45.2], [-7.4, -43.6]],
+          summary: 'Células convectivas intensas com rajadas de vento, descargas eléctricas e risco de alagamentos.'
+        },
+        {
+          id: 'hz-3',
+          type: 'fire',
+          category: 'Incêndio',
+          severity: 'ALTA',
+          title: 'INCÊNDIO — Potencial de Incêndio Florestal',
+          location: 'Maranhão, Brasil',
+          updated: 'Atualizado há 35 min',
+          reported: 'Denunciado há 5 horas',
+          coords: [-4.9, -43.8],
+          track: [],
+          forecast: [],
+          summary: 'Focos ativos de calor detetados por satélite com baixa humidade relativa e propagação moderada.'
+        },
+        {
+          id: 'hz-4',
+          type: 'heat',
+          category: 'Calor Extremo',
+          severity: 'MODERADA',
+          title: 'Temperatura Extrema — Onda de Calor Regional',
+          location: 'Bahia e Minas Gerais, Brasil',
+          updated: 'Atualizado há 1 hora',
+          reported: 'Denunciado há 14 horas',
+          coords: [-14.8, -41.5],
+          track: [],
+          forecast: [],
+          summary: 'Temperaturas máximas persistentes acima da média sazonal com risco de desidratação.'
+        },
+        {
+          id: 'hz-5',
+          type: 'quake',
+          category: 'Sismo',
+          severity: 'MODERADA',
+          title: 'Sismo M 6.1 — Intensidade ShakeMap IV–VI',
+          location: 'Arco de Sumatra, Indonésia',
+          updated: 'Atualizado há 22 min',
+          reported: 'Denunciado há 2 horas',
+          coords: [-2.4, 100.1],
+          track: [],
+          forecast: [],
+          summary: 'Abalo superficial com zonas de intensidade moderada a forte e possibilidade de réplicas.'
+        },
+        {
+          id: 'hz-6',
+          type: 'cyclone',
+          category: 'Ciclone Tropical',
+          severity: 'ALTA',
+          title: 'Ciclone Tropical — Bacia do Índico',
+          location: 'Sudeste de Madagáscar',
+          updated: 'Atualizado há 40 min',
+          reported: 'Denunciado há 11 horas',
+          coords: [-23.4, 49.6],
+          track: [[-20.1, 52.8], [-23.4, 49.6]],
+          forecast: [[-23.4, 49.6], [-26.8, 47.2]],
+          summary: 'Banda de precipitação intensa em aproximação à faixa costeira.'
+        }
+      ];
+
+      const state = {
+        tab: 'hazards',
+        sheetExpanded: false,
+        search: '',
+        filterType: 'all',
+        dataSource: 'demo', // 'demo' | 'custom'
+        hazards: structuredClone(DEMO_HAZARDS),
+        favorites: new Set(['hz-1', 'hz-3']),
+        selectedId: null,
+        layers: {
+          hazards: true,
+          tracks: true,
+          shakemap: true,
+          basemap: 'dark' // 'dark' | 'osm' | 'topo'
+        },
+        layerSubTab: 'tree', // 'tree' | 'search' | 'basemaps' | 'edit'
+        layerQuery: ''
+      };
+
+      // Inicialização do mapa Leaflet
+      const map = L.map('map', {
+        center: [-10.5, -45.0],
+        zoom: 3,
+        zoomControl: false
+      });
+
+      const tileLayers = {
+        dark: L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+          attribution: '&copy; OpenStreetMap &copy; CARTO',
+          maxZoom: 18
+        }),
+        osm: L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+          attribution: '&copy; OpenStreetMap',
+          maxZoom: 19
+        }),
+        topo: L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', {
+          attribution: '&copy; OpenTopoMap',
+          maxZoom: 17
+        })
+      };
+      tileLayers.dark.addTo(map);
+
+      const markersLayer = L.layerGroup().addTo(map);
+      const tracksLayer = L.layerGroup().addTo(map);
+      const shakemapLayer = L.layerGroup().addTo(map);
+
+      function iconSvg(type) {
+        if (type === 'cyclone') {
+          return `<svg class="w-5 h-5 cyclone-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+            <path d="M12 12a3 3 0 1 0 3 3c0-4-3-7-7-7"/><path d="M12 12a3 3 0 1 1-3-3c4 0 7 3 7 7"/>
+          </svg>`;
+        }
+        if (type === 'storm') return '⛈️';
+        if (type === 'fire') return '🔥';
+        if (type === 'heat') return '🌡️';
+        return '〰️';
+      }
+
+      function typeStyle(type) {
+        switch (type) {
+          case 'cyclone': return { bg: '#dc2626', fg: '#ffffff', badge: 'bg-red-500/15 text-red-400 border-red-500/30' };
+          case 'storm':   return { bg: '#16a34a', fg: '#ffffff', badge: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30' };
+          case 'fire':    return { bg: '#ea580c', fg: '#ffffff', badge: 'bg-orange-500/15 text-orange-400 border-orange-500/30' };
+          case 'heat':    return { bg: '#e11d48', fg: '#ffffff', badge: 'bg-rose-500/15 text-rose-400 border-rose-500/30' };
+          default:        return { bg: '#0284c7', fg: '#ffffff', badge: 'bg-sky-500/15 text-sky-400 border-sky-500/30' };
+        }
+      }
+
+      function renderMapOverlays() {
+        markersLayer.clearLayers();
+        tracksLayer.clearLayers();
+        shakemapLayer.clearLayers();
+
+        for (const h of state.hazards) {
+          if (state.layers.shakemap && h.type === 'quake') {
+            L.circle(h.coords, {
+              radius: 420000,
+              color: '#38bdf8',
+              fillColor: '#38bdf8',
+              fillOpacity: 0.14,
+              weight: 1.5
+            }).addTo(shakemapLayer);
+          }
+
+          if (state.layers.tracks) {
+            if (h.track && h.track.length > 1) {
+              L.polyline(h.track, { color: '#f97316', weight: 3, opacity: 0.9 }).addTo(tracksLayer);
+            }
+            if (h.forecast && h.forecast.length > 1) {
+              L.polyline(h.forecast, { color: '#ef4444', weight: 3, dashArray: '6,6', opacity: 0.9 }).addTo(tracksLayer);
+            }
+          }
+
+          if (state.layers.hazards) {
+            const st = typeStyle(h.type);
+            const isSelected = state.selectedId === h.id;
+            const size = isSelected ? 42 : 34;
+            const icon = L.divIcon({
+              className: '',
+              iconSize: [size, size],
+              html: `<div class="hazard-marker" style="width:${size}px;height:${size}px;background:${st.bg};color:${st.fg};font-size:${isSelected ? 18 : 15}px;">${iconSvg(h.type)}</div>`
+            });
+            const marker = L.marker(h.coords, { icon }).addTo(markersLayer);
+            marker.on('click', () => {
+              state.selectedId = h.id;
+              state.tab = 'hazards';
+              syncTabs();
+              renderSheet();
+              renderMapOverlays();
+            });
+          }
+        }
+      }
+
+      function filteredHazards() {
+        const q = state.search.trim().toLowerCase();
+        return state.hazards.filter((h) => {
+          if (state.tab === 'favorites' && !state.favorites.has(h.id)) return false;
+          if (state.filterType !== 'all' && h.type !== state.filterType) return false;
+          if (!q) return true;
+          return (
+            h.title.toLowerCase().includes(q) ||
+            h.location.toLowerCase().includes(q) ||
+            h.category.toLowerCase().includes(q)
+          );
+        });
+      }
+
+      function renderSheet() {
+        const body = document.getElementById('sheetBody');
+        const titleEl = document.getElementById('sheetTitle');
+        const countEl = document.getElementById('sheetCount');
+
+        if (state.tab === 'hazards' || state.tab === 'favorites') {
+          titleEl.textContent = state.tab === 'favorites' ? 'Favoritos' : 'Perigos';
+          const list = filteredHazards();
+          countEl.textContent = `${list.length} ativos`;
+
+          const filterChips = [
+            ['all', 'Todos'],
+            ['cyclone', 'Ciclones'],
+            ['storm', 'Tempestades'],
+            ['fire', 'Incêndios'],
+            ['heat', 'Calor'],
+            ['quake', 'Sismos']
+          ];
+
+          body.innerHTML = `
+            <div class="flex items-center gap-2">
+              <input id="searchInput" value="${escapeHtml(state.search)}" placeholder="Pesquisar ocorrência, país ou região..."
+                class="flex-1 rounded-xl px-3 py-2 text-xs bg-[var(--bg-elevated)] border border-[var(--border-subtle)] outline-none focus:ring-2 focus:ring-sky-500" />
+            </div>
+            <div class="flex gap-1.5 overflow-x-auto pb-1">
+              ${filterChips.map(([k, lbl]) => `
+                <button data-filter="${k}" class="filter-chip shrink-0 px-2.5 py-1 rounded-full text-[11px] font-semibold border transition ${
+                  state.filterType === k
+                    ? 'bg-sky-500 text-white border-sky-500'
+                    : 'bg-[var(--bg-elevated)] text-[var(--text-muted)] border-[var(--border-subtle)]'
+                }">${lbl}</button>
+              `).join('')}
+            </div>
+            <div class="space-y-2">
+              ${list.length ? list.map((h) => {
+                const st = typeStyle(h.type);
+                const fav = state.favorites.has(h.id);
+                const active = state.selectedId === h.id;
+                return `
+                  <article data-id="${h.id}" class="hazard-card rounded-2xl p-3 border transition cursor-pointer ${
+                    active
+                      ? 'bg-sky-500/10 border-sky-500/50'
+                      : 'bg-[var(--bg-elevated)]/70 border-[var(--border-subtle)] hover:border-sky-500/40'
+                  }">
+                    <div class="flex items-start justify-between gap-2">
+                      <div class="flex items-start gap-2.5 min-w-0">
+                        <div class="w-9 h-9 rounded-full flex items-center justify-center shrink-0 text-base" style="background:${st.bg};color:${st.fg};">
+                          ${iconSvg(h.type)}
+                        </div>
+                        <div class="min-w-0">
+                          <div class="flex items-center gap-1.5 flex-wrap">
+                            <span class="text-[10px] font-bold px-1.5 py-0.5 rounded border ${st.badge}">${h.severity}</span>
+                            <span class="text-[10px] text-[var(--text-muted)]">${escapeHtml(h.updated)}</span>
+                          </div>
+                          <h3 class="text-xs font-bold mt-0.5 leading-snug">${escapeHtml(h.title)}</h3>
+                          <p class="text-[11px] text-[var(--text-muted)] truncate">${escapeHtml(h.location)}</p>
+                        </div>
+                      </div>
+                      <button data-fav="${h.id}" class="fav-btn text-base px-1" title="Guardar nos favoritos">${fav ? '⭐' : '☆'}</button>
+                    </div>
+                    ${active ? `<p class="text-[11px] text-[var(--text-muted)] mt-2 pt-2 border-t border-[var(--border-subtle)] leading-relaxed">${escapeHtml(h.summary)}</p>` : ''}
+                  </article>
+                `;
+              }).join('') : `<div class="text-center py-8 text-xs text-[var(--text-muted)]">Nenhuma ocorrência encontrada.</div>`}
+            </div>
+          `;
+
+          const searchInput = document.getElementById('searchInput');
+          searchInput.addEventListener('input', (e) => {
+            state.search = e.target.value;
+            renderSheet();
+          });
+          body.querySelectorAll('.filter-chip').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              state.filterType = btn.dataset.filter;
+              renderSheet();
+            });
+          });
+          body.querySelectorAll('.hazard-card').forEach((card) => {
+            card.addEventListener('click', () => {
+              const h = state.hazards.find((x) => x.id === card.dataset.id);
+              if (!h) return;
+              state.selectedId = h.id;
+              map.flyTo(h.coords, Math.max(map.getZoom(), 5), { duration: 0.6 });
+              renderSheet();
+              renderMapOverlays();
+            });
+          });
+          body.querySelectorAll('.fav-btn').forEach((btn) => {
+            btn.addEventListener('click', (ev) => {
+              ev.stopPropagation();
+              const id = btn.dataset.fav;
+              if (state.favorites.has(id)) state.favorites.delete(id);
+              else state.favorites.add(id);
+              renderSheet();
+            });
+          });
+          return;
+        }
+
+        if (state.tab === 'layers') {
+          titleEl.textContent = 'Camadas';
+          countEl.textContent = '347 camadas';
+          body.innerHTML = `
+            <div class="grid grid-cols-4 gap-1 bg-[var(--bg-elevated)] p-1 rounded-xl border border-[var(--border-subtle)] text-[11px] font-semibold">
+              <button data-lsub="tree" class="lsub-btn py-1.5 rounded-lg ${state.layerSubTab === 'tree' ? 'bg-sky-500 text-white' : ''}">Árvore</button>
+              <button data-lsub="search" class="lsub-btn py-1.5 rounded-lg ${state.layerSubTab === 'search' ? 'bg-sky-500 text-white' : ''}">Procurar</button>
+              <button data-lsub="basemaps" class="lsub-btn py-1.5 rounded-lg ${state.layerSubTab === 'basemaps' ? 'bg-sky-500 text-white' : ''}">Fundos</button>
+              <button data-lsub="edit" class="lsub-btn py-1.5 rounded-lg ${state.layerSubTab === 'edit' ? 'bg-sky-500 text-white' : ''}">Editar</button>
+            </div>
+            ${renderLayerSubPanel()}
+          `;
+          body.querySelectorAll('.lsub-btn').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              state.layerSubTab = btn.dataset.lsub;
+              renderSheet();
+            });
+          });
+          bindLayerControls(body);
+          return;
+        }
+
+        if (state.tab === 'legend') {
+          titleEl.textContent = 'Lenda';
+          countEl.textContent = 'Simbologia';
+          body.innerHTML = `
+            <div class="space-y-3 text-xs">
+              <div class="rounded-2xl p-3 bg-[var(--bg-elevated)]/70 border border-[var(--border-subtle)] space-y-2">
+                <div class="font-bold">Posições e Segmentos de Ciclone</div>
+                <div class="flex items-center gap-2.5"><span class="w-7 h-1 rounded bg-red-500 inline-block"></span><span>Previsão (Furacão / Tufão &gt; 240 km/h)</span></div>
+                <div class="flex items-center gap-2.5"><span class="w-7 h-1 rounded bg-orange-500 inline-block"></span><span>Trajectória Atual / Observada</span></div>
+                <div class="flex items-center gap-2.5"><span class="w-7 h-0 border-t-2 border-dashed border-red-400 inline-block"></span><span>Cones e segmentos anteriores</span></div>
+              </div>
+              <div class="rounded-2xl p-3 bg-[var(--bg-elevated)]/70 border border-[var(--border-subtle)] space-y-2">
+                <div class="font-bold">Intensidade de Tremor (Modelo ShakeMap)</div>
+                <div class="grid grid-cols-5 gap-1 text-[10px] font-bold text-center text-white">
+                  <div class="py-1.5 rounded bg-sky-400 text-slate-950">IV</div>
+                  <div class="py-1.5 rounded bg-emerald-500">V</div>
+                  <div class="py-1.5 rounded bg-amber-400 text-slate-950">VI</div>
+                  <div class="py-1.5 rounded bg-orange-500">VII</div>
+                  <div class="py-1.5 rounded bg-red-600">VIII+</div>
+                </div>
+                <p class="text-[11px] text-[var(--text-muted)]">IV: Ligeira · V: Moderada · VI: Forte · VII: Muito Forte · VIII+: Severa</p>
+              </div>
+            </div>
+          `;
+          return;
+        }
+
+        // Separador Mais
+        titleEl.textContent = 'Mais';
+        countEl.textContent = state.dataSource === 'demo' ? 'Demo Offline' : 'GeoJSON';
+        body.innerHTML = `
+          <div class="space-y-2.5 text-xs">
+            <div class="rounded-2xl p-3 bg-[var(--bg-elevated)]/70 border border-[var(--border-subtle)] space-y-2">
+              <div class="font-bold">Origem dos Dados</div>
+              <p class="text-[11px] text-[var(--text-muted)]">Alterne entre os dados de demonstração incluídos ou carregue um ficheiro GeoJSON/JSON local sem necessidade de internet.</p>
+              <div class="flex gap-2 pt-1">
+                <button id="btnUseDemo" class="flex-1 py-2 px-3 rounded-xl font-semibold border ${state.dataSource === 'demo' ? 'bg-sky-500 text-white border-sky-500' : 'border-[var(--border-subtle)]'}">Demonstração</button>
+                <button id="btnLoadGeo" class="flex-1 py-2 px-3 rounded-xl font-semibold border border-sky-500/50 text-sky-400 hover:bg-sky-500/10">Carregar GeoJSON</button>
+              </div>
+            </div>
+            <div class="rounded-2xl p-3 bg-[var(--bg-elevated)]/70 border border-[var(--border-subtle)] space-y-1.5">
+              <div class="font-bold">Sobre este Clone</div>
+              <p class="text-[11px] text-[var(--text-muted)]">Interface inspirada no PDC Disaster Alert, adaptada para navegador mobile-first com suporte a modo claro/escuro e todos os textos em português de Portugal.</p>
+            </div>
+          </div>
+        `;
+        document.getElementById('btnUseDemo').addEventListener('click', () => {
+          state.dataSource = 'demo';
+          state.hazards = structuredClone(DEMO_HAZARDS);
+          state.selectedId = null;
+          updateBanner();
+          renderSheet();
+          renderMapOverlays();
+        });
+        document.getElementById('btnLoadGeo').addEventListener('click', () => {
+          document.getElementById('geojsonInput').click();
+        });
+      }
+
+      function renderLayerSubPanel() {
+        if (state.layerSubTab === 'tree') {
+          return `
+            <div class="space-y-2 text-xs">
+              <label class="flex items-center justify-between p-3 rounded-xl bg-[var(--bg-elevated)]/70 border border-[var(--border-subtle)]">
+                <span class="font-medium">Perigos Ativos (PDC)</span>
+                <input id="chkHazards" type="checkbox" ${state.layers.hazards ? 'checked' : ''} class="accent-sky-500 w-4 h-4" />
+              </label>
+              <label class="flex items-center justify-between p-3 rounded-xl bg-[var(--bg-elevated)]/70 border border-[var(--border-subtle)]">
+                <span class="font-medium">Trajectórias e Previsões</span>
+                <input id="chkTracks" type="checkbox" ${state.layers.tracks ? 'checked' : ''} class="accent-sky-500 w-4 h-4" />
+              </label>
+              <label class="flex items-center justify-between p-3 rounded-xl bg-[var(--bg-elevated)]/70 border border-[var(--border-subtle)]">
+                <span class="font-medium">Intensidade de Tremor (ShakeMap)</span>
+                <input id="chkShakemap" type="checkbox" ${state.layers.shakemap ? 'checked' : ''} class="accent-sky-500 w-4 h-4" />
+              </label>
+            </div>
+          `;
+        }
+        if (state.layerSubTab === 'search') {
+          const matches = ['Perigos Ativos', 'Trajectórias de Ciclones', 'ShakeMap Tremores', 'Incêndios Satélite', 'Ondas de Calor']
+            .filter((n) => n.toLowerCase().includes(state.layerQuery.toLowerCase()));
+          return `
+            <div class="space-y-2 text-xs">
+              <input id="layerSearchInput" value="${escapeHtml(state.layerQuery)}" placeholder="Procurar camada..." class="w-full rounded-xl px-3 py-2 bg-[var(--bg-elevated)] border border-[var(--border-subtle)] outline-none" />
+              ${matches.map((m) => `<div class="p-2.5 rounded-xl bg-[var(--bg-elevated)]/60 border border-[var(--border-subtle)]">${m}</div>`).join('')}
+            </div>
+          `;
+        }
+        if (state.layerSubTab === 'basemaps') {
+          const opts = [
+            ['dark', 'Escuro (CARTO)'],
+            ['osm', 'OpenStreetMap Padrão'],
+            ['topo', 'Topográfico (OpenTopoMap)']
+          ];
+          return `
+            <div class="space-y-2 text-xs">
+              ${opts.map(([k, lbl]) => `
+                <button data-basemap="${k}" class="basemap-btn w-full text-left p-3 rounded-xl border flex items-center justify-between ${
+                  state.layers.basemap === k ? 'bg-sky-500/15 border-sky-500 font-semibold' : 'bg-[var(--bg-elevated)]/70 border-[var(--border-subtle)]'
+                }"><span>${lbl}</span><span>${state.layers.basemap === k ? '✓' : ''}</span></button>
+              `).join('')}
+            </div>
+          `;
+        }
+        return `
+          <div class="space-y-2 text-xs">
+            <p class="text-[11px] text-[var(--text-muted)]">Adicione rapidamente uma ocorrência simulada no centro actual do mapa para testar o comportamento do enxame/camadas.</p>
+            <button id="btnAddMockQuake" class="w-full py-2.5 px-3 rounded-xl bg-sky-500 text-white font-semibold">+ Adicionar Sismo Simulado no Centro</button>
+          </div>
+        `;
+      }
+
+      function bindLayerControls(body) {
+        const chkH = body.querySelector('#chkHazards');
+        const chkT = body.querySelector('#chkTracks');
+        const chkS = body.querySelector('#chkShakemap');
+        if (chkH) chkH.addEventListener('change', (e) => { state.layers.hazards = e.target.checked; renderMapOverlays(); });
+        if (chkT) chkT.addEventListener('change', (e) => { state.layers.tracks = e.target.checked; renderMapOverlays(); });
+        if (chkS) chkS.addEventListener('change', (e) => { state.layers.shakemap = e.target.checked; renderMapOverlays(); });
+
+        const lsi = body.querySelector('#layerSearchInput');
+        if (lsi) lsi.addEventListener('input', (e) => { state.layerQuery = e.target.value; renderSheet(); });
+
+        body.querySelectorAll('.basemap-btn').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const next = btn.dataset.basemap;
+            Object.values(tileLayers).forEach((l) => map.removeLayer(l));
+            tileLayers[next].addTo(map);
+            state.layers.basemap = next;
+            renderSheet();
+          });
+        });
+
+        const addBtn = body.querySelector('#btnAddMockQuake');
+        if (addBtn) {
+          addBtn.addEventListener('click', () => {
+            const c = map.getCenter();
+            state.hazards.unshift({
+              id: 'hz-custom-' + Date.now(),
+              type: 'quake',
+              category: 'Sismo',
+              severity: 'ALTA',
+              title: 'Sismo Simulado M 5.8 — Teste Local',
+              location: `${c.lat.toFixed(2)}°, ${c.lng.toFixed(2)}°`,
+              updated: 'Atualizado agora',
+              reported: 'Simulação manual',
+              coords: [c.lat, c.lng],
+              track: [],
+              forecast: [],
+              summary: 'Ocorrência criada localmente através do painel Editar.'
+            });
+            updateBanner();
+            renderMapOverlays();
+            state.tab = 'hazards';
+            syncTabs();
+            renderSheet();
+          });
+        }
+      }
+
+      function syncTabs() {
+        document.querySelectorAll('.nav-tab').forEach((btn) => {
+          const active = btn.dataset.tab === state.tab;
+          btn.className = active
+            ? 'nav-tab flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold text-sky-500'
+            : 'nav-tab flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium text-[var(--text-muted)]';
+        });
+      }
+
+      function updateBanner() {
+        document.getElementById('notifTitle').textContent = `${state.hazards.length * 4} Novas notificações`;
+        document.getElementById('notifSub').textContent =
+          state.dataSource === 'demo'
+            ? 'Modo demonstração offline · Sem internet necessária'
+            : 'Camada GeoJSON/JSON carregada localmente';
+      }
+
+      function escapeHtml(str) {
+        return String(str)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+      }
+
+      // Carregamento de GeoJSON / JSON local
+      document.getElementById('geojsonInput').addEventListener('change', (e) => {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          try {
+            const parsed = JSON.parse(String(reader.result));
+            const features = Array.isArray(parsed.features) ? parsed.features : [];
+            const mapped = features.map((f, idx) => {
+              const p = f.properties || {};
+              const g = f.geometry || {};
+              const coords = Array.isArray(g.coordinates)
+                ? [Number(g.coordinates[1]) || 0, Number(g.coordinates[0]) || 0]
+                : [0, 0];
+              return {
+                id: p.id || `geo-${idx}`,
+                type: p.type || 'storm',
+                category: p.category || 'Ocorrência GeoJSON',
+                severity: p.severity || 'MODERADA',
+                title: p.title || p.name || `Ocorrência #${idx + 1}`,
+                location: p.location || `${coords[0].toFixed(2)}°, ${coords[1].toFixed(2)}°`,
+                updated: p.updated || 'Importado agora',
+                reported: p.reported || 'Ficheiro local',
+                coords,
+                track: [],
+                forecast: [],
+                summary: p.summary || 'Registo carregado a partir de ficheiro GeoJSON/JSON.'
+              };
+            });
+            if (mapped.length) {
+              state.hazards = mapped;
+              state.dataSource = 'custom';
+              state.selectedId = mapped[0].id;
+              map.setView(mapped[0].coords, 4);
+              updateBanner();
+              renderMapOverlays();
+              renderSheet();
+            }
+          } catch (_) {
+            document.getElementById('notifTitle').textContent = 'Erro ao ler ficheiro JSON/GeoJSON';
+          }
+        };
+        reader.readAsText(file);
+        e.target.value = '';
+      });
+
+      // Eventos globais
+      document.querySelectorAll('.nav-tab').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.tab = btn.dataset.tab;
+          syncTabs();
+          renderSheet();
+        });
+      });
+
+      document.getElementById('sheetHandle').addEventListener('click', () => {
+        state.sheetExpanded = !state.sheetExpanded;
+        document.getElementById('bottomSheet').style.height = state.sheetExpanded ? '76vh' : '48vh';
+      });
+
+      document.getElementById('btnDismissNotif').addEventListener('click', () => {
+        document.getElementById('notifBanner').classList.add('hidden');
+      });
+
+      document.getElementById('btnThemeToggle').addEventListener('click', () => {
+        const html = document.documentElement;
+        html.classList.toggle('dark');
+        const isDark = html.classList.contains('dark');
+        document.getElementById('themeIcon').textContent = isDark ? '☀️' : '🌙';
+        document.getElementById('themeLabel').textContent = isDark ? 'Claro' : 'Escuro';
+      });
+
+      // Arranque
+      updateBanner();
+      syncTabs();
+      renderMapOverlays();
+      renderSheet();
+
+      setTimeout(() => {
+        const splash = document.getElementById('splashScreen');
+        splash.style.opacity = '0';
+        setTimeout(() => splash.remove(), 500);
+      }, 750);
+    })();
+  </script>
+</body>
+</html>

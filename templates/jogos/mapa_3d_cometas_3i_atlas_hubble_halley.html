@@ -1,0 +1,554 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mapa 3D Interativo — Cometas 3I/ATLAS, Hubble & Halley</title>
+  <style>
+    :root {
+      --bg: #050914;
+      --panel: rgba(12, 22, 44, 0.92);
+      --border: rgba(130, 195, 255, 0.30);
+      --accent: #ffd166;
+      --accent-2: #64dfdf;
+      --accent-3: #ff8fab;
+      --text: #f4f8ff;
+      --muted: #9fb7d8;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%; height: 100%; overflow: hidden;
+      background: radial-gradient(circle at 45% 35%, #112244 0%, var(--bg) 76%);
+      color: var(--text);
+      font-family: "Trebuchet MS", system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    }
+    #canvas-wrap { position: fixed; inset: 0; z-index: 1; }
+    canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+
+    .hud-top {
+      position: fixed; top: 12px; left: 12px; right: 12px; z-index: 10;
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 8px; flex-wrap: wrap; pointer-events: none;
+    }
+    .brand {
+      pointer-events: auto; background: var(--panel); border: 1px solid var(--border);
+      border-radius: 16px; padding: 9px 14px;
+    }
+    .brand h1 { font-size: 16px; color: var(--accent); font-weight: 800; }
+    .brand span { font-size: 12px; color: var(--muted); }
+
+    .controls { pointer-events: auto; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+    select, button {
+      background: rgba(20, 36, 68, 0.96); color: var(--text); border: 1px solid var(--border);
+      border-radius: 12px; padding: 8px 11px; font-size: 12px; font-weight: 700; cursor: pointer;
+    }
+    select:hover, button:hover { border-color: var(--accent); background: rgba(34, 58, 104, 0.98); }
+    button.active { background: linear-gradient(135deg, #f59e0b, #fbbf24); color: #121a2b; border-color: #fde68a; }
+
+    .side-panel {
+      position: fixed; top: 76px; right: 12px; bottom: 12px;
+      width: min(430px, calc(100vw - 24px)); z-index: 10;
+      background: var(--panel); border: 1px solid var(--border); border-radius: 20px;
+      display: flex; flex-direction: column; overflow: hidden;
+      transition: transform 0.2s ease, opacity 0.2s ease;
+    }
+    .side-panel.collapsed { transform: translateX(calc(100% + 24px)); opacity: 0; pointer-events: none; }
+    .panel-head { padding: 12px 16px 10px; border-bottom: 1px solid rgba(130, 195, 255, 0.18); }
+    .panel-head .tag { font-size: 11px; text-transform: uppercase; letter-spacing: 1px; color: var(--accent-2); font-weight: 800; }
+    .panel-head h2 { font-size: 20px; margin-top: 2px; color: var(--accent); }
+
+    .lang-bar {
+      display: flex; gap: 5px; flex-wrap: wrap; padding: 10px 14px;
+      border-bottom: 1px solid rgba(130, 195, 255, 0.14);
+    }
+    .lang-pill { padding: 5px 8px; font-size: 11px; border-radius: 999px; }
+
+    .obj-tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; padding: 10px 14px 0; }
+    .tab-btn { padding: 8px 6px; font-size: 12px; border-radius: 12px; text-align: center; }
+
+    .panel-body {
+      padding: 14px 16px 18px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px;
+    }
+    .card {
+      background: rgba(8, 15, 30, 0.76); border: 1px solid rgba(255, 209, 102, 0.24);
+      border-radius: 16px; padding: 14px; font-size: 14px; line-height: 1.62;
+    }
+    .metrics {
+      display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px;
+    }
+    .metric {
+      background: rgba(16, 30, 58, 0.85); border: 1px solid rgba(130, 195, 255, 0.2);
+      border-radius: 12px; padding: 10px 12px;
+    }
+    .metric .k { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.6px; }
+    .metric .v { font-size: 14px; font-weight: 800; color: var(--text); margin-top: 2px; }
+    .note {
+      background: rgba(100, 223, 223, 0.10); border: 1px solid rgba(100, 223, 223, 0.28);
+      border-radius: 14px; padding: 11px 13px; font-size: 13px; line-height: 1.5; color: #dcfaf8;
+    }
+
+    .bottom-bar {
+      position: fixed; left: 12px; bottom: 12px; z-index: 10;
+      display: flex; gap: 6px; flex-wrap: wrap; align-items: center;
+      background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 7px 10px;
+    }
+    .legend { display: flex; gap: 10px; align-items: center; font-size: 11px; color: var(--muted); padding: 0 6px; flex-wrap: wrap; }
+    .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; margin-right: 4px; }
+  </style>
+</head>
+<body>
+  <div id="canvas-wrap"></div>
+
+  <header class="hud-top">
+    <div class="brand">
+      <div>
+        <h1 id="ui-title">Mapa 3D Orbital</h1>
+        <span id="ui-sub">3I/ATLAS • Hubble • Halley</span>
+      </div>
+    </div>
+    <div class="controls">
+      <select id="lang-select" aria-label="Idioma">
+        <option value="pt">🇵🇹🇧🇷 Português</option>
+        <option value="en">🇬🇧🇺🇸 English</option>
+        <option value="es">🇪🇸 Español</option>
+      </select>
+      <button id="btn-trails" class="active">Trajetórias</button>
+      <button id="btn-labels" class="active">Rótulos</button>
+      <button id="btn-panel" class="active">Ficha</button>
+      <button id="btn-export">Baixar HTML</button>
+    </div>
+  </header>
+
+  <aside id="panel" class="side-panel">
+    <div class="panel-head">
+      <div class="tag" id="ui-tag">Simulador 3D Offline</div>
+      <h2 id="obj-title">3I/ATLAS</h2>
+    </div>
+
+    <div class="lang-bar">
+      <button class="lang-pill active" data-lang="pt">PT</button>
+      <button class="lang-pill" data-lang="en">EN</button>
+      <button class="lang-pill" data-lang="es">ES</button>
+    </div>
+
+    <div class="obj-tabs">
+      <button class="tab-btn active" data-obj="atlas">3I/ATLAS</button>
+      <button class="tab-btn" data-obj="hubble">Hubble</button>
+      <button class="tab-btn" data-obj="halley">Halley</button>
+    </div>
+
+    <div class="panel-body">
+      <div class="metrics" id="obj-metrics"></div>
+      <div class="card" id="obj-desc"></div>
+      <div class="note" id="obj-note"></div>
+    </div>
+  </aside>
+
+  <div class="bottom-bar">
+    <button id="btn-play" class="active">Pausar / Rodar</button>
+    <button id="btn-reset">Repor Vista</button>
+    <div class="legend">
+      <span><i class="dot" style="background:#ffd166"></i>Sol</span>
+      <span><i class="dot" style="background:#64dfdf"></i>3I/ATLAS</span>
+      <span><i class="dot" style="background:#ff8fab"></i>Hubble (LEO)</span>
+      <span><i class="dot" style="background:#c77dff"></i>Halley</span>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const UI = {
+        pt: {
+          title: 'Mapa 3D Orbital', sub: '3I/ATLAS • Hubble • Halley', tag: 'Simulador 3D Offline',
+          trails: 'Trajetórias', labels: 'Rótulos', panel: 'Ficha', exportBtn: 'Baixar HTML',
+          play: 'Pausar / Rodar', reset: 'Repor Vista',
+          objs: {
+            atlas: {
+              title: '3I/ATLAS (C/2025 N1)',
+              metrics: [
+                ['Tipo', 'Cometa interestelar'],
+                ['Trajetória', 'Hiperbólica (e > 1)'],
+                ['Escala', 'Visual / Didática'],
+                ['Origem', 'Fora do Sistema Solar']
+              ],
+              desc: 'Visitante interestelar detectado pelo levantamento ATLAS. Ao contrário de cometas ligados ao Sol, cruza o sistema interno em trajetória hiperbólica aberta.',
+              note: 'Nota: posições e escalas do mapa são ilustrativas para exploração 3D interativa.'
+            },
+            hubble: {
+              title: 'Telescópio Espacial Hubble',
+              metrics: [
+                ['Tipo', 'Observatório em LEO'],
+                ['Órbita', 'Baixa (Terra)'],
+                ['Período', '~95 min (real)'],
+                ['Papel', 'Imagem UV/Óptica']
+              ],
+              desc: 'Observatório espacial em órbita baixa ao redor da Terra (representado aqui ampliado ao redor do planeta para facilitar o clique e a visualização).',
+              note: 'Dica: arraste para girar o mapa e use a roda do rato para aproximar da Terra.'
+            },
+            halley: {
+              title: 'Cometa 1P/Halley',
+              metrics: [
+                ['Tipo', 'Cometa periódico'],
+                ['Órbita', 'Elíptica retrógrada'],
+                ['Período', '~75–76 anos'],
+                ['Próximo periélio', '2061 (real)']
+              ],
+              desc: 'O cometa periódico mais famoso da história, com órbita elíptica bastante alongada e movimento retrógrado em relação aos planetas.',
+              note: 'Dica: clique diretamente nos marcadores 3D ou nas abas acima para alternar.'
+            }
+          }
+        },
+        en: {
+          title: '3D Orbital Map', sub: '3I/ATLAS • Hubble • Halley', tag: 'Offline 3D Simulator',
+          trails: 'Trails', labels: 'Labels', panel: 'Info', exportBtn: 'Download HTML',
+          play: 'Play / Pause', reset: 'Reset View',
+          objs: {
+            atlas: {
+              title: '3I/ATLAS (C/2025 N1)',
+              metrics: [
+                ['Type', 'Interstellar comet'],
+                ['Orbit', 'Hyperbolic (e > 1)'],
+                ['Scale', 'Educational / 3D'],
+                ['Origin', 'Extrasolar']
+              ],
+              desc: 'Interstellar visitor discovered by the ATLAS survey. Unlike Sun-bound comets, it travels on an open hyperbolic path through the inner Solar System.',
+              note: 'Note: positions and scales in this map are illustrative for interactive 3D exploration.'
+            },
+            hubble: {
+              title: 'Hubble Space Telescope',
+              metrics: [
+                ['Type', 'LEO Observatory'],
+                ['Orbit', 'Low Earth Orbit'],
+                ['Period', '~95 min (real)'],
+                ['Role', 'UV / Optical Imaging']
+              ],
+              desc: 'Space telescope orbiting Earth (exaggerated in scale around Earth here so it is easy to spot and click).',
+              note: 'Tip: drag to orbit and scroll to zoom into the Earth-Hubble system.'
+            },
+            halley: {
+              title: 'Comet 1P/Halley',
+              metrics: [
+                ['Type', 'Periodic comet'],
+                ['Orbit', 'Retrograde ellipse'],
+                ['Period', '~75–76 years'],
+                ['Next perihelion', '2061 (real)']
+              ],
+              desc: 'Famous short-period comet following a highly eccentric retrograde orbit across the Solar System.',
+              note: 'Tip: click directly on the 3D markers or the tabs above to switch.'
+            }
+          }
+        },
+        es: {
+          title: 'Mapa Orbital 3D', sub: '3I/ATLAS • Hubble • Halley', tag: 'Simulador 3D Offline',
+          trails: 'Trayectorias', labels: 'Etiquetas', panel: 'Ficha', exportBtn: 'Descargar HTML',
+          play: 'Pausar / Girar', reset: 'Reiniciar',
+          objs: {
+            atlas: {
+              title: '3I/ATLAS (C/2025 N1)',
+              metrics: [
+                ['Tipo', 'Cometa interestelar'],
+                ['Órbita', 'Hiperbólica (e > 1)'],
+                ['Escala', 'Didáctica / 3D'],
+                ['Origen', 'Extrasolar']
+              ],
+              desc: 'Visitante interestelar detectado por ATLAS. A diferencia de los cometas ligados al Sol, sigue una trayectoria hiperbólica abierta.',
+              note: 'Nota: las escalas y posiciones son ilustrativas para exploración 3D.'
+            },
+            hubble: {
+              title: 'Telescopio Espacial Hubble',
+              metrics: [
+                ['Tipo', 'Observatorio LEO'],
+                ['Órbita', 'Baja terrestre'],
+                ['Período', '~95 min (real)'],
+                ['Rol', 'Imagen UV/Óptica']
+              ],
+              desc: 'Observatorio en órbita baja alrededor de la Tierra (con escala ampliada para facilitar su selección).',
+              note: 'Consejo: arrastra para rotar y usa la rueda para acercarte.'
+            },
+            halley: {
+              title: 'Cometa 1P/Halley',
+              metrics: [
+                ['Tipo', 'Cometa periódico'],
+                ['Órbita', 'Elíptica retrógrada'],
+                ['Período', '~75–76 años'],
+                ['Próximo perihelio', '2061 (real)']
+              ],
+              desc: 'Cometa periódico histórico con órbita elíptica excéntrica y movimiento retrógrado.',
+              note: 'Consejo: haz clic en los marcadores 3D o en las pestañas.'
+            }
+          }
+        }
+      };
+
+      let lang = 'pt', selected = 'atlas', running = true, showTrails = true, showLabels = true;
+      const panel = document.getElementById('panel');
+      const langSelect = document.getElementById('lang-select');
+
+      function renderUI() {
+        const d = UI[lang] || UI.pt;
+        langSelect.value = lang;
+        document.getElementById('ui-title').textContent = d.title;
+        document.getElementById('ui-sub').textContent = d.sub;
+        document.getElementById('ui-tag').textContent = d.tag;
+        document.getElementById('btn-trails').textContent = d.trails;
+        document.getElementById('btn-labels').textContent = d.labels;
+        document.getElementById('btn-panel').textContent = d.panel;
+        document.getElementById('btn-export').textContent = d.exportBtn;
+        document.getElementById('btn-play').textContent = d.play;
+        document.getElementById('btn-reset').textContent = d.reset;
+
+        document.querySelectorAll('.lang-pill').forEach(b => b.classList.toggle('active', b.dataset.lang === lang));
+        document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.obj === selected));
+
+        const info = d.objs[selected];
+        document.getElementById('obj-title').textContent = info.title;
+        document.getElementById('obj-desc').textContent = info.desc;
+        document.getElementById('obj-note').textContent = info.note;
+        document.getElementById('obj-metrics').innerHTML = info.metrics
+          .map(([k, v]) => `<div class="metric"><div class="k">${k}</div><div class="v">${v}</div></div>`)
+          .join('');
+      }
+
+      langSelect.addEventListener('change', e => { lang = e.target.value; renderUI(); });
+      document.querySelectorAll('.lang-pill').forEach(b => b.addEventListener('click', () => { lang = b.dataset.lang; renderUI(); }));
+      document.querySelectorAll('.tab-btn').forEach(b => b.addEventListener('click', () => {
+        selected = b.dataset.obj;
+        panel.classList.remove('collapsed');
+        document.getElementById('btn-panel').classList.add('active');
+        renderUI();
+      }));
+
+      const btnPanel = document.getElementById('btn-panel');
+      btnPanel.addEventListener('click', () => {
+        const c = panel.classList.toggle('collapsed');
+        btnPanel.classList.toggle('active', !c);
+      });
+
+      const btnTrails = document.getElementById('btn-trails');
+      btnTrails.addEventListener('click', () => { showTrails = !showTrails; btnTrails.classList.toggle('active', showTrails); });
+
+      const btnLabels = document.getElementById('btn-labels');
+      btnLabels.addEventListener('click', () => { showLabels = !showLabels; btnLabels.classList.toggle('active', showLabels); });
+
+      const btnPlay = document.getElementById('btn-play');
+      btnPlay.addEventListener('click', () => { running = !running; btnPlay.classList.toggle('active', running); });
+
+      document.getElementById('btn-export').addEventListener('click', () => {
+        const blob = new Blob(['<!DOCTYPE html>\n' + document.documentElement.outerHTML], { type: 'text/html;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'mapa_3d_cometas_3i_atlas_hubble_halley.html';
+        a.click();
+        URL.revokeObjectURL(url);
+      });
+
+      renderUI();
+
+      const wrap = document.getElementById('canvas-wrap');
+      const canvas = document.createElement('canvas');
+      const ctx = canvas.getContext('2d');
+      wrap.appendChild(canvas);
+
+      function resize() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = Math.floor(window.innerWidth * dpr);
+        canvas.height = Math.floor(window.innerHeight * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+      resize();
+      window.addEventListener('resize', resize);
+
+      let yaw = 0.25, pitch = 0.42, zoom = 1.0, dragging = false, px = 0, py = 0;
+      document.getElementById('btn-reset').addEventListener('click', () => { yaw = 0.25; pitch = 0.42; zoom = 1.0; });
+      canvas.addEventListener('pointerdown', e => { dragging = true; px = e.clientX; py = e.clientY; });
+      window.addEventListener('pointerup', () => { dragging = false; });
+      window.addEventListener('pointermove', e => {
+        if (!dragging) return;
+        yaw += (e.clientX - px) * 0.008;
+        pitch = Math.max(-1.1, Math.min(1.1, pitch + (e.clientY - py) * 0.006));
+        px = e.clientX; py = e.clientY;
+      });
+      canvas.addEventListener('wheel', e => {
+        e.preventDefault();
+        zoom = Math.max(0.5, Math.min(2.1, zoom - e.deltaY * 0.001));
+      }, { passive: false });
+
+      const stars = Array.from({ length: 180 }, (_, i) => ({
+        x: ((i * 97) % 1000) / 500 - 1,
+        y: ((i * 173) % 1000) / 500 - 1,
+        z: ((i * 251) % 1000) / 500 - 1,
+        r: 0.9 + (i % 3) * 0.65
+      }));
+
+      function project(x, y, z, w, h) {
+        const cy = Math.cos(yaw), sy = Math.sin(yaw);
+        const cp = Math.cos(pitch), sp = Math.sin(pitch);
+        const x1 = x * cy - z * sy, z1 = x * sy + z * cy;
+        const y2 = y * cp - z1 * sp, z2 = y * sp + z1 * cp + 9.2;
+        const scale = (450 * zoom) / Math.max(1.6, z2);
+        return { sx: w * 0.43 + x1 * scale, sy: h * 0.54 - y2 * scale, scale, z2 };
+      }
+
+      function drawOrbit(pts, color, alpha) {
+        if (!showTrails) return;
+        ctx.strokeStyle = color;
+        ctx.globalAlpha = alpha;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        pts.forEach((p, idx) => {
+          if (idx === 0) ctx.moveTo(p.sx, p.sy); else ctx.lineTo(p.sx, p.sy);
+        });
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
+
+      const hitBoxes = [];
+      canvas.addEventListener('click', e => {
+        const rect = canvas.getBoundingClientRect();
+        const x = e.clientX - rect.left, y = e.clientY - rect.top;
+        for (const hb of hitBoxes) {
+          const dx = x - hb.x, dy = y - hb.y;
+          if (dx * dx + dy * dy <= hb.r * hb.r) {
+            selected = hb.key;
+            panel.classList.remove('collapsed');
+            btnPanel.classList.add('active');
+            renderUI();
+            break;
+          }
+        }
+      });
+
+      function halleyPos(u) {
+        const a = 4.2, e = 0.68;
+        const r = (a * (1 - e * e)) / (1 + e * Math.cos(u));
+        const x = r * Math.cos(u);
+        const z = r * Math.sin(u);
+        const y = Math.sin(u) * 0.85;
+        return { x, y, z };
+      }
+
+      function atlasPos(s) {
+        const x = s * 3.8;
+        const z = 0.22 * x * x - 1.9;
+        const y = s * 0.55;
+        return { x, y, z };
+      }
+
+      let simT = 0.6, last = performance.now();
+      function frame(now) {
+        requestAnimationFrame(frame);
+        const dt = Math.min((now - last) / 1000, 0.05);
+        last = now;
+        if (running) simT += dt * 0.45;
+
+        const w = window.innerWidth, h = window.innerHeight;
+        ctx.clearRect(0, 0, w, h);
+
+        // Estrelas
+        for (const s of stars) {
+          const p = project(s.x * 7.5, s.y * 5.2, s.z * 7.5, w, h);
+          ctx.fillStyle = 'rgba(230,242,255,0.65)';
+          ctx.beginPath(); ctx.arc(p.sx, p.sy, Math.max(0.7, s.r * p.scale * 0.03), 0, Math.PI * 2); ctx.fill();
+        }
+
+        // Sol
+        const sunP = project(0, 0, 0, w, h);
+        const sunR = Math.max(14, sunP.scale * 0.11);
+        const sunGrad = ctx.createRadialGradient(sunP.sx, sunP.sy, sunR * 0.1, sunP.sx, sunP.sy, sunR * 2.4);
+        sunGrad.addColorStop(0, '#fff3b0');
+        sunGrad.addColorStop(0.45, '#ffd166');
+        sunGrad.addColorStop(1, 'rgba(255,209,102,0)');
+        ctx.fillStyle = sunGrad;
+        ctx.beginPath(); ctx.arc(sunP.sx, sunP.sy, sunR * 2.4, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#ffd166';
+        ctx.beginPath(); ctx.arc(sunP.sx, sunP.sy, sunR * 0.72, 0, Math.PI * 2); ctx.fill();
+
+        // Órbita da Terra
+        const earthAngle = simT * 0.45;
+        const ex = Math.cos(earthAngle) * 2.55, ez = Math.sin(earthAngle) * 2.55;
+        const earthOrbitPts = [];
+        for (let i = 0; i <= 72; i++) {
+          const a = (i / 72) * Math.PI * 2;
+          earthOrbitPts.push(project(Math.cos(a) * 2.55, 0, Math.sin(a) * 2.55, w, h));
+        }
+        drawOrbit(earthOrbitPts, '#4ea8de', 0.35);
+
+        // Órbita do Halley
+        const halleyPts = [];
+        for (let i = 0; i <= 96; i++) {
+          const u = (i / 96) * Math.PI * 2;
+          const hp = halleyPos(u);
+          halleyPts.push(project(hp.x, hp.y, hp.z, w, h));
+        }
+        drawOrbit(halleyPts, '#c77dff', 0.52);
+
+        // Trajetória hiperbólica do 3I/ATLAS
+        const atlasPts = [];
+        for (let i = 0; i <= 60; i++) {
+          const s = -1.6 + (i / 60) * 3.2;
+          const ap = atlasPos(s);
+          atlasPts.push(project(ap.x, ap.y, ap.z, w, h));
+        }
+        drawOrbit(atlasPts, '#64dfdf', 0.65);
+
+        // Terra
+        const earthP = project(ex, 0, ez, w, h);
+        const earthR = Math.max(9, earthP.scale * 0.065);
+        ctx.fillStyle = '#3a86ff';
+        ctx.beginPath(); ctx.arc(earthP.sx, earthP.sy, earthR, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = '#90e0ef'; ctx.lineWidth = 1.4; ctx.stroke();
+
+        // Hubble em LEO ao redor da Terra
+        const hAngle = simT * 3.2;
+        const hx = ex + Math.cos(hAngle) * 0.58;
+        const hz = ez + Math.sin(hAngle) * 0.58;
+        const hy = Math.sin(hAngle * 1.4) * 0.22;
+        const hubbleP = project(hx, hy, hz, w, h);
+
+        // Halley atual (retrógrado)
+        const hPos = halleyPos(-simT * 0.55);
+        const halleyP = project(hPos.x, hPos.y, hPos.z, w, h);
+
+        // 3I/ATLAS atual
+        const aParam = Math.sin(simT * 0.42) * 1.35;
+        const aPos = atlasPos(aParam);
+        const atlasP = project(aPos.x, aPos.y, aPos.z, w, h);
+
+        const markers = [
+          { key: 'atlas',  p: atlasP,  color: '#64dfdf', r: 10, label: '3I/ATLAS' },
+          { key: 'hubble', p: hubbleP, color: '#ff8fab', r: 8,  label: 'Hubble' },
+          { key: 'halley', p: halleyP, color: '#c77dff', r: 9,  label: 'Halley' }
+        ].sort((a, b) => b.p.z2 - a.p.z2);
+
+        hitBoxes.length = 0;
+        for (const m of markers) {
+          const isSel = m.key === selected;
+          const r = isSel ? m.r * 1.35 : m.r;
+          const g = ctx.createRadialGradient(m.p.sx, m.p.sy, 1, m.p.sx, m.p.sy, r * 2.4);
+          g.addColorStop(0, m.color);
+          g.addColorStop(1, 'rgba(5,9,20,0)');
+          ctx.fillStyle = g;
+          ctx.beginPath(); ctx.arc(m.p.sx, m.p.sy, r * 2.4, 0, Math.PI * 2); ctx.fill();
+
+          ctx.fillStyle = m.color;
+          ctx.beginPath(); ctx.arc(m.p.sx, m.p.sy, r * 0.72, 0, Math.PI * 2); ctx.fill();
+
+          if (isSel) {
+            ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2;
+            ctx.beginPath(); ctx.arc(m.p.sx, m.p.sy, r * 1.05, 0, Math.PI * 2); ctx.stroke();
+          }
+
+          if (showLabels) {
+            ctx.fillStyle = '#f4f8ff';
+            ctx.font = '700 12px system-ui, sans-serif';
+            ctx.fillText(m.label, m.p.sx + r + 5, m.p.sy + 4);
+          }
+          hitBoxes.push({ key: m.key, x: m.p.sx, y: m.p.sy, r: Math.max(18, r * 1.6) });
+        }
+      }
+      requestAnimationFrame(frame);
+    })();
+  </script>
+</body>
+</html>

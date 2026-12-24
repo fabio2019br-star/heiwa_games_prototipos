@@ -1,0 +1,1001 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>3DGS Spiral Scan — Christmas Tree Simulator</title>
+  <style>
+    :root {
+      --bg: #000000;
+      --panel: rgba(12, 14, 20, 0.78);
+      --border: rgba(255, 255, 255, 0.14);
+      --gold: #f5c35b;
+      --amber: #e29b2d;
+      --emerald: #34d399;
+      --crimson: #e11d48;
+      --text: #f3f5f8;
+      --muted: #9aa5b6;
+    }
+
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      user-select: none;
+      touch-action: none;
+    }
+
+    #main-canvas {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+      cursor: grab;
+    }
+    #main-canvas:active { cursor: grabbing; }
+
+    .glass {
+      background: var(--panel);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+    }
+
+    .mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Top-left telemetry pill */
+    #top-bar {
+      position: fixed;
+      top: 10px;
+      left: 10px;
+      right: 10px;
+      z-index: 20;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 6px;
+      pointer-events: none;
+    }
+
+    .hud-group {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 5px;
+      pointer-events: auto;
+    }
+
+    button {
+      border: 1px solid var(--border);
+      background: rgba(18, 22, 32, 0.85);
+      color: var(--text);
+      border-radius: 9px;
+      padding: 6px 10px;
+      min-height: 34px;
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.14s ease, border-color 0.14s ease, transform 0.08s ease;
+    }
+    button:hover { background: rgba(34, 41, 58, 0.96); border-color: rgba(255, 255, 255, 0.28); }
+    button:active { transform: scale(0.97); }
+    button.active {
+      background: rgba(245, 195, 91, 0.22);
+      border-color: var(--gold);
+      color: #ffe9b8;
+    }
+
+    .telemetry-pill {
+      padding: 6px 10px;
+      font-size: 11px;
+      color: var(--muted);
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+    }
+    .telemetry-pill strong { color: var(--gold); }
+
+    /* PiP inset matching video gold frame */
+    #pip-box {
+      position: fixed;
+      left: 50%;
+      bottom: 66px;
+      transform: translateX(-50%);
+      width: min(300px, 74vw);
+      aspect-ratio: 16 / 10;
+      z-index: 18;
+      padding: 3px;
+      border-radius: 12px;
+      border: 1.5px solid rgba(245, 195, 91, 0.85);
+      background: rgba(8, 10, 14, 0.92);
+      box-shadow: 0 12px 34px rgba(0, 0, 0, 0.82);
+      pointer-events: none;
+      overflow: hidden;
+    }
+    #pip-box.hidden { display: none; }
+    #pip-canvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+      border-radius: 9px;
+      background: #090b10;
+    }
+    #pip-tag {
+      position: absolute;
+      top: 8px;
+      left: 10px;
+      font-size: 9.5px;
+      padding: 2px 6px;
+      border-radius: 6px;
+      background: rgba(0, 0, 0, 0.72);
+      color: var(--gold);
+      letter-spacing: 0.05em;
+    }
+
+    /* Collapsible Inspector */
+    #inspector {
+      position: fixed;
+      top: 56px;
+      right: 10px;
+      width: min(296px, calc(100vw - 20px));
+      max-height: calc(100vh - 220px);
+      overflow-y: auto;
+      z-index: 22;
+      padding: 11px 13px;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+    #inspector.collapsed { display: none; }
+
+    .ctrl { display: flex; flex-direction: column; gap: 3px; }
+    .ctrl-top { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); }
+    .ctrl-top strong { color: var(--text); }
+    input[type="range"] { width: 100%; accent-color: var(--gold); cursor: pointer; }
+
+    .chk-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; font-size: 11px; color: var(--muted); }
+    .chk-grid label {
+      display: flex; align-items: center; gap: 5px;
+      background: rgba(255, 255, 255, 0.04); padding: 5px 7px; border-radius: 8px; cursor: pointer;
+    }
+    .chk-grid input { accent-color: var(--gold); }
+
+    /* Bottom transport bar (0.0s - 10.5s) */
+    #transport {
+      position: fixed;
+      left: 50%;
+      bottom: 10px;
+      transform: translateX(-50%);
+      width: min(680px, calc(100vw - 20px));
+      z-index: 20;
+      padding: 7px 11px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 7px;
+    }
+
+    .speed-group { display: flex; gap: 4px; }
+    .speed-btn { padding: 5px 8px; min-height: 32px; font-size: 11px; }
+
+    /* Touch joystick */
+    #joystick {
+      position: fixed;
+      left: 12px;
+      bottom: 68px;
+      width: 92px;
+      height: 92px;
+      border-radius: 50%;
+      background: rgba(14, 17, 25, 0.65);
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      z-index: 21;
+      display: none;
+      align-items: center;
+      justify-content: center;
+    }
+    #joystick-knob {
+      width: 36px;
+      height: 36px;
+      border-radius: 50%;
+      background: rgba(245, 195, 91, 0.88);
+      border: 2px solid #ffffff;
+      transform: translate(0, 0);
+    }
+    @media (hover: none) and (pointer: coarse) {
+      #joystick { display: flex; }
+      #pip-box { left: auto; right: 10px; transform: none; width: min(195px, 46vw); bottom: 112px; }
+    }
+  </style>
+</head>
+<body>
+  <canvas id="main-canvas"></canvas>
+
+  <!-- Top HUD -->
+  <header id="top-bar">
+    <div class="hud-group">
+      <div class="glass telemetry-pill mono" id="telemetry-pill">
+        <span id="fps-txt">60 FPS</span>
+        <span>•</span>
+        <strong id="splat-txt">0 SPLATS</strong>
+        <span>•</span>
+        <span id="pose-txt">POSE 01/48</span>
+        <span>•</span>
+        <span id="mode-txt">SPIRAL</span>
+      </div>
+      <button class="cam-btn active" data-cam="spiral" id="btn-cam-spiral">Espiral Auto</button>
+      <button class="cam-btn" data-cam="orbit" id="btn-cam-orbit">Órbita</button>
+      <button class="cam-btn" data-cam="follow" id="btn-cam-follow">Seguir Frustum</button>
+      <button class="cam-btn" data-cam="closeup" id="btn-cam-closeup">Detalhe</button>
+      <button class="cam-btn" data-cam="free" id="btn-cam-free">Livre</button>
+    </div>
+
+    <div class="hud-group">
+      <button id="btn-pip" class="active">PiP</button>
+      <button id="btn-audio">🔇 Som</button>
+      <button id="btn-lang" class="mono">PT-PT</button>
+      <button id="btn-hud">HUD</button>
+    </div>
+  </header>
+
+  <!-- PiP Room View Inset -->
+  <div id="pip-box">
+    <canvas id="pip-canvas" width="320" height="200"></canvas>
+    <div id="pip-tag" class="mono">ROOM CAM</div>
+  </div>
+
+  <!-- Collapsible Inspector -->
+  <aside id="inspector" class="glass collapsed">
+    <div class="ctrl">
+      <div class="ctrl-top"><span id="lbl-morph">Morfismo Nuvem ↔ Denso</span><strong class="mono" id="val-morph">52%</strong></div>
+      <input id="rng-morph" type="range" min="0" max="100" step="1" value="52" />
+    </div>
+    <div class="ctrl">
+      <div class="ctrl-top"><span id="lbl-split">Linha de Divisão (Híbrido)</span><strong class="mono" id="val-split">58%</strong></div>
+      <input id="rng-split" type="range" min="0" max="100" step="1" value="58" />
+    </div>
+    <div class="ctrl">
+      <div class="ctrl-top"><span id="lbl-scale">Escala dos Splats</span><strong class="mono" id="val-scale">1.00×</strong></div>
+      <input id="rng-scale" type="range" min="0.5" max="1.9" step="0.05" value="1.0" />
+    </div>
+    <div class="ctrl">
+      <div class="ctrl-top"><span id="lbl-turns">Voltas da Espiral</span><strong class="mono" id="val-turns">2.4</strong></div>
+      <input id="rng-turns" type="range" min="1.2" max="4.0" step="0.1" value="2.4" />
+    </div>
+    <div class="chk-grid">
+      <label><input type="checkbox" id="chk-ribbon" checked /><span id="lbl-ribbon">Trilha Dourada</span></label>
+      <label><input type="checkbox" id="chk-frustum" checked /><span id="lbl-frustum">Frustum 3D</span></label>
+      <label><input type="checkbox" id="chk-lights" checked /><span id="lbl-lights">Luzes Pisca</span></label>
+      <label><input type="checkbox" id="chk-ornaments" checked /><span id="lbl-ornaments">Enfeites</span></label>
+    </div>
+  </aside>
+
+  <!-- Timeline Transport (0.0s - 10.5s) -->
+  <footer id="transport" class="glass">
+    <button id="btn-play" class="active mono" aria-label="Play/Pause">❚❚</button>
+    <input id="rng-time" type="range" min="0" max="10.5" step="0.05" value="3.2" style="flex:1;min-width:120px;" />
+    <span id="txt-time" class="mono" style="font-size:11.5px;min-width:86px;text-align:right;">03.2s / 10.5s</span>
+    <div class="speed-group">
+      <button class="speed-btn mono" data-speed="0.5">0.5×</button>
+      <button class="speed-btn mono active" data-speed="1">1×</button>
+      <button class="speed-btn mono" data-speed="2">2×</button>
+    </div>
+  </footer>
+
+  <!-- Mobile Joystick -->
+  <div id="joystick" aria-label="Joystick">
+    <div id="joystick-knob"></div>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // =====================================================================
+      // 1. Localization (PT-PT default, PT-BR, EN)
+      // =====================================================================
+      const LANGS = ['pt-PT', 'pt-BR', 'en'];
+      const I18N = {
+        'pt-PT': {
+          spiral: 'Espiral Auto', orbit: 'Órbita', follow: 'Seguir Frustum', closeup: 'Detalhe', free: 'Livre',
+          morph: 'Morfismo Nuvem ↔ Denso', split: 'Linha de Divisão (Híbrido)', scale: 'Escala dos Splats',
+          turns: 'Voltas da Espiral', ribbon: 'Trilha Dourada', frustum: 'Frustum 3D', lights: 'Luzes Pisca',
+          ornaments: 'Enfeites', audioMuted: '🔇 Som', audioOn: '🔊 Som', pipTag: 'SALA LIVE'
+        },
+        'pt-BR': {
+          spiral: 'Espiral Auto', orbit: 'Órbita', follow: 'Seguir Frustum', closeup: 'Detalhe', free: 'Livre',
+          morph: 'Morfismo Nuvem ↔ Denso', split: 'Linha de Divisão (Híbrido)', scale: 'Escala dos Splats',
+          turns: 'Voltas da Espiral', ribbon: 'Trilha Dourada', frustum: 'Frustum 3D', lights: 'Luzes Pisca',
+          ornaments: 'Enfeites', audioMuted: '🔇 Som', audioOn: '🔊 Som', pipTag: 'SALA LIVE'
+        },
+        'en': {
+          spiral: 'Spiral Auto', orbit: 'Orbit', follow: 'Frustum Follow', closeup: 'Close-Up', free: 'Free Look',
+          morph: 'Cloud ↔ Dense Morph', split: 'Hybrid Split Line', scale: 'Splat Scale',
+          turns: 'Spiral Turns', ribbon: 'Gold Ribbon', frustum: '3D Frustum', lights: 'Fairy Lights',
+          ornaments: 'Ornaments', audioMuted: '🔇 Audio', audioOn: '🔊 Audio', pipTag: 'ROOM CAM'
+        }
+      };
+      let langIdx = 0;
+
+      // =====================================================================
+      // 2. Simulation State & Optional Web Audio Chime Synth (Muted default)
+      // =====================================================================
+      const state = {
+        duration: 10.5,
+        simTime: 3.2,
+        playing: true,
+        speed: 1.0,
+        camMode: 'spiral',
+        morph: 0.52,
+        splitY: 0.58,
+        splatScale: 1.0,
+        spiralTurns: 2.4,
+        showRibbon: true,
+        showFrustum: true,
+        showLights: true,
+        showOrnaments: true,
+        showPip: true,
+        audioEnabled: false,
+
+        yaw: 0.0,
+        pitch: 0.12,
+        dist: 13.5,
+        freePos: [0, 4.8, 14.5],
+        freeYaw: 0,
+        freePitch: -0.04
+      };
+
+      let audioCtx = null;
+      let lastChimeSec = -1;
+
+      function toggleAudio() {
+        state.audioEnabled = !state.audioEnabled;
+        if (state.audioEnabled && !audioCtx) {
+          const Ctx = window.AudioContext || window.webkitAudioContext;
+          if (Ctx) audioCtx = new Ctx();
+        }
+        if (state.audioEnabled && audioCtx && audioCtx.state === 'suspended') {
+          audioCtx.resume().catch(() => {});
+        }
+        applyLang();
+      }
+
+      function playSparkleChime() {
+        if (!state.audioEnabled || !audioCtx || audioCtx.state !== 'running') return;
+        const notes = [1046.5, 1318.5, 1567.98, 2093.0, 2637.0];
+        const freq = notes[Math.floor(Math.random() * notes.length)];
+        const now = audioCtx.currentTime;
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, now);
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.exponentialRampToValueAtTime(0.032, now + 0.018);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.55);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start(now);
+        osc.stop(now + 0.6);
+      }
+
+      // =====================================================================
+      // 3. Deterministic PRNG & Procedural Soft Radial Splat Sprites
+      // =====================================================================
+      function mulberry32(seed) {
+        let a = seed >>> 0;
+        return function () {
+          a |= 0; a = (a + 0x6d2b79f5) | 0;
+          let t = Math.imul(a ^ (a >>> 15), 1 | a);
+          t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+      }
+      const rng = mulberry32(20261224);
+
+      function makeSprite(rgb, alphaPeak) {
+        const c = document.createElement('canvas');
+        c.width = 32;
+        c.height = 32;
+        const g = c.getContext('2d');
+        const grad = g.createRadialGradient(16, 16, 0.5, 16, 16, 15.5);
+        grad.addColorStop(0, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${alphaPeak})`);
+        grad.addColorStop(0.5, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${alphaPeak * 0.42})`);
+        grad.addColorStop(1, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},0)`);
+        g.fillStyle = grad;
+        g.fillRect(0, 0, 32, 32);
+        return c;
+      }
+
+      const sprites = {
+        pineDark: makeSprite([24, 86, 44], 0.85),
+        pineBright: makeSprite([66, 158, 82], 0.82),
+        pineFrost: makeSprite([178, 214, 184], 0.72),
+        gold: makeSprite([255, 214, 118], 0.96),
+        red: makeSprite([235, 38, 68], 0.95),
+        whiteLight: makeSprite([255, 252, 240], 1.0),
+        silver: makeSprite([224, 232, 242], 0.88)
+      };
+
+      // Build 3D Christmas Tree Gaussian Splats
+      const treeSplats = [];
+      const TREE_H = 9.2;
+      const SPLAT_COUNT = 2600;
+
+      for (let i = 0; i < SPLAT_COUNT; i++) {
+        const hNorm = Math.pow(rng(), 0.82); // 0 bottom, 1 top
+        const y = hNorm * TREE_H;
+        const tierWave = 0.84 + 0.16 * Math.sin(hNorm * Math.PI * 13);
+        const maxR = (1.0 - hNorm * 0.86) * 3.7 * tierWave;
+        const ang = rng() * Math.PI * 2;
+        const rad = Math.sqrt(rng()) * maxR;
+        const x = Math.cos(ang) * rad;
+        const z = Math.sin(ang) * rad;
+
+        const kindRoll = rng();
+        let kind = 'foliage';
+        let sprite = sprites.pineDark;
+        let baseSize = 0.34 + rng() * 0.28;
+
+        if (kindRoll > 0.945 && hNorm > 0.15) {
+          kind = 'ornament';
+          const oRoll = rng();
+          sprite = oRoll < 0.42 ? sprites.red : (oRoll < 0.78 ? sprites.gold : sprites.silver);
+          baseSize = 0.42 + rng() * 0.22;
+        } else if (kindRoll > 0.86) {
+          kind = 'light';
+          sprite = rng() > 0.35 ? sprites.whiteLight : sprites.gold;
+          baseSize = 0.26 + rng() * 0.24;
+        } else {
+          const fRoll = rng();
+          sprite = fRoll < 0.48 ? sprites.pineDark : (fRoll < 0.85 ? sprites.pineBright : sprites.pineFrost);
+        }
+
+        treeSplats.push({
+          x, y, z,
+          driftPhase: rng() * Math.PI * 2,
+          driftAmp: 0.04 + rng() * 0.09,
+          hNorm,
+          kind,
+          sprite,
+          baseSize
+        });
+      }
+
+      // Red bow topper splat cluster
+      const bowSplats = [];
+      for (let i = 0; i < 120; i++) {
+        const a = rng() * Math.PI * 2;
+        const r = 0.15 + rng() * 0.75;
+        bowSplats.push({
+          x: Math.cos(a) * r * 1.15,
+          y: TREE_H + 0.35 + Math.sin(a) * r * 0.55,
+          z: (rng() - 0.5) * 0.55,
+          sprite: rng() > 0.25 ? sprites.red : sprites.gold,
+          baseSize: 0.28 + rng() * 0.2
+        });
+      }
+
+      // =====================================================================
+      // 4. Helical Camera Trajectory (matches video spiral scan)
+      // =====================================================================
+      function evalSpiralPose(u, turns) {
+        const clamped = Math.max(0, Math.min(1, u));
+        const angle = clamped * Math.PI * 2 * turns - 0.6;
+        const radius = 9.4 - Math.sin(clamped * Math.PI) * 2.2;
+        const y = 1.6 + clamped * 7.6;
+        const pos = [Math.cos(angle) * radius, y, Math.sin(angle) * radius];
+        const look = [0, 4.1 + clamped * 1.2, 0];
+        return { pos, look, angle };
+      }
+
+      // =====================================================================
+      // 5. Math & Software 3D Projection
+      // =====================================================================
+      function sub(a, b) { return [a[0] - b[0], a[1] - b[1], a[2] - b[2]]; }
+      function dot(a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+      function cross(a, b) {
+        return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+      }
+      function normalize(v) {
+        const l = Math.hypot(v[0], v[1], v[2]) || 1;
+        return [v[0] / l, v[1] / l, v[2] / l];
+      }
+      function makeLookAt(eye, target) {
+        const z = normalize(sub(eye, target));
+        const x = normalize(cross([0, 1, 0], z));
+        const y = cross(z, x);
+        return { eye, x, y, z };
+      }
+      function project(p, cam, fovPx, w, h) {
+        const d = sub(p, cam.eye);
+        const cx = dot(d, cam.x);
+        const cy = dot(d, cam.y);
+        const cz = -dot(d, cam.z);
+        if (cz <= 0.35) return null;
+        const invZ = fovPx / cz;
+        return { x: w * 0.5 + cx * invZ, y: h * 0.5 - cy * invZ, z: cz, invZ };
+      }
+
+      function drawLine3D(ctx, a, b, cam, fovPx, w, h, color, width) {
+        const pa = project(a, cam, fovPx, w, h);
+        const pb = project(b, cam, fovPx, w, h);
+        if (!pa || !pb) return;
+        ctx.strokeStyle = color;
+        ctx.lineWidth = width;
+        ctx.beginPath();
+        ctx.moveTo(pa.x, pa.y);
+        ctx.lineTo(pb.x, pb.y);
+        ctx.stroke();
+      }
+
+      function drawFrustum3D(ctx, pose, cam, fovPx, w, h) {
+        const forward = normalize(sub(pose.look, pose.pos));
+        const right = normalize(cross(forward, [0, 1, 0]));
+        const up = cross(right, forward);
+
+        const nearD = 0.55, farD = 2.1;
+        const nw = 0.45, nh = 0.3, fw = 1.35, fh = 0.92;
+        const corners = (dist, cw, ch) => {
+          const c = [pose.pos[0] + forward[0] * dist, pose.pos[1] + forward[1] * dist, pose.pos[2] + forward[2] * dist];
+          return [
+            [c[0] - right[0] * cw - up[0] * ch, c[1] - right[1] * cw - up[1] * ch, c[2] - right[2] * cw - up[2] * ch],
+            [c[0] + right[0] * cw - up[0] * ch, c[1] + right[1] * cw - up[1] * ch, c[2] + right[2] * cw - up[2] * ch],
+            [c[0] + right[0] * cw + up[0] * ch, c[1] + right[1] * cw + up[1] * ch, c[2] + right[2] * cw + up[2] * ch],
+            [c[0] - right[0] * cw + up[0] * ch, c[1] - right[1] * cw + up[1] * ch, c[2] - right[2] * cw + up[2] * ch]
+          ];
+        };
+        const nC = corners(nearD, nw, nh);
+        const fC = corners(farD, fw, fh);
+
+        ctx.save();
+        for (let i = 0; i < 4; i++) {
+          const ni = (i + 1) % 4;
+          drawLine3D(ctx, nC[i], nC[ni], cam, fovPx, w, h, 'rgba(245,195,91,0.9)', 1.5);
+          drawLine3D(ctx, fC[i], fC[ni], cam, fovPx, w, h, 'rgba(245,195,91,0.95)', 1.8);
+          drawLine3D(ctx, nC[i], fC[i], cam, fovPx, w, h, 'rgba(245,195,91,0.75)', 1.3);
+        }
+        // Up-vector indicator from top center of frustum
+        const topMid = [
+          (fC[2][0] + fC[3][0]) * 0.5,
+          (fC[2][1] + fC[3][1]) * 0.5,
+          (fC[2][2] + fC[3][2]) * 0.5
+        ];
+        const upTip = [topMid[0] + up[0] * 1.15, topMid[1] + up[1] * 1.15, topMid[2] + up[2] * 1.15];
+        drawLine3D(ctx, topMid, upTip, cam, fovPx, w, h, '#34d399', 2.4);
+        ctx.restore();
+      }
+
+      // =====================================================================
+      // 6. Canvases & UI Controls
+      // =====================================================================
+      const canvas = document.getElementById('main-canvas');
+      const ctx = canvas.getContext('2d');
+      const pipCanvas = document.getElementById('pip-canvas');
+      const pipCtx = pipCanvas.getContext('2d');
+      const pipBox = document.getElementById('pip-box');
+      const pipTag = document.getElementById('pip-tag');
+
+      let viewW = window.innerWidth;
+      let viewH = window.innerHeight;
+      let dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+      function resize() {
+        viewW = window.innerWidth;
+        viewH = window.innerHeight;
+        dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = Math.floor(viewW * dpr);
+        canvas.height = Math.floor(viewH * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+      window.addEventListener('resize', resize);
+      resize();
+
+      const el = {
+        fpsTxt: document.getElementById('fps-txt'),
+        splatTxt: document.getElementById('splat-txt'),
+        poseTxt: document.getElementById('pose-txt'),
+        modeTxt: document.getElementById('mode-txt'),
+        btnPlay: document.getElementById('btn-play'),
+        rngTime: document.getElementById('rng-time'),
+        txtTime: document.getElementById('txt-time'),
+        btnPip: document.getElementById('btn-pip'),
+        btnAudio: document.getElementById('btn-audio'),
+        btnLang: document.getElementById('btn-lang'),
+        btnHud: document.getElementById('btn-hud'),
+        inspector: document.getElementById('inspector'),
+        rngMorph: document.getElementById('rng-morph'),
+        rngSplit: document.getElementById('rng-split'),
+        rngScale: document.getElementById('rng-scale'),
+        rngTurns: document.getElementById('rng-turns'),
+        valMorph: document.getElementById('val-morph'),
+        valSplit: document.getElementById('val-split'),
+        valScale: document.getElementById('val-scale'),
+        valTurns: document.getElementById('val-turns'),
+        chkRibbon: document.getElementById('chk-ribbon'),
+        chkFrustum: document.getElementById('chk-frustum'),
+        chkLights: document.getElementById('chk-lights'),
+        chkOrnaments: document.getElementById('chk-ornaments')
+      };
+
+      function applyLang() {
+        const t = I18N[LANGS[langIdx]];
+        el.btnLang.textContent = LANGS[langIdx];
+        document.getElementById('btn-cam-spiral').textContent = t.spiral;
+        document.getElementById('btn-cam-orbit').textContent = t.orbit;
+        document.getElementById('btn-cam-follow').textContent = t.follow;
+        document.getElementById('btn-cam-closeup').textContent = t.closeup;
+        document.getElementById('btn-cam-free').textContent = t.free;
+        document.getElementById('lbl-morph').textContent = t.morph;
+        document.getElementById('lbl-split').textContent = t.split;
+        document.getElementById('lbl-scale').textContent = t.scale;
+        document.getElementById('lbl-turns').textContent = t.turns;
+        document.getElementById('lbl-ribbon').textContent = t.ribbon;
+        document.getElementById('lbl-frustum').textContent = t.frustum;
+        document.getElementById('lbl-lights').textContent = t.lights;
+        document.getElementById('lbl-ornaments').textContent = t.ornaments;
+        el.btnAudio.textContent = state.audioEnabled ? t.audioOn : t.audioMuted;
+        pipTag.textContent = t.pipTag;
+      }
+
+      document.querySelectorAll('.cam-btn').forEach((b) => {
+        b.addEventListener('click', () => {
+          state.camMode = b.dataset.cam;
+          document.querySelectorAll('.cam-btn').forEach((x) => x.classList.toggle('active', x === b));
+          el.modeTxt.textContent = state.camMode.toUpperCase();
+          if (state.camMode === 'free') {
+            const pose = evalSpiralPose(state.simTime / state.duration, state.spiralTurns);
+            state.freePos = [...pose.pos];
+          }
+        });
+      });
+
+      document.querySelectorAll('.speed-btn').forEach((b) => {
+        b.addEventListener('click', () => {
+          state.speed = Number(b.dataset.speed);
+          document.querySelectorAll('.speed-btn').forEach((x) => x.classList.toggle('active', x === b));
+        });
+      });
+
+      el.btnPlay.addEventListener('click', () => {
+        state.playing = !state.playing;
+        el.btnPlay.textContent = state.playing ? '❚❚' : '▶';
+        el.btnPlay.classList.toggle('active', state.playing);
+      });
+
+      el.rngTime.addEventListener('input', (e) => { state.simTime = Number(e.target.value); });
+      el.btnPip.addEventListener('click', () => {
+        state.showPip = !state.showPip;
+        el.btnPip.classList.toggle('active', state.showPip);
+        pipBox.classList.toggle('hidden', !state.showPip);
+      });
+      el.btnAudio.addEventListener('click', toggleAudio);
+      el.btnLang.addEventListener('click', () => { langIdx = (langIdx + 1) % LANGS.length; applyLang(); });
+      el.btnHud.addEventListener('click', () => { el.inspector.classList.toggle('collapsed'); });
+
+      el.rngMorph.addEventListener('input', (e) => { state.morph = Number(e.target.value) / 100; el.valMorph.textContent = `${e.target.value}%`; });
+      el.rngSplit.addEventListener('input', (e) => { state.splitY = Number(e.target.value) / 100; el.valSplit.textContent = `${e.target.value}%`; });
+      el.rngScale.addEventListener('input', (e) => { state.splatScale = Number(e.target.value); el.valScale.textContent = `${state.splatScale.toFixed(2)}×`; });
+      el.rngTurns.addEventListener('input', (e) => { state.spiralTurns = Number(e.target.value); el.valTurns.textContent = state.spiralTurns.toFixed(1); });
+
+      el.chkRibbon.addEventListener('change', (e) => { state.showRibbon = e.target.checked; });
+      el.chkFrustum.addEventListener('change', (e) => { state.showFrustum = e.target.checked; });
+      el.chkLights.addEventListener('change', (e) => { state.showLights = e.target.checked; });
+      el.chkOrnaments.addEventListener('change', (e) => { state.showOrnaments = e.target.checked; });
+
+      // Pointer drag & wheel
+      let dragging = false, lx = 0, ly = 0;
+      canvas.addEventListener('pointerdown', (e) => { dragging = true; lx = e.clientX; ly = e.clientY; });
+      window.addEventListener('pointermove', (e) => {
+        if (!dragging) return;
+        const dx = e.clientX - lx, dy = e.clientY - ly;
+        lx = e.clientX; ly = e.clientY;
+        if (state.camMode === 'free') {
+          state.freeYaw -= dx * 0.005;
+          state.freePitch = Math.max(-0.8, Math.min(0.8, state.freePitch - dy * 0.005));
+        } else {
+          state.yaw -= dx * 0.006;
+          state.pitch = Math.max(-0.35, Math.min(0.95, state.pitch + dy * 0.006));
+        }
+      });
+      window.addEventListener('pointerup', () => { dragging = false; });
+      canvas.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        state.dist = Math.max(4.5, Math.min(24, state.dist + e.deltaY * 0.014));
+      }, { passive: false });
+
+      // Keyboard WASD / Arrows
+      const keys = {};
+      window.addEventListener('keydown', (e) => { keys[e.code] = true; });
+      window.addEventListener('keyup', (e) => { keys[e.code] = false; });
+
+      // Touch Joystick
+      const joy = document.getElementById('joystick');
+      const knob = document.getElementById('joystick-knob');
+      let joyActive = false, joyVec = { x: 0, y: 0 };
+      joy.addEventListener('touchstart', (e) => { e.stopPropagation(); joyActive = true; }, { passive: false });
+      joy.addEventListener('touchmove', (e) => {
+        e.stopPropagation();
+        if (!joyActive) return;
+        const t = e.touches[0], r = joy.getBoundingClientRect();
+        let dx = t.clientX - (r.left + r.width / 2);
+        let dy = t.clientY - (r.top + r.height / 2);
+        const maxR = 30, d = Math.hypot(dx, dy);
+        if (d > maxR) { dx = (dx / d) * maxR; dy = (dy / d) * maxR; }
+        knob.style.transform = `translate(${dx}px, ${dy}px)`;
+        joyVec.x = dx / maxR; joyVec.y = dy / maxR;
+      }, { passive: false });
+      const endJoy = () => { joyActive = false; joyVec = { x: 0, y: 0 }; knob.style.transform = 'translate(0,0)'; };
+      joy.addEventListener('touchend', endJoy);
+      joy.addEventListener('touchcancel', endJoy);
+
+      // =====================================================================
+      // 7. Scene & PiP Renderers
+      // =====================================================================
+      function renderTreeScene(ctx, w, h, cam, tSec, uNow, isPip) {
+        ctx.fillStyle = '#000000';
+        ctx.fillRect(0, 0, w, h);
+
+        const fovPx = Math.min(w, h) * (isPip ? 0.72 : 0.92);
+        const stride = isPip ? 3 : 1;
+        const projected = [];
+
+        for (let i = 0; i < treeSplats.length; i += stride) {
+          const s = treeSplats[i];
+          if (s.kind === 'light' && !state.showLights) continue;
+          if (s.kind === 'ornament' && !state.showOrnaments) continue;
+
+          // Hybrid upper sparse/drift vs lower dense morph
+          const isUpper = s.hNorm > state.splitY;
+          const localMorph = isUpper ? state.morph * 0.45 : Math.min(1, state.morph + 0.35);
+          const drift = (1 - localMorph) * s.driftAmp;
+          const px = s.x + Math.cos(tSec * 1.4 + s.driftPhase) * drift;
+          const py = s.y + Math.sin(tSec * 1.1 + s.driftPhase) * drift * 0.6;
+          const pz = s.z + Math.sin(tSec * 1.3 + s.driftPhase) * drift;
+
+          const pr = project([px, py, pz], cam, fovPx, w, h);
+          if (!pr) continue;
+
+          let sizeMult = state.splatScale * (0.52 + localMorph * 0.78);
+          if (s.kind === 'light') {
+            sizeMult *= 0.8 + 0.45 * Math.sin(tSec * 5.0 + s.driftPhase * 3.0);
+          }
+
+          projected.push({
+            pr,
+            sprite: s.sprite,
+            rad: Math.max(1.5, Math.min(34, pr.invZ * s.baseSize * sizeMult * 1.45)),
+            alpha: s.kind === 'light' ? 0.95 : (0.35 + localMorph * 0.55)
+          });
+        }
+
+        // Bow topper splats
+        for (let i = 0; i < bowSplats.length; i += (isPip ? 2 : 1)) {
+          const b = bowSplats[i];
+          const pr = project([b.x, b.y, b.z], cam, fovPx, w, h);
+          if (!pr) continue;
+          projected.push({
+            pr,
+            sprite: b.sprite,
+            rad: Math.max(2, Math.min(24, pr.invZ * b.baseSize * 1.4)),
+            alpha: 0.92
+          });
+        }
+
+        projected.sort((a, b) => b.pr.z - a.pr.z);
+
+        for (let i = 0; i < projected.length; i++) {
+          const item = projected[i];
+          ctx.globalAlpha = item.alpha;
+          const d = item.rad * 2;
+          ctx.drawImage(item.sprite, item.pr.x - item.rad, item.pr.y - item.rad, d, d);
+        }
+        ctx.globalAlpha = 1;
+
+        // Golden helical trajectory ribbon
+        if (state.showRibbon && !isPip) {
+          const segs = 140;
+          ctx.save();
+          ctx.strokeStyle = 'rgba(245, 195, 91, 0.85)';
+          ctx.lineWidth = 2.0;
+          ctx.beginPath();
+          let started = false;
+          for (let i = 0; i <= segs; i++) {
+            const u = i / segs;
+            const pose = evalSpiralPose(u, state.spiralTurns);
+            const pr = project(pose.pos, cam, fovPx, w, h);
+            if (!pr) { started = false; continue; }
+            if (!started) { ctx.moveTo(pr.x, pr.y); started = true; }
+            else ctx.lineTo(pr.x, pr.y);
+          }
+          ctx.stroke();
+
+          // Keyframe pose dots
+          for (let k = 0; k < 24; k++) {
+            const pose = evalSpiralPose(k / 23, state.spiralTurns);
+            const pr = project(pose.pos, cam, fovPx, w, h);
+            if (!pr) continue;
+            ctx.fillStyle = k / 23 <= uNow ? '#ffe9b8' : 'rgba(245,195,91,0.45)';
+            ctx.beginPath();
+            ctx.arc(pr.x, pr.y, 2.5, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.restore();
+        }
+
+        // Camera Frustum with up-vector indicator
+        const activePose = evalSpiralPose(uNow, state.spiralTurns);
+        if (state.showFrustum && !isPip) {
+          drawFrustum3D(ctx, activePose, cam, fovPx, w, h);
+        }
+      }
+
+      function renderPipRoom(ctx, w, h, pose, tSec) {
+        // Warm living-room backdrop
+        const bg = ctx.createLinearGradient(0, 0, 0, h);
+        bg.addColorStop(0, '#141112');
+        bg.addColorStop(0.62, '#241c19');
+        bg.addColorStop(1, '#32241a');
+        ctx.fillStyle = bg;
+        ctx.fillRect(0, 0, w, h);
+
+        // Curtains on left & right
+        ctx.fillStyle = 'rgba(226, 214, 198, 0.22)';
+        ctx.fillRect(0, 0, w * 0.14, h * 0.72);
+        ctx.fillRect(w * 0.86, 0, w * 0.14, h * 0.72);
+
+        // Perspective floor tiles
+        const horizon = h * 0.68;
+        ctx.strokeStyle = 'rgba(245, 195, 91, 0.22)';
+        ctx.lineWidth = 1;
+        for (let i = -5; i <= 5; i++) {
+          ctx.beginPath();
+          ctx.moveTo(w * 0.5 + i * 18, horizon);
+          ctx.lineTo(w * 0.5 + i * 56, h);
+          ctx.stroke();
+        }
+
+        // Gifts around tree base
+        const giftColors = ['#e11d48', '#f5c35b', '#10b981'];
+        for (let g = 0; g < 3; g++) {
+          const gx = w * 0.5 + (g - 1) * 28 + Math.sin(pose.angle) * 10;
+          const gy = horizon - 4 + (g % 2) * 5;
+          ctx.fillStyle = giftColors[g];
+          ctx.fillRect(gx - 10, gy - 12, 20, 16);
+          ctx.fillStyle = '#fef08a';
+          ctx.fillRect(gx - 2, gy - 12, 4, 16);
+        }
+
+        // Mini tree silhouette + warm fairy lights in room view
+        const treeCenterX = w * 0.5 - Math.sin(pose.angle) * 18;
+        ctx.fillStyle = '#0f3b1e';
+        ctx.beginPath();
+        ctx.moveTo(treeCenterX, h * 0.08);
+        ctx.lineTo(treeCenterX - 54, horizon - 2);
+        ctx.lineTo(treeCenterX + 54, horizon - 2);
+        ctx.closePath();
+        ctx.fill();
+
+        for (let l = 0; l < 22; l++) {
+          const frac = (l + 1) / 23;
+          const ly = h * 0.12 + frac * (horizon - h * 0.16);
+          const lx = treeCenterX + Math.sin(l * 2.1 + pose.angle) * (frac * 42);
+          ctx.fillStyle = l % 3 === 0 ? '#fde047' : '#ffffff';
+          ctx.globalAlpha = 0.65 + 0.35 * Math.sin(tSec * 6 + l);
+          ctx.beginPath();
+          ctx.arc(lx, ly, 2.2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.globalAlpha = 1;
+      }
+
+      // =====================================================================
+      // 8. Main Animation Loop
+      // =====================================================================
+      let lastNow = performance.now();
+      let fpsAccum = 0, fpsFrames = 0;
+      applyLang();
+
+      function loop(now) {
+        const dt = Math.min(0.05, (now - lastNow) / 1000);
+        lastNow = now;
+        const tSec = now * 0.001;
+
+        fpsAccum += dt; fpsFrames++;
+        if (fpsAccum >= 0.5) {
+          el.fpsTxt.textContent = `${Math.round(fpsFrames / fpsAccum)} FPS`;
+          fpsAccum = 0; fpsFrames = 0;
+        }
+
+        if (state.playing) {
+          state.simTime = (state.simTime + dt * state.speed) % state.duration;
+          el.rngTime.value = state.simTime.toFixed(2);
+        }
+        el.txtTime.textContent = `${state.simTime.toFixed(1).padStart(4, '0')}s / 10.5s`;
+
+        const chimeBucket = Math.floor(state.simTime * 2.4);
+        if (state.playing && chimeBucket !== lastChimeSec) {
+          lastChimeSec = chimeBucket;
+          playSparkleChime();
+        }
+
+        // Free look WASD / joystick
+        const spd = 7.5 * dt;
+        const fwdX = Math.sin(state.freeYaw), fwdZ = -Math.cos(state.freeYaw);
+        const rgtX = Math.cos(state.freeYaw), rgtZ = Math.sin(state.freeYaw);
+        if (keys['KeyW'] || keys['ArrowUp']) { state.freePos[0] += fwdX * spd; state.freePos[2] += fwdZ * spd; }
+        if (keys['KeyS'] || keys['ArrowDown']) { state.freePos[0] -= fwdX * spd; state.freePos[2] -= fwdZ * spd; }
+        if (keys['KeyD'] || keys['ArrowRight']) { state.freePos[0] += rgtX * spd; state.freePos[2] += rgtZ * spd; }
+        if (keys['KeyA'] || keys['ArrowLeft']) { state.freePos[0] -= rgtX * spd; state.freePos[2] -= rgtZ * spd; }
+        if (Math.abs(joyVec.x) > 0.04 || Math.abs(joyVec.y) > 0.04) {
+          state.freePos[0] += (rgtX * joyVec.x - fwdX * joyVec.y) * spd;
+          state.freePos[2] += (rgtZ * joyVec.x - fwdZ * joyVec.y) * spd;
+        }
+
+        const uNow = state.simTime / state.duration;
+        const pose = evalSpiralPose(uNow, state.spiralTurns);
+        const poseIdx = Math.max(1, Math.min(48, Math.round(uNow * 47) + 1));
+        el.poseTxt.textContent = `POSE ${String(poseIdx).padStart(2, '0')}/48`;
+        el.splatTxt.textContent = `${(treeSplats.length + bowSplats.length).toLocaleString()} SPLATS`;
+
+        // Camera selection
+        let cam;
+        if (state.camMode === 'spiral') {
+          cam = makeLookAt(
+            [pose.pos[0] * 1.18 + Math.sin(state.yaw) * 4, pose.pos[1] + 0.8 + state.pitch * 3, pose.pos[2] * 1.18 + Math.cos(state.yaw) * 4],
+            [0, 4.4, 0]
+          );
+        } else if (state.camMode === 'orbit') {
+          const ang = state.yaw + tSec * 0.25;
+          cam = makeLookAt(
+            [Math.cos(ang) * state.dist, 5.2 + state.pitch * 6.5, Math.sin(ang) * state.dist],
+            [0, 4.5, 0]
+          );
+        } else if (state.camMode === 'follow') {
+          const back = normalize(sub(pose.pos, pose.look));
+          cam = makeLookAt(
+            [pose.pos[0] + back[0] * 4.5, pose.pos[1] + 1.4, pose.pos[2] + back[2] * 4.5],
+            pose.look
+          );
+        } else if (state.camMode === 'closeup') {
+          const ang = state.yaw + 0.6;
+          cam = makeLookAt(
+            [Math.cos(ang) * 6.4, 6.2 + state.pitch * 2.5, Math.sin(ang) * 6.4],
+            [0, 6.2, 0]
+          );
+        } else {
+          cam = makeLookAt(
+            state.freePos,
+            [
+              state.freePos[0] + Math.sin(state.freeYaw) * 12,
+              state.freePos[1] + Math.sin(state.freePitch) * 12,
+              state.freePos[2] - Math.cos(state.freeYaw) * 12
+            ]
+          );
+        }
+
+        renderTreeScene(ctx, viewW, viewH, cam, tSec, uNow, false);
+
+        if (state.showPip) {
+          renderPipRoom(pipCtx, pipCanvas.width, pipCanvas.height, pose, tSec);
+        }
+
+        requestAnimationFrame(loop);
+      }
+
+      requestAnimationFrame(loop);
+    })();
+  </script>
+</body>
+</html>

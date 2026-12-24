@@ -1,0 +1,931 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Simulador de Telemetria e Sonificação de Bando</title>
+    <!-- Tailwind CSS para estilização responsiva e limpa -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Fontes: Inter para UI e JetBrains Mono para telemetria -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+    <style>
+        * {
+            box-sizing: border-box;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #0b1120;
+            font-family: 'Inter', sans-serif;
+            color: #e2e8f0;
+        }
+        .font-mono-hud {
+            font-family: 'JetBrains Mono', monospace;
+        }
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+            touch-action: none;
+        }
+        /* Estilização personalizada dos sliders */
+        input[type="range"] {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 100%;
+            height: 4px;
+            background: rgba(148, 163, 184, 0.25);
+            border-radius: 9999px;
+            outline: none;
+        }
+        input[type="range"]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 14px;
+            height: 14px;
+            border-radius: 50%;
+            background: #38bdf8;
+            border: 2px solid #0f172a;
+            cursor: pointer;
+            transition: transform 0.15s ease, background-color 0.15s ease;
+        }
+        input[type="range"]::-webkit-slider-thumb:hover {
+            transform: scale(1.15);
+            background: #7dd3fc;
+        }
+        input[type="range"]::-moz-range-thumb {
+            width: 14px;
+            height: 14px;
+            border-radius: 50%;
+            background: #38bdf8;
+            border: 2px solid #0f172a;
+            cursor: pointer;
+        }
+        /* Barra de deslocamento discreta no painel */
+        .hud-scroll::-webkit-scrollbar {
+            width: 5px;
+        }
+        .hud-scroll::-webkit-scrollbar-track {
+            background: transparent;
+        }
+        .hud-scroll::-webkit-scrollbar-thumb {
+            background: rgba(148, 163, 184, 0.3);
+            border-radius: 9999px;
+        }
+        /* Vidro translúcido para o HUD */
+        .glass-panel {
+            background: rgba(11, 17, 32, 0.78);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(148, 163, 184, 0.2);
+        }
+        .toast-enter {
+            animation: toastFade 2.6s ease forwards;
+        }
+        @keyframes toastFade {
+            0% { opacity: 0; transform: translate(-50%, 10px); }
+            12% { opacity: 1; transform: translate(-50%, 0); }
+            85% { opacity: 1; transform: translate(-50%, 0); }
+            100% { opacity: 0; transform: translate(-50%, -8px); }
+        }
+    </style>
+</head>
+<body class="relative w-full h-full">
+
+    <!-- Canvas Principal em Ecrã Inteiro -->
+    <canvas id="simCanvas"></canvas>
+
+    <!-- Cabeçalho HUD Minimalista (Canto Superior Esquerdo) -->
+    <div class="fixed top-4 left-4 z-20 pointer-events-none flex flex-col gap-1">
+        <div class="flex items-center gap-2">
+            <span class="inline-block w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+            <h1 class="font-mono-hud text-xs sm:text-sm font-semibold tracking-widest uppercase text-slate-100">
+                SISTEMA DE TELEMETRIA AVIÁRIA
+            </h1>
+        </div>
+        <div class="font-mono-hud text-[10px] sm:text-xs text-sky-300/80 tracking-wide flex flex-wrap gap-x-3 gap-y-0.5">
+            <span id="hudCount">ALVOS: 32</span>
+            <span id="hudTracked">RASTREADOS: 0</span>
+            <span id="hudLinks">LIGAÇÕES: 0</span>
+            <span id="hudFps">FPS: 60</span>
+        </div>
+    </div>
+
+    <!-- Botões Rápidos no Canto Superior Direito -->
+    <div class="fixed top-4 right-4 z-30 flex items-center gap-2">
+        <button id="btnAudioQuick" type="button"
+            class="glass-panel font-mono-hud text-[11px] sm:text-xs px-3 py-2 rounded-lg flex items-center gap-1.5 text-slate-200 hover:border-sky-400/60 hover:text-white transition cursor-pointer">
+            <span id="audioDot" class="w-2 h-2 rounded-full bg-slate-500"></span>
+            <span id="audioLabelQuick">Áudio: OFF</span>
+        </button>
+        <button id="btnTogglePanel" type="button"
+            class="glass-panel font-mono-hud text-[11px] sm:text-xs px-3 py-2 rounded-lg text-slate-200 hover:border-sky-400/60 hover:text-white transition cursor-pointer flex items-center gap-1.5">
+            <svg xmlns="http://www.w3.org/2000/svg" class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="4" y1="21" x2="4" y2="14"></line><line x1="4" y1="10" x2="4" y2="3"></line>
+                <line x1="12" y1="21" x2="12" y2="12"></line><line x1="12" y1="8" x2="12" y2="3"></line>
+                <line x1="20" y1="21" x2="20" y2="16"></line><line x1="20" y1="12" x2="20" y2="3"></line>
+                <line x1="1" y1="14" x2="7" y2="14"></line><line x1="9" y1="8" x2="15" y2="8"></line>
+                <line x1="17" y1="16" x2="23" y2="16"></line>
+            </svg>
+            <span class="hidden sm:inline">Controlos</span>
+        </button>
+    </div>
+
+    <!-- Painel de Controlo Colapsável -->
+    <aside id="controlPanel"
+        class="fixed top-16 right-4 z-30 w-[calc(100vw-2rem)] sm:w-80 max-h-[calc(100vh-5.5rem)] overflow-y-auto hud-scroll glass-panel rounded-xl p-4 shadow-2xl transition-all duration-200 origin-top-right">
+        
+        <div class="flex items-center justify-between pb-3 mb-3 border-b border-slate-700/60">
+            <span class="font-mono-hud text-xs font-semibold tracking-wider uppercase text-sky-300">Painel de Controlo</span>
+            <button id="btnPlayPause" type="button"
+                class="font-mono-hud text-[11px] px-2.5 py-1 rounded-md bg-sky-500/20 text-sky-300 border border-sky-400/40 hover:bg-sky-500/30 transition cursor-pointer">
+                Pausar
+            </button>
+        </div>
+
+        <!-- Secção: Áudio e Sonificação -->
+        <div class="space-y-3 pb-3 mb-3 border-b border-slate-700/60">
+            <div class="flex items-center justify-between">
+                <span class="text-xs font-medium text-slate-300">Sonificação (Web Audio)</span>
+                <label class="relative inline-flex items-center cursor-pointer">
+                    <input type="checkbox" id="chkAudio" class="sr-only peer">
+                    <div class="w-9 h-5 bg-slate-700 rounded-full peer peer-checked:bg-emerald-500 transition-colors after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:after:translate-x-4"></div>
+                </label>
+            </div>
+            <div>
+                <div class="flex justify-between text-[11px] mb-1">
+                    <span class="text-slate-400">Volume</span>
+                    <span id="valVolume" class="font-mono-hud text-sky-300">45%</span>
+                </div>
+                <input type="range" id="rngVolume" min="0" max="100" value="45">
+            </div>
+            <div>
+                <label for="selScale" class="block text-[11px] text-slate-400 mb-1">Escala Musical</label>
+                <select id="selScale"
+                    class="w-full font-mono-hud text-xs bg-slate-900/80 border border-slate-600/60 rounded-lg px-2.5 py-1.5 text-slate-200 focus:outline-none focus:border-sky-400">
+                    <option value="video">Mi Maior / Vídeo (G#4, F#4, E4, C#4, D3, B3)</option>
+                    <option value="pentatonic">Pentatónica Menor (E3–B4)</option>
+                    <option value="dorian">Dórico Atmosférico (D3–A4)</option>
+                    <option value="chromatic">Cromática Completa (C3–G#4)</option>
+                </select>
+            </div>
+        </div>
+
+        <!-- Secção: Parâmetros do Bando -->
+        <div class="space-y-3 pb-3 mb-3 border-b border-slate-700/60">
+            <div>
+                <div class="flex justify-between text-[11px] mb-1">
+                    <span class="text-slate-400">Tamanho do Bando</span>
+                    <span id="valFlockSize" class="font-mono-hud text-sky-300">34</span>
+                </div>
+                <input type="range" id="rngFlockSize" min="10" max="80" value="34">
+            </div>
+            <div>
+                <div class="flex justify-between text-[11px] mb-1">
+                    <span class="text-slate-400">Distância de Ligação</span>
+                    <span id="valConnDist" class="font-mono-hud text-sky-300">135 px</span>
+                </div>
+                <input type="range" id="rngConnDist" min="40" max="260" value="135">
+            </div>
+            <div>
+                <div class="flex justify-between text-[11px] mb-1">
+                    <span class="text-slate-400">Densidade de Rastreamento</span>
+                    <span id="valTrackDensity" class="font-mono-hud text-sky-300">60%</span>
+                </div>
+                <input type="range" id="rngTrackDensity" min="10" max="100" value="60">
+            </div>
+            <div>
+                <label for="selPointerMode" class="block text-[11px] text-slate-400 mb-1">Interação (Rato / Toque)</label>
+                <select id="selPointerMode"
+                    class="w-full font-mono-hud text-xs bg-slate-900/80 border border-slate-600/60 rounded-lg px-2.5 py-1.5 text-slate-200 focus:outline-none focus:border-sky-400">
+                    <option value="attract">Atrair Bando</option>
+                    <option value="repel">Dispersar Bando</option>
+                    <option value="off">Desativada</option>
+                </select>
+            </div>
+        </div>
+
+        <!-- Secção: Camadas Visuais -->
+        <div class="space-y-2 pb-3 mb-3 border-b border-slate-700/60">
+            <span class="block text-[11px] font-medium text-slate-300 mb-1">Camadas de Telemetria</span>
+            <label class="flex items-center justify-between text-xs text-slate-300 cursor-pointer">
+                <span>Caixas de Enquadramento</span>
+                <input type="checkbox" id="chkBoxes" checked class="accent-sky-400 w-4 h-4 rounded">
+            </label>
+            <label class="flex items-center justify-between text-xs text-slate-300 cursor-pointer">
+                <span>Linhas de Rede</span>
+                <input type="checkbox" id="chkLines" checked class="accent-sky-400 w-4 h-4 rounded">
+            </label>
+            <label class="flex items-center justify-between text-xs text-slate-300 cursor-pointer">
+                <span>Etiquetas (Notas / dB)</span>
+                <input type="checkbox" id="chkLabels" checked class="accent-sky-400 w-4 h-4 rounded">
+            </label>
+            <label class="flex items-center justify-between text-xs text-slate-300 cursor-pointer">
+                <span>Paisagem de Montanhas</span>
+                <input type="checkbox" id="chkMountains" checked class="accent-sky-400 w-4 h-4 rounded">
+            </label>
+        </div>
+
+        <!-- Ações -->
+        <div class="grid grid-cols-2 gap-2">
+            <button id="btnReset" type="button"
+                class="font-mono-hud text-[11px] py-2 px-3 rounded-lg bg-slate-800/90 border border-slate-600/60 text-slate-200 hover:border-slate-400 hover:text-white transition cursor-pointer">
+                Reiniciar Bando
+            </button>
+            <button id="btnDownload" type="button"
+                class="font-mono-hud text-[11px] py-2 px-3 rounded-lg bg-emerald-500/20 border border-emerald-400/50 text-emerald-300 hover:bg-emerald-500/30 hover:text-emerald-200 transition cursor-pointer">
+                Transferir HTML
+            </button>
+        </div>
+    </aside>
+
+    <!-- Dica Discreta Inferior -->
+    <div class="fixed bottom-3 left-4 z-20 pointer-events-none font-mono-hud text-[10px] text-slate-300/60 tracking-wide">
+        Mova o rato ou toque no ecrã para influenciar o bando · Ative o áudio para sonificação
+    </div>
+
+    <!-- Contentor para Notificações (Toast) -->
+    <div id="toastContainer" class="fixed bottom-8 left-1/2 z-50 pointer-events-none"></div>
+
+    <script>
+        (function () {
+            'use strict';
+
+            /* -------------------------------------------------------------
+               1. REFERÊNCIAS DO DOM E ESTADO DA APLICAÇÃO
+            ------------------------------------------------------------- */
+            const canvas = document.getElementById('simCanvas');
+            const ctx = canvas.getContext('2d');
+
+            const ui = {
+                hudCount: document.getElementById('hudCount'),
+                hudTracked: document.getElementById('hudTracked'),
+                hudLinks: document.getElementById('hudLinks'),
+                hudFps: document.getElementById('hudFps'),
+                btnAudioQuick: document.getElementById('btnAudioQuick'),
+                audioDot: document.getElementById('audioDot'),
+                audioLabelQuick: document.getElementById('audioLabelQuick'),
+                btnTogglePanel: document.getElementById('btnTogglePanel'),
+                controlPanel: document.getElementById('controlPanel'),
+                btnPlayPause: document.getElementById('btnPlayPause'),
+                chkAudio: document.getElementById('chkAudio'),
+                rngVolume: document.getElementById('rngVolume'),
+                valVolume: document.getElementById('valVolume'),
+                selScale: document.getElementById('selScale'),
+                rngFlockSize: document.getElementById('rngFlockSize'),
+                valFlockSize: document.getElementById('valFlockSize'),
+                rngConnDist: document.getElementById('rngConnDist'),
+                valConnDist: document.getElementById('valConnDist'),
+                rngTrackDensity: document.getElementById('rngTrackDensity'),
+                valTrackDensity: document.getElementById('valTrackDensity'),
+                selPointerMode: document.getElementById('selPointerMode'),
+                chkBoxes: document.getElementById('chkBoxes'),
+                chkLines: document.getElementById('chkLines'),
+                chkLabels: document.getElementById('chkLabels'),
+                chkMountains: document.getElementById('chkMountains'),
+                btnReset: document.getElementById('btnReset'),
+                btnDownload: document.getElementById('btnDownload'),
+                toastContainer: document.getElementById('toastContainer')
+            };
+
+            const state = {
+                width: window.innerWidth,
+                height: window.innerHeight,
+                dpr: Math.min(window.devicePixelRatio || 1, 2),
+                running: true,
+                panelOpen: true,
+                audioEnabled: false,
+                volume: 0.45,
+                scaleKey: 'video',
+                flockSize: 34,
+                connDist: 135,
+                trackDensity: 0.60,
+                pointerMode: 'attract',
+                showBoxes: true,
+                showLines: true,
+                showLabels: true,
+                showMountains: true,
+                time: 0,
+                windPhase: 0
+            };
+
+            const pointer = {
+                active: false,
+                x: 0,
+                y: 0
+            };
+
+            /* -------------------------------------------------------------
+               2. ESCALAS MUSICAIS E MOTOR DE ÁUDIO (WEB AUDIO API)
+            ------------------------------------------------------------- */
+            const NOTE_FREQS = {
+                'C3': 130.81, 'C#3': 138.59, 'D3': 146.83, 'D#3': 155.56,
+                'E3': 164.81, 'F3': 174.61, 'F#3': 185.00, 'G3': 196.00,
+                'G#3': 207.65, 'A3': 220.00, 'A#3': 233.08, 'B3': 246.94,
+                'C4': 261.63, 'C#4': 277.18, 'D4': 293.66, 'D#4': 311.13,
+                'E4': 329.63, 'F4': 349.23, 'F#4': 369.99, 'G4': 392.00,
+                'G#4': 415.30, 'A4': 440.00, 'A#4': 466.16, 'B4': 493.88
+            };
+
+            // Ordenadas do grave (altitude baixa) para o agudo (altitude alta)
+            const SCALES = {
+                video: ['B3', 'D3', 'C#4', 'E4', 'F#4', 'G#4'],
+                pentatonic: ['E3', 'G3', 'A3', 'B3', 'D4', 'E4', 'G4', 'A4', 'B4'],
+                dorian: ['D3', 'E3', 'F3', 'G3', 'A3', 'B3', 'C4', 'D4', 'E4', 'F4', 'G4', 'A4'],
+                chromatic: ['C3', 'D3', 'E3', 'F3', 'G3', 'A3', 'B3', 'C4', 'C#4', 'D4', 'E4', 'F#4', 'G#4']
+            };
+
+            let audioCtx = null;
+            let masterGain = null;
+            let lastSoundTime = 0;
+
+            function initAudio() {
+                if (audioCtx) return;
+                const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+                if (!AudioContextClass) {
+                    showToast('O navegador não suporta Web Audio API.');
+                    return;
+                }
+                audioCtx = new AudioContextClass();
+                masterGain = audioCtx.createGain();
+                masterGain.gain.value = state.volume * 0.28;
+                masterGain.connect(audioCtx.destination);
+            }
+
+            function toggleAudio(enable) {
+                state.audioEnabled = enable;
+                ui.chkAudio.checked = enable;
+                if (enable) {
+                    initAudio();
+                    if (audioCtx && audioCtx.state === 'suspended') {
+                        audioCtx.resume();
+                    }
+                    ui.audioDot.className = 'w-2 h-2 rounded-full bg-emerald-400 animate-pulse';
+                    ui.audioLabelQuick.textContent = 'Áudio: ON';
+                } else {
+                    ui.audioDot.className = 'w-2 h-2 rounded-full bg-slate-500';
+                    ui.audioLabelQuick.textContent = 'Áudio: OFF';
+                }
+            }
+
+            function triggerNote(noteName, dbValue) {
+                if (!state.audioEnabled || !audioCtx || audioCtx.state !== 'running') return;
+                const freq = NOTE_FREQS[noteName] || 329.63;
+                const now = audioCtx.currentTime;
+
+                // Oscilador suave (sine + harmónico triangle leve)
+                const osc = audioCtx.createOscillator();
+                const oscSub = audioCtx.createOscillator();
+                const env = audioCtx.createGain();
+
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(freq, now);
+                oscSub.type = 'triangle';
+                oscSub.frequency.setValueAtTime(freq * 2, now);
+
+                const subGain = audioCtx.createGain();
+                subGain.gain.value = 0.08;
+
+                // Normalizar dB (-22 a -8) para ganho suave
+                const intensity = Math.max(0.15, Math.min(1, (dbValue + 22) / 14));
+                const peakGain = 0.22 * intensity;
+
+                env.gain.setValueAtTime(0.0001, now);
+                env.gain.exponentialRampToValueAtTime(peakGain, now + 0.04);
+                env.gain.exponentialRampToValueAtTime(0.0001, now + 1.35);
+
+                osc.connect(env);
+                oscSub.connect(subGain);
+                subGain.connect(env);
+                env.connect(masterGain);
+
+                osc.start(now);
+                oscSub.start(now);
+                osc.stop(now + 1.45);
+                oscSub.stop(now + 1.45);
+            }
+
+            /* -------------------------------------------------------------
+               3. FUNÇÕES AUXILIARES E NOTIFICAÇÕES
+            ------------------------------------------------------------- */
+            function showToast(msg) {
+                const el = document.createElement('div');
+                el.className = 'toast-enter glass-panel font-mono-hud text-[11px] px-4 py-2 rounded-lg text-emerald-300 border border-emerald-400/40 shadow-lg whitespace-nowrap';
+                el.textContent = msg;
+                ui.toastContainer.innerHTML = '';
+                ui.toastContainer.appendChild(el);
+            }
+
+            function getNoteForY(y) {
+                const scale = SCALES[state.scaleKey] || SCALES.video;
+                // Topo do ecrã = notas mais agudas
+                const norm = 1 - Math.max(0, Math.min(1, y / (state.height * 0.85)));
+                const idx = Math.min(scale.length - 1, Math.floor(norm * scale.length));
+                return scale[idx];
+            }
+
+            /* -------------------------------------------------------------
+               4. PAISAGEM DE MONTANHAS NEVADAS (PROCEDURAL COM PROFUNDIDADE)
+            ------------------------------------------------------------- */
+            let mountainLayers = [];
+
+            function buildMountains() {
+                mountainLayers = [
+                    // Camada distante (mais clara / azulada)
+                    generateRidge(0.58, 0.22, 11, '#1e293b', '#cbd5e1', 0.35, 0.0),
+                    // Camada intermédia
+                    generateRidge(0.68, 0.19, 14, '#131d31', '#94a3b8', 0.55, 0.4),
+                    // Camada frontal (encostas rochosas escuras)
+                    generateRidge(0.79, 0.15, 18, '#090e1a', '#475569', 0.22, 0.9)
+                ];
+            }
+
+            function generateRidge(baseYRatio, ampRatio, segments, rockColor, snowColor, snowAmount, parallaxFactor) {
+                const points = [];
+                for (let i = 0; i <= segments; i++) {
+                    const xRatio = i / segments;
+                    // Pico irregular natural
+                    const wave = Math.sin(i * 1.45) * 0.45 + Math.cos(i * 2.9 + parallaxFactor * 5) * 0.35 + (Math.random() - 0.5) * 0.35;
+                    const yRatio = baseYRatio - Math.abs(wave) * ampRatio;
+                    points.push({ xRatio, yRatio });
+                }
+                return { points, rockColor, snowColor, snowAmount, parallaxFactor };
+            }
+
+            function drawBackground() {
+                // Céu crepuscular de inverno (slate escuro -> azul glacial)
+                const skyGrad = ctx.createLinearGradient(0, 0, 0, state.height);
+                skyGrad.addColorStop(0, '#091322');
+                skyGrad.addColorStop(0.42, '#132743');
+                skyGrad.addColorStop(0.78, '#284b6e');
+                skyGrad.addColorStop(1, '#3b5d7a');
+                ctx.fillStyle = skyGrad;
+                ctx.fillRect(0, 0, state.width, state.height);
+
+                // Brilho atmosférico suave no horizonte
+                const glow = ctx.createRadialGradient(
+                    state.width * 0.52, state.height * 0.62, 10,
+                    state.width * 0.52, state.height * 0.62, state.width * 0.55
+                );
+                glow.addColorStop(0, 'rgba(186, 230, 253, 0.14)');
+                glow.addColorStop(1, 'rgba(15, 23, 42, 0)');
+                ctx.fillStyle = glow;
+                ctx.fillRect(0, 0, state.width, state.height);
+
+                if (!state.showMountains) return;
+
+                // Deslocamento parallax subtil
+                const pxOffset = pointer.active ? (pointer.x / state.width - 0.5) * 28 : Math.sin(state.time * 0.00025) * 14;
+
+                mountainLayers.forEach((layer) => {
+                    const pts = layer.points;
+                    const shiftX = pxOffset * layer.parallaxFactor;
+
+                    // Corpo da montanha
+                    ctx.beginPath();
+                    ctx.moveTo(-40, state.height);
+                    for (let i = 0; i < pts.length; i++) {
+                        const x = pts[i].xRatio * (state.width + 80) - 40 + shiftX;
+                        const y = pts[i].yRatio * state.height;
+                        ctx.lineTo(x, y);
+                    }
+                    ctx.lineTo(state.width + 40, state.height);
+                    ctx.closePath();
+
+                    const grad = ctx.createLinearGradient(0, state.height * 0.45, 0, state.height);
+                    grad.addColorStop(0, layer.snowColor);
+                    grad.addColorStop(layer.snowAmount * 0.55, layer.rockColor);
+                    grad.addColorStop(1, '#060a14');
+                    ctx.fillStyle = grad;
+                    ctx.fill();
+
+                    // Linha fina de destaque no cume nevado
+                    ctx.beginPath();
+                    for (let i = 0; i < pts.length; i++) {
+                        const x = pts[i].xRatio * (state.width + 80) - 40 + shiftX;
+                        const y = pts[i].yRatio * state.height;
+                        if (i === 0) ctx.moveTo(x, y);
+                        else ctx.lineTo(x, y);
+                    }
+                    ctx.strokeStyle = 'rgba(226, 232, 240, 0.22)';
+                    ctx.lineWidth = 1;
+                    ctx.stroke();
+                });
+
+                // Névoa ligeira na base
+                const mist = ctx.createLinearGradient(0, state.height * 0.72, 0, state.height);
+                mist.addColorStop(0, 'rgba(15, 23, 42, 0)');
+                mist.addColorStop(1, 'rgba(11, 17, 32, 0.45)');
+                ctx.fillStyle = mist;
+                ctx.fillRect(0, state.height * 0.72, state.width, state.height * 0.28);
+            }
+
+            /* -------------------------------------------------------------
+               5. ALGORITMO BOIDS (AVES COM ASAS ANIMADAS)
+            ------------------------------------------------------------- */
+            class Bird {
+                constructor(id) {
+                    this.id = id;
+                    this.reset();
+                }
+
+                reset() {
+                    this.x = Math.random() * state.width;
+                    this.y = Math.random() * (state.height * 0.72);
+                    const angle = Math.random() * Math.PI * 2;
+                    const speed = 1.6 + Math.random() * 1.4;
+                    this.vx = Math.cos(angle) * speed;
+                    this.vy = Math.sin(angle) * speed * 0.5;
+                    this.wingPhase = Math.random() * Math.PI * 2;
+                    this.wingSpeed = 0.14 + Math.random() * 0.08;
+                    this.size = 6.5 + Math.random() * 5.0;
+                    this.trackPriority = Math.random();
+                    this.note = getNoteForY(this.y);
+                    this.db = -14;
+                }
+
+                update(birds) {
+                    let sepX = 0, sepY = 0, sepCount = 0;
+                    let aliX = 0, aliY = 0, aliCount = 0;
+                    let cohX = 0, cohY = 0, cohCount = 0;
+
+                    const sepDist = 34;
+                    const perception = 95;
+
+                    for (let i = 0; i < birds.length; i++) {
+                        const other = birds[i];
+                        if (other === this) continue;
+                        const dx = other.x - this.x;
+                        const dy = other.y - this.y;
+                        const dist = Math.hypot(dx, dy);
+
+                        if (dist > 0 && dist < perception) {
+                            if (dist < sepDist) {
+                                sepX -= dx / dist;
+                                sepY -= dy / dist;
+                                sepCount++;
+                            }
+                            aliX += other.vx;
+                            aliY += other.vy;
+                            aliCount++;
+
+                            cohX += other.x;
+                            cohY += other.y;
+                            cohCount++;
+                        }
+                    }
+
+                    if (sepCount > 0) {
+                        this.vx += (sepX / sepCount) * 0.16;
+                        this.vy += (sepY / sepCount) * 0.16;
+                    }
+                    if (aliCount > 0) {
+                        this.vx += ((aliX / aliCount) - this.vx) * 0.045;
+                        this.vy += ((aliY / aliCount) - this.vy) * 0.045;
+                    }
+                    if (cohCount > 0) {
+                        const centerX = cohX / cohCount;
+                        const centerY = cohY / cohCount;
+                        this.vx += (centerX - this.x) * 0.0022;
+                        this.vy += (centerY - this.y) * 0.0022;
+                    }
+
+                    // Brisa suave horizontal
+                    this.vx += Math.sin(state.windPhase) * 0.018;
+
+                    // Interação rato/toque
+                    if (pointer.active && state.pointerMode !== 'off') {
+                        const dx = pointer.x - this.x;
+                        const dy = pointer.y - this.y;
+                        const dist = Math.hypot(dx, dy);
+                        if (dist > 1 && dist < 210) {
+                            const force = state.pointerMode === 'attract' ? 0.14 : -0.26;
+                            this.vx += (dx / dist) * force;
+                            this.vy += (dy / dist) * force;
+                        }
+                    }
+
+                    // Limites suaves do ecrã (mantém aves acima da base das montanhas)
+                    const marginX = 50;
+                    const maxY = state.height * 0.80;
+                    if (this.x < marginX) this.vx += 0.12;
+                    if (this.x > state.width - marginX) this.vx -= 0.12;
+                    if (this.y < 55) this.vy += 0.14;
+                    if (this.y > maxY) this.vy -= 0.18;
+
+                    // Limitar velocidade
+                    const speed = Math.hypot(this.vx, this.vy);
+                    const minSpeed = 1.25;
+                    const maxSpeed = 3.5;
+                    if (speed > maxSpeed) {
+                        this.vx = (this.vx / speed) * maxSpeed;
+                        this.vy = (this.vy / speed) * maxSpeed;
+                    } else if (speed < minSpeed) {
+                        const factor = speed === 0 ? 1 : minSpeed / speed;
+                        this.vx *= factor;
+                        this.vy *= factor;
+                    }
+
+                    this.x += this.vx;
+                    this.y += this.vy;
+
+                    // Bater de asas proporcional à velocidade
+                    this.wingPhase += this.wingSpeed * (0.75 + speed * 0.18);
+
+                    // Atualizar telemetria musical
+                    this.note = getNoteForY(this.y);
+                    this.db = -21 + (speed / maxSpeed) * 11.5;
+                }
+
+                draw() {
+                    const angle = Math.atan2(this.vy, this.vx);
+                    const flap = Math.sin(this.wingPhase) * this.size * 0.88;
+                    const s = this.size;
+
+                    ctx.save();
+                    ctx.translate(this.x, this.y);
+                    ctx.rotate(angle);
+
+                    // Silhueta escura estilizada da ave
+                    ctx.fillStyle = '#070b14';
+                    ctx.beginPath();
+                    // Corpo
+                    ctx.moveTo(s * 0.9, 0);
+                    // Asa esquerda
+                    ctx.quadraticCurveTo(s * 0.1, -s * 0.65, -s * 0.85, flap - s * 0.15);
+                    ctx.quadraticCurveTo(-s * 0.3, -s * 0.1, -s * 0.5, 0);
+                    // Asa direita
+                    ctx.quadraticCurveTo(-s * 0.3, s * 0.1, -s * 0.85, -flap + s * 0.15);
+                    ctx.quadraticCurveTo(s * 0.1, s * 0.65, s * 0.9, 0);
+                    ctx.fill();
+
+                    ctx.restore();
+                }
+            }
+
+            let birds = [];
+
+            function syncFlockSize() {
+                const target = state.flockSize;
+                while (birds.length < target) {
+                    birds.push(new Bird(birds.length + 1));
+                }
+                if (birds.length > target) {
+                    birds.length = target;
+                }
+            }
+
+            function resetFlock() {
+                birds = [];
+                for (let i = 0; i < state.flockSize; i++) {
+                    birds.push(new Bird(i + 1));
+                }
+            }
+
+            /* -------------------------------------------------------------
+               6. SOBREPOSIÇÃO DE TELEMETRIA (CAIXAS, LINHAS E ETIQUETAS)
+            ------------------------------------------------------------- */
+            function drawTelemetry() {
+                const tracked = birds.filter(b => b.trackPriority <= state.trackDensity);
+                let linkCount = 0;
+
+                // Linhas de rede entre aves próximas
+                if (state.showLines) {
+                    ctx.lineWidth = 0.85;
+                    for (let i = 0; i < tracked.length; i++) {
+                        for (let j = i + 1; j < tracked.length; j++) {
+                            const a = tracked[i];
+                            const b = tracked[j];
+                            const dist = Math.hypot(a.x - b.x, a.y - b.y);
+                            if (dist < state.connDist) {
+                                linkCount++;
+                                const alpha = (1 - dist / state.connDist) * 0.48;
+                                ctx.strokeStyle = `rgba(226, 232, 240, ${alpha.toFixed(3)})`;
+                                ctx.beginPath();
+                                ctx.moveTo(a.x, a.y);
+                                ctx.lineTo(b.x, b.y);
+                                ctx.stroke();
+                            }
+                        }
+                    }
+                }
+
+                // Caixas de enquadramento (corner brackets) e etiquetas
+                ctx.font = '500 10px "JetBrains Mono", monospace';
+                ctx.textBaseline = 'top';
+
+                for (let i = 0; i < tracked.length; i++) {
+                    const b = tracked[i];
+                    const boxSize = Math.max(22, b.size * 2.5);
+                    const half = boxSize / 2;
+                    const brk = 6;
+
+                    if (state.showBoxes) {
+                        ctx.strokeStyle = 'rgba(241, 245, 249, 0.72)';
+                        ctx.lineWidth = 1;
+                        ctx.beginPath();
+                        // Superior esquerdo
+                        ctx.moveTo(b.x - half, b.y - half + brk);
+                        ctx.lineTo(b.x - half, b.y - half);
+                        ctx.lineTo(b.x - half + brk, b.y - half);
+                        // Superior direito
+                        ctx.moveTo(b.x + half - brk, b.y - half);
+                        ctx.lineTo(b.x + half, b.y - half);
+                        ctx.lineTo(b.x + half, b.y - half + brk);
+                        // Inferior esquerdo
+                        ctx.moveTo(b.x - half, b.y + half - brk);
+                        ctx.lineTo(b.x - half, b.y + half);
+                        ctx.lineTo(b.x - half + brk, b.y + half);
+                        // Inferior direito
+                        ctx.moveTo(b.x + half - brk, b.y + half);
+                        ctx.lineTo(b.x + half, b.y + half);
+                        ctx.lineTo(b.x + half, b.y + half - brk);
+                        ctx.stroke();
+                    }
+
+                    if (state.showLabels) {
+                        const lx = b.x + half + 5;
+                        const ly = b.y - half - 1;
+                        ctx.fillStyle = '#e0f2fe';
+                        ctx.fillText(b.note, lx, ly);
+                        ctx.fillStyle = 'rgba(148, 210, 189, 0.85)';
+                        ctx.fillText(`${b.db.toFixed(1)} dB`, lx, ly + 11);
+                    }
+                }
+
+                // Disparo de sonificação suave em intervalos musicais
+                if (state.audioEnabled && tracked.length > 0 && (state.time - lastSoundTime) > 380) {
+                    const pick = tracked[Math.floor(Math.random() * tracked.length)];
+                    triggerNote(pick.note, pick.db);
+                    lastSoundTime = state.time;
+                }
+
+                // Atualizar contadores HUD
+                ui.hudCount.textContent = `ALVOS: ${birds.length}`;
+                ui.hudTracked.textContent = `RASTREADOS: ${tracked.length}`;
+                ui.hudLinks.textContent = `LIGAÇÕES: ${linkCount}`;
+            }
+
+            /* -------------------------------------------------------------
+               7. LOOP PRINCIPAL DE ANIMAÇÃO E REDIMENSIONAMENTO
+            ------------------------------------------------------------- */
+            let frameCount = 0;
+            let fpsLastTime = performance.now();
+
+            function resizeCanvas() {
+                state.width = window.innerWidth;
+                state.height = window.innerHeight;
+                state.dpr = Math.min(window.devicePixelRatio || 1, 2);
+                canvas.width = Math.floor(state.width * state.dpr);
+                canvas.height = Math.floor(state.height * state.dpr);
+                ctx.setTransform(state.dpr, 0, 0, state.dpr, 0, 0);
+                buildMountains();
+            }
+
+            function animate(now) {
+                state.time = now;
+
+                if (state.running) {
+                    state.windPhase += 0.008;
+                    for (let i = 0; i < birds.length; i++) {
+                        birds[i].update(birds);
+                    }
+                }
+
+                drawBackground();
+                drawTelemetry();
+                for (let i = 0; i < birds.length; i++) {
+                    birds[i].draw();
+                }
+
+                // Cálculo simples de FPS
+                frameCount++;
+                if (now - fpsLastTime >= 500) {
+                    const fps = Math.round((frameCount * 1000) / (now - fpsLastTime));
+                    ui.hudFps.textContent = `FPS: ${fps}`;
+                    frameCount = 0;
+                    fpsLastTime = now;
+                }
+
+                requestAnimationFrame(animate);
+            }
+
+            /* -------------------------------------------------------------
+               8. EVENTOS DE UTILIZADOR E CONTROLOS
+            ------------------------------------------------------------- */
+            window.addEventListener('resize', resizeCanvas);
+
+            canvas.addEventListener('pointermove', (e) => {
+                pointer.active = true;
+                pointer.x = e.clientX;
+                pointer.y = e.clientY;
+            });
+            canvas.addEventListener('pointerdown', (e) => {
+                pointer.active = true;
+                pointer.x = e.clientX;
+                pointer.y = e.clientY;
+            });
+            canvas.addEventListener('pointerleave', () => {
+                pointer.active = false;
+            });
+            canvas.addEventListener('pointerup', (e) => {
+                if (e.pointerType === 'touch') pointer.active = false;
+            });
+
+            ui.btnTogglePanel.addEventListener('click', () => {
+                state.panelOpen = !state.panelOpen;
+                ui.controlPanel.classList.toggle('hidden', !state.panelOpen);
+            });
+
+            ui.btnPlayPause.addEventListener('click', () => {
+                state.running = !state.running;
+                ui.btnPlayPause.textContent = state.running ? 'Pausar' : 'Retomar';
+            });
+
+            ui.btnAudioQuick.addEventListener('click', () => {
+                toggleAudio(!state.audioEnabled);
+            });
+
+            ui.chkAudio.addEventListener('change', (e) => {
+                toggleAudio(e.target.checked);
+            });
+
+            ui.rngVolume.addEventListener('input', (e) => {
+                const v = Number(e.target.value);
+                state.volume = v / 100;
+                ui.valVolume.textContent = `${v}%`;
+                if (masterGain) masterGain.gain.value = state.volume * 0.28;
+            });
+
+            ui.selScale.addEventListener('change', (e) => {
+                state.scaleKey = e.target.value;
+            });
+
+            ui.rngFlockSize.addEventListener('input', (e) => {
+                state.flockSize = Number(e.target.value);
+                ui.valFlockSize.textContent = state.flockSize;
+                syncFlockSize();
+            });
+
+            ui.rngConnDist.addEventListener('input', (e) => {
+                state.connDist = Number(e.target.value);
+                ui.valConnDist.textContent = `${state.connDist} px`;
+            });
+
+            ui.rngTrackDensity.addEventListener('input', (e) => {
+                const v = Number(e.target.value);
+                state.trackDensity = v / 100;
+                ui.valTrackDensity.textContent = `${v}%`;
+            });
+
+            ui.selPointerMode.addEventListener('change', (e) => {
+                state.pointerMode = e.target.value;
+            });
+
+            ui.chkBoxes.addEventListener('change', (e) => state.showBoxes = e.target.checked);
+            ui.chkLines.addEventListener('change', (e) => state.showLines = e.target.checked);
+            ui.chkLabels.addEventListener('change', (e) => state.showLabels = e.target.checked);
+            ui.chkMountains.addEventListener('change', (e) => state.showMountains = e.target.checked);
+
+            ui.btnReset.addEventListener('click', () => {
+                resetFlock();
+                showToast('Bando reiniciado.');
+            });
+
+            ui.btnDownload.addEventListener('click', () => {
+                try {
+                    const htmlContent = '<!DOCTYPE html>\n' + document.documentElement.outerHTML;
+                    const blob = new Blob([htmlContent], { type: 'text/html;charset=utf-8' });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = 'simulador_telemetria_bando.html';
+                    document.body.appendChild(a);
+                    a.click();
+                    document.body.removeChild(a);
+                    URL.revokeObjectURL(url);
+                    showToast('Ficheiro HTML transferido.');
+                } catch (err) {
+                    showToast('Erro ao transferir o ficheiro.');
+                }
+            });
+
+            /* -------------------------------------------------------------
+               9. INICIALIZAÇÃO
+            ------------------------------------------------------------- */
+            window.addEventListener('load', () => {
+                resizeCanvas();
+                resetFlock();
+                requestAnimationFrame(animate);
+            });
+        })();
+    </script>
+</body>
+</html>

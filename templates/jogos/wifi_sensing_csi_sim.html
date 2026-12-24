@@ -1,0 +1,525 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>Wi-Fi Sensing &amp; CSI DensePose Simulator</title>
+<style>
+  :root {
+    --bg: #0c0a08;
+    --panel: rgba(18, 15, 13, 0.88);
+    --border: rgba(255, 184, 77, 0.28);
+    --accent: #ffb84d;
+    --cyan: #38e8ff;
+    --green: #4dff9e;
+    --purple: #b47cff;
+    --pink: #ff5c8a;
+    --text: #f3ede4;
+    --muted: #a6998a;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    width: 100%; height: 100%; overflow: hidden;
+    background: var(--bg); color: var(--text);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+  #scene { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+
+  #top-bar {
+    position: fixed; top: 10px; left: 10px; right: 10px;
+    display: flex; align-items: flex-start; justify-content: space-between;
+    pointer-events: none; z-index: 20; gap: 10px;
+  }
+  .badge-card {
+    pointer-events: auto;
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 10px; padding: 8px 12px;
+    backdrop-filter: blur(8px);
+    box-shadow: 0 8px 24px rgba(0,0,0,0.55);
+  }
+  #stage-title { font-size: 13px; font-weight: bold; color: var(--accent); letter-spacing: 0.4px; }
+  #stage-sub { font-size: 11px; color: var(--text); margin-top: 2px; max-width: 340px; line-height: 1.35; }
+  #telemetry { font-size: 10px; color: var(--muted); text-align: right; line-height: 1.45; }
+  #telemetry b { color: var(--cyan); }
+
+  /* Inset visualizador (CSI Map / Tensor / Breathing Wave) */
+  #inset {
+    position: fixed; top: 76px; right: 10px; width: 172px;
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 10px; padding: 6px; z-index: 20;
+    backdrop-filter: blur(8px);
+    box-shadow: 0 8px 24px rgba(0,0,0,0.55);
+  }
+  #inset-label { font-size: 9px; color: var(--accent); margin-bottom: 4px; display: flex; justify-content: space-between; }
+  #inset-canvas { width: 100%; height: 106px; display: block; border-radius: 6px; background: #070606; }
+
+  #hud {
+    position: fixed; bottom: 10px; left: 50%; transform: translateX(-50%);
+    width: min(96vw, 860px);
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 12px; padding: 9px 11px;
+    backdrop-filter: blur(8px); z-index: 20;
+    display: flex; flex-direction: column; gap: 7px;
+  }
+  .row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 5px; }
+  .stages { display: flex; flex-wrap: wrap; gap: 4px; }
+  button, select {
+    background: rgba(255,255,255,0.06); color: var(--text);
+    border: 1px solid rgba(255,255,255,0.16); border-radius: 7px;
+    padding: 5px 8px; font-family: inherit; font-size: 10px; cursor: pointer;
+    transition: background 0.15s, border-color 0.15s;
+  }
+  button:hover, select:hover { background: rgba(255,184,77,0.14); border-color: var(--accent); }
+  button.active { background: rgba(255,184,77,0.24); border-color: var(--accent); color: #fff; font-weight: bold; }
+  label.slider { display: flex; align-items: center; gap: 6px; font-size: 10px; color: var(--muted); flex: 1; min-width: 140px; }
+  input[type="range"] { accent-color: var(--accent); width: 100%; }
+
+  @media (max-width: 640px) {
+    #stage-title { font-size: 11px; }
+    #stage-sub { font-size: 10px; max-width: 210px; }
+    #inset { width: 136px; top: 82px; }
+    #inset-canvas { height: 82px; }
+    button, select { font-size: 9px; padding: 4px 6px; }
+  }
+</style>
+</head>
+<body>
+
+<canvas id="scene"></canvas>
+
+<div id="top-bar">
+  <div class="badge-card">
+    <div id="stage-title">1. MULTIPATH</div>
+    <div id="stage-sub">Um pacote Wi-Fi atravessa a sala e gera múltiplos caminhos refletidos.</div>
+  </div>
+  <div class="badge-card" id="telemetry">
+    <div>CSI: <b id="tel-sc">56 sub</b> | TX/RX: <b id="tel-ant">3×3</b></div>
+    <div>BPM: <b id="tel-bpm">—</b> | TEMPO: <b id="tel-time">0.0s / 55s</b></div>
+    <div>MODO: <b id="tel-wall">INT</b> | <b id="tel-cam">ORBIT</b></div>
+  </div>
+</div>
+
+<div id="inset">
+  <div id="inset-label"><span id="inset-title">CSI MAP</span><span id="inset-val">AMP/PH</span></div>
+  <canvas id="inset-canvas" width="160" height="100"></canvas>
+</div>
+
+<div id="hud">
+  <div class="row">
+    <div class="stages" id="stage-btns">
+      <button data-stage="0" class="active">1. Multipath</button>
+      <button data-stage="1">2. CSI</button>
+      <button data-stage="2">3. Dinâmico</button>
+      <button data-stage="3">4. Tensor</button>
+      <button data-stage="4">5. Mapa</button>
+      <button data-stage="5">6. Supervisão</button>
+      <button data-stage="6">7. Pose</button>
+      <button data-stage="7">8. DensePose</button>
+      <button data-stage="8">9. Respiração</button>
+    </div>
+  </div>
+  <div class="row">
+    <button id="btn-play" class="active">⏸ Pausar</button>
+    <button id="btn-wall">🧱 Parede</button>
+    <label class="slider"><span id="lbl-timeline">Timeline</span> <input id="rng-time" type="range" min="0" max="550" value="0" /></label>
+    <select id="sel-lang">
+      <option value="pt-PT">PT-PT</option>
+      <option value="pt-BR">PT-BR</option>
+      <option value="en">EN</option>
+    </select>
+  </div>
+</div>
+
+<script>
+(() => {
+  const canvas = document.getElementById('scene');
+  const ctx = canvas.getContext('2d');
+  const inset = document.getElementById('inset-canvas');
+  const ictx = inset.getContext('2d');
+
+  const I18N = {
+    'pt-PT': {
+      timeline: 'Tempo', play: '▶ Play', pause: '⏸ Pausar', wall: '🧱 Parede',
+      stages: [
+        ['1. MULTIPATH', 'Um pacote Wi-Fi atravessa a sala e reflete em paredes, sofá e corpos.'],
+        ['2. CHANNEL STATE INFORMATION (CSI)', 'Dividir o sinal recebido pelo enviado, frequência a frequência, revela o canal.'],
+        ['3. CAMINHOS DINÂMICOS', 'Quando alguém caminha, o corpo cria caminhos que mudam de comprimento.'],
+        ['4. TENSOR CSI', 'Registar pacote após pacote em cada par de antenas e subportadora gera um tensor 3D.'],
+        ['5. MAPA AMPLITUDE / FASE', 'Amplitude e fase viram um mapa em formato de imagem para a rede neural.'],
+        ['6. SUPERVISÃO CROSS-MODAL', 'Uma câmara sincronizada ensina a rede a localizar o esqueleto no mapa Wi-Fi.'],
+        ['7. POSE ESTIMATION WI-FI', 'Retira-se a câmara e fica apenas a rede a estimar a pose através das paredes.'],
+        ['8. DENSEPOSE', 'Cada ponto do corpo recebe coordenadas de superfície (malha UV).'],
+        ['9. TAXA RESPIRATÓRIA', 'Com o corpo imóvel, o movimento do peito altera o comprimento de um caminho.']
+      ]
+    },
+    'pt-BR': {
+      timeline: 'Tempo', play: '▶ Play', pause: '⏸ Pausar', wall: '🧱 Parede',
+      stages: [
+        ['1. MULTIPATH', 'Um pacote Wi-Fi atravessa a sala e reflete em paredes, sofá e corpos.'],
+        ['2. CHANNEL STATE INFORMATION (CSI)', 'Dividir o sinal recebido pelo enviado, frequência por frequência, revela o canal.'],
+        ['3. CAMINHOS DINÂMICOS', 'Quando alguém caminha, o corpo cria caminhos que mudam de comprimento.'],
+        ['4. TENSOR CSI', 'Registrar pacote após pacote em cada par de antenas e subportadora gera um tensor 3D.'],
+        ['5. MAPA AMPLITUDE / FASE', 'Amplitude e fase viram um mapa em formato de imagem para a rede neural.'],
+        ['6. SUPERVISÃO CROSS-MODAL', 'Uma câmera sincronizada ensina a rede a localizar o esqueleto no mapa Wi-Fi.'],
+        ['7. POSE ESTIMATION WI-FI', 'Retira-se a câmera e fica apenas a rede estimando a pose através das paredes.'],
+        ['8. DENSEPOSE', 'Cada ponto do corpo recebe coordenadas de superfície (malha UV).'],
+        ['9. TAXA RESPIRATÓRIA', 'Com o corpo imóvel, o movimento do peito altera o comprimento de um caminho.']
+      ]
+    },
+    'en': {
+      timeline: 'Timeline', play: '▶ Play', pause: '⏸ Pause', wall: '🧱 Wall',
+      stages: [
+        ['1. MULTIPATH', 'One Wi-Fi packet crosses the room and bounces off walls, sofa and bodies.'],
+        ['2. CHANNEL STATE INFORMATION (CSI)', 'Dividing received by sent paths, frequency by frequency, yields CSI.'],
+        ['3. DYNAMIC PATHS', 'Walking bodies add signal paths that keep changing length.'],
+        ['4. CSI TENSOR', 'Recording changes packet after packet across antenna pairs and frequencies.'],
+        ['5. AMPLITUDE / PHASE MAP', 'Turning amplitude and phase into one image-shaped modality map.'],
+        ['6. CROSS-MODAL SUPERVISION', 'A synced camera teaches the network to find the body skeleton in that map.'],
+        ['7. WI-FI POSE ESTIMATION', 'Remove the camera and keep the network to sense pose through walls.'],
+        ['8. DENSEPOSE', 'Every pixel of the body gets mapped to a place on its UV surface.'],
+        ['9. BREATHING RATE', 'Lying still, chest micro-motion stretches one path and reveals breathing rate.']
+      ]
+    }
+  };
+
+  let lang = 'pt-PT';
+  let simTime = 0; // 0..55s
+  let playing = true;
+  let throughWall = false;
+  let yaw = 0.55, pitch = 0.34, zoom = 1.0;
+  let dragging = false, lastX = 0, lastY = 0;
+
+  function resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.floor(window.innerWidth * dpr);
+    canvas.height = Math.floor(window.innerHeight * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  // Controles de órbita
+  canvas.addEventListener('pointerdown', (e) => { dragging = true; lastX = e.clientX; lastY = e.clientY; });
+  window.addEventListener('pointerup', () => { dragging = false; });
+  window.addEventListener('pointermove', (e) => {
+    if (!dragging) return;
+    yaw += (e.clientX - lastX) * 0.007;
+    pitch = Math.max(0.08, Math.min(1.05, pitch + (e.clientY - lastY) * 0.006));
+    lastX = e.clientX; lastY = e.clientY;
+  });
+  canvas.addEventListener('wheel', (e) => {
+    zoom = Math.max(0.65, Math.min(1.7, zoom - e.deltaY * 0.0008));
+  }, { passive: true });
+
+  // Projeção 3D simples
+  function proj(x, y, z) {
+    const vw = window.innerWidth, vh = window.innerHeight;
+    const cy = Math.cos(yaw), sy = Math.sin(yaw);
+    let x1 = x * cy - z * sy;
+    let z1 = x * sy + z * cy;
+    const cx = Math.cos(pitch), sx = Math.sin(pitch);
+    let y2 = y * cx - z1 * sx;
+    let z2 = y * sx + z1 * cx;
+    const dist = 620 + z2;
+    if (dist < 40) return null;
+    const s = (520 * zoom) / dist;
+    return { x: vw / 2 + x1 * s, y: vh / 2 + y2 * s + 10, s, z: z2 };
+  }
+
+  function drawLine3D(a, b, color, width = 1.2, dash = []) {
+    const p1 = proj(a[0], a[1], a[2]);
+    const p2 = proj(b[0], b[1], b[2]);
+    if (!p1 || !p2) return;
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    if (dash.length) ctx.setLineDash(dash);
+    ctx.beginPath(); ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y); ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawBox(cx, cy, cz, w, h, d, stroke, fill) {
+    const hw = w/2, hh = h/2, hd = d/2;
+    const v = [
+      [cx-hw, cy-hh, cz-hd], [cx+hw, cy-hh, cz-hd], [cx+hw, cy+hh, cz-hd], [cx-hw, cy+hh, cz-hd],
+      [cx-hw, cy-hh, cz+hd], [cx+hw, cy-hh, cz+hd], [cx+hw, cy+hh, cz+hd], [cx-hw, cy+hh, cz+hd]
+    ];
+    const edges = [[0,1],[1,2],[2,3],[3,0],[4,5],[5,6],[6,7],[7,4],[0,4],[1,5],[2,6],[3,7]];
+    if (fill) {
+      const p = v.map(pt => proj(pt[0], pt[1], pt[2]));
+      const faces = [[0,1,2,3],[4,5,6,7],[0,1,5,4],[2,3,7,6],[0,3,7,4],[1,2,6,5]];
+      ctx.fillStyle = fill;
+      for (const f of faces) {
+        if (f.some(i => !p[i])) continue;
+        ctx.beginPath(); ctx.moveTo(p[f[0]].x, p[f[0]].y);
+        for (let k=1;k<4;k++) ctx.lineTo(p[f[k]].x, p[f[k]].y);
+        ctx.closePath(); ctx.fill();
+      }
+    }
+    for (const [i,j] of edges) drawLine3D(v[i], v[j], stroke, 1.1);
+  }
+
+  function drawRouter(x, y, z, color) {
+    drawBox(x, y, z, 36, 8, 22, color, 'rgba(20,20,22,0.85)');
+    for (const ax of [-12, 0, 12]) {
+      drawLine3D([x + ax, y - 4, z - 6], [x + ax, y - 28, z - 6], color, 2.2);
+    }
+    const p = proj(x, y - 34, z - 6);
+    if (p) {
+      ctx.fillStyle = color;
+      ctx.font = 'bold 9px monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(x > 0 ? 'TX' : 'RX', p.x, p.y);
+    }
+  }
+
+  function drawSkeleton(ox, oy, oz, pose, stage, breath) {
+    let joints;
+    if (pose === 'lying') {
+      const b = Math.sin(breath) * 6;
+      joints = {
+        head: [ox+52, oy-8, oz], neck: [ox+34, oy-6, oz],
+        chest: [ox+14, oy-10-b, oz], hip: [ox-16, oy-4, oz],
+        kneeL: [ox-46, oy-6, oz-8], footL: [ox-74, oy-4, oz-8],
+        kneeR: [ox-46, oy-6, oz+8], footR: [ox-74, oy-4, oz+8],
+        shL: [ox+28, oy-6, oz-12], handL: [ox+2, oy-2, oz-18],
+        shR: [ox+28, oy-6, oz+12], handR: [ox+2, oy-2, oz+18]
+      };
+    } else if (pose === 'sit') {
+      joints = {
+        head: [ox, oy-86, oz], neck: [ox, oy-68, oz],
+        chest: [ox, oy-48, oz], hip: [ox, oy-24, oz],
+        kneeL: [ox-14, oy-20, oz+28], footL: [ox-14, oy+14, oz+28],
+        kneeR: [ox+14, oy-20, oz+28], footR: [ox+14, oy+14, oz+28],
+        shL: [ox-18, oy-62, oz], handL: [ox-20, oy-30, oz+18],
+        shR: [ox+18, oy-62, oz], handR: [ox+20, oy-30, oz+18]
+      };
+    } else {
+      const walk = stage === 2 ? Math.sin(simTime * 4) * 14 : 0;
+      const armsUp = stage >= 4 && stage <= 7 ? -26 : 0;
+      joints = {
+        head: [ox, oy-118, oz], neck: [ox, oy-98, oz],
+        chest: [ox, oy-76, oz], hip: [ox, oy-48, oz],
+        kneeL: [ox-11, oy-22, oz+walk*0.6], footL: [ox-11, oy+12, oz+walk],
+        kneeR: [ox+11, oy-22, oz-walk*0.6], footR: [ox+11, oy+12, oz-walk],
+        shL: [ox-20, oy-92, oz], handL: [ox-24, oy-62+armsUp, oz-walk*0.5],
+        shR: [ox+20, oy-92, oz], handR: [ox+24, oy-62+armsUp, oz+walk*0.5]
+      };
+    }
+    const bones = [
+      ['head','neck'],['neck','chest'],['chest','hip'],
+      ['neck','shL'],['shL','handL'],['neck','shR'],['shR','handR'],
+      ['hip','kneeL'],['kneeL','footL'],['hip','kneeR'],['kneeR','footR']
+    ];
+    const isDense = (stage === 7 || stage === 8 || stage === 0);
+    const col = (stage === 5 || stage === 6) ? '#b8d4ff' : (isDense ? '#4dff9e' : '#38e8ff');
+    for (const [a,b] of bones) drawLine3D(joints[a], joints[b], col, isDense ? 5.5 : 2.6);
+
+    // DensePose UV grid rings
+    if (isDense) {
+      for (const k of ['chest','hip','kneeL','kneeR']) {
+        const p = proj(joints[k][0], joints[k][1], joints[k][2]);
+        if (p) {
+          ctx.strokeStyle = 'rgba(255, 224, 102, 0.75)';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.ellipse(p.x, p.y, 12*p.s, 5*p.s, 0, 0, Math.PI*2);
+          ctx.stroke();
+        }
+      }
+    }
+    // Cabeça
+    const hp = proj(joints.head[0], joints.head[1], joints.head[2]);
+    if (hp) {
+      ctx.fillStyle = isDense ? 'rgba(56,232,255,0.45)' : 'rgba(230,238,255,0.75)';
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.arc(hp.x, hp.y, 11*hp.s, 0, Math.PI*2); ctx.fill(); ctx.stroke();
+    }
+    return joints;
+  }
+
+  function getStage(t) {
+    if (t < 6) return 0;
+    if (t < 12) return 1;
+    if (t < 18) return 2;
+    if (t < 24) return 3;
+    if (t < 30) return 4;
+    if (t < 36) return 5;
+    if (t < 42) return 6;
+    if (t < 48) return 7;
+    return 8;
+  }
+
+  function renderInset(stage, t) {
+    const w = inset.width, h = inset.height;
+    ictx.fillStyle = '#090807';
+    ictx.fillRect(0, 0, w, h);
+
+    if (stage === 0 || stage === 1 || stage === 2) {
+      document.getElementById('inset-title').textContent = 'CSI SPECTRUM';
+      document.getElementById('inset-val').textContent = '56 SUB';
+      for (let i = 0; i < 28; i++) {
+        const amp = 0.25 + 0.6 * Math.abs(Math.sin(t * 2.1 + i * 0.28 + (stage === 2 ? Math.sin(t * 4) : 0)));
+        const bh = amp * (h - 20);
+        ictx.fillStyle = stage === 2 ? `hsl(${30 + i * 3}, 100%, 60%)` : `hsl(${200 + i * 4}, 90%, 62%)`;
+        ictx.fillRect(8 + i * 5.2, h - 10 - bh, 3.5, bh);
+      }
+    } else if (stage === 3) {
+      document.getElementById('inset-title').textContent = 'CSI TENSOR';
+      document.getElementById('inset-val').textContent = '3×3×56';
+      for (let layer = 0; layer < 5; layer++) {
+        const oy = 16 + layer * 14;
+        ictx.strokeStyle = `rgba(255, 196, 112, ${0.35 + layer * 0.14})`;
+        ictx.strokeRect(20 + layer * 6, oy, 98, 22);
+      }
+    } else if (stage === 4 || stage === 5 || stage === 6 || stage === 7) {
+      document.getElementById('inset-title').textContent = stage === 5 ? 'SYNC CAM' : 'CSI MAP';
+      document.getElementById('inset-val').textContent = stage === 5 ? 'X-MODAL' : 'AMP/PH';
+      const cols = 16, rows = 10;
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          const hue = (r * 22 + c * 18 + t * 55) % 360;
+          ictx.fillStyle = `hsl(${hue}, 78%, 62%)`;
+          ictx.fillRect(c * (w/cols), r * (h/rows), w/cols - 0.5, h/rows - 0.5);
+        }
+      }
+      if (stage === 5) {
+        ictx.strokeStyle = '#fff'; ictx.lineWidth = 2;
+        ictx.strokeRect(48, 22, 64, 56);
+      }
+    } else {
+      document.getElementById('inset-title').textContent = 'BREATH WAVE';
+      document.getElementById('inset-val').textContent = '16 BPM';
+      ictx.strokeStyle = '#ff5c8a'; ictx.lineWidth = 2.2;
+      ictx.beginPath();
+      for (let x = 0; x < w; x++) {
+        const y = h/2 + Math.sin(x * 0.09 - t * 3.2) * 26 * (0.65 + 0.35 * Math.sin(x * 0.03));
+        if (x === 0) ictx.moveTo(x, y); else ictx.lineTo(x, y);
+      }
+      ictx.stroke();
+    }
+  }
+
+  function frame() {
+    requestAnimationFrame(frame);
+    if (playing) {
+      simTime = (simTime + 0.016) % 55;
+      document.getElementById('rng-time').value = Math.round(simTime * 10);
+    }
+    const stage = getStage(simTime);
+    const info = I18N[lang].stages[stage];
+    document.getElementById('stage-title').textContent = info[0];
+    document.getElementById('stage-sub').textContent = info[1];
+    document.getElementById('tel-time').textContent = `${simTime.toFixed(1)}s / 55s`;
+    document.getElementById('tel-bpm').textContent = stage === 8 ? '16 BPM' : '—';
+    document.getElementById('tel-wall').textContent = throughWall ? 'WALL' : 'INT';
+    document.querySelectorAll('#stage-btns button').forEach(b => {
+      b.classList.toggle('active', Number(b.dataset.stage) === stage);
+    });
+
+    const vw = window.innerWidth, vh = window.innerHeight;
+    // Fundo ambiente quente (interior) ou azul-escuro (exterior parede)
+    const grad = ctx.createRadialGradient(vw*0.5, vh*0.42, 40, vw*0.5, vh*0.5, Math.max(vw, vh)*0.8);
+    if (throughWall || stage === 6 || stage === 7) {
+      grad.addColorStop(0, '#1e283b'); grad.addColorStop(1, '#090b10');
+    } else {
+      grad.addColorStop(0, '#3a2b1d'); grad.addColorStop(1, '#0c0a08');
+    }
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, vw, vh);
+
+    // Chão e sala
+    drawBox(0, 20, 0, 320, 8, 220, 'rgba(255,210,150,0.16)', 'rgba(42,32,24,0.45)');
+    // Sofá
+    drawBox(10, -2, -30, 140, 36, 52, 'rgba(180,180,190,0.28)', 'rgba(52,54,60,0.65)');
+    // TV na parede
+    drawBox(-154, -70, -40, 6, 68, 110, 'rgba(210,230,255,0.45)', 'rgba(15,18,24,0.8)');
+
+    // Routers TX e RX
+    const tx = [110, -14, 72];
+    const rx = [-120, -18, -58];
+    drawRouter(tx[0], tx[1], tx[2], '#ffb84d');
+    drawRouter(rx[0], rx[1], rx[2], '#38e8ff');
+
+    // Pessoas
+    let activeTarget = [10, -68, -28];
+    if (stage === 8) {
+      const j = drawSkeleton(10, -26, -30, 'lying', stage, simTime * 2.8);
+      activeTarget = j.chest;
+    } else {
+      const wx = stage === 2 ? Math.sin(simTime * 1.4) * 55 : -42;
+      const j1 = drawSkeleton(wx, -2, 34, 'stand', stage, 0);
+      drawSkeleton(32, 0, -22, 'sit', stage, 0);
+      activeTarget = j1.chest;
+    }
+
+    // Raios Multipath / Dinâmicos / Respiração
+    if (stage <= 2 || stage === 6 || stage === 8) {
+      const rayCol = stage === 2 ? '#ffb84d' : (stage === 8 ? '#ff5c8a' : 'rgba(90,200,255,0.55)');
+      const bouncePts = [
+        activeTarget,
+        [0, -110, -90],
+        [-20, 14, 80],
+        [60, -90, 40],
+        [-140, -60, -20]
+      ];
+      for (let i = 0; i < bouncePts.length; i++) {
+        if (stage === 8 && i > 0) continue;
+        drawLine3D(tx, bouncePts[i], rayCol, stage === 8 ? 2.6 : 1.15);
+        drawLine3D(bouncePts[i], rx, rayCol, stage === 8 ? 2.6 : 1.15);
+        const p = proj(bouncePts[i][0], bouncePts[i][1], bouncePts[i][2]);
+        if (p) {
+          ctx.fillStyle = '#fff';
+          ctx.beginPath(); ctx.arc(p.x, p.y, stage === 8 ? 4 : 2.3, 0, Math.PI*2); ctx.fill();
+        }
+      }
+    }
+
+    // Tensor 3D no centro (stage 3)
+    if (stage === 3) {
+      for (let l = 0; l < 6; l++) {
+        drawBox(45, -35 - l * 10, 40, 76, 3, 46, 'rgba(255,214,138,0.65)', 'rgba(255,184,77,0.12)');
+      }
+    }
+
+    // Parede recortada (through-wall)
+    if (throughWall || stage === 6 || stage === 7) {
+      drawBox(0, -45, 118, 320, 150, 10, 'rgba(130,150,185,0.45)', 'rgba(24,28,36,0.42)');
+    }
+
+    renderInset(stage, simTime);
+  }
+
+  // UI
+  document.querySelectorAll('#stage-btns button').forEach(btn => {
+    btn.onclick = () => {
+      const s = Number(btn.dataset.stage);
+      simTime = s * 6 + 0.5;
+      document.getElementById('rng-time').value = Math.round(simTime * 10);
+    };
+  });
+  document.getElementById('btn-play').onclick = (e) => {
+    playing = !playing;
+    e.target.textContent = playing ? I18N[lang].pause : I18N[lang].play;
+    e.target.classList.toggle('active', playing);
+  };
+  document.getElementById('btn-wall').onclick = (e) => {
+    throughWall = !throughWall;
+    e.target.classList.toggle('active', throughWall);
+  };
+  document.getElementById('rng-time').oninput = (e) => {
+    simTime = Number(e.target.value) / 10;
+  };
+  document.getElementById('sel-lang').onchange = (e) => {
+    lang = e.target.value;
+    document.getElementById('lbl-timeline').textContent = I18N[lang].timeline;
+    document.getElementById('btn-wall').textContent = I18N[lang].wall;
+    document.getElementById('btn-play').textContent = playing ? I18N[lang].pause : I18N[lang].play;
+  };
+
+  frame();
+})();
+</script>
+</body>
+</html>

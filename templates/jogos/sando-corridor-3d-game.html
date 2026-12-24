@@ -1,0 +1,437 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>SANDO Corridor 3D — Jogo de Navegação Segura</title>
+  <style>
+    :root {
+      --bg: #050a11;
+      --panel: rgba(10, 18, 29, 0.88);
+      --panel-2: rgba(18, 32, 48, 0.94);
+      --text: #eaf6ff;
+      --muted: #8aaac2;
+      --cyan: #25e6ff;
+      --amber: #ffbe3b;
+      --red: #ff4d5e;
+      --green: #38f29d;
+      --border: rgba(37, 230, 255, 0.25);
+    }
+
+    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--text);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+
+    #sceneContainer { position: fixed; inset: 0; touch-action: none; }
+    canvas { display: block; width: 100%; height: 100%; }
+
+    .hud {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 12px 16px;
+    }
+
+    .hud-top, .hud-bottom {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .hud-group {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      pointer-events: auto;
+    }
+
+    .badge {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 6px 10px;
+      font-size: 12px;
+      backdrop-filter: blur(8px);
+    }
+
+    .badge strong { color: var(--cyan); }
+    .badge.warn strong { color: var(--amber); }
+    .badge.danger strong { color: var(--red); }
+    .badge.ok strong { color: var(--green); }
+
+    button {
+      background: var(--panel-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 7px 11px;
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    button:hover { border-color: var(--cyan); }
+    button.active { background: var(--cyan); color: #041118; border-color: var(--cyan); }
+
+    .legend {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 8px 12px;
+      font-size: 11px;
+      color: var(--muted);
+      max-width: 640px;
+      line-height: 1.45;
+      backdrop-filter: blur(8px);
+    }
+
+    .legend b { color: var(--text); }
+
+    .touch-pad {
+      display: flex;
+      gap: 6px;
+      pointer-events: auto;
+    }
+
+    .touch-btn {
+      width: 50px;
+      height: 50px;
+      border-radius: 12px;
+      font-size: 16px;
+      display: grid;
+      place-items: center;
+    }
+  </style>
+</head>
+<body>
+  <div id="sceneContainer"></div>
+
+  <div class="hud">
+    <div class="hud-top">
+      <div class="hud-group">
+        <div class="badge ok">PONTOS: <strong id="scoreVal">0</strong></div>
+        <div class="badge">CORREDOR: <strong id="corridorVal">OK</strong></div>
+        <div class="badge warn">ENCOMENDAS: <strong id="parcelVal">0</strong></div>
+        <div class="badge danger">INTEGRIDADE: <strong id="hpVal">100%</strong></div>
+      </div>
+      <div class="hud-group">
+        <button id="pyramidsBtn" type="button" class="active">Pirâmides</button>
+        <button id="polytopeBtn" type="button" class="active">Politopo</button>
+        <button id="orbitBtn" type="button">Órbita Auto</button>
+        <button id="restartBtn" type="button">Reiniciar</button>
+      </div>
+    </div>
+
+    <div class="hud-bottom">
+      <div class="legend">
+        <b>SANDO Corridor 3D:</b> Atravesse o corredor da esquerda para a direita sem colidir com pessoas nem com as pirâmides de alcance. <b>WASD / Setas</b> movem o drone; <b>Espaço / ⚡</b> ativa o desvio de emergência contra <b>encomendas arremessadas</b> (fora da prova de alcance!). Arraste para orbitar.
+      </div>
+      <div class="touch-pad">
+        <button class="touch-btn" id="btnUp" type="button">▲</button>
+        <button class="touch-btn" id="btnDown" type="button">▼</button>
+        <button class="touch-btn" id="btnDodge" type="button">⚡</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js"
+      }
+    }
+  </script>
+
+  <script type="module">
+    import * as THREE from "three";
+
+    const container = document.getElementById("sceneContainer");
+    const scoreEl = document.getElementById("scoreVal");
+    const corridorEl = document.getElementById("corridorVal");
+    const parcelEl = document.getElementById("parcelVal");
+    const hpEl = document.getElementById("hpVal");
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    container.appendChild(renderer.domElement);
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x050a11);
+    scene.fog = new THREE.FogExp2(0x050a11, 0.02);
+
+    const camera = new THREE.PerspectiveCamera(48, window.innerWidth / window.innerHeight, 0.1, 200);
+    scene.add(new THREE.AmbientLight(0x88b8d8, 0.9));
+    const dir = new THREE.DirectionalLight(0x25e6ff, 1.4);
+    dir.position.set(12, 22, 14);
+    scene.add(dir);
+
+    const AISLE_W = 28;
+    const AISLE_D = 12;
+
+    // Warehouse floor & shelves
+    const floor = new THREE.Mesh(
+      new THREE.PlaneGeometry(AISLE_W + 8, AISLE_D + 6),
+      new THREE.MeshStandardMaterial({ color: 0x0b141f, roughness: 0.85 })
+    );
+    floor.rotation.x = -Math.PI / 2;
+    scene.add(floor);
+
+    const grid = new THREE.GridHelper(AISLE_W, 14, 0x1d4f69, 0x0d2230);
+    grid.position.y = 0.02;
+    scene.add(grid);
+
+    const rackMat = new THREE.MeshStandardMaterial({ color: 0x2a3746, wireframe: true });
+    [-AISLE_D * 0.5, AISLE_D * 0.5].forEach(z => {
+      const rack = new THREE.Mesh(new THREE.BoxGeometry(AISLE_W, 5.5, 1.2), rackMat);
+      rack.position.set(0, 2.75, z);
+      scene.add(rack);
+    });
+
+    // Convex polytope corridor indicator
+    const corridorGeo = new THREE.BoxGeometry(AISLE_W, 3.2, 5.2);
+    const corridorMesh = new THREE.LineSegments(
+      new THREE.EdgesGeometry(corridorGeo),
+      new THREE.LineBasicMaterial({ color: 0x25e6ff, transparent: true, opacity: 0.55 })
+    );
+    corridorMesh.position.set(0, 1.8, 0);
+    scene.add(corridorMesh);
+
+    // Goal beacon on right end
+    const goalBeacon = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.1, 1.1, 3.2, 16),
+      new THREE.MeshBasicMaterial({ color: 0x38f29d, wireframe: true })
+    );
+    goalBeacon.position.set(AISLE_W * 0.45, 1.6, 0);
+    scene.add(goalBeacon);
+
+    // Drone
+    const drone = new THREE.Group();
+    const droneBody = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.65, 0.65, 0.35, 16),
+      new THREE.MeshStandardMaterial({ color: 0xe6f4ff, emissive: 0x114b66 })
+    );
+    drone.add(droneBody);
+    [[0.85, 0.85], [-0.85, 0.85], [0.85, -0.85], [-0.85, -0.85]].forEach(([x, z]) => {
+      const arm = new THREE.Mesh(
+        new THREE.TorusGeometry(0.35, 0.06, 8, 18),
+        new THREE.MeshBasicMaterial({ color: 0x25e6ff })
+      );
+      arm.rotation.x = Math.PI / 2;
+      arm.position.set(x, 0.05, z);
+      drone.add(arm);
+    });
+    scene.add(drone);
+
+    // People + reachable time-layer pyramids
+    const workers = [];
+    for (let i = 0; i < 4; i++) {
+      const g = new THREE.Group();
+      const body = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.35, 0.42, 1.7, 10),
+        new THREE.MeshStandardMaterial({ color: 0xff9f43 })
+      );
+      body.position.y = 0.85;
+      g.add(body);
+
+      const pyramid = new THREE.Group();
+      for (let l = 0; l < 4; l++) {
+        const s = 1.4 + l * 0.95;
+        const box = new THREE.LineSegments(
+          new THREE.EdgesGeometry(new THREE.BoxGeometry(s, 0.45, s)),
+          new THREE.LineBasicMaterial({ color: 0xffbe3b, transparent: true, opacity: 0.45 })
+        );
+        box.position.y = 0.4 + l * 0.65;
+        pyramid.add(box);
+      }
+      g.add(pyramid);
+
+      const x = -6 + i * 4.2;
+      const z = (i % 2 === 0 ? -1 : 1) * 2.2;
+      g.position.set(x, 0, z);
+      scene.add(g);
+      workers.push({ group: g, pyramid, phase: i * 1.4, dir: i % 2 === 0 ? 1 : -1 });
+    }
+
+    // Thrown parcels (unbounded hazards)
+    const parcels = [];
+    function spawnParcel() {
+      const mesh = new THREE.Mesh(
+        new THREE.BoxGeometry(0.9, 0.9, 0.9),
+        new THREE.MeshStandardMaterial({ color: 0xff4d5e, emissive: 0x5c111a })
+      );
+      const fromRight = Math.random() > 0.5;
+      mesh.position.set(fromRight ? AISLE_W * 0.45 : -AISLE_W * 0.45, 1.8, (Math.random() - 0.5) * 6);
+      scene.add(mesh);
+      const vel = new THREE.Vector3((fromRight ? -1 : 1) * (8 + Math.random() * 4), 0, (Math.random() - 0.5) * 3.5);
+      parcels.push({ mesh, vel, life: 4.5 });
+    }
+
+    // State
+    let score = 0;
+    let hp = 100;
+    let parcelsDodged = 0;
+    let showPyramids = true;
+    let showPolytope = true;
+    let autoOrbit = false;
+    let camYaw = 0.55;
+    let camPitch = 0.68;
+    let camDist = 24;
+    let isDragging = false, lx = 0, ly = 0;
+    let dodgeTimer = 0;
+    let parcelTimer = 2.0;
+    const keys = {};
+
+    function resetGame() {
+      score = 0;
+      hp = 100;
+      parcelsDodged = 0;
+      drone.position.set(-AISLE_W * 0.42, 1.8, 0);
+      parcels.forEach(p => scene.remove(p.mesh));
+      parcels.length = 0;
+      updateHud();
+    }
+    resetGame();
+
+    function updateHud() {
+      scoreEl.textContent = score;
+      parcelEl.textContent = parcelsDodged;
+      hpEl.textContent = `${Math.max(0, Math.round(hp))}%`;
+    }
+
+    function updateCamera() {
+      const p = Math.max(0.22, Math.min(1.25, camPitch));
+      camera.position.x = drone.position.x * 0.35 + camDist * Math.cos(p) * Math.cos(camYaw);
+      camera.position.y = camDist * Math.sin(p);
+      camera.position.z = camDist * Math.cos(p) * Math.sin(camYaw);
+      camera.lookAt(drone.position.x * 0.35, 1.2, 0);
+    }
+
+    let t = 0;
+    function animate() {
+      requestAnimationFrame(animate);
+      const dt = 0.016;
+      t += dt;
+
+      if (autoOrbit && !isDragging) camYaw += dt * 0.14;
+
+      const speed = (dodgeTimer > 0 ? 15 : 8.5) * dt;
+      if (keys["ArrowRight"] || keys["KeyD"]) drone.position.x += speed;
+      if (keys["ArrowLeft"] || keys["KeyA"]) drone.position.x -= speed;
+      if (keys["ArrowDown"] || keys["KeyS"]) drone.position.z += speed;
+      if (keys["ArrowUp"] || keys["KeyW"]) drone.position.z -= speed;
+
+      drone.position.x = Math.max(-AISLE_W * 0.48, Math.min(AISLE_W * 0.48, drone.position.x));
+      drone.position.z = Math.max(-AISLE_D * 0.42, Math.min(AISLE_D * 0.42, drone.position.z));
+      drone.position.y = 1.8 + Math.sin(t * 5) * 0.12;
+
+      if (dodgeTimer > 0) dodgeTimer -= dt;
+      corridorMesh.visible = showPolytope;
+
+      // Move workers & pyramids
+      let inConflict = false;
+      workers.forEach(w => {
+        w.group.position.z += Math.sin(t * 1.2 + w.phase) * 0.025;
+        w.pyramid.visible = showPyramids;
+        if (drone.position.distanceTo(w.group.position) < 2.1) {
+          inConflict = true;
+          hp = Math.max(0, hp - dt * 28);
+        }
+      });
+      corridorEl.textContent = dodgeTimer > 0 ? "DESVIO" : (inConflict ? "RISCO" : "OK");
+
+      // Parcels
+      parcelTimer -= dt;
+      if (parcelTimer <= 0) {
+        parcelTimer = 2.6;
+        spawnParcel();
+      }
+      for (let i = parcels.length - 1; i >= 0; i--) {
+        const p = parcels[i];
+        p.life -= dt;
+        p.mesh.position.addScaledVector(p.vel, dt);
+        p.mesh.rotation.x += dt * 4;
+        p.mesh.rotation.y += dt * 3;
+        if (p.mesh.position.distanceTo(drone.position) < 1.35 && dodgeTimer <= 0) {
+          hp = Math.max(0, hp - 25);
+          scene.remove(p.mesh);
+          parcels.splice(i, 1);
+          continue;
+        }
+        if (p.life <= 0) {
+          parcelsDodged += 1;
+          score += 50;
+          scene.remove(p.mesh);
+          parcels.splice(i, 1);
+        }
+      }
+
+      // Reached goal
+      if (drone.position.x > AISLE_W * 0.4) {
+        score += 250;
+        drone.position.x = -AISLE_W * 0.42;
+      }
+
+      if (hp <= 0) resetGame();
+
+      updateHud();
+      updateCamera();
+      renderer.render(scene, camera);
+    }
+
+    window.addEventListener("keydown", e => {
+      keys[e.code] = true;
+      if (e.code === "Space") { e.preventDefault(); dodgeTimer = 0.65; }
+    });
+    window.addEventListener("keyup", e => { keys[e.code] = false; });
+
+    renderer.domElement.addEventListener("pointerdown", e => { isDragging = true; lx = e.clientX; ly = e.clientY; });
+    window.addEventListener("pointermove", e => {
+      if (!isDragging) return;
+      camYaw -= (e.clientX - lx) * 0.006;
+      camPitch += (e.clientY - ly) * 0.006;
+      lx = e.clientX; ly = e.clientY;
+    });
+    window.addEventListener("pointerup", () => { isDragging = false; });
+    renderer.domElement.addEventListener("wheel", e => {
+      e.preventDefault();
+      camDist = Math.max(12, Math.min(44, camDist + e.deltaY * 0.02));
+    }, { passive: false });
+
+    window.addEventListener("resize", () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    document.getElementById("pyramidsBtn").addEventListener("click", e => { showPyramids = !showPyramids; e.target.classList.toggle("active", showPyramids); });
+    document.getElementById("polytopeBtn").addEventListener("click", e => { showPolytope = !showPolytope; e.target.classList.toggle("active", showPolytope); });
+    document.getElementById("orbitBtn").addEventListener("click", e => { autoOrbit = !autoOrbit; e.target.classList.toggle("active", autoOrbit); });
+    document.getElementById("restartBtn").addEventListener("click", resetGame);
+
+    document.getElementById("btnUp").addEventListener("pointerdown", () => { keys["ArrowUp"] = true; });
+    document.getElementById("btnUp").addEventListener("pointerup", () => { keys["ArrowUp"] = false; });
+    document.getElementById("btnDown").addEventListener("pointerdown", () => { keys["ArrowDown"] = true; });
+    document.getElementById("btnDown").addEventListener("pointerup", () => { keys["ArrowDown"] = false; });
+    document.getElementById("btnDodge").addEventListener("click", () => { dodgeTimer = 0.65; });
+
+    animate();
+  </script>
+</body>
+</html>

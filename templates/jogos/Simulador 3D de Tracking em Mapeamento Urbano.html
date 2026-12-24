@@ -1,0 +1,594 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tracking 3D em Mapeamento Urbano — @embodied.dev × CYVL</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <style>
+    :root { color-scheme: dark; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #04060b;
+      color: #eef2ff;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      user-select: none;
+    }
+    .mono { font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace; }
+    #sceneCanvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      cursor: grab;
+    }
+    #sceneCanvas:active { cursor: grabbing; }
+    .glass {
+      background: rgba(8, 12, 22, 0.82);
+      backdrop-filter: blur(12px);
+      border: 1px solid rgba(167, 139, 250, 0.22);
+    }
+  </style>
+</head>
+<body class="bg-[#04060b] text-slate-100">
+  <div class="relative w-full h-full overflow-hidden">
+    <!-- Canvas Three.js -->
+    <canvas id="sceneCanvas"></canvas>
+
+    <!-- Cabeçalho superior: título, fórmula matemática do capítulo e telemetria -->
+    <header class="pointer-events-none absolute top-3 left-3 right-3 z-20 flex flex-wrap items-start justify-between gap-2">
+      <div class="pointer-events-auto glass rounded-2xl px-3.5 py-2.5 max-w-md shadow-2xl">
+        <div class="flex items-center gap-2">
+          <span class="h-2.5 w-2.5 rounded-full bg-violet-400 shadow-[0_0_10px_#a78bfa]"></span>
+          <span class="text-xs font-bold tracking-tight">@embodied.dev × CYVL</span>
+          <span id="chapterTag" class="mono text-[10px] px-2 py-0.5 rounded-md bg-violet-500/20 text-violet-200 border border-violet-400/30">
+            1/6 · YOLO
+          </span>
+        </div>
+        <h1 id="chapterTitle" class="text-sm font-bold mt-1 text-white">Detetor Sem Memória (YOLO)</h1>
+        <p id="chapterDesc" class="text-[11px] text-slate-300 leading-snug mt-0.5">
+          Sem memória entre fotogramas: o mesmo sinal de STOP gera 33 deteções duplicadas ao longo do percurso.
+        </p>
+        <div id="chapterFormula" class="mono text-[11px] text-amber-300 mt-1.5 bg-slate-950/70 border border-slate-800 rounded-lg px-2.5 py-1">
+          memória(t) = ∅ · deteções = 33
+        </div>
+      </div>
+
+      <!-- Telemetria -->
+      <div class="pointer-events-auto glass rounded-2xl px-3.5 py-2.5 shadow-2xl grid grid-cols-4 gap-3 text-center">
+        <div>
+          <div class="text-[10px] uppercase tracking-wider text-slate-400">IDs Ativos</div>
+          <div id="telIds" class="mono text-sm font-bold text-lime-300">33</div>
+        </div>
+        <div class="border-l border-slate-800 pl-3">
+          <div class="text-[10px] uppercase tracking-wider text-slate-400">Deteções</div>
+          <div id="telDet" class="mono text-sm font-bold text-violet-300">0</div>
+        </div>
+        <div class="border-l border-slate-800 pl-3">
+          <div class="text-[10px] uppercase tracking-wider text-slate-400">Incerteza P</div>
+          <div id="telP" class="mono text-sm font-bold text-sky-300">1.00</div>
+        </div>
+        <div class="border-l border-slate-800 pl-3">
+          <div class="text-[10px] uppercase tracking-wider text-slate-400">Mahalanobis d²</div>
+          <div id="telD2" class="mono text-sm font-bold text-amber-300">18.4</div>
+        </div>
+      </div>
+    </header>
+
+    <!-- Barra lateral direita de controlos compactos -->
+    <aside class="pointer-events-auto glass rounded-2xl p-3 z-20 absolute right-3 top-28 sm:top-24 w-[228px] space-y-2.5 shadow-2xl text-xs">
+      <div class="flex items-center gap-1.5">
+        <button id="btnPlay" class="flex-1 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white font-semibold transition">Pausar</button>
+        <button id="btnAuto" class="py-1.5 px-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium transition" title="Avançar capítulos automaticamente">Auto</button>
+      </div>
+
+      <div>
+        <div class="text-[10px] uppercase tracking-wider text-slate-400 mb-1">Modo Visual</div>
+        <div class="grid grid-cols-3 gap-1 bg-slate-950/70 p-1 rounded-xl border border-slate-800">
+          <button data-mode="wireframe" class="mode-btn py-1 rounded-lg text-[10px] font-semibold bg-violet-600 text-white">Wire</button>
+          <button data-mode="lidar" class="mode-btn py-1 rounded-lg text-[10px] font-semibold text-slate-300">LiDAR</button>
+          <button data-mode="solid" class="mode-btn py-1 rounded-lg text-[10px] font-semibold text-slate-300">Noturno</button>
+        </div>
+      </div>
+
+      <div>
+        <div class="text-[10px] uppercase tracking-wider text-slate-400 mb-1">Câmara</div>
+        <div class="grid grid-cols-3 gap-1 bg-slate-950/70 p-1 rounded-xl border border-slate-800">
+          <button data-cam="chase" class="cam-btn py-1 rounded-lg text-[10px] font-semibold bg-sky-600 text-white">3D</button>
+          <button data-cam="front" class="cam-btn py-1 rounded-lg text-[10px] font-semibold text-slate-300">Frontal</button>
+          <button data-cam="top" class="cam-btn py-1 rounded-lg text-[10px] font-semibold text-slate-300">Topo</button>
+        </div>
+      </div>
+
+      <div>
+        <div class="flex justify-between text-[11px] mb-1">
+          <span class="text-slate-300">Velocidade</span>
+          <span id="speedLabel" class="mono text-violet-300">1.0×</span>
+        </div>
+        <input id="speedSlider" type="range" min="0.2" max="2.5" step="0.1" value="1.0" class="w-full accent-violet-500" />
+      </div>
+
+      <label class="flex items-center justify-between bg-slate-900/70 border border-slate-800 rounded-xl px-2.5 py-1.5 cursor-pointer">
+        <span class="text-[11px] text-slate-200">Oclusão por camião</span>
+        <input id="chkOcclusion" type="checkbox" checked class="accent-amber-400 w-4 h-4" />
+      </label>
+
+      <div class="text-[10px] text-slate-400 leading-tight">
+        Arraste para orbitar · Roda do rato para zoom
+      </div>
+    </aside>
+
+    <!-- Barra inferior de capítulos -->
+    <nav class="pointer-events-auto glass rounded-2xl p-1.5 z-20 absolute bottom-3 left-3 right-3 max-w-4xl mx-auto shadow-2xl">
+      <div class="grid grid-cols-2 sm:grid-cols-6 gap-1">
+        <button data-ch="0" class="ch-btn px-2 py-2 rounded-xl text-[11px] font-semibold bg-violet-600 text-white truncate">1. YOLO</button>
+        <button data-ch="1" class="ch-btn px-2 py-2 rounded-xl text-[11px] font-medium text-slate-300 hover:bg-slate-800/80 truncate">2. IoU</button>
+        <button data-ch="2" class="ch-btn px-2 py-2 rounded-xl text-[11px] font-medium text-slate-300 hover:bg-slate-800/80 truncate">3. SORT</button>
+        <button data-ch="3" class="ch-btn px-2 py-2 rounded-xl text-[11px] font-medium text-slate-300 hover:bg-slate-800/80 truncate">4. ByteTrack</button>
+        <button data-ch="4" class="ch-btn px-2 py-2 rounded-xl text-[11px] font-medium text-slate-300 hover:bg-slate-800/80 truncate">5. BoT-SORT</button>
+        <button data-ch="5" class="ch-btn px-2 py-2 rounded-xl text-[11px] font-medium text-slate-300 hover:bg-slate-800/80 truncate">6. Mapa 3D</button>
+      </div>
+    </nav>
+  </div>
+
+  <script>
+    (function () {
+      const CHAPTERS = [
+        {
+          tag: '1/6 · YOLO',
+          title: 'Detetor Sem Memória (YOLO)',
+          desc: 'Sem memória entre fotogramas: o mesmo sinal de STOP gera 33 deteções duplicadas ao longo do percurso.',
+          formula: 'memória(t) = ∅ · deteções acumuladas = 33',
+          ids: 33,
+          p: 1.0,
+          d2: 18.4
+        },
+        {
+          tag: '2/6 · IoU',
+          title: 'IoU Tracker',
+          desc: 'Associa caixas pela sobreposição anterior, mas quando o camião oclui o sinal, o ID quebra ao reaparecer.',
+          formula: 'IoU = área(A ∩ B) / área(A ∪ B)',
+          ids: 2,
+          p: 0.78,
+          d2: 14.9
+        },
+        {
+          tag: '3/6 · SORT',
+          title: 'SORT (Filtro de Kalman)',
+          desc: 'Prevê posição de forma linear e sofre erro de paralaxe em sinais distantes ou próximos.',
+          formula: 'x_{t+1} = x_t + v·Δt   |   u = f·X / Z',
+          ids: 2,
+          p: 0.56,
+          d2: 12.7
+        },
+        {
+          tag: '4/6 · ByteTrack',
+          title: 'ByteTrack',
+          desc: 'Mantém a predição ativa até 30 fotogramas de oclusão para tentar reassociar o mesmo ID.',
+          formula: 'manter_predição(Δt ≤ 30 frames)',
+          ids: 1,
+          p: 0.44,
+          d2: 11.6
+        },
+        {
+          tag: '5/6 · BoT-SORT',
+          title: 'BoT-SORT (CMC)',
+          desc: 'Compensa o movimento da câmara (CMC), mas a paralaxe ainda distorce objetos próximos.',
+          formula: 'x_cmc = H·x_t + v·Δt   (paralaxe residual)',
+          ids: 1,
+          p: 0.31,
+          d2: 11.4
+        },
+        {
+          tag: '6/6 · Mapa 3D',
+          title: 'Tracking no Mapa 3D + LiDAR',
+          desc: 'Com profundidade LiDAR, a incerteza encolhe e o gating consolida 33 deteções num único sinal #1.',
+          formula: 'K = P/(P+R) · P ← (1-K)P · d² = (z-x)ᵀ S⁻¹ (z-x) < 11.3',
+          ids: 1,
+          p: 0.08,
+          d2: 3.2
+        }
+      ];
+
+      const canvas = document.getElementById('sceneCanvas');
+      const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+      const scene = new THREE.Scene();
+      scene.background = new THREE.Color(0x04060b);
+      scene.fog = new THREE.FogExp2(0x050812, 0.0085);
+
+      const camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.2, 420);
+
+      // Iluminação noturna
+      const ambientLight = new THREE.AmbientLight(0x475569, 0.55);
+      scene.add(ambientLight);
+      const dirLight = new THREE.DirectionalLight(0xa5b4fc, 0.9);
+      dirLight.position.set(24, 48, 30);
+      dirLight.castShadow = true;
+      scene.add(dirLight);
+
+      // Materiais por modo visual
+      const wireMat = new THREE.LineBasicMaterial({ color: 0x8b5cf6, transparent: true, opacity: 0.58 });
+      const solidRoadMat = new THREE.MeshStandardMaterial({
+        color: 0x0f172a,
+        roughness: 0.16, // asfalto molhado com reflexos
+        metalness: 0.65
+      });
+      const solidBuildingMat = new THREE.MeshStandardMaterial({
+        color: 0x111827,
+        roughness: 0.55,
+        metalness: 0.35
+      });
+      const solidCarMat = new THREE.MeshStandardMaterial({
+        color: 0x1e293b,
+        roughness: 0.3,
+        metalness: 0.6
+      });
+
+      // Estrada principal e passadeiras
+      const roadGroup = new THREE.Group();
+      const roadMesh = new THREE.Mesh(new THREE.PlaneGeometry(24, 280), solidRoadMat);
+      roadMesh.rotation.x = -Math.PI / 2;
+      roadMesh.position.set(0, 0, -90);
+      roadMesh.receiveShadow = true;
+      roadGroup.add(roadMesh);
+
+      const roadWire = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(24, 0.1, 280)), wireMat);
+      roadWire.position.set(0, 0.05, -90);
+      roadGroup.add(roadWire);
+
+      // Marcas de passadeira
+      const stripeMat = new THREE.MeshBasicMaterial({ color: 0xe2e8f0, transparent: true, opacity: 0.75 });
+      for (const zPos of [-28, -96, -164]) {
+        for (let x = -8.5; x <= 8.5; x += 2.4) {
+          const s = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.06, 4.2), stripeMat);
+          s.position.set(x, 0.04, zPos);
+          roadGroup.add(s);
+        }
+      }
+      scene.add(roadGroup);
+
+      // Edifícios, carros estacionados e árvores em wireframe + sólido
+      const cityGroup = new THREE.Group();
+      const wireMeshes = [];
+      const solidMeshes = [];
+
+      function addCityBox(x, y, z, w, h, d, isCar = false) {
+        const geo = new THREE.BoxGeometry(w, h, d);
+        const solid = new THREE.Mesh(geo, isCar ? solidCarMat : solidBuildingMat);
+        solid.position.set(x, y, z);
+        solid.castShadow = true;
+        solid.receiveShadow = true;
+        cityGroup.add(solid);
+        solidMeshes.push(solid);
+
+        const wire = new THREE.LineSegments(new THREE.EdgesGeometry(geo), wireMat);
+        wire.position.copy(solid.position);
+        cityGroup.add(wire);
+        wireMeshes.push(wire);
+      }
+
+      for (let i = 0; i < 24; i++) {
+        const z = -i * 13;
+        const hL = 22 + ((i * 17) % 46);
+        const hR = 26 + ((i * 23) % 52);
+        addCityBox(-22, hL / 2, z, 15, hL, 10.5);
+        addCityBox(22, hR / 2, z, 15, hR, 10.5);
+
+        if (i % 2 === 0) {
+          addCityBox(-9.5, 1.0, z - 2, 2.3, 1.9, 4.8, true);
+          addCityBox(9.5, 1.0, z + 2, 2.3, 1.9, 4.8, true);
+        }
+      }
+      scene.add(cityGroup);
+
+      // Camião de carga (oclusor interativo)
+      const truckGroup = new THREE.Group();
+      const truckGeo = new THREE.BoxGeometry(3.6, 4.4, 9.2);
+      const truckSolid = new THREE.Mesh(truckGeo, new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.4, metalness: 0.5 }));
+      truckSolid.position.set(0, 2.3, 0);
+      truckGroup.add(truckSolid);
+      solidMeshes.push(truckSolid);
+      const truckWire = new THREE.LineSegments(new THREE.EdgesGeometry(truckGeo), new THREE.LineBasicMaterial({ color: 0xf59e0b }));
+      truckWire.position.copy(truckSolid.position);
+      truckGroup.add(truckWire);
+      wireMeshes.push(truckWire);
+      truckGroup.position.set(3.8, 0, -56);
+      scene.add(truckGroup);
+
+      // Veículo de mapeamento 3D + LiDAR rotativo + luzes traseiras
+      const egoGroup = new THREE.Group();
+      const egoBody = new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.5, 4.8), new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.25 }));
+      egoBody.position.set(0, 1.1, 0);
+      egoGroup.add(egoBody);
+      solidMeshes.push(egoBody);
+
+      const egoWire = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(2.4, 1.5, 4.8)), new THREE.LineBasicMaterial({ color: 0xfef08a }));
+      egoWire.position.copy(egoBody.position);
+      egoGroup.add(egoWire);
+      wireMeshes.push(egoWire);
+
+      const lidarHead = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.55, 0.55, 0.65, 16),
+        new THREE.MeshBasicMaterial({ color: 0x38bdf8, wireframe: true })
+      );
+      lidarHead.position.set(0, 2.25, -0.3);
+      egoGroup.add(lidarHead);
+
+      // Luzes traseiras vermelhas
+      const tailMat = new THREE.MeshBasicMaterial({ color: 0xff2a4b });
+      const tailL = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.22, 0.15), tailMat);
+      tailL.position.set(-0.75, 1.05, 2.42);
+      const tailR = tailL.clone();
+      tailR.position.x = 0.75;
+      egoGroup.add(tailL, tailR);
+
+      // Faróis dianteiros
+      const headLight = new THREE.SpotLight(0xe0f2fe, 2.2, 85, Math.PI / 5, 0.55);
+      headLight.position.set(0, 1.6, -2.2);
+      const headTarget = new THREE.Object3D();
+      headTarget.position.set(0, 0.5, -55);
+      egoGroup.add(headLight, headTarget);
+      headLight.target = headTarget;
+
+      egoGroup.position.set(-2.6, 0, -12);
+      scene.add(egoGroup);
+
+      // Sinal de STOP alvo
+      const stopGroup = new THREE.Group();
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 3.8, 8), new THREE.MeshBasicMaterial({ color: 0xcbd5e1 }));
+      pole.position.y = 1.9;
+      const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 0.85, 0.12, 8), new THREE.MeshBasicMaterial({ color: 0xef4444 }));
+      disc.rotation.x = Math.PI / 2;
+      disc.position.y = 3.5;
+      stopGroup.add(pole, disc);
+      stopGroup.position.set(7.4, 0, -78);
+      scene.add(stopGroup);
+
+      // Elipsoide de incerteza (Capítulo 6)
+      const uncertaintyMesh = new THREE.Mesh(
+        new THREE.SphereGeometry(2.6, 20, 14),
+        new THREE.MeshBasicMaterial({ color: 0xa3e635, wireframe: true, transparent: true, opacity: 0.75 })
+      );
+      uncertaintyMesh.position.set(7.4, 3.5, -78);
+      scene.add(uncertaintyMesh);
+
+      // Nuvem de pontos LiDAR + raios laser
+      const pointCount = 3600;
+      const pointPositions = new Float32Array(pointCount * 3);
+      const pointColors = new Float32Array(pointCount * 3);
+      for (let i = 0; i < pointCount; i++) {
+        const side = i % 2 === 0 ? -1 : 1;
+        pointPositions[i * 3] = side * (6 + Math.random() * 24);
+        pointPositions[i * 3 + 1] = Math.random() * 42;
+        pointPositions[i * 3 + 2] = -Math.random() * 220;
+        const isLaser = i % 11 === 0;
+        pointColors[i * 3] = isLaser ? 0.65 : 0.35;
+        pointColors[i * 3 + 1] = isLaser ? 1.0 : 0.85;
+        pointColors[i * 3 + 2] = isLaser ? 0.25 : 0.98;
+      }
+      const lidarGeo = new THREE.BufferGeometry();
+      lidarGeo.setAttribute('position', new THREE.BufferAttribute(pointPositions, 3));
+      lidarGeo.setAttribute('color', new THREE.BufferAttribute(pointColors, 3));
+      const lidarPoints = new THREE.Points(
+        lidarGeo,
+        new THREE.PointsMaterial({ size: 0.45, vertexColors: true, transparent: true, opacity: 0.72 })
+      );
+      scene.add(lidarPoints);
+
+      // Raio de deteção do veículo até o sinal
+      const rayGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]);
+      const rayLine = new THREE.Line(rayGeo, new THREE.LineBasicMaterial({ color: 0xa3e635 }));
+      scene.add(rayLine);
+
+      // Marcadores de deteções duplicadas (YOLO)
+      const ghostDetections = new THREE.Group();
+      for (let i = 0; i < 16; i++) {
+        const box = new THREE.LineSegments(
+          new THREE.EdgesGeometry(new THREE.BoxGeometry(1.8, 1.8, 1.8)),
+          new THREE.LineBasicMaterial({ color: 0xfacc15, transparent: true, opacity: 0.45 })
+        );
+        box.position.set(7.4, 3.5, -24 - i * 5.2);
+        ghostDetections.add(box);
+      }
+      scene.add(ghostDetections);
+
+      // Estado da UI e simulação
+      const state = {
+        chapter: 0,
+        mode: 'wireframe',
+        cam: 'chase',
+        playing: true,
+        autoChapter: false,
+        speed: 1.0,
+        occlusion: true,
+        simTime: 0,
+        yaw: 0,
+        pitch: 0.24,
+        zoom: 1.0,
+        dragging: false,
+        lastX: 0,
+        lastY: 0
+      };
+
+      function applyVisualMode() {
+        const isWire = state.mode === 'wireframe';
+        const isLidar = state.mode === 'lidar';
+        const isSolid = state.mode === 'solid';
+
+        wireMeshes.forEach((m) => (m.visible = isWire || isLidar));
+        solidMeshes.forEach((m) => (m.visible = isSolid || isLidar));
+        lidarPoints.visible = isLidar || isWire;
+        roadMesh.material.roughness = isSolid ? 0.14 : 0.42;
+      }
+
+      function applyChapterUI() {
+        const ch = CHAPTERS[state.chapter];
+        document.getElementById('chapterTag').textContent = ch.tag;
+        document.getElementById('chapterTitle').textContent = ch.title;
+        document.getElementById('chapterDesc').textContent = ch.desc;
+        document.getElementById('chapterFormula').textContent = ch.formula;
+        document.getElementById('telIds').textContent = String(ch.ids);
+        document.getElementById('telP').textContent = ch.p.toFixed(2);
+        document.getElementById('telD2').textContent = ch.d2.toFixed(1);
+
+        document.querySelectorAll('.ch-btn').forEach((btn, idx) => {
+          btn.className =
+            idx === state.chapter
+              ? 'ch-btn px-2 py-2 rounded-xl text-[11px] font-semibold bg-violet-600 text-white truncate'
+              : 'ch-btn px-2 py-2 rounded-xl text-[11px] font-medium text-slate-300 hover:bg-slate-800/80 truncate';
+        });
+
+        ghostDetections.visible = state.chapter === 0;
+        const scale = Math.max(0.28, ch.p * 1.45);
+        uncertaintyMesh.scale.set(scale, scale, scale);
+        uncertaintyMesh.visible = state.chapter >= 2;
+      }
+
+      // Eventos de controlo
+      document.querySelectorAll('.ch-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.chapter = parseInt(btn.dataset.ch, 10);
+          applyChapterUI();
+        });
+      });
+
+      document.querySelectorAll('.mode-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.mode = btn.dataset.mode;
+          document.querySelectorAll('.mode-btn').forEach((b) => {
+            b.className =
+              b.dataset.mode === state.mode
+                ? 'mode-btn py-1 rounded-lg text-[10px] font-semibold bg-violet-600 text-white'
+                : 'mode-btn py-1 rounded-lg text-[10px] font-semibold text-slate-300';
+          });
+          applyVisualMode();
+        });
+      });
+
+      document.querySelectorAll('.cam-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.cam = btn.dataset.cam;
+          document.querySelectorAll('.cam-btn').forEach((b) => {
+            b.className =
+              b.dataset.cam === state.cam
+                ? 'cam-btn py-1 rounded-lg text-[10px] font-semibold bg-sky-600 text-white'
+                : 'cam-btn py-1 rounded-lg text-[10px] font-semibold text-slate-300';
+          });
+        });
+      });
+
+      document.getElementById('btnPlay').addEventListener('click', (e) => {
+        state.playing = !state.playing;
+        e.target.textContent = state.playing ? 'Pausar' : 'Retomar';
+      });
+
+      document.getElementById('btnAuto').addEventListener('click', (e) => {
+        state.autoChapter = !state.autoChapter;
+        e.target.className = state.autoChapter
+          ? 'py-1.5 px-2.5 rounded-xl bg-emerald-600 text-white font-semibold transition'
+          : 'py-1.5 px-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium transition';
+      });
+
+      const speedSlider = document.getElementById('speedSlider');
+      speedSlider.addEventListener('input', () => {
+        state.speed = parseFloat(speedSlider.value);
+        document.getElementById('speedLabel').textContent = `${state.speed.toFixed(1)}×`;
+      });
+
+      document.getElementById('chkOcclusion').addEventListener('change', (e) => {
+        state.occlusion = e.target.checked;
+        truckGroup.visible = state.occlusion;
+      });
+
+      canvas.addEventListener('pointerdown', (e) => {
+        state.dragging = true;
+        state.lastX = e.clientX;
+        state.lastY = e.clientY;
+      });
+      window.addEventListener('pointerup', () => (state.dragging = false));
+      canvas.addEventListener('pointermove', (e) => {
+        if (!state.dragging) return;
+        state.yaw += (e.clientX - state.lastX) * 0.006;
+        state.pitch = Math.max(-0.2, Math.min(1.15, state.pitch + (e.clientY - state.lastY) * 0.005));
+        state.lastX = e.clientX;
+        state.lastY = e.clientY;
+      });
+      canvas.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        state.zoom = Math.max(0.5, Math.min(2.2, state.zoom * (e.deltaY > 0 ? 1.08 : 0.92)));
+      }, { passive: false });
+
+      window.addEventListener('resize', () => {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+      });
+
+      let lastTime = performance.now();
+      let detectionsAccum = 0;
+
+      function animate(now) {
+        const dt = Math.min(0.05, (now - lastTime) / 1000) * state.speed;
+        lastTime = now;
+
+        if (state.playing) {
+          state.simTime += dt;
+          lidarHead.rotation.y += dt * 9.5;
+          detectionsAccum += dt * (state.chapter === 0 ? 8.2 : 2.1);
+          document.getElementById('telDet').textContent = String(Math.floor(detectionsAccum));
+
+          // Movimento suave do camião oclusor
+          truckGroup.position.z = -56 + Math.sin(state.simTime * 0.7) * 14;
+
+          // Atualizar raio laser até o sinal
+          const posAttr = rayGeo.getAttribute('position');
+          posAttr.setXYZ(0, egoGroup.position.x, 2.25, egoGroup.position.z);
+          posAttr.setXYZ(1, stopGroup.position.x, 3.5, stopGroup.position.z);
+          posAttr.needsUpdate = true;
+
+          if (state.autoChapter && Math.floor(state.simTime / 8) % CHAPTERS.length !== state.chapter) {
+            state.chapter = Math.floor(state.simTime / 8) % CHAPTERS.length;
+            applyChapterUI();
+          }
+        }
+
+        // Câmaras
+        if (state.cam === 'front') {
+          camera.position.set(egoGroup.position.x, 2.1, egoGroup.position.z - 2.6);
+          camera.lookAt(0, 3.0, -90);
+        } else if (state.cam === 'top') {
+          camera.position.set(0, 88 * state.zoom, -48);
+          camera.lookAt(0, 0, -58);
+        } else {
+          const dist = 26 * state.zoom;
+          camera.position.set(
+            egoGroup.position.x + Math.sin(state.yaw) * dist,
+            (9 + state.pitch * 18) * state.zoom,
+            egoGroup.position.z + Math.cos(state.yaw) * dist
+          );
+          camera.lookAt(0, 4.2, -62);
+        }
+
+        renderer.render(scene, camera);
+        requestAnimationFrame(animate);
+      }
+
+      applyVisualMode();
+      applyChapterUI();
+      requestAnimationFrame(animate);
+    })();
+  </script>
+</body>
+</html>

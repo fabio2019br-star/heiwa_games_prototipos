@@ -1,0 +1,491 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>Árvore de Natal 3D ASCII + Controlo por Câmara</title>
+<style>
+  :root {
+    --bg: #05070a;
+    --panel: rgba(12, 18, 26, 0.88);
+    --border: rgba(0, 255, 170, 0.28);
+    --accent: #00ffaa;
+    --accent2: #ff3e7f;
+    --text: #e6f4f1;
+    --muted: #84a5a0;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    width: 100%; height: 100%; overflow: hidden;
+    background: var(--bg); color: var(--text);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+  #scene { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+
+  /* Painel da Câmara e Rastreio */
+  #cam-panel {
+    position: fixed; top: 12px; left: 12px; width: 210px;
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 10px; overflow: hidden; backdrop-filter: blur(8px);
+    box-shadow: 0 8px 28px rgba(0,0,0,0.6); z-index: 20;
+    transition: width 0.2s, opacity 0.2s;
+  }
+  #cam-panel.hidden-cam { width: auto; }
+  #cam-header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 6px 10px; font-size: 11px; color: var(--accent);
+    border-bottom: 1px solid rgba(255,255,255,0.08); gap: 8px;
+  }
+  #cam-wrap { position: relative; width: 100%; aspect-ratio: 4 / 3; background: #000; }
+  #cam-panel.hidden-cam #cam-wrap { display: none; }
+  #cam-canvas { width: 100%; height: 100%; display: block; object-fit: cover; }
+  #cam-video { display: none; }
+  #cam-status {
+    position: absolute; bottom: 4px; left: 6px; right: 6px;
+    font-size: 9px; color: #fff; text-shadow: 0 1px 3px #000;
+    display: flex; justify-content: space-between; pointer-events: none;
+  }
+
+  /* Barra de Controlos */
+  #hud {
+    position: fixed; bottom: 12px; left: 50%; transform: translateX(-50%);
+    width: min(96vw, 760px);
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 12px; padding: 10px 12px;
+    backdrop-filter: blur(8px); z-index: 20;
+    display: flex; flex-direction: column; gap: 8px;
+  }
+  .row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
+  button, select {
+    background: rgba(255,255,255,0.06); color: var(--text);
+    border: 1px solid rgba(255,255,255,0.18); border-radius: 7px;
+    padding: 6px 10px; font-family: inherit; font-size: 11px; cursor: pointer;
+    transition: background 0.15s, border-color 0.15s;
+  }
+  button:hover, select:hover { background: rgba(0,255,170,0.14); border-color: var(--accent); }
+  button.active { background: rgba(0,255,170,0.22); border-color: var(--accent); color: #fff; }
+  button.primary { background: rgba(0,255,170,0.18); border-color: var(--accent); color: var(--accent); font-weight: bold; }
+  label.slider { display: flex; align-items: center; gap: 6px; font-size: 10px; color: var(--muted); }
+  input[type="range"] { accent-color: var(--accent); width: 90px; }
+
+  #telemetry {
+    position: fixed; top: 12px; right: 12px;
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 8px; padding: 6px 10px; font-size: 10px; line-height: 1.45;
+    color: var(--muted); text-align: right; z-index: 20; pointer-events: none;
+  }
+  #telemetry b { color: var(--accent); }
+  @media (max-width: 640px) {
+    #cam-panel { width: 148px; }
+    #telemetry { font-size: 9px; padding: 5px 7px; }
+    button, select { padding: 5px 8px; font-size: 10px; }
+  }
+</style>
+</head>
+<body>
+
+<canvas id="scene"></canvas>
+
+<div id="cam-panel">
+  <div id="cam-header">
+    <span id="cam-title">● CÂMARA</span>
+    <button id="btn-toggle-cam-view" style="padding:2px 6px;font-size:10px;">—</button>
+  </div>
+  <div id="cam-wrap">
+    <video id="cam-video" playsinline autoplay muted></video>
+    <canvas id="cam-canvas" width="160" height="120"></canvas>
+    <div id="cam-status">
+      <span id="lbl-mode">DEMO</span>
+      <span id="lbl-motion">MOV: 0%</span>
+    </div>
+  </div>
+</div>
+
+<div id="telemetry">
+  <div>MODO: <b id="tel-mode">Auto</b></div>
+  <div>ROT: <b id="tel-rot">0°</b> | ZOOM: <b id="tel-zoom">1.00x</b></div>
+  <div>CONSTRUÇÃO: <b id="tel-build">100%</b></div>
+</div>
+
+<div id="hud">
+  <div class="row">
+    <button id="btn-cam" class="primary">Ligar Câmara</button>
+    <button id="btn-flip">Trocar Câmara</button>
+    <button id="btn-mirror" class="active">Espelho</button>
+    <button id="btn-cal">Calibrar</button>
+    <select id="sel-drive">
+      <option value="hybrid">Híbrido (Câmara + Auto)</option>
+      <option value="camera">Só Câmara</option>
+      <option value="auto">Só Auto / Demo</option>
+    </select>
+    <button id="btn-audio">Som: OFF</button>
+  </div>
+  <div class="row">
+    <label class="slider">Sensibilidade <input id="rng-sens" type="range" min="10" max="100" value="48" /></label>
+    <label class="slider">Progresso <input id="rng-time" type="range" min="0" max="100" value="100" /></label>
+    <button id="btn-replay">Rever Build</button>
+    <button id="btn-pause">Pausar</button>
+  </div>
+</div>
+
+<script>
+(() => {
+  const sceneCanvas = document.getElementById('scene');
+  const sctx = sceneCanvas.getContext('2d');
+  const camVideo = document.getElementById('cam-video');
+  const camCanvas = document.getElementById('cam-canvas');
+  const cctx = camCanvas.getContext('2d', { willReadFrequently: true });
+
+  const W_CAM = 160, H_CAM = 120;
+  let prevFrame = null;
+  let stream = null;
+  let camActive = false;
+  let facingMode = 'user';
+  let mirror = true;
+  let driveMode = 'hybrid';
+  let sensitivity = 48;
+  let paused = false;
+
+  // Estado de controlo
+  let targetRot = 0, curRot = 0;
+  let targetTilt = 0.14, curTilt = 0.14;
+  let targetZoom = 1.0, curZoom = 1.0;
+  let buildProgress = 0.0;
+  let neutralX = 0.5, neutralY = 0.5;
+  let handX = 0.5, handY = 0.5, handEnergy = 0;
+  let time = 0;
+
+  // Áudio opcional
+  let audioCtx = null, audioOn = false;
+  function playChime(freq = 523.25) {
+    if (!audioOn || !audioCtx) return;
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+    gain.gain.setValueAtTime(0.03, audioCtx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + 0.35);
+    osc.connect(gain); gain.connect(audioCtx.destination);
+    osc.start(); osc.stop(audioCtx.currentTime + 0.36);
+  }
+
+  // Redimensionar canvas principal
+  function resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    sceneCanvas.width = Math.floor(window.innerWidth * dpr);
+    sceneCanvas.height = Math.floor(window.innerHeight * dpr);
+    sctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  // Gerar pontos da árvore 3D ASCII + estrela + presentes + neve
+  const points = [];
+  const treeGlyphs = ['#', '*', '@', '+', '%', '&', 'o', '^'];
+  const layers = 26;
+  for (let i = 0; i < layers; i++) {
+    const t = i / (layers - 1); // 0 topo, 1 base
+    const y = -180 + t * 320;
+    const radius = 6 + t * 145;
+    const count = Math.floor(8 + t * 52);
+    for (let j = 0; j < count; j++) {
+      const a = (j / count) * Math.PI * 2 + i * 0.45;
+      const isLight = (j + i) % 7 === 0;
+      points.push({
+        x: Math.cos(a) * radius,
+        y,
+        z: Math.sin(a) * radius,
+        glyph: isLight ? '●' : treeGlyphs[(i + j) % treeGlyphs.length],
+        type: isLight ? 'light' : 'leaf',
+        phase: (i * 0.3 + j * 0.17),
+        t
+      });
+    }
+  }
+  // Tronco
+  for (let i = 0; i < 6; i++) {
+    for (let j = 0; j < 10; j++) {
+      const a = (j / 10) * Math.PI * 2;
+      points.push({
+        x: Math.cos(a) * 18, y: 145 + i * 10, z: Math.sin(a) * 18,
+        glyph: '|', type: 'trunk', phase: 0, t: 1
+      });
+    }
+  }
+  // Presentes
+  const gifts = [
+    { x: -62, y: 192, z: 32, c: '#ff4d6d' },
+    { x: 58, y: 192, z: -26, c: '#4cc9f0' },
+    { x: 10, y: 192, z: 68, c: '#ffd166' }
+  ];
+  // Neve
+  const snow = Array.from({ length: 90 }, () => ({
+    x: (Math.random() - 0.5) * 600,
+    y: (Math.random() - 0.5) * 480,
+    z: (Math.random() - 0.5) * 600,
+    s: 0.4 + Math.random() * 1.1
+  }));
+
+  // Iniciar / parar câmara
+  async function startCamera() {
+    stopCamera();
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      document.getElementById('lbl-mode').textContent = 'SEM SUPORTE';
+      return;
+    }
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode, width: { ideal: 320 }, height: { ideal: 240 } },
+        audio: false
+      });
+      camVideo.srcObject = stream;
+      await camVideo.play();
+      camActive = true;
+      prevFrame = null;
+      document.getElementById('btn-cam').textContent = 'Desligar Câmara';
+      document.getElementById('cam-title').textContent = '● CÂMARA ATIVA';
+      document.getElementById('lbl-mode').textContent = 'LIVE';
+    } catch (err) {
+      camActive = false;
+      document.getElementById('cam-title').textContent = '○ DEMO';
+      document.getElementById('lbl-mode').textContent = 'NEGADA';
+    }
+  }
+  function stopCamera() {
+    if (stream) {
+      stream.getTracks().forEach(t => t.stop());
+      stream = null;
+    }
+    camActive = false;
+    prevFrame = null;
+    document.getElementById('btn-cam').textContent = 'Ligar Câmara';
+    document.getElementById('cam-title').textContent = '● CÂMARA';
+    document.getElementById('lbl-mode').textContent = 'DEMO';
+  }
+
+  // Deteção de movimento + tom de pele (YCrCb) para rastreio leve offline
+  function processCamera() {
+    if (!camActive || camVideo.readyState < 2) return;
+    cctx.save();
+    if (mirror) {
+      cctx.translate(W_CAM, 0);
+      cctx.scale(-1, 1);
+    }
+    cctx.drawImage(camVideo, 0, 0, W_CAM, H_CAM);
+    cctx.restore();
+
+    const frame = cctx.getImageData(0, 0, W_CAM, H_CAM);
+    const data = frame.data;
+    let sumX = 0, sumY = 0, weight = 0;
+    const thresh = 115 - sensitivity;
+
+    if (prevFrame) {
+      for (let i = 0; i < data.length; i += 8) {
+        const r = data[i], g = data[i + 1], b = data[i + 2];
+        const diff = Math.abs(r - prevFrame[i]) + Math.abs(g - prevFrame[i + 1]) + Math.abs(b - prevFrame[i + 2]);
+        // YCrCb aproximado para privilegiar pele/mão em movimento
+        const cr = 128 + 0.5 * r - 0.4187 * g - 0.0813 * b;
+        const cb = 128 - 0.1687 * r - 0.3313 * g + 0.5 * b;
+        const isSkin = (cr > 132 && cr < 178 && cb > 75 && cb < 130);
+
+        if (diff > thresh) {
+          const idx = i / 4;
+          const x = idx % W_CAM;
+          const y = Math.floor(idx / W_CAM);
+          const w = isSkin ? 2.4 : 1.0;
+          sumX += x * w;
+          sumY += y * w;
+          weight += w;
+        }
+      }
+    }
+    prevFrame = new Uint8ClampedArray(data);
+
+    const normEnergy = Math.min(1, weight / 900);
+    handEnergy += (normEnergy - handEnergy) * 0.25;
+    document.getElementById('lbl-motion').textContent = `MOV: ${Math.round(handEnergy * 100)}%`;
+
+    if (weight > 45) {
+      const cx = (sumX / weight) / W_CAM;
+      const cy = (sumY / weight) / H_CAM;
+      handX += (cx - handX) * 0.22;
+      handY += (cy - handY) * 0.22;
+
+      // Desenhar mira de rastreio sobre a câmara
+      cctx.strokeStyle = '#00ffaa';
+      cctx.lineWidth = 1.5;
+      const px = handX * W_CAM, py = handY * H_CAM;
+      cctx.beginPath();
+      cctx.arc(px, py, 10 + handEnergy * 12, 0, Math.PI * 2);
+      cctx.stroke();
+      cctx.beginPath();
+      cctx.moveTo(px - 14, py); cctx.lineTo(px + 14, py);
+      cctx.moveTo(px, py - 14); cctx.lineTo(px, py + 14);
+      cctx.stroke();
+
+      if (driveMode !== 'auto') {
+        targetRot = (handX - neutralX) * Math.PI * 2.6;
+        targetTilt = 0.14 + (handY - neutralY) * 0.9;
+        targetZoom = 0.85 + (1 - handY) * 0.55;
+      }
+    }
+  }
+
+  // Projeção 3D
+  function project(x, y, z, vw, vh) {
+    const cosY = Math.cos(curRot), sinY = Math.sin(curRot);
+    let x1 = x * cosY - z * sinY;
+    let z1 = x * sinY + z * cosY;
+
+    const cosX = Math.cos(curTilt), sinX = Math.sin(curTilt);
+    let y2 = y * cosX - z1 * sinX;
+    let z2 = y * sinX + z1 * cosX;
+
+    const fov = 560 * curZoom;
+    const dist = 560 + z2;
+    if (dist <= 20) return null;
+    const scale = fov / dist;
+    return { x: vw / 2 + x1 * scale, y: vh / 2 + y2 * scale - 16, scale, z: z2 };
+  }
+
+  // Loop principal
+  let lastChime = 0;
+  function tick() {
+    requestAnimationFrame(tick);
+    if (!paused) {
+      time += 0.016;
+      if (buildProgress < 1) {
+        buildProgress = Math.min(1, buildProgress + 0.008);
+        document.getElementById('rng-time').value = Math.round(buildProgress * 100);
+      }
+      if (camActive) processCamera();
+
+      if (driveMode === 'auto' || (!camActive && driveMode === 'hybrid')) {
+        targetRot += 0.008;
+        targetTilt = 0.15 + Math.sin(time * 0.6) * 0.08;
+        targetZoom = 1.0 + Math.sin(time * 0.4) * 0.06;
+      } else if (driveMode === 'hybrid' && handEnergy < 0.05) {
+        targetRot += 0.004;
+      }
+    }
+
+    curRot += (targetRot - curRot) * 0.1;
+    curTilt += (targetTilt - curTilt) * 0.1;
+    curZoom += (targetZoom - curZoom) * 0.1;
+
+    if (audioOn && handEnergy > 0.35 && time - lastChime > 0.35) {
+      lastChime = time;
+      playChime(440 + (1 - handY) * 420);
+    }
+
+    const vw = window.innerWidth, vh = window.innerHeight;
+    sctx.fillStyle = '#05070a';
+    sctx.fillRect(0, 0, vw, vh);
+
+    // Neve
+    sctx.fillStyle = 'rgba(210, 240, 255, 0.55)';
+    for (const s of snow) {
+      if (!paused) s.y += s.s;
+      if (s.y > 240) s.y = -240;
+      const p = project(s.x, s.y, s.z, vw, vh);
+      if (p) {
+        sctx.font = `${Math.max(8, 10 * p.scale)}px monospace`;
+        sctx.fillText('.', p.x, p.y);
+      }
+    }
+
+    // Ordenar pontos da árvore por profundidade
+    const projected = [];
+    for (const pt of points) {
+      if (pt.t > buildProgress) continue;
+      const p = project(pt.x, pt.y, pt.z, vw, vh);
+      if (p) projected.push({ pt, p });
+    }
+    projected.sort((a, b) => b.p.z - a.p.z);
+
+    sctx.textAlign = 'center';
+    sctx.textBaseline = 'middle';
+    for (const { pt, p } of projected) {
+      const size = Math.max(9, Math.min(26, 15 * p.scale));
+      sctx.font = `${size}px ui-monospace, monospace`;
+      if (pt.type === 'trunk') {
+        sctx.fillStyle = '#8b5a2b';
+      } else if (pt.type === 'light') {
+        const hue = (time * 90 + pt.phase * 120) % 360;
+        const pulse = 0.65 + 0.35 * Math.sin(time * 5 + pt.phase * 4);
+        sctx.fillStyle = `hsla(${hue}, 100%, 65%, ${pulse})`;
+      } else {
+        const hue = 135 + Math.sin(time + pt.t * 4) * 18;
+        const lit = 36 + (1 - pt.t) * 20;
+        sctx.fillStyle = `hsl(${hue}, 80%, ${lit}%)`;
+      }
+      sctx.fillText(pt.glyph, p.x, p.y);
+    }
+
+    // Presentes
+    if (buildProgress > 0.75) {
+      for (const g of gifts) {
+        const p = project(g.x, g.y, g.z, vw, vh);
+        if (p) {
+          sctx.font = `${Math.max(12, 22 * p.scale)}px monospace`;
+          sctx.fillStyle = g.c;
+          sctx.fillText('[■]', p.x, p.y);
+        }
+      }
+    }
+
+    // Estrela no topo
+    const starP = project(0, -198, 0, vw, vh);
+    if (starP && buildProgress > 0.05) {
+      sctx.font = `bold ${Math.max(18, 30 * starP.scale)}px monospace`;
+      sctx.fillStyle = '#ffe066';
+      sctx.shadowColor = '#ffd166';
+      sctx.shadowBlur = 18;
+      sctx.fillText('★', starP.x, starP.y);
+      sctx.shadowBlur = 0;
+    }
+
+    // Telemetria
+    document.getElementById('tel-mode').textContent = camActive ? driveMode.toUpperCase() : 'DEMO';
+    document.getElementById('tel-rot').textContent = `${Math.round(((curRot * 180 / Math.PI) % 360 + 360) % 360)}°`;
+    document.getElementById('tel-zoom').textContent = `${curZoom.toFixed(2)}x`;
+    document.getElementById('tel-build').textContent = `${Math.round(buildProgress * 100)}%`;
+  }
+
+  // Eventos UI
+  document.getElementById('btn-cam').onclick = () => camActive ? stopCamera() : startCamera();
+  document.getElementById('btn-flip').onclick = () => {
+    facingMode = facingMode === 'user' ? 'environment' : 'user';
+    if (camActive) startCamera();
+  };
+  document.getElementById('btn-mirror').onclick = (e) => {
+    mirror = !mirror;
+    e.target.classList.toggle('active', mirror);
+  };
+  document.getElementById('btn-cal').onclick = () => {
+    neutralX = handX; neutralY = handY;
+  };
+  document.getElementById('sel-drive').onchange = (e) => { driveMode = e.target.value; };
+  document.getElementById('rng-sens').oninput = (e) => { sensitivity = Number(e.target.value); };
+  document.getElementById('rng-time').oninput = (e) => { buildProgress = Number(e.target.value) / 100; };
+  document.getElementById('btn-replay').onclick = () => { buildProgress = 0; };
+  document.getElementById('btn-pause').onclick = (e) => {
+    paused = !paused;
+    e.target.textContent = paused ? 'Retomar' : 'Pausar';
+    e.target.classList.toggle('active', paused);
+  };
+  document.getElementById('btn-audio').onclick = (e) => {
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    audioOn = !audioOn;
+    e.target.textContent = `Som: ${audioOn ? 'ON' : 'OFF'}`;
+    e.target.classList.toggle('active', audioOn);
+  };
+  document.getElementById('btn-toggle-cam-view').onclick = () => {
+    document.getElementById('cam-panel').classList.toggle('hidden-cam');
+  };
+
+  tick();
+})();
+</script>
+</body>
+</html>

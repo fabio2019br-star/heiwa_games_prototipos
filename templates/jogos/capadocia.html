@@ -1,0 +1,551 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Capadócia 3D — Simulador HTML5 / Three.js</title>
+  <style>
+    :root {
+      --bg: #0c0910;
+      --panel: rgba(24, 17, 22, 0.84);
+      --border: rgba(244, 184, 134, 0.30);
+      --accent: #f09a58;
+      --accent-2: #58b8e8;
+      --text: #fbf0e6;
+      --muted: #d2bfd0;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      width: 100%; height: 100%; overflow: hidden;
+      background: var(--bg); color: var(--text);
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    }
+    #viewport { position: relative; width: 100%; height: 100%; }
+    canvas { display: block; width: 100%; height: 100%; }
+
+    .hud-top {
+      position: absolute; top: 10px; left: 10px; right: 10px;
+      display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between;
+      pointer-events: none; z-index: 10;
+    }
+    .hud-group {
+      display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
+      background: var(--panel); border: 1px solid var(--border);
+      backdrop-filter: blur(8px); border-radius: 10px; padding: 6px 10px;
+      pointer-events: auto;
+    }
+    .badge { font-size: 12px; font-weight: 700; color: var(--accent); letter-spacing: 0.4px; }
+    .stat { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+    .stat strong { color: var(--text); }
+
+    button, select {
+      background: rgba(255,255,255,0.07); color: var(--text);
+      border: 1px solid var(--border); border-radius: 8px;
+      padding: 6px 10px; font-size: 12px; font-weight: 600; cursor: pointer;
+    }
+    button:hover { background: rgba(240,154,88,0.22); }
+    button.active { background: var(--accent); color: #1b100b; border-color: var(--accent); }
+
+    .drawer {
+      position: absolute; top: 64px; right: 10px; width: 280px; max-height: calc(100% - 160px);
+      overflow-y: auto; background: var(--panel); border: 1px solid var(--border);
+      backdrop-filter: blur(10px); border-radius: 12px; padding: 12px;
+      z-index: 12; display: flex; flex-direction: column; gap: 10px;
+      transition: transform 0.2s ease, opacity 0.2s ease;
+    }
+    .drawer.collapsed { transform: translateX(320px); opacity: 0; pointer-events: none; }
+    .ctrl { display: flex; flex-direction: column; gap: 4px; }
+    .ctrl label { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); }
+    .ctrl input[type="range"] { width: 100%; accent-color: var(--accent); }
+
+    .touch-controls {
+      position: absolute; bottom: 14px; left: 14px; right: 14px;
+      display: flex; justify-content: space-between; align-items: flex-end;
+      pointer-events: none; z-index: 11;
+    }
+    .joy {
+      position: relative; width: 112px; height: 112px; border-radius: 50%;
+      background: var(--panel); border: 1px solid var(--border);
+      pointer-events: auto; touch-action: none;
+    }
+    .joy-knob {
+      position: absolute; width: 44px; height: 44px; border-radius: 50%;
+      left: 34px; top: 34px; background: rgba(240,154,88,0.92);
+      box-shadow: 0 2px 10px rgba(0,0,0,0.5);
+    }
+    .actions { display: flex; gap: 8px; pointer-events: auto; }
+    .act-btn {
+      width: 58px; height: 58px; border-radius: 14px; font-size: 11px;
+      display: flex; align-items: center; justify-content: center;
+      background: var(--panel); border: 1px solid var(--border);
+    }
+    .fallback-note {
+      position: absolute; bottom: 136px; left: 14px; max-width: 340px;
+      background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+      padding: 8px 10px; font-size: 11px; color: var(--muted); display: none; z-index: 12;
+    }
+  </style>
+</head>
+<body>
+  <div id="viewport">
+    <audio id="bgAudio" src="http://heiwa2026.pythonanywhere.com/static/audio/fatamorgana.mp3" loop preload="metadata" crossorigin="anonymous"></audio>
+
+    <div class="hud-top">
+      <div class="hud-group">
+        <span class="badge">CAPADÓCIA 3D · BALÕES</span>
+        <span class="stat">Hora: <strong id="hudClock">06:15</strong></span>
+        <span class="stat">Câmara: <strong id="hudCam">LIVRE</strong></span>
+        <span class="stat">Balões: <strong id="hudBalloons">0</strong></span>
+      </div>
+      <div class="hud-group">
+        <select id="langSelect">
+          <option value="pt">PT</option>
+          <option value="en">EN</option>
+          <option value="es">ES</option>
+        </select>
+        <select id="trackSelect" title="Faixa de áudio">
+          <option value="fatamorgana">Fatamorgana</option>
+          <option value="habib">Habib</option>
+        </select>
+        <button id="camFree" class="active">Livre</button>
+        <button id="camValley">Vale</button>
+        <button id="camSky">Céu</button>
+        <button id="camChimneys">Chaminés</button>
+        <button id="btnAudio">Áudio: OFF</button>
+        <button id="btnDrawer">Painel</button>
+      </div>
+    </div>
+
+    <aside id="drawer" class="drawer">
+      <div class="ctrl">
+        <label><span data-i18n="track">Faixa de Áudio</span><span id="valTrack">Fatamorgana</span></label>
+        <select id="drawerTrackSelect">
+          <option value="fatamorgana">fatamorgana.mp3</option>
+          <option value="habib">habib.mp3</option>
+        </select>
+      </div>
+      <div class="ctrl">
+        <label><span data-i18n="sun">Ciclo Solar</span><span id="valSun">06:15</span></label>
+        <input id="rngSun" type="range" min="0" max="24" step="0.1" value="6.25" />
+      </div>
+      <div class="ctrl">
+        <label><span data-i18n="balloons">Quantidade de Balões</span><span id="valBalloons">22</span></label>
+        <input id="rngBalloons" type="range" min="0" max="48" step="1" value="22" />
+      </div>
+      <div class="ctrl">
+        <label><span data-i18n="wind">Vento / Deriva</span><span id="valWind">30%</span></label>
+        <input id="rngWind" type="range" min="0" max="100" step="1" value="30" />
+      </div>
+      <div class="ctrl">
+        <label><span data-i18n="altitude">Altitude Média</span><span id="valAlt">50%</span></label>
+        <input id="rngAlt" type="range" min="0" max="100" step="1" value="50" />
+      </div>
+      <div class="ctrl">
+        <label><span data-i18n="fog">Bruma / Poeira</span><span id="valFog">18%</span></label>
+        <input id="rngFog" type="range" min="0" max="100" step="1" value="18" />
+      </div>
+      <div class="ctrl">
+        <label><span data-i18n="volume">Volume da Faixa</span><span id="valVolume">55%</span></label>
+        <input id="rngVolume" type="range" min="0" max="100" step="1" value="55" />
+      </div>
+    </aside>
+
+    <div id="fallbackNote" class="fallback-note"></div>
+
+    <div class="touch-controls">
+      <div id="joy" class="joy"><div id="joyKnob" class="joy-knob"></div></div>
+      <div class="actions">
+        <button id="btnBurner" class="act-btn">FLAMA</button>
+        <button id="btnOrbit" class="act-btn">ÓRBITA</button>
+        <button id="btnReset" class="act-btn">RESET</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module">
+    const AUDIO_TRACKS = {
+      fatamorgana: {
+        label: 'Fatamorgana',
+        file: 'fatamorgana.mp3',
+        url: 'http://heiwa2026.pythonanywhere.com/static/audio/fatamorgana.mp3'
+      },
+      habib: {
+        label: 'Habib',
+        file: 'habib.mp3',
+        url: 'http://heiwa2026.pythonanywhere.com/static/audio/habib.mp3'
+      }
+    };
+
+    const I18N = {
+      pt: { track: 'Faixa de Áudio', sun: 'Ciclo Solar', balloons: 'Quantidade de Balões', wind: 'Vento / Deriva', altitude: 'Altitude Média', fog: 'Bruma / Poeira', volume: 'Volume da Faixa' },
+      en: { track: 'Audio Track', sun: 'Solar Cycle', balloons: 'Balloon Count', wind: 'Wind / Drift', altitude: 'Mean Altitude', fog: 'Haze / Dust', volume: 'Track Volume' },
+      es: { track: 'Pista de Audio', sun: 'Ciclo Solar', balloons: 'Cantidad de Globos', wind: 'Viento / Deriva', altitude: 'Altitud Media', fog: 'Bruma / Polvo', volume: 'Volumen de Pista' }
+    };
+
+    const state = {
+      track: 'fatamorgana',
+      sun: 6.25, balloons: 22, wind: 30, altitude: 50, fog: 18, volume: 0.55,
+      camMode: 'free', autoOrbit: true, burnerBoost: 0,
+      keys: {}, joy: { x: 0, y: 0 },
+      yaw: 0.55, pitch: 0.25, radius: 92,
+      target: { x: 0, y: 12, z: 0 }
+    };
+
+    const container = document.getElementById('viewport');
+    const note = document.getElementById('fallbackNote');
+    const bgAudio = document.getElementById('bgAudio');
+    const btnAudio = document.getElementById('btnAudio');
+    const trackSelect = document.getElementById('trackSelect');
+    const drawerTrackSelect = document.getElementById('drawerTrackSelect');
+    bgAudio.volume = state.volume;
+
+    async function playCurrentTrack() {
+      try {
+        await bgAudio.play();
+        btnAudio.textContent = 'Áudio: ON';
+        btnAudio.classList.add('active');
+      } catch {
+        btnAudio.textContent = 'Áudio: BLOQ';
+      }
+    }
+
+    async function selectTrack(trackKey, autoplayIfPlaying = true) {
+      const info = AUDIO_TRACKS[trackKey] || AUDIO_TRACKS.fatamorgana;
+      const wasPlaying = !bgAudio.paused;
+      state.track = trackKey;
+      trackSelect.value = trackKey;
+      drawerTrackSelect.value = trackKey;
+      document.getElementById('valTrack').textContent = info.label;
+      bgAudio.src = info.url;
+      bgAudio.load();
+      if (wasPlaying || autoplayIfPlaying) {
+        await playCurrentTrack();
+      }
+    }
+
+    async function toggleAudio(forcePlay = false) {
+      if (bgAudio.paused || forcePlay) {
+        await playCurrentTrack();
+      } else {
+        bgAudio.pause();
+        btnAudio.textContent = 'Áudio: OFF';
+        btnAudio.classList.remove('active');
+      }
+    }
+
+    btnAudio.onclick = () => toggleAudio();
+    trackSelect.onchange = e => selectTrack(e.target.value, true);
+    drawerTrackSelect.onchange = e => selectTrack(e.target.value, true);
+
+    document.getElementById('rngVolume').oninput = e => {
+      const v = +e.target.value;
+      state.volume = v / 100;
+      bgAudio.volume = state.volume;
+      document.getElementById('valVolume').textContent = `${v}%`;
+    };
+    bgAudio.addEventListener('error', () => {
+      btnAudio.textContent = 'Áudio: ERRO';
+    });
+
+    const unlockAudioOnce = () => {
+      if (bgAudio.paused) toggleAudio(true);
+      window.removeEventListener('pointerdown', unlockAudioOnce);
+      window.removeEventListener('keydown', unlockAudioOnce);
+    };
+    window.addEventListener('pointerdown', unlockAudioOnce, { once: true });
+    window.addEventListener('keydown', unlockAudioOnce, { once: true });
+
+    let THREE;
+    try {
+      THREE = await import('https://unpkg.com/three@0.169.0/build/three.module.js');
+    } catch (err) {
+      note.style.display = 'block';
+      note.textContent = 'Sem acesso ao CDN do Three.js neste ambiente. Ligue à internet ou sirva o módulo Three.js localmente.';
+      throw err;
+    }
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(container.clientWidth, container.clientHeight);
+    renderer.shadowMap.enabled = true;
+    container.appendChild(renderer.domElement);
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x3a6fb5);
+    const fog = new THREE.FogExp2(0xdcb4a6, 0.0038);
+    scene.fog = fog;
+
+    const camera = new THREE.PerspectiveCamera(56, container.clientWidth / container.clientHeight, 0.2, 600);
+
+    const hemi = new THREE.HemisphereLight(0xffd7e2, 0x734b35, 0.95);
+    scene.add(hemi);
+    const sunLight = new THREE.DirectionalLight(0xffc98b, 2.3);
+    sunLight.position.set(80, 48, -50);
+    sunLight.castShadow = true;
+    sunLight.shadow.mapSize.set(1024, 1024);
+    scene.add(sunLight);
+
+    const rockMat = new THREE.MeshStandardMaterial({ color: 0xd9b396, roughness: 0.93, metalness: 0.02 });
+    const scrubMat = new THREE.MeshStandardMaterial({ color: 0x3f5b34, roughness: 0.95 });
+
+    const terrainGeo = new THREE.PlaneGeometry(340, 340, 112, 112);
+    terrainGeo.rotateX(-Math.PI / 2);
+    const pos = terrainGeo.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const z = pos.getZ(i);
+      const ridge = Math.sin(x * 0.045) * Math.cos(z * 0.04) * 11;
+      const trail = Math.exp(-Math.pow((x + Math.sin(z * 0.05) * 16) / 9, 2)) * -3.5;
+      const rim = Math.pow(Math.min(1, Math.hypot(x, z) / 165), 1.8) * 36;
+      const detail = Math.sin(x * 0.16 + z * 0.12) * 1.4;
+      pos.setY(i, ridge + trail + rim + detail - 8);
+    }
+    terrainGeo.computeVertexNormals();
+    const terrain = new THREE.Mesh(terrainGeo, rockMat);
+    terrain.receiveShadow = true;
+    scene.add(terrain);
+
+    const chimneyGroup = new THREE.Group();
+    const coneSpecs = [
+      [0, 26, -12, 11, 24],
+      [-18, 19, -4, 8, 16],
+      [19, 21, 6, 9, 18],
+      [-34, 15, 16, 7, 13],
+      [35, 17, -18, 8, 15],
+      [-9, 14, 24, 6, 11],
+      [12, 13, -34, 6.5, 12],
+      [-48, 22, -26, 11, 20],
+      [48, 24, 22, 12, 22]
+    ];
+    coneSpecs.forEach(([x, h, z, r, segs], idx) => {
+      const coneGeo = new THREE.ConeGeometry(r, h, Math.max(8, Math.round(segs)));
+      const cone = new THREE.Mesh(coneGeo, idx % 3 === 0 ? scrubMat : rockMat);
+      cone.position.set(x, h * 0.36 - 6, z);
+      cone.castShadow = true;
+      cone.receiveShadow = true;
+      chimneyGroup.add(cone);
+    });
+    scene.add(chimneyGroup);
+
+    function makeBalloonTexture(palette) {
+      const c = document.createElement('canvas');
+      c.width = 256; c.height = 256;
+      const g = c.getContext('2d');
+      const bands = palette.length;
+      const bh = c.height / bands;
+      palette.forEach((col, i) => {
+        g.fillStyle = col;
+        g.fillRect(0, i * bh, c.width, bh + 1);
+      });
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      return tex;
+    }
+
+    const palettes = [
+      ['#f29e2e', '#1c3b6e', '#c93b2b', '#f7c948', '#1c3b6e'],
+      ['#38a845', '#ffffff', '#267832', '#ffffff', '#38a845'],
+      ['#f7d046', '#c93b2b', '#265c96', '#f7d046', '#265c96'],
+      ['#2b8cbe', '#e0f3f8', '#1b4f72', '#f39c12', '#2b8cbe'],
+      ['#e67e22', '#2c3e50', '#e74c3c', '#f1c40f', '#2c3e50']
+    ];
+    const textures = palettes.map(makeBalloonTexture);
+
+    const basketGeo = new THREE.BoxGeometry(2.1, 1.8, 2.1);
+    const basketMat = new THREE.MeshStandardMaterial({ color: 0x5c3a21, roughness: 0.9 });
+    const flameGeo = new THREE.ConeGeometry(0.65, 2.2, 8);
+    const flameMat = new THREE.MeshBasicMaterial({ color: 0xffaa2b, transparent: true, opacity: 0.85 });
+
+    const balloons = [];
+    for (let i = 0; i < 48; i++) {
+      const grp = new THREE.Group();
+      const scale = 0.65 + (i % 5) * 0.24;
+      const envGeo = new THREE.SphereGeometry(4.8 * scale, 20, 18);
+      envGeo.scale(1, 1.24, 1);
+      const envMat = new THREE.MeshStandardMaterial({
+        map: textures[i % textures.length],
+        roughness: 0.65,
+        metalness: 0.05
+      });
+      const env = new THREE.Mesh(envGeo, envMat);
+      env.castShadow = true;
+      grp.add(env);
+
+      const basket = new THREE.Mesh(basketGeo, basketMat);
+      basket.scale.setScalar(scale);
+      basket.position.y = -6.5 * scale;
+      grp.add(basket);
+
+      const flame = new THREE.Mesh(flameGeo, flameMat);
+      flame.scale.setScalar(scale);
+      flame.position.y = -5.2 * scale;
+      flame.visible = false;
+      grp.add(flame);
+
+      const baseX = (Math.sin(i * 19.7) * 0.5) * 180;
+      const baseZ = (Math.cos(i * 13.3) * 0.5) * 180;
+      const baseY = 18 + (i % 9) * 5.2;
+
+      grp.position.set(baseX, baseY, baseZ);
+      scene.add(grp);
+
+      balloons.push({
+        group: grp,
+        flame,
+        baseX,
+        baseY,
+        baseZ,
+        phase: i * 0.75,
+        speed: 0.35 + (i % 7) * 0.07
+      });
+    }
+
+    const presets = {
+      free: { target: [0, 14, 0], radius: 92, yaw: 0.55, pitch: 0.24 },
+      valley: { target: [0, 6, 12], radius: 54, yaw: -0.25, pitch: 0.14 },
+      sky: { target: [0, 32, -8], radius: 75, yaw: 1.05, pitch: 0.36 },
+      chimneys: { target: [0, 8, -10], radius: 42, yaw: 0.18, pitch: 0.18 }
+    };
+    function applyPreset(key) {
+      state.camMode = key;
+      const p = presets[key];
+      state.target.x = p.target[0]; state.target.y = p.target[1]; state.target.z = p.target[2];
+      state.radius = p.radius; state.yaw = p.yaw; state.pitch = p.pitch;
+      document.getElementById('hudCam').textContent = key.toUpperCase();
+      ['camFree', 'camValley', 'camSky', 'camChimneys'].forEach(id => document.getElementById(id).classList.remove('active'));
+      const map = { free: 'camFree', valley: 'camValley', sky: 'camSky', chimneys: 'camChimneys' };
+      document.getElementById(map[key]).classList.add('active');
+    }
+
+    let dragging = false, lastX = 0, lastY = 0;
+    renderer.domElement.addEventListener('pointerdown', e => { dragging = true; lastX = e.clientX; lastY = e.clientY; });
+    window.addEventListener('pointermove', e => {
+      if (!dragging) return;
+      state.yaw -= (e.clientX - lastX) * 0.006;
+      state.pitch = Math.max(0.03, Math.min(1.2, state.pitch + (e.clientY - lastY) * 0.006));
+      lastX = e.clientX; lastY = e.clientY;
+    });
+    window.addEventListener('pointerup', () => dragging = false);
+    renderer.domElement.addEventListener('wheel', e => {
+      e.preventDefault();
+      state.radius = Math.max(18, Math.min(185, state.radius + e.deltaY * 0.06));
+    }, { passive: false });
+
+    const joy = document.getElementById('joy');
+    const knob = document.getElementById('joyKnob');
+    let joyActive = false;
+    const setJoy = (cx, cy) => {
+      const r = joy.getBoundingClientRect();
+      let dx = cx - (r.left + r.width / 2);
+      let dy = cy - (r.top + r.height / 2);
+      const dist = Math.hypot(dx, dy);
+      if (dist > 34) { dx = (dx / dist) * 34; dy = (dy / dist) * 34; }
+      knob.style.transform = `translate(${dx}px, ${dy}px)`;
+      state.joy.x = dx / 34; state.joy.y = dy / 34;
+    };
+    joy.addEventListener('pointerdown', e => { joyActive = true; joy.setPointerCapture(e.pointerId); setJoy(e.clientX, e.clientY); });
+    joy.addEventListener('pointermove', e => { if (joyActive) setJoy(e.clientX, e.clientY); });
+    const endJoy = () => { joyActive = false; knob.style.transform = 'translate(0,0)'; state.joy = { x: 0, y: 0 }; };
+    joy.addEventListener('pointerup', endJoy); joy.addEventListener('pointercancel', endJoy);
+
+    window.addEventListener('keydown', e => state.keys[e.code] = true);
+    window.addEventListener('keyup', e => state.keys[e.code] = false);
+
+    document.getElementById('camFree').onclick = () => applyPreset('free');
+    document.getElementById('camValley').onclick = () => applyPreset('valley');
+    document.getElementById('camSky').onclick = () => applyPreset('sky');
+    document.getElementById('camChimneys').onclick = () => applyPreset('chimneys');
+    document.getElementById('btnDrawer').onclick = () => document.getElementById('drawer').classList.toggle('collapsed');
+    document.getElementById('btnOrbit').onclick = (e) => { state.autoOrbit = !state.autoOrbit; e.target.classList.toggle('active', state.autoOrbit); };
+    document.getElementById('btnBurner').onclick = () => { state.burnerBoost = 1.0; };
+    document.getElementById('btnReset').onclick = () => applyPreset('free');
+
+    document.getElementById('rngSun').oninput = e => state.sun = parseFloat(e.target.value);
+    document.getElementById('rngBalloons').oninput = e => { state.balloons = +e.target.value; document.getElementById('valBalloons').textContent = e.target.value; };
+    document.getElementById('rngWind').oninput = e => { state.wind = +e.target.value; document.getElementById('valWind').textContent = `${e.target.value}%`; };
+    document.getElementById('rngAlt').oninput = e => { state.altitude = +e.target.value; document.getElementById('valAlt').textContent = `${e.target.value}%`; };
+    document.getElementById('rngFog').oninput = e => { state.fog = +e.target.value; document.getElementById('valFog').textContent = `${e.target.value}%`; };
+
+    document.getElementById('langSelect').onchange = e => {
+      const dict = I18N[e.target.value];
+      document.querySelectorAll('[data-i18n]').forEach(el => { const k = el.getAttribute('data-i18n'); if (dict[k]) el.textContent = dict[k]; });
+    };
+
+    window.addEventListener('resize', () => {
+      camera.aspect = container.clientWidth / container.clientHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(container.clientWidth, container.clientHeight);
+    });
+
+    function fmtClock(h) {
+      const hh = Math.floor(h) % 24;
+      const mm = Math.floor((h - Math.floor(h)) * 60);
+      return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+    }
+
+    let last = performance.now();
+    function animate(now) {
+      const dt = Math.min(0.05, (now - last) / 1000);
+      last = now;
+
+      const speed = 32 * dt;
+      const mx = (state.joy.x || 0) + ((state.keys['KeyD'] || state.keys['ArrowRight']) ? 1 : 0) - ((state.keys['KeyA'] || state.keys['ArrowLeft']) ? 1 : 0);
+      const mz = (state.joy.y || 0) + ((state.keys['KeyS'] || state.keys['ArrowDown']) ? 1 : 0) - ((state.keys['KeyW'] || state.keys['ArrowUp']) ? 1 : 0);
+      state.target.x += Math.cos(state.yaw) * mx * speed - Math.sin(state.yaw) * mz * speed;
+      state.target.z += Math.sin(state.yaw) * mx * speed + Math.cos(state.yaw) * mz * speed;
+
+      if (state.autoOrbit && !dragging) state.yaw += dt * 0.11;
+
+      state.sun = (state.sun + dt * 0.16) % 24;
+      const ang = ((state.sun - 6) / 24) * Math.PI * 2;
+      sunLight.position.set(Math.cos(ang) * 110, Math.max(10, Math.sin(ang) * 110), -55);
+      const day = Math.max(0, Math.sin(ang));
+      const dawn = Math.exp(-Math.pow((state.sun - 6.2) / 1.8, 2));
+      scene.background.setRGB(
+        0.06 + day * 0.25 + dawn * 0.34,
+        0.08 + day * 0.48 + dawn * 0.16,
+        0.18 + day * 0.65 + dawn * 0.20
+      );
+      fog.density = 0.0018 + (state.fog / 100) * 0.011;
+
+      if (state.burnerBoost > 0) state.burnerBoost = Math.max(0, state.burnerBoost - dt * 0.65);
+
+      const driftSpeed = (0.6 + state.wind * 0.16) * dt;
+      const altOffset = (state.altitude - 50) * 0.42;
+      let activeCount = 0;
+
+      balloons.forEach((b, idx) => {
+        const active = idx < state.balloons;
+        b.group.visible = active;
+        if (!active) return;
+        activeCount++;
+
+        b.baseX += driftSpeed * b.speed;
+        if (b.baseX > 115) b.baseX = -115;
+
+        const bob = Math.sin(now * 0.001 * b.speed + b.phase) * 2.6;
+        const boostY = state.burnerBoost * 16;
+        b.group.position.set(b.baseX, b.baseY + altOffset + bob + boostY, b.baseZ);
+        b.flame.visible = state.burnerBoost > 0.05 || (Math.sin(now * 0.004 + b.phase) > 0.92);
+      });
+
+      camera.position.set(
+        state.target.x + Math.sin(state.yaw) * Math.cos(state.pitch) * state.radius,
+        state.target.y + Math.sin(state.pitch) * state.radius,
+        state.target.z + Math.cos(state.yaw) * Math.cos(state.pitch) * state.radius
+      );
+      camera.lookAt(state.target.x, state.target.y, state.target.z);
+
+      const clock = fmtClock(state.sun);
+      document.getElementById('hudClock').textContent = clock;
+      document.getElementById('valSun').textContent = clock;
+      document.getElementById('hudBalloons').textContent = activeCount;
+      document.getElementById('rngSun').value = state.sun.toFixed(1);
+
+      renderer.render(scene, camera);
+      requestAnimationFrame(animate);
+    }
+    requestAnimationFrame(animate);
+  </script>
+</body>
+</html>

@@ -1,0 +1,712 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Simulador Quadrúpede IK — Marcha Estável</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    * {
+      box-sizing: border-box;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      font-family: Inter, system-ui, -apple-system, sans-serif;
+      background: #0a0d12;
+      color: #f4f4f5;
+    }
+
+    #canvas-host {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      cursor: grab;
+    }
+
+    canvas:active {
+      cursor: grabbing;
+    }
+
+    .panel {
+      background: rgba(14, 17, 24, 0.78);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+    }
+
+    .btn-active {
+      background: linear-gradient(135deg, #dc2626, #991b1b);
+      border-color: rgba(255, 255, 255, 0.35);
+      color: #ffffff;
+    }
+
+    .cam-active {
+      background: rgba(239, 68, 68, 0.28);
+      border-color: rgba(248, 113, 113, 0.6);
+      color: #ffffff;
+    }
+  </style>
+</head>
+<body>
+  <div id="canvas-host"></div>
+
+  <!-- Mensagem limpa caso o Three.js falhe ou esteja bloqueado -->
+  <div id="fallback-overlay" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/90 p-5 text-center">
+    <div class="panel rounded-2xl max-w-md p-6">
+      <h2 class="text-base font-semibold text-white mb-2">Three.js indisponível</h2>
+      <p id="fallback-detail" class="text-xs text-zinc-300 leading-relaxed">
+        Não foi possível carregar o Three.js (sem ligação à internet ou bloqueado pela rede). Verifique o acesso à CDN e recarregue a página.
+      </p>
+    </div>
+  </div>
+
+  <!-- Barra superior compacta -->
+  <header class="fixed top-2.5 left-2.5 right-2.5 z-20 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+    <div class="panel rounded-2xl px-3.5 py-2 pointer-events-auto flex items-center gap-2.5">
+      <span class="w-2.5 h-2.5 rounded-full bg-red-500"></span>
+      <div>
+        <h1 class="text-xs sm:text-sm font-semibold text-white leading-none">Quadrúpede IK • Marcha Estável</h1>
+        <p class="text-[10px] text-zinc-400 mt-0.5 hidden sm:block">Arraste para orbitar • Roda para zoom</p>
+      </div>
+    </div>
+
+    <div class="panel rounded-2xl p-1 pointer-events-auto flex flex-wrap items-center gap-1">
+      <button data-cam="34" class="cam-btn cam-active px-2.5 py-1.5 rounded-xl text-[11px] font-medium border border-transparent text-zinc-200">3/4</button>
+      <button data-cam="side" class="cam-btn px-2.5 py-1.5 rounded-xl text-[11px] font-medium border border-transparent text-zinc-200">Perfil</button>
+      <button data-cam="front" class="cam-btn px-2.5 py-1.5 rounded-xl text-[11px] font-medium border border-transparent text-zinc-200">Frontal</button>
+      <button data-cam="top" class="cam-btn px-2.5 py-1.5 rounded-xl text-[11px] font-medium border border-transparent text-zinc-200">Topo</button>
+      <button id="btn-play" class="px-2.5 py-1.5 rounded-xl text-[11px] font-medium bg-white/10 hover:bg-white/20 text-white">Pausar</button>
+      <button id="btn-download" class="px-2.5 py-1.5 rounded-xl text-[11px] font-medium bg-red-600/85 hover:bg-red-600 text-white">Guardar HTML</button>
+    </div>
+  </header>
+
+  <!-- Painel de controlo recolhível (inicia compacto) -->
+  <aside id="ctrl-panel" class="fixed top-16 right-2.5 z-20 w-64 max-w-[calc(100vw-1.25rem)] panel rounded-2xl p-3 pointer-events-auto">
+    <div class="flex items-center justify-between">
+      <span class="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">Controlos</span>
+      <button id="btn-toggle-panel" class="text-[11px] px-2 py-0.5 rounded-lg bg-white/10 hover:bg-white/20 text-zinc-200">
+        Expandir
+      </button>
+    </div>
+
+    <div id="ctrl-body" class="hidden mt-2.5 space-y-2.5 text-[11px]">
+      <div class="grid grid-cols-3 gap-1">
+        <button data-mode="trot" class="mode-btn btn-active py-1.5 rounded-xl font-medium border border-white/10 bg-white/5">Trot</button>
+        <button data-mode="walk" class="mode-btn py-1.5 rounded-xl font-medium border border-white/10 bg-white/5">Walk</button>
+        <button data-mode="stand" class="mode-btn py-1.5 rounded-xl font-medium border border-white/10 bg-white/5">Stand</button>
+      </div>
+
+      <div>
+        <div class="flex justify-between mb-0.5">
+          <label for="sl-speed" class="text-zinc-300">Velocidade</label>
+          <span id="val-speed" class="font-mono text-white">1.00x</span>
+        </div>
+        <input id="sl-speed" type="range" min="0.25" max="2.0" step="0.05" value="1.0" class="w-full accent-red-500" />
+      </div>
+
+      <div>
+        <div class="flex justify-between mb-0.5">
+          <label for="sl-height" class="text-zinc-300">Altura do corpo</label>
+          <span id="val-height" class="font-mono text-white">0.29 m</span>
+        </div>
+        <input id="sl-height" type="range" min="0.22" max="0.34" step="0.01" value="0.29" class="w-full accent-red-500" />
+      </div>
+
+      <div>
+        <div class="flex justify-between mb-0.5">
+          <label for="sl-pitch" class="text-zinc-300">Pitch</label>
+          <span id="val-pitch" class="font-mono text-white">0°</span>
+        </div>
+        <input id="sl-pitch" type="range" min="-15" max="20" step="1" value="0" class="w-full accent-red-500" />
+      </div>
+
+      <div>
+        <div class="flex justify-between mb-0.5">
+          <label for="sl-roll" class="text-zinc-300">Roll</label>
+          <span id="val-roll" class="font-mono text-white">0°</span>
+        </div>
+        <input id="sl-roll" type="range" min="-15" max="15" step="1" value="0" class="w-full accent-red-500" />
+      </div>
+
+      <div class="flex gap-1.5 pt-1">
+        <button id="btn-support" class="flex-1 py-1.5 rounded-xl bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 font-medium">
+          Apoio &amp; CoM: ON
+        </button>
+        <button id="btn-grid" class="flex-1 py-1.5 rounded-xl bg-white/10 border border-white/10 text-zinc-200 font-medium">
+          Grelha: ON
+        </button>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Rodapé mínimo de estado -->
+  <footer class="fixed bottom-2.5 left-2.5 z-20 panel rounded-2xl px-3 py-1.5 text-[11px] flex items-center gap-3 pointer-events-auto">
+    <span class="text-zinc-400">Modo: <strong id="hud-mode" class="text-white">Trot</strong></span>
+    <span class="text-zinc-400">Apoios: <strong id="hud-contacts" class="font-mono text-emerald-300">4/4</strong></span>
+  </footer>
+
+  <!-- Carregamento seguro do Three.js (CDN com fallback ES module e aviso limpo) -->
+  <script type="module">
+    const host = document.getElementById('canvas-host');
+    const fallbackEl = document.getElementById('fallback-overlay');
+    const fallbackDetail = document.getElementById('fallback-detail');
+
+    function showFallback(msg) {
+      fallbackDetail.textContent = msg;
+      fallbackEl.classList.remove('hidden');
+      fallbackEl.classList.add('flex');
+    }
+
+    async function loadThreeSafe() {
+      if (window.THREE) return window.THREE;
+      try {
+        await new Promise((resolve, reject) => {
+          const s = document.createElement('script');
+          s.src = 'https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js';
+          s.async = true;
+          s.onload = () => resolve();
+          s.onerror = () => reject(new Error('CDN script error'));
+          document.head.appendChild(s);
+        });
+        if (window.THREE) return window.THREE;
+      } catch (_) {}
+
+      try {
+        const mod = await import('https://unpkg.com/three@0.128.0/build/three.module.js');
+        return mod;
+      } catch (err) {
+        throw new Error('Sem acesso ao Three.js (offline ou bloqueado).');
+      }
+    }
+
+    try {
+      const THREE = await loadThreeSafe();
+      startSimulator(THREE);
+    } catch (err) {
+      showFallback(err && err.message ? err.message : 'Falha ao iniciar o motor 3D.');
+    }
+
+    function startSimulator(THREE) {
+      // =====================================================
+      // 1. CONSTANTES E ESTADO (ZERO ALOCAÇÕES NO LOOP)
+      // =====================================================
+      const COXA_LEN = 0.142;
+      const TIBIA_LEN = 0.212;
+      const TIP_LEN = 0.042;
+
+      const LEGS = [
+        { id: 'fl', x: 0.18, z: 0.125, side: 1, phase: 0.0 },
+        { id: 'fr', x: 0.18, z: -0.125, side: -1, phase: Math.PI },
+        { id: 'rl', x: -0.18, z: 0.125, side: 1, phase: Math.PI },
+        { id: 'rr', x: -0.18, z: -0.125, side: -1, phase: 0.0 }
+      ];
+
+      const state = {
+        playing: true,
+        mode: 'trot', // 'trot' | 'walk' | 'stand'
+        speed: 1.0,
+        bodyHeight: 0.29,
+        pitchDeg: 0,
+        rollDeg: 0,
+        showSupport: true,
+        showGrid: true,
+        gaitPhase: 0,
+        bodyX: 0,
+        bodyZ: 0,
+        camPreset: '34',
+        camTheta: 0.65,
+        camPhi: 1.15,
+        camDist: 1.72,
+        targetTheta: 0.65,
+        targetPhi: 1.15,
+        targetDist: 1.72
+      };
+
+      const footLocks = {
+        fl: { x: 0.18, z: 0.20, inStance: true },
+        fr: { x: 0.18, z: -0.20, inStance: true },
+        rl: { x: -0.18, z: 0.20, inStance: true },
+        rr: { x: -0.18, z: -0.20, inStance: true }
+      };
+
+      // Vetores reutilizáveis para evitar GC/alocações por frame
+      const tmpWorldFoot = new THREE.Vector3();
+      const tmpLocalTarget = new THREE.Vector3();
+      const tmpInvBody = new THREE.Matrix4();
+      const tmpEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+
+      // =====================================================
+      // 2. CENA, ILUMINAÇÃO E PISO DE MONCHÃO PROCEDURAL
+      // =====================================================
+      const scene = new THREE.Scene();
+      scene.background = new THREE.Color(0x0b0e14);
+      scene.fog = new THREE.FogExp2(0x0b0e14, 0.075);
+
+      const camera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.02, 40);
+      const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.1;
+      host.appendChild(renderer.domElement);
+
+      scene.add(new THREE.HemisphereLight(0xf1f5f9, 0x181c24, 0.92));
+
+      const keyLight = new THREE.DirectionalLight(0xfff7ed, 1.5);
+      keyLight.position.set(2.4, 4.0, 2.5);
+      keyLight.castShadow = true;
+      keyLight.shadow.mapSize.set(1024, 1024);
+      keyLight.shadow.camera.near = 0.5;
+      keyLight.shadow.camera.far = 12;
+      keyLight.shadow.camera.left = -2.4;
+      keyLight.shadow.camera.right = 2.4;
+      keyLight.shadow.camera.top = 2.4;
+      keyLight.shadow.camera.bottom = -2.4;
+      keyLight.shadow.bias = -0.0005;
+      scene.add(keyLight);
+
+      // Textura procedural de monchão (ardósia/betão escuro com reflexos subtis)
+      function makeMonchaoTexture() {
+        const c = document.createElement('canvas');
+        c.width = 256;
+        c.height = 256;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#242933';
+        ctx.fillRect(0, 0, 256, 256);
+        for (let i = 0; i < 2400; i++) {
+          const x = (i * 73) % 256;
+          const y = (i * 137) % 256;
+          const v = 30 + (i % 28);
+          ctx.fillStyle = `rgba(${v},${v + 3},${v + 8},0.25)`;
+          ctx.fillRect(x, y, 2, 2);
+        }
+        ctx.strokeStyle = 'rgba(12,15,20,0.5)';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(1, 1, 254, 254);
+        const tex = new THREE.CanvasTexture(c);
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.RepeatWrapping;
+        tex.repeat.set(9, 9);
+        return tex;
+      }
+
+      const floorTex = makeMonchaoTexture();
+      const floorMat = new THREE.MeshStandardMaterial({
+        map: floorTex,
+        color: 0x3b424f,
+        roughness: 0.44,
+        metalness: 0.22
+      });
+      const floorMesh = new THREE.Mesh(new THREE.PlaneGeometry(24, 24), floorMat);
+      floorMesh.rotation.x = -Math.PI / 2;
+      floorMesh.receiveShadow = true;
+      scene.add(floorMesh);
+
+      const gridHelper = new THREE.GridHelper(16, 64, 0x4b5568, 0x2c3340);
+      gridHelper.position.y = 0.0015;
+      scene.add(gridHelper);
+
+      // =====================================================
+      // 3. ROBÔ QUADRÚPEDE EM PÉ (-Y) E APOIOS NO SOLO
+      // =====================================================
+      const redMat = new THREE.MeshStandardMaterial({ color: 0xd81b28, roughness: 0.34, metalness: 0.14 });
+      const tipMat = new THREE.MeshStandardMaterial({ color: 0x991620, roughness: 0.78, metalness: 0.05 });
+      const darkMat = new THREE.MeshStandardMaterial({ color: 0x181b22, roughness: 0.46, metalness: 0.62 });
+      const rubberMat = new THREE.MeshStandardMaterial({ color: 0x111317, roughness: 0.92, metalness: 0.02 });
+
+      const robotRoot = new THREE.Group();
+      scene.add(robotRoot);
+
+      const torso = new THREE.Group();
+      robotRoot.add(torso);
+
+      const chassis = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.095, 0.205), redMat);
+      chassis.castShadow = true;
+      chassis.receiveShadow = true;
+      torso.add(chassis);
+
+      const dome = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.102, 0.112, 0.34, 18, 1, false, 0, Math.PI),
+        redMat
+      );
+      dome.rotation.z = Math.PI / 2;
+      dome.rotation.y = Math.PI / 2;
+      dome.position.set(0, 0.045, 0);
+      dome.castShadow = true;
+      torso.add(dome);
+
+      const visor = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.024, 0.11), darkMat);
+      visor.position.set(0.222, 0.02, 0);
+      torso.add(visor);
+
+      // Hierarquia: hipYaw -> hipPitch -> kneePitch -> footTip
+      const legRigs = {};
+      const contactRings = {};
+      const ringGeo = new THREE.RingGeometry(0.014, 0.028, 20);
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: 0x34d399,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.78
+      });
+
+      for (const spec of LEGS) {
+        const hipYaw = new THREE.Group();
+        hipYaw.position.set(spec.x, -0.012, spec.z);
+        torso.add(hipYaw);
+
+        const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, 0.05, 14), darkMat);
+        drum.rotation.x = Math.PI / 2;
+        drum.castShadow = true;
+        hipYaw.add(drum);
+
+        const hipPitch = new THREE.Group();
+        hipYaw.add(hipPitch);
+
+        const coxa = new THREE.Mesh(new THREE.BoxGeometry(0.062, COXA_LEN, 0.052), redMat);
+        coxa.position.set(0, -COXA_LEN * 0.5, spec.side * 0.026);
+        coxa.castShadow = true;
+        hipPitch.add(coxa);
+
+        const kneePitch = new THREE.Group();
+        kneePitch.position.set(0, -COXA_LEN, spec.side * 0.026);
+        hipPitch.add(kneePitch);
+
+        const kneeDrum = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.064, 14), darkMat);
+        kneeDrum.rotation.x = Math.PI / 2;
+        kneeDrum.castShadow = true;
+        kneePitch.add(kneeDrum);
+
+        const tibia = new THREE.Mesh(new THREE.BoxGeometry(0.052, TIBIA_LEN, 0.046), redMat);
+        tibia.position.set(0, -TIBIA_LEN * 0.5, 0);
+        tibia.castShadow = true;
+        kneePitch.add(tibia);
+
+        const footTip = new THREE.Group();
+        footTip.position.set(0, -TIBIA_LEN, 0);
+        kneePitch.add(footTip);
+
+        const cone = new THREE.Mesh(new THREE.ConeGeometry(0.024, TIP_LEN, 14), tipMat);
+        cone.rotation.x = Math.PI;
+        cone.position.set(0, -TIP_LEN * 0.5, 0);
+        cone.castShadow = true;
+        footTip.add(cone);
+
+        const rubberPad = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.012, 0.01, 12), rubberMat);
+        rubberPad.position.set(0, -TIP_LEN + 0.002, 0);
+        footTip.add(rubberPad);
+
+        legRigs[spec.id] = { hipYaw, hipPitch, kneePitch, spec };
+
+        const ring = new THREE.Mesh(ringGeo, ringMat);
+        ring.rotation.x = -Math.PI / 2;
+        ring.position.y = 0.004;
+        scene.add(ring);
+        contactRings[spec.id] = ring;
+      }
+
+      // Polígono de suporte e projeção do CoM (buffers pré-alocados)
+      const supportGroup = new THREE.Group();
+      scene.add(supportGroup);
+
+      const polyPositions = new Float32Array(4 * 3);
+      const polyGeo = new THREE.BufferGeometry();
+      polyGeo.setAttribute('position', new THREE.BufferAttribute(polyPositions, 3));
+      const supportLine = new THREE.LineLoop(polyGeo, new THREE.LineBasicMaterial({ color: 0x34d399 }));
+      supportGroup.add(supportLine);
+
+      const comDot = new THREE.Mesh(
+        new THREE.SphereGeometry(0.02, 14, 14),
+        new THREE.MeshBasicMaterial({ color: 0x38bdf8 })
+      );
+      comDot.position.y = 0.012;
+      supportGroup.add(comDot);
+
+      // =====================================================
+      // 4. IK ANALÍTICA DE 2 SEGMENTOS
+      // =====================================================
+      function solveIK(localTarget, spec, out) {
+        const dx = localTarget.x - spec.x;
+        const dy = localTarget.y + 0.012;
+        const dz = localTarget.z - spec.z;
+
+        out.yaw = THREE.MathUtils.clamp(
+          Math.atan2(dz * spec.side, Math.max(0.09, Math.abs(dx) + 0.05)) * 0.35,
+          -0.38,
+          0.38
+        );
+
+        const planar = Math.hypot(dx, dz);
+        const reach = THREE.MathUtils.clamp(
+          Math.hypot(planar, Math.min(-0.04, dy + TIP_LEN)),
+          Math.abs(TIBIA_LEN - COXA_LEN) + 0.02,
+          COXA_LEN + TIBIA_LEN - 0.008
+        );
+
+        const cosKnee = THREE.MathUtils.clamp(
+          (COXA_LEN * COXA_LEN + TIBIA_LEN * TIBIA_LEN - reach * reach) / (2 * COXA_LEN * TIBIA_LEN),
+          -1,
+          1
+        );
+        out.knee = THREE.MathUtils.clamp(-(Math.PI - Math.acos(cosKnee)), -2.2, -0.24);
+
+        const cosHip = THREE.MathUtils.clamp(
+          (COXA_LEN * COXA_LEN + reach * reach - TIBIA_LEN * TIBIA_LEN) / (2 * COXA_LEN * reach),
+          -1,
+          1
+        );
+        const aim = Math.atan2(dx, Math.max(0.02, -dy));
+        out.pitch = THREE.MathUtils.clamp(aim - Math.acos(cosHip) * 0.5, -1.3, 1.2);
+      }
+
+      const solBuf = { yaw: 0, pitch: 0, knee: 0 };
+
+      // =====================================================
+      // 5. LOCOMOÇÃO CONTÍNUA E COMPENSAÇÃO
+      // =====================================================
+      const hudMode = document.getElementById('hud-mode');
+      const hudContacts = document.getElementById('hud-contacts');
+
+      function stepSimulation(dt) {
+        const moving = state.mode === 'trot' || state.mode === 'walk';
+        const freq = state.mode === 'trot' ? 6.2 : 3.6;
+
+        if (state.playing && moving) {
+          state.gaitPhase += dt * freq * state.speed;
+          state.bodyX += dt * state.speed * (state.mode === 'trot' ? 0.34 : 0.19);
+          if (state.bodyX > 2.2) state.bodyX = -2.2;
+        }
+
+        const pitch = THREE.MathUtils.degToRad(state.pitchDeg) + (moving ? 0.02 : 0);
+        const roll = THREE.MathUtils.degToRad(state.rollDeg) + (moving ? Math.sin(state.gaitPhase) * 0.03 : 0);
+        const comShiftZ = moving ? Math.sin(state.gaitPhase) * 0.018 : 0;
+        const bob = moving ? Math.abs(Math.sin(state.gaitPhase)) * 0.008 : 0;
+
+        robotRoot.position.set(state.bodyX, state.bodyHeight + bob, state.bodyZ + comShiftZ);
+        tmpEuler.set(roll, 0, pitch, 'YXZ');
+        robotRoot.rotation.copy(tmpEuler);
+        robotRoot.updateMatrixWorld(true);
+        tmpInvBody.copy(robotRoot.matrixWorld).invert();
+
+        let contacts = 0;
+        let polyCount = 0;
+        const stride = state.mode === 'trot' ? 0.12 : 0.09;
+        const lift = state.mode === 'trot' ? 0.075 : 0.06;
+
+        for (let i = 0; i < LEGS.length; i++) {
+          const spec = LEGS[i];
+          const lock = footLocks[spec.id];
+          let phaseOffset = spec.phase;
+          if (state.mode === 'walk') {
+            phaseOffset = spec.id === 'fl' ? 0 : spec.id === 'rr' ? 1.57 : spec.id === 'fr' ? 3.14 : 4.71;
+          }
+
+          const ph = (state.gaitPhase + phaseOffset) % (Math.PI * 2);
+          const stanceCut = state.mode === 'walk' ? Math.PI * 1.48 : Math.PI * 1.24;
+          const isStance = moving ? ph < stanceCut : true;
+
+          if (moving) {
+            if (isStance && !lock.inStance) {
+              lock.x = state.bodyX + spec.x + stride * 0.45;
+              lock.z = state.bodyZ + spec.z + spec.side * 0.075;
+              lock.inStance = true;
+            }
+            if (isStance) {
+              tmpWorldFoot.set(lock.x, 0.0, lock.z);
+            } else {
+              lock.inStance = false;
+              const u = (ph - stanceCut) / (Math.PI * 2 - stanceCut);
+              const cycloid = u - Math.sin(u * Math.PI * 2) / (Math.PI * 2);
+              tmpWorldFoot.set(
+                state.bodyX + spec.x + (cycloid - 0.5) * stride * 1.6,
+                Math.sin(u * Math.PI) * lift,
+                state.bodyZ + spec.z + spec.side * 0.075
+              );
+            }
+          } else {
+            tmpWorldFoot.set(state.bodyX + spec.x, 0.0, state.bodyZ + spec.z + spec.side * 0.075);
+          }
+
+          const grounded = tmpWorldFoot.y <= 0.012;
+          if (grounded) {
+            contacts++;
+            polyPositions[polyCount * 3] = tmpWorldFoot.x;
+            polyPositions[polyCount * 3 + 1] = 0.005;
+            polyPositions[polyCount * 3 + 2] = tmpWorldFoot.z;
+            polyCount++;
+          }
+
+          const ring = contactRings[spec.id];
+          ring.position.set(tmpWorldFoot.x, 0.004, tmpWorldFoot.z);
+          ring.visible = state.showSupport && grounded;
+
+          tmpLocalTarget.copy(tmpWorldFoot).applyMatrix4(tmpInvBody);
+          solveIK(tmpLocalTarget, spec, solBuf);
+
+          const rig = legRigs[spec.id];
+          rig.hipYaw.rotation.y = solBuf.yaw * spec.side;
+          rig.hipPitch.rotation.z = solBuf.pitch;
+          rig.kneePitch.rotation.z = solBuf.knee;
+        }
+
+        polyGeo.setDrawRange(0, polyCount);
+        polyGeo.attributes.position.needsUpdate = true;
+        supportGroup.visible = state.showSupport && polyCount >= 3;
+        comDot.position.set(robotRoot.position.x, 0.012, robotRoot.position.z);
+
+        hudMode.textContent = state.mode === 'trot' ? 'Trot' : state.mode === 'walk' ? 'Walk' : 'Stand';
+        hudContacts.textContent = `${contacts}/4`;
+      }
+
+      // =====================================================
+      // 6. CÂMERA ORBITAL E CONTROLOS
+      // =====================================================
+      function setCam(preset) {
+        state.camPreset = preset;
+        document.querySelectorAll('.cam-btn').forEach((b) => b.classList.toggle('cam-active', b.dataset.cam === preset));
+        if (preset === 'side') {
+          state.targetTheta = 0.02; state.targetPhi = 1.42; state.targetDist = 1.55;
+        } else if (preset === 'front') {
+          state.targetTheta = 1.57; state.targetPhi = 1.32; state.targetDist = 1.48;
+        } else if (preset === 'top') {
+          state.targetTheta = 0.45; state.targetPhi = 0.25; state.targetDist = 1.95;
+        } else {
+          state.targetTheta = 0.65; state.targetPhi = 1.15; state.targetDist = 1.72;
+        }
+      }
+
+      let drag = false, px = 0, py = 0;
+      renderer.domElement.addEventListener('pointerdown', (e) => { drag = true; px = e.clientX; py = e.clientY; });
+      window.addEventListener('pointermove', (e) => {
+        if (!drag) return;
+        state.targetTheta -= (e.clientX - px) * 0.0085;
+        state.targetPhi = THREE.MathUtils.clamp(state.targetPhi - (e.clientY - py) * 0.0085, 0.2, Math.PI * 0.49);
+        px = e.clientX; py = e.clientY;
+      });
+      window.addEventListener('pointerup', () => { drag = false; });
+      renderer.domElement.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        state.targetDist = THREE.MathUtils.clamp(state.targetDist + e.deltaY * 0.0016, 0.75, 4.2);
+      }, { passive: false });
+
+      document.querySelectorAll('.cam-btn').forEach((b) => b.addEventListener('click', () => setCam(b.dataset.cam)));
+
+      const ctrlBody = document.getElementById('ctrl-body');
+      const btnTogglePanel = document.getElementById('btn-toggle-panel');
+      btnTogglePanel.addEventListener('click', () => {
+        const open = ctrlBody.classList.toggle('hidden') === false;
+        btnTogglePanel.textContent = open ? 'Recolher' : 'Expandir';
+      });
+
+      document.querySelectorAll('.mode-btn').forEach((b) => {
+        b.addEventListener('click', () => {
+          state.mode = b.dataset.mode;
+          document.querySelectorAll('.mode-btn').forEach((x) => x.classList.toggle('btn-active', x === b));
+        });
+      });
+
+      const bindRange = (id, outId, fn, fmt) => {
+        const el = document.getElementById(id);
+        const out = document.getElementById(outId);
+        el.addEventListener('input', () => {
+          const v = parseFloat(el.value);
+          fn(v);
+          out.textContent = fmt(v);
+        });
+      };
+      bindRange('sl-speed', 'val-speed', (v) => { state.speed = v; }, (v) => `${v.toFixed(2)}x`);
+      bindRange('sl-height', 'val-height', (v) => { state.bodyHeight = v; }, (v) => `${v.toFixed(2)} m`);
+      bindRange('sl-pitch', 'val-pitch', (v) => { state.pitchDeg = v; }, (v) => `${v}°`);
+      bindRange('sl-roll', 'val-roll', (v) => { state.rollDeg = v; }, (v) => `${v}°`);
+
+      const btnPlay = document.getElementById('btn-play');
+      btnPlay.addEventListener('click', () => {
+        state.playing = !state.playing;
+        btnPlay.textContent = state.playing ? 'Pausar' : 'Retomar';
+      });
+
+      const btnSupport = document.getElementById('btn-support');
+      btnSupport.addEventListener('click', () => {
+        state.showSupport = !state.showSupport;
+        btnSupport.textContent = state.showSupport ? 'Apoio & CoM: ON' : 'Apoio & CoM: OFF';
+      });
+
+      const btnGrid = document.getElementById('btn-grid');
+      btnGrid.addEventListener('click', () => {
+        state.showGrid = !state.showGrid;
+        gridHelper.visible = state.showGrid;
+        btnGrid.textContent = state.showGrid ? 'Grelha: ON' : 'Grelha: OFF';
+      });
+
+      document.getElementById('btn-download').addEventListener('click', () => {
+        const blob = new Blob(['<!DOCTYPE html>\n' + document.documentElement.outerHTML], { type: 'text/html;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'quadruped_perfect_walk.html';
+        a.click();
+        URL.revokeObjectURL(url);
+      });
+
+      window.addEventListener('resize', () => {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+      });
+
+      // Ciclo protegido com delta time limitado a 0.05s
+      let lastNow = performance.now();
+      let rafId = 0;
+
+      function loop(now) {
+        rafId = requestAnimationFrame(loop);
+        try {
+          const dt = Math.min(Math.max((now - lastNow) / 1000, 0), 0.05);
+          lastNow = now;
+
+          stepSimulation(dt);
+
+          state.camTheta += (state.targetTheta - state.camTheta) * 0.12;
+          state.camPhi += (state.targetPhi - state.camPhi) * 0.12;
+          state.camDist += (state.targetDist - state.camDist) * 0.12;
+
+          const sinPhi = Math.sin(state.camPhi);
+          camera.position.set(
+            state.bodyX + state.camDist * sinPhi * Math.sin(state.camTheta),
+            0.22 + state.camDist * Math.cos(state.camPhi),
+            state.bodyZ + state.camDist * sinPhi * Math.cos(state.camTheta)
+          );
+          camera.lookAt(state.bodyX, 0.22, state.bodyZ);
+
+          renderer.render(scene, camera);
+        } catch (_) {
+          cancelAnimationFrame(rafId);
+          showFallback('Ocorreu um erro durante a renderização 3D. Recarregue a página.');
+        }
+      }
+
+      stepSimulation(0.016);
+      rafId = requestAnimationFrame(loop);
+    }
+  </script>
+</body>
+</html>

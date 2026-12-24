@@ -1,0 +1,571 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Rádio AM 3D — Bobinas, LC &amp; Sintonia</title>
+  <style>
+    :root {
+      --bg: #070d14;
+      --panel: rgba(12, 22, 34, 0.88);
+      --panel-2: rgba(20, 35, 52, 0.94);
+      --text: #edf6ff;
+      --muted: #8fb0c7;
+      --cyan: #25e6ff;
+      --amber: #ffbe3b;
+      --copper: #d97a43;
+      --green: #38f29d;
+      --border: rgba(37, 230, 255, 0.24);
+    }
+
+    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--text);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+
+    #sceneContainer {
+      position: fixed;
+      inset: 0;
+      touch-action: none;
+    }
+
+    canvas { display: block; width: 100%; height: 100%; }
+
+    .hud {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 12px 16px;
+    }
+
+    .hud-top {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .hud-group {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      pointer-events: auto;
+    }
+
+    .badge {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 6px 11px;
+      font-size: 12px;
+      backdrop-filter: blur(8px);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .badge strong { color: var(--amber); }
+    .badge.ok strong { color: var(--green); }
+
+    button {
+      background: var(--panel-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 7px 11px;
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    button:hover { border-color: var(--cyan); }
+    button.active { background: var(--cyan); color: #05121a; border-color: var(--cyan); }
+
+    .hud-bottom {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      align-items: flex-end;
+      justify-content: space-between;
+    }
+
+    .tuner-panel {
+      pointer-events: auto;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px 14px;
+      backdrop-filter: blur(8px);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      width: min(560px, 100%);
+    }
+
+    .tuner-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .freq-readout {
+      font-size: 18px;
+      font-weight: 900;
+      color: var(--cyan);
+      min-width: 112px;
+    }
+
+    .station-label {
+      font-size: 12px;
+      color: var(--amber);
+      flex: 1;
+    }
+
+    input[type="range"] {
+      flex: 1;
+      min-width: 180px;
+      accent-color: var(--amber);
+      cursor: pointer;
+    }
+
+    .presets {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .presets button {
+      padding: 5px 9px;
+      font-size: 11px;
+    }
+
+    .info-card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px 14px;
+      font-size: 11px;
+      color: var(--muted);
+      line-height: 1.5;
+      max-width: 420px;
+      backdrop-filter: blur(8px);
+    }
+
+    .info-card b { color: var(--text); }
+
+    .fallback {
+      position: fixed;
+      inset: 0;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      color: var(--muted);
+      padding: 24px;
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+  <div id="sceneContainer"></div>
+  <div class="fallback" id="fallback">WebGL não disponível neste navegador.</div>
+
+  <div class="hud">
+    <div class="hud-top">
+      <div class="hud-group">
+        <div class="badge ok">SINAL: <strong id="signalVal">0%</strong></div>
+        <div class="badge">f₀ LC: <strong id="resVal">1000 kHz</strong></div>
+        <div class="badge">MODULAÇÃO: <strong id="modVal">AM 0%</strong></div>
+      </div>
+
+      <div class="hud-group">
+        <button id="audioBtn" type="button">Áudio AM: OFF</button>
+        <button id="fluxBtn" type="button" class="active">Linhas de Fluxo</button>
+        <button id="orbitBtn" type="button" class="active">Órbita Auto</button>
+        <button id="resetCamBtn" type="button">Vista</button>
+      </div>
+    </div>
+
+    <div class="hud-bottom">
+      <div class="tuner-panel">
+        <div class="tuner-row">
+          <div class="freq-readout" id="freqReadout">1000 kHz</div>
+          <div class="station-label" id="stationLabel">Fora de estação — ajuste o capacitor variável</div>
+        </div>
+        <div class="tuner-row">
+          <span style="font-size:11px;color:var(--muted);">540</span>
+          <input type="range" id="freqSlider" min="540" max="1600" step="10" value="1000" />
+          <span style="font-size:11px;color:var(--muted);">1600</span>
+        </div>
+        <div class="presets">
+          <button type="button" data-freq="640">640 kHz · Notícias</button>
+          <button type="button" data-freq="880">880 kHz · Clássica</button>
+          <button type="button" data-freq="1080">1080 kHz · Esportes</button>
+          <button type="button" data-freq="1340">1340 kHz · Jazz/CW</button>
+          <button type="button" data-freq="1520">1520 kHz · Farol</button>
+        </div>
+      </div>
+
+      <div class="info-card">
+        <b>Rádio AM 3D com Bobinas:</b> Arraste para orbitar, scroll para zoom. As <b>duas bobinas de cobre</b> (antena/acoplamento e tanque LC) pulsam com o fluxo magnético e a envoltória AM; o <b>capacitor variável</b> (lâminas rotativas) altera a ressonância. Ative o <b>Áudio AM</b> para ouvir o batimento e a portadora modulada.
+      </div>
+    </div>
+  </div>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js"
+      }
+    }
+  </script>
+
+  <script type="module">
+    import * as THREE from "three";
+
+    const container = document.getElementById("sceneContainer");
+    const fallback = document.getElementById("fallback");
+
+    const freqSlider = document.getElementById("freqSlider");
+    const freqReadout = document.getElementById("freqReadout");
+    const stationLabel = document.getElementById("stationLabel");
+    const signalVal = document.getElementById("signalVal");
+    const resVal = document.getElementById("resVal");
+    const modVal = document.getElementById("modVal");
+
+    const STATIONS = [
+      { freq: 640,  name: "Rádio Ondas Médias (Notícias)", tone: 220, rhythm: 2.2 },
+      { freq: 880,  name: "Cultura AM (Harmónicos)", tone: 330, rhythm: 1.4 },
+      { freq: 1080, name: "Arena AM (Pulsos)", tone: 440, rhythm: 4.5 },
+      { freq: 1340, name: "Estúdio CW (Código)", tone: 587, rhythm: 6.2 },
+      { freq: 1520, name: "Farol Costeiro (Beacon)", tone: 293, rhythm: 0.9 }
+    ];
+
+    let renderer, scene, camera;
+    try {
+      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    } catch (e) {
+      fallback.style.display = "flex";
+      throw e;
+    }
+
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    container.appendChild(renderer.domElement);
+
+    scene = new THREE.Scene();
+    scene.fog = new THREE.FogExp2(0x070d14, 0.018);
+
+    camera = new THREE.PerspectiveCamera(48, window.innerWidth / window.innerHeight, 0.1, 200);
+
+    scene.add(new THREE.AmbientLight(0x88b8d8, 0.9));
+    const keyLight = new THREE.DirectionalLight(0xffcf96, 1.5);
+    keyLight.position.set(14, 22, 16);
+    scene.add(keyLight);
+    const rimLight = new THREE.DirectionalLight(0x25e6ff, 0.9);
+    rimLight.position.set(-16, 10, -14);
+    scene.add(rimLight);
+
+    // Base chassis
+    const chassis = new THREE.Mesh(
+      new THREE.BoxGeometry(22, 1.0, 12),
+      new THREE.MeshStandardMaterial({ color: 0x1a2634, metalness: 0.65, roughness: 0.35 })
+    );
+    chassis.position.y = -0.5;
+    scene.add(chassis);
+
+    const grid = new THREE.GridHelper(36, 24, 0x1f4f69, 0x0e2230);
+    grid.position.y = -1.02;
+    scene.add(grid);
+
+    // Helper to build a copper solenoid coil
+    function buildCoil(radius, length, turns, xPos, zPos, colorHex = 0xd97a43) {
+      const group = new THREE.Group();
+      group.position.set(xPos, 2.5, zPos);
+
+      // Ferrite core
+      const core = new THREE.Mesh(
+        new THREE.CylinderGeometry(radius * 0.56, radius * 0.56, length + 1.2, 24),
+        new THREE.MeshStandardMaterial({ color: 0x3b3f46, metalness: 0.4, roughness: 0.6 })
+      );
+      group.add(core);
+
+      // Copper windings via helical tube
+      const pts = [];
+      const steps = turns * 18;
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps;
+        const angle = t * Math.PI * 2 * turns;
+        const y = (t - 0.5) * length;
+        pts.push(new THREE.Vector3(Math.cos(angle) * radius, y, Math.sin(angle) * radius));
+      }
+      const curve = new THREE.CatmullRomCurve3(pts);
+      const wireMat = new THREE.MeshStandardMaterial({
+        color: colorHex,
+        metalness: 0.85,
+        roughness: 0.25,
+        emissive: 0x4a1d06,
+        emissiveIntensity: 0.25
+      });
+      const coilMesh = new THREE.Mesh(new THREE.TubeGeometry(curve, steps, 0.14, 10, false), wireMat);
+      coilMesh.name = "wire";
+      group.add(coilMesh);
+
+      // End collars
+      [-1, 1].forEach(dir => {
+        const collar = new THREE.Mesh(
+          new THREE.CylinderGeometry(radius + 0.25, radius + 0.25, 0.35, 24),
+          new THREE.MeshStandardMaterial({ color: 0x263240, metalness: 0.5, roughness: 0.5 })
+        );
+        collar.position.y = dir * (length * 0.5 + 0.15);
+        group.add(collar);
+      });
+
+      scene.add(group);
+      return group;
+    }
+
+    // Primary coupling coil (L1) & Tank LC coil (L2)
+    const coilL1 = buildCoil(1.65, 5.2, 14, -5.6, 0, 0xd97a43);
+    const coilL2 = buildCoil(1.95, 6.2, 18, 0.8, 0, 0xe0894c);
+
+    // Variable tuning capacitor (gang plates)
+    const capGroup = new THREE.Group();
+    capGroup.position.set(7.2, 2.4, 0);
+    scene.add(capGroup);
+
+    const statorMat = new THREE.MeshStandardMaterial({ color: 0x9fb3c4, metalness: 0.8, roughness: 0.3 });
+    const rotorMat = new THREE.MeshStandardMaterial({ color: 0x25e6ff, metalness: 0.6, roughness: 0.25, transparent: true, opacity: 0.85 });
+
+    for (let i = -3; i <= 3; i++) {
+      const plate = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.12, 3.2), statorMat);
+      plate.position.y = i * 0.55;
+      capGroup.add(plate);
+    }
+
+    const rotorGroup = new THREE.Group();
+    for (let i = -2; i <= 2; i++) {
+      const rPlate = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.12, 2.8), rotorMat);
+      rPlate.position.y = i * 0.55 + 0.27;
+      rotorGroup.add(rPlate);
+    }
+    capGroup.add(rotorGroup);
+
+    // Antenna mast on the left
+    const antenna = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.08, 0.16, 8.5, 10),
+      new THREE.MeshStandardMaterial({ color: 0xdbeafe, metalness: 0.9, roughness: 0.2 })
+    );
+    antenna.position.set(-9.5, 4.2, -3.5);
+    scene.add(antenna);
+
+    // Magnetic flux rings between L1 and L2
+    const fluxGroup = new THREE.Group();
+    scene.add(fluxGroup);
+    const fluxRings = [];
+    for (let i = 0; i < 6; i++) {
+      const ring = new THREE.Mesh(
+        new THREE.TorusGeometry(1.1 + i * 0.42, 0.035, 8, 40),
+        new THREE.MeshBasicMaterial({ color: 0x25e6ff, transparent: true, opacity: 0.45 })
+      );
+      ring.position.set(-2.4, 2.5, 0);
+      ring.rotation.y = Math.PI / 2;
+      fluxGroup.add(ring);
+      fluxRings.push(ring);
+    }
+
+    // Camera orbit controls
+    let camYaw = 0.58;
+    let camPitch = 0.52;
+    let camDist = 23;
+    let autoOrbit = true;
+    let showFlux = true;
+    let isDragging = false;
+    let lastX = 0, lastY = 0;
+
+    function resetCamera() {
+      camYaw = 0.58;
+      camPitch = 0.52;
+      camDist = 23;
+      updateCamera();
+    }
+
+    function updateCamera() {
+      const p = Math.max(0.18, Math.min(1.3, camPitch));
+      camera.position.x = camDist * Math.cos(p) * Math.cos(camYaw);
+      camera.position.y = camDist * Math.sin(p) + 1.5;
+      camera.position.z = camDist * Math.cos(p) * Math.sin(camYaw);
+      camera.lookAt(0.5, 2.0, 0);
+    }
+    updateCamera();
+
+    // Web Audio AM synthesizer
+    let audioCtx = null, carrierOsc = null, modOsc = null, modGain = null, masterGain = null, audioOn = false;
+    function toggleAudio() {
+      if (!audioOn) {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        carrierOsc = audioCtx.createOscillator();
+        modOsc = audioCtx.createOscillator();
+        modGain = audioCtx.createGain();
+        masterGain = audioCtx.createGain();
+
+        carrierOsc.type = "sine";
+        modOsc.type = "sine";
+        modGain.gain.value = 0.0;
+        masterGain.gain.value = 0.0;
+
+        modOsc.connect(modGain);
+        modGain.connect(masterGain.gain);
+        carrierOsc.connect(masterGain);
+        masterGain.connect(audioCtx.destination);
+
+        carrierOsc.start();
+        modOsc.start();
+        audioOn = true;
+        document.getElementById("audioBtn").textContent = "Áudio AM: ON";
+        document.getElementById("audioBtn").classList.add("active");
+      } else {
+        audioCtx.close();
+        audioCtx = null;
+        audioOn = false;
+        document.getElementById("audioBtn").textContent = "Áudio AM: OFF";
+        document.getElementById("audioBtn").classList.remove("active");
+      }
+    }
+
+    function computeTuning() {
+      const freq = Number(freqSlider.value);
+      let best = null;
+      let bestDiff = Infinity;
+      for (const s of STATIONS) {
+        const d = Math.abs(freq - s.freq);
+        if (d < bestDiff) { bestDiff = d; best = s; }
+      }
+      const lock = Math.max(0, 1 - bestDiff / 70);
+      const signal = Math.pow(lock, 1.8);
+
+      freqReadout.textContent = `${freq} kHz`;
+      resVal.textContent = `${freq} kHz`;
+      signalVal.textContent = `${Math.round(signal * 100)}%`;
+
+      if (signal > 0.25 && best) {
+        stationLabel.textContent = `Sintonizado: ${best.name}`;
+      } else {
+        stationLabel.textContent = "Fora de estação — ajuste o capacitor variável";
+      }
+
+      // Rotate capacitor rotor according to frequency
+      const norm = (freq - 540) / (1600 - 540);
+      rotorGroup.rotation.y = norm * Math.PI * 0.85;
+
+      return { freq, best, signal };
+    }
+
+    let time = 0;
+    function animate() {
+      requestAnimationFrame(animate);
+      const dt = 0.016;
+      time += dt;
+
+      if (autoOrbit && !isDragging) {
+        camYaw += dt * 0.14;
+        updateCamera();
+      }
+
+      const { best, signal } = computeTuning();
+      const env = signal > 0.05 && best
+        ? (0.5 + 0.5 * Math.sin(time * Math.PI * 2 * best.rhythm)) * signal
+        : 0.06 * (0.5 + 0.5 * Math.sin(time * 19));
+
+      modVal.textContent = `AM ${Math.round(env * 100)}%`;
+
+      // Coil emissive pulse
+      const wire1 = coilL1.getObjectByName("wire");
+      const wire2 = coilL2.getObjectByName("wire");
+      if (wire1) wire1.material.emissiveIntensity = 0.15 + env * 1.1;
+      if (wire2) wire2.material.emissiveIntensity = 0.15 + env * 1.4;
+
+      // Flux rings animation
+      fluxGroup.visible = showFlux;
+      fluxRings.forEach((ring, i) => {
+        const phase = (time * (1.2 + signal * 2.5) + i * 0.18) % 1;
+        ring.position.x = -5.0 + phase * 5.8;
+        ring.scale.setScalar(0.65 + signal * 0.45 + Math.sin(time * 8 + i) * 0.05);
+        ring.material.opacity = (1 - phase) * (0.2 + signal * 0.65);
+      });
+
+      if (audioOn && audioCtx && masterGain) {
+        const now = audioCtx.currentTime;
+        const targetFreq = best ? best.tone : 140;
+        carrierOsc.frequency.setTargetAtTime(targetFreq, now, 0.05);
+        modOsc.frequency.setTargetAtTime(best ? best.rhythm : 12, now, 0.05);
+        modGain.gain.setTargetAtTime(signal * 0.12, now, 0.05);
+        masterGain.gain.setTargetAtTime(0.03 + signal * 0.14, now, 0.05);
+      }
+
+      renderer.render(scene, camera);
+    }
+
+    renderer.domElement.addEventListener("pointerdown", (e) => {
+      isDragging = true;
+      lastX = e.clientX;
+      lastY = e.clientY;
+    });
+    window.addEventListener("pointermove", (e) => {
+      if (!isDragging) return;
+      camYaw -= (e.clientX - lastX) * 0.006;
+      camPitch += (e.clientY - lastY) * 0.006;
+      lastX = e.clientX;
+      lastY = e.clientY;
+      updateCamera();
+    });
+    window.addEventListener("pointerup", () => { isDragging = false; });
+    renderer.domElement.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      camDist = Math.max(12, Math.min(44, camDist + e.deltaY * 0.02));
+      updateCamera();
+    }, { passive: false });
+
+    window.addEventListener("resize", () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    document.querySelectorAll(".presets button").forEach(btn => {
+      btn.addEventListener("click", () => {
+        freqSlider.value = btn.dataset.freq;
+        computeTuning();
+      });
+    });
+
+    document.getElementById("audioBtn").addEventListener("click", toggleAudio);
+    document.getElementById("fluxBtn").addEventListener("click", (e) => {
+      showFlux = !showFlux;
+      e.target.classList.toggle("active", showFlux);
+    });
+    document.getElementById("orbitBtn").addEventListener("click", (e) => {
+      autoOrbit = !autoOrbit;
+      e.target.classList.toggle("active", autoOrbit);
+    });
+    document.getElementById("resetCamBtn").addEventListener("click", resetCamera);
+
+    computeTuning();
+    animate();
+  </script>
+</body>
+</html>

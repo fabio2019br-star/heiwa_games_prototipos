@@ -1,0 +1,675 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Simulador Hidráulico 3D Pro — Guindaste de Carros</title>
+  <style>
+    :root {
+      --bg: #060b12;
+      --panel: rgba(11, 19, 30, 0.88);
+      --panel-2: rgba(20, 34, 51, 0.94);
+      --text: #eef6fc;
+      --muted: #8ea9bf;
+      --water: #25c4ff;
+      --amber: #ffbe3b;
+      --green: #38f29d;
+      --red: #ff4d5e;
+      --border: rgba(37, 196, 255, 0.25);
+    }
+
+    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: radial-gradient(circle at 50% 0%, #13253a 0%, var(--bg) 72%);
+      color: var(--text);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+
+    #sceneContainer {
+      position: fixed;
+      inset: 0;
+      touch-action: none;
+    }
+
+    canvas { display: block; width: 100%; height: 100%; }
+
+    .hud {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 12px 16px;
+    }
+
+    .hud-top {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .hud-group {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      pointer-events: auto;
+    }
+
+    .badge {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 6px 10px;
+      font-size: 12px;
+      backdrop-filter: blur(10px);
+    }
+
+    .badge strong { color: var(--water); }
+    .badge.warn strong { color: var(--amber); }
+    .badge.ok strong { color: var(--green); }
+
+    button {
+      background: var(--panel-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 7px 11px;
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: border-color 0.15s ease, transform 0.1s ease;
+    }
+
+    button:hover { border-color: var(--water); }
+    button:active { transform: scale(0.98); }
+    button.active { background: var(--water); color: #05121a; border-color: var(--water); }
+
+    .hud-bottom {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      align-items: flex-end;
+      justify-content: space-between;
+    }
+
+    .controls-panel {
+      pointer-events: auto;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px 14px;
+      backdrop-filter: blur(10px);
+      width: min(460px, 100%);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .ctrl label {
+      display: flex;
+      justify-content: space-between;
+      font-size: 11px;
+      margin-bottom: 4px;
+    }
+
+    .ctrl span { color: var(--amber); font-weight: 800; }
+
+    input[type="range"] {
+      width: 100%;
+      accent-color: var(--water);
+      cursor: pointer;
+    }
+
+    .btn-row {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 6px;
+    }
+
+    .info-card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px 14px;
+      font-size: 11px;
+      color: var(--muted);
+      line-height: 1.5;
+      max-width: 420px;
+      backdrop-filter: blur(10px);
+    }
+
+    .info-card b { color: var(--text); }
+
+    .fallback {
+      position: fixed;
+      inset: 0;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      color: var(--muted);
+      padding: 24px;
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+  <div id="sceneContainer"></div>
+  <div class="fallback" id="fallback">WebGL não disponível neste navegador.</div>
+
+  <div class="hud">
+    <div class="hud-top">
+      <div class="hud-group">
+        <div class="badge">ÂNGULO: <strong id="angleVal">12°</strong></div>
+        <div class="badge warn">FORÇA: <strong id="forceVal">0 N</strong></div>
+        <div class="badge ok" id="statusBadge">ESTADO: <strong>ESTÁVEL</strong></div>
+      </div>
+
+      <div class="hud-group">
+        <button id="orbitBtn" type="button" class="active">Órbita Auto</button>
+        <button id="camCraneBtn" type="button" class="active">Vista Guindaste</button>
+        <button id="camLoadBtn" type="button">Vista Carga</button>
+        <button id="resetCamBtn" type="button">Reset Vista</button>
+      </div>
+    </div>
+
+    <div class="hud-bottom">
+      <div class="controls-panel">
+        <div class="ctrl">
+          <label>Êmbolo mestre (pressão) <span id="pressLabel">15%</span></label>
+          <input id="pressSlider" type="range" min="0" max="100" value="15" />
+        </div>
+        <div class="ctrl">
+          <label>Peso do carro (carga) <span id="loadLabel">180 g</span></label>
+          <input id="loadSlider" type="range" min="50" max="600" step="10" value="180" />
+        </div>
+        <div class="ctrl">
+          <label>Comprimento dos cabos <span id="cableLabel">3.6 m</span></label>
+          <input id="cableSlider" type="range" min="2.0" max="5.6" step="0.2" value="3.6" />
+        </div>
+        <div class="btn-row">
+          <button id="liftBtn" type="button">Elevar</button>
+          <button id="lowerBtn" type="button">Baixar</button>
+          <button id="autoBtn" type="button">Auto</button>
+          <button id="resetBtn" type="button">Reset</button>
+        </div>
+      </div>
+
+      <div class="info-card">
+        <b>Qualidade PBR & Física:</b> Textura procedural de cartão canelado, sombras PCF suaves, tone mapping ACES, êmbolo animado na seringa mestra, cabos vermelhos com espessura e pêndulo suave na carga.
+      </div>
+    </div>
+  </div>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js"
+      }
+    }
+  </script>
+
+  <script type="module">
+    import * as THREE from "three";
+
+    const container = document.getElementById("sceneContainer");
+    const fallback = document.getElementById("fallback");
+
+    const pressSlider = document.getElementById("pressSlider");
+    const loadSlider = document.getElementById("loadSlider");
+    const cableSlider = document.getElementById("cableSlider");
+
+    const pressLabel = document.getElementById("pressLabel");
+    const loadLabel = document.getElementById("loadLabel");
+    const cableLabel = document.getElementById("cableLabel");
+    const angleVal = document.getElementById("angleVal");
+    const forceVal = document.getElementById("forceVal");
+    const statusBadge = document.getElementById("statusBadge");
+
+    let renderer, scene, camera;
+    try {
+      renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+    } catch (e) {
+      fallback.style.display = "flex";
+      throw e;
+    }
+
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.08;
+    container.appendChild(renderer.domElement);
+
+    scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x060b12);
+    scene.fog = new THREE.FogExp2(0x060b12, 0.013);
+
+    camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 250);
+
+    // Procedural corrugated cardboard texture
+    function createCardboardTexture() {
+      const c = document.createElement("canvas");
+      c.width = 256;
+      c.height = 256;
+      const g = c.getContext("2d");
+      g.fillStyle = "#b98b5a";
+      g.fillRect(0, 0, 256, 256);
+      for (let y = 0; y < 256; y += 8) {
+        g.fillStyle = y % 16 === 0 ? "rgba(70,42,18,0.16)" : "rgba(255,230,190,0.08)";
+        g.fillRect(0, y, 256, 4);
+      }
+      for (let i = 0; i < 1800; i++) {
+        g.fillStyle = Math.random() > 0.5 ? "rgba(50,30,12,0.08)" : "rgba(255,245,220,0.06)";
+        g.fillRect(Math.random() * 256, Math.random() * 256, 2, 2);
+      }
+      const tex = new THREE.CanvasTexture(c);
+      tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(2, 2);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      return tex;
+    }
+
+    const cardboardTex = createCardboardTexture();
+
+    // Lighting rig
+    const hemi = new THREE.HemisphereLight(0x9ec8e6, 0x1b2430, 0.9);
+    scene.add(hemi);
+
+    const keyLight = new THREE.DirectionalLight(0xffe7c7, 2.0);
+    keyLight.position.set(18, 28, 16);
+    keyLight.castShadow = true;
+    keyLight.shadow.mapSize.set(2048, 2048);
+    keyLight.shadow.camera.near = 4;
+    keyLight.shadow.camera.far = 80;
+    const d = 24;
+    keyLight.shadow.camera.left = -d;
+    keyLight.shadow.camera.right = d;
+    keyLight.shadow.camera.top = d;
+    keyLight.shadow.camera.bottom = -d;
+    keyLight.shadow.bias = -0.0005;
+    scene.add(keyLight);
+
+    const rimLight = new THREE.DirectionalLight(0x25c4ff, 1.0);
+    rimLight.position.set(-20, 14, -14);
+    scene.add(rimLight);
+
+    // Floor & grid
+    const floor = new THREE.Mesh(
+      new THREE.PlaneGeometry(140, 140),
+      new THREE.MeshStandardMaterial({ color: 0x0a131d, roughness: 0.85, metalness: 0.1 })
+    );
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.y = -0.7;
+    floor.receiveShadow = true;
+    scene.add(floor);
+
+    const grid = new THREE.GridHelper(48, 32, 0x1f5570, 0x0e2433);
+    grid.position.y = -0.68;
+    scene.add(grid);
+
+    const cardboardMat = new THREE.MeshStandardMaterial({ map: cardboardTex, roughness: 0.86, metalness: 0.04 });
+    const cardboardDarkMat = new THREE.MeshStandardMaterial({ color: 0x845b34, roughness: 0.9, metalness: 0.05 });
+    const waterMat = new THREE.MeshPhysicalMaterial({
+      color: 0x25c4ff,
+      emissive: 0x084a69,
+      roughness: 0.12,
+      transmission: 0.25,
+      transparent: true,
+      opacity: 0.92
+    });
+    const syringeMat = new THREE.MeshPhysicalMaterial({
+      color: 0xe6f3fc,
+      transparent: true,
+      opacity: 0.34,
+      roughness: 0.1,
+      metalness: 0.05
+    });
+    const plungerMat = new THREE.MeshStandardMaterial({ color: 0xffbe3b, roughness: 0.4, metalness: 0.2 });
+    const cableMat = new THREE.MeshStandardMaterial({ color: 0xe04848, roughness: 0.55 });
+
+    // Base
+    const baseMesh = new THREE.Mesh(new THREE.BoxGeometry(27, 0.75, 14.5), cardboardDarkMat);
+    baseMesh.position.set(0, -0.32, 0);
+    baseMesh.castShadow = true;
+    baseMesh.receiveShadow = true;
+    scene.add(baseMesh);
+
+    // Tower posts + cross brace
+    const pivotPos = new THREE.Vector3(-6.5, 5.3, 0);
+    [-1.45, 1.45].forEach(zOff => {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(1.35, 5.8, 0.65), cardboardMat);
+      post.position.set(pivotPos.x, 2.55, zOff);
+      post.castShadow = true;
+      post.receiveShadow = true;
+      scene.add(post);
+    });
+    const brace = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.55, 3.3), cardboardDarkMat);
+    brace.position.set(pivotPos.x, 2.4, 0);
+    brace.castShadow = true;
+    scene.add(brace);
+
+    // Pivot pin + collars
+    const pin = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.34, 0.34, 3.9, 20),
+      new THREE.MeshStandardMaterial({ color: 0xdbe7f0, metalness: 0.85, roughness: 0.25 })
+    );
+    pin.rotation.x = Math.PI / 2;
+    pin.position.copy(pivotPos);
+    pin.castShadow = true;
+    scene.add(pin);
+
+    // Boom arm
+    const boomGroup = new THREE.Group();
+    boomGroup.position.copy(pivotPos);
+    scene.add(boomGroup);
+
+    const BOOM_LEN = 14.8;
+    const boomArm = new THREE.Mesh(new THREE.BoxGeometry(BOOM_LEN, 1.0, 1.25), cardboardMat);
+    boomArm.position.set(BOOM_LEN * 0.5 - 0.5, 0, 0);
+    boomArm.castShadow = true;
+    boomArm.receiveShadow = true;
+    boomGroup.add(boomArm);
+
+    const pulley = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.45, 0.45, 1.4, 18),
+      new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.7, roughness: 0.35 })
+    );
+    pulley.rotation.x = Math.PI / 2;
+    pulley.position.set(BOOM_LEN - 0.6, 0, 0);
+    boomGroup.add(pulley);
+
+    // Load group (platform + car)
+    const loadGroup = new THREE.Group();
+    scene.add(loadGroup);
+
+    const platform = new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.38, 3.2), cardboardMat);
+    platform.castShadow = true;
+    platform.receiveShadow = true;
+    loadGroup.add(platform);
+
+    const carGroup = new THREE.Group();
+    carGroup.position.set(0, 0.56, 0);
+    loadGroup.add(carGroup);
+
+    const carBody = new THREE.Mesh(
+      new THREE.BoxGeometry(2.7, 0.72, 1.5),
+      new THREE.MeshStandardMaterial({ color: 0xe03e3e, roughness: 0.28, metalness: 0.35 })
+    );
+    carBody.castShadow = true;
+    carGroup.add(carBody);
+
+    const carCabin = new THREE.Mesh(
+      new THREE.BoxGeometry(1.45, 0.58, 1.28),
+      new THREE.MeshPhysicalMaterial({ color: 0xffd166, roughness: 0.15, clearcoat: 0.7 })
+    );
+    carCabin.position.set(-0.1, 0.6, 0);
+    carCabin.castShadow = true;
+    carGroup.add(carCabin);
+
+    const wheelGeo = new THREE.CylinderGeometry(0.34, 0.34, 0.28, 18);
+    const wheelMat = new THREE.MeshStandardMaterial({ color: 0x151b22, roughness: 0.8 });
+    const rimGeo = new THREE.CylinderGeometry(0.16, 0.16, 0.3, 12);
+    const rimMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 0.8, roughness: 0.25 });
+    [[-0.88, -0.36, 0.78], [0.88, -0.36, 0.78], [-0.88, -0.36, -0.78], [0.88, -0.36, -0.78]].forEach(([x, y, z]) => {
+      const w = new THREE.Mesh(wheelGeo, wheelMat);
+      w.rotation.x = Math.PI / 2;
+      w.position.set(x, y, z);
+      w.castShadow = true;
+      carGroup.add(w);
+      const r = new THREE.Mesh(rimGeo, rimMat);
+      r.rotation.x = Math.PI / 2;
+      r.position.set(x, y, z);
+      carGroup.add(r);
+    });
+
+    // Cylindrical red suspension cables
+    const cableGeo = new THREE.CylinderGeometry(0.045, 0.045, 1, 8);
+    const cables = [];
+    for (let i = 0; i < 4; i++) {
+      const mesh = new THREE.Mesh(cableGeo, cableMat);
+      mesh.castShadow = true;
+      scene.add(mesh);
+      cables.push(mesh);
+    }
+
+    // Master syringe + plunger
+    const masterPos = new THREE.Vector3(9.8, 2.35, 3.2);
+    const masterBody = new THREE.Mesh(new THREE.CylinderGeometry(0.98, 0.98, 3.5, 24), syringeMat);
+    masterBody.position.copy(masterPos);
+    masterBody.castShadow = true;
+    scene.add(masterBody);
+
+    const masterFluid = new THREE.Mesh(new THREE.CylinderGeometry(0.86, 0.86, 1.6, 24), waterMat);
+    scene.add(masterFluid);
+
+    const plungerDisk = new THREE.Mesh(new THREE.CylinderGeometry(0.88, 0.88, 0.24, 24), plungerMat);
+    scene.add(plungerDisk);
+
+    const plungerRod = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 2.4, 14), plungerMat);
+    scene.add(plungerRod);
+
+    // Slave hydraulic cylinder
+    const slaveBase = new THREE.Vector3(-2.6, 0.45, 0);
+    const slaveCylinder = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.56, 5.2, 20), syringeMat);
+    slaveCylinder.castShadow = true;
+    scene.add(slaveCylinder);
+
+    const slavePiston = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 5.6, 16), waterMat);
+    scene.add(slavePiston);
+
+    // Hydraulic tube
+    const tubeCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(masterPos.x, masterPos.y - 1.75, masterPos.z),
+      new THREE.Vector3(4.5, -1.35, 2.4),
+      new THREE.Vector3(-1.0, -1.25, 0.8),
+      slaveBase.clone()
+    ]);
+    const tubeMesh = new THREE.Mesh(new THREE.TubeGeometry(tubeCurve, 44, 0.17, 12, false), waterMat);
+    scene.add(tubeMesh);
+
+    // Camera state
+    let camYaw = 0.62;
+    let camPitch = 0.45;
+    let camDist = 28;
+    let camTarget = new THREE.Vector3(1.2, 3.6, 0);
+    let autoOrbit = true;
+    let isDragging = false;
+    let lastX = 0, lastY = 0;
+
+    function updateCam() {
+      const p = Math.max(0.14, Math.min(1.32, camPitch));
+      camera.position.x = camTarget.x + camDist * Math.cos(p) * Math.cos(camYaw);
+      camera.position.y = camTarget.y + camDist * Math.sin(p);
+      camera.position.z = camTarget.z + camDist * Math.cos(p) * Math.sin(camYaw);
+      camera.lookAt(camTarget);
+    }
+
+    function setPreset(mode) {
+      document.getElementById("camCraneBtn").classList.toggle("active", mode === "crane");
+      document.getElementById("camLoadBtn").classList.toggle("active", mode === "load");
+      if (mode === "crane") {
+        camYaw = 0.62; camPitch = 0.45; camDist = 28; camTarget.set(1.2, 3.6, 0);
+      } else if (mode === "load") {
+        camYaw = 0.95; camPitch = 0.28; camDist = 13;
+      }
+      updateCam();
+    }
+    updateCam();
+
+    let currentExt = 0.15;
+    let autoCycle = false;
+    let holdDir = 0;
+    let swayAngle = 0;
+    let swayVel = 0;
+    let prevTipX = 0;
+    let t = 0;
+    let camMode = "crane";
+
+    function alignCylinderBetween(mesh, a, b) {
+      const delta = b.clone().sub(a);
+      const len = delta.length();
+      mesh.position.copy(a).add(b).multiplyScalar(0.5);
+      mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), delta.normalize());
+      mesh.scale.set(1, Math.max(0.05, len), 1);
+    }
+
+    function animate() {
+      requestAnimationFrame(animate);
+      const dt = 0.016;
+      t += dt;
+
+      if (autoOrbit && !isDragging && camMode === "crane") {
+        camYaw += dt * 0.11;
+        updateCam();
+      }
+
+      if (autoCycle) {
+        pressSlider.value = Math.round((0.5 + 0.5 * Math.sin(t * 1.1)) * 100);
+      } else if (holdDir !== 0) {
+        pressSlider.value = Math.max(0, Math.min(100, Number(pressSlider.value) + holdDir * 1.4));
+      }
+
+      const cmdPressure = Number(pressSlider.value) / 100;
+      const loadGrams = Number(loadSlider.value);
+      const cableLen = Number(cableSlider.value);
+
+      pressLabel.textContent = `${Math.round(cmdPressure * 100)}%`;
+      loadLabel.textContent = `${loadGrams} g`;
+      cableLabel.textContent = `${cableLen.toFixed(1)} m`;
+
+      const maxLift = Math.max(0.15, 1.35 - (loadGrams / 650) * 0.95);
+      const targetExt = Math.min(cmdPressure, maxLift);
+      currentExt += (targetExt - currentExt) * 0.08;
+
+      const boomAngle = 0.14 + currentExt * 0.68;
+      boomGroup.rotation.z = boomAngle;
+      boomGroup.updateMatrixWorld(true);
+
+      const forceN = (cmdPressure * 18.5).toFixed(1);
+      const overloaded = cmdPressure * 650 < loadGrams * 0.75;
+      angleVal.textContent = `${Math.round(boomAngle * 180 / Math.PI)}°`;
+      forceVal.textContent = `${forceN} N`;
+      statusBadge.innerHTML = overloaded
+        ? 'ESTADO: <strong style="color:#ff4d5e">SOBRECARGA</strong>'
+        : 'ESTADO: <strong>ESTÁVEL</strong>';
+
+      // Master syringe fluid & plunger
+      const fluidH = 0.45 + cmdPressure * 2.55;
+      masterFluid.scale.y = fluidH / 1.6;
+      masterFluid.position.set(masterPos.x, masterPos.y - 1.75 + fluidH * 0.5, masterPos.z);
+
+      const diskY = masterPos.y - 1.75 + fluidH;
+      plungerDisk.position.set(masterPos.x, diskY, masterPos.z);
+      plungerRod.position.set(masterPos.x, diskY + 1.25, masterPos.z);
+
+      // Tip & cylinder attach
+      const tipWorld = new THREE.Vector3(BOOM_LEN - 0.6, 0, 0).applyMatrix4(boomGroup.matrixWorld);
+      const attachWorld = new THREE.Vector3(BOOM_LEN * 0.36, 0, 0).applyMatrix4(boomGroup.matrixWorld);
+
+      const mid = slaveBase.clone().add(attachWorld).multiplyScalar(0.5);
+      slaveCylinder.position.copy(mid);
+      slavePiston.position.copy(mid);
+      const dir = attachWorld.clone().sub(slaveBase).normalize();
+      const quat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+      slaveCylinder.quaternion.copy(quat);
+      slavePiston.quaternion.copy(quat);
+
+      // Pendulum sway from horizontal tip acceleration
+      const tipVel = (tipWorld.x - prevTipX) / dt;
+      prevTipX = tipWorld.x;
+      const pendAccel = (-9.81 / cableLen) * Math.sin(swayAngle) - tipVel * 0.045 - swayVel * 0.9;
+      swayVel += pendAccel * dt;
+      swayAngle += swayVel * dt;
+
+      loadGroup.position.set(
+        tipWorld.x + Math.sin(swayAngle) * cableLen * 0.45,
+        tipWorld.y - cableLen,
+        tipWorld.z
+      );
+      loadGroup.rotation.z = -swayAngle * 0.4;
+      loadGroup.updateMatrixWorld(true);
+
+      const corners = [
+        new THREE.Vector3(-2.0, 0.18, -1.35),
+        new THREE.Vector3(2.0, 0.18, -1.35),
+        new THREE.Vector3(-2.0, 0.18, 1.35),
+        new THREE.Vector3(2.0, 0.18, 1.35)
+      ];
+      corners.forEach((c, idx) => {
+        const worldC = c.clone().applyMatrix4(loadGroup.matrixWorld);
+        alignCylinderBetween(cables[idx], tipWorld, worldC);
+      });
+
+      if (camMode === "load") {
+        camTarget.lerp(loadGroup.position, 0.12);
+        updateCam();
+      }
+
+      renderer.render(scene, camera);
+    }
+
+    renderer.domElement.addEventListener("pointerdown", (e) => {
+      isDragging = true;
+      lastX = e.clientX;
+      lastY = e.clientY;
+    });
+    window.addEventListener("pointermove", (e) => {
+      if (!isDragging) return;
+      camYaw -= (e.clientX - lastX) * 0.006;
+      camPitch += (e.clientY - lastY) * 0.006;
+      lastX = e.clientX;
+      lastY = e.clientY;
+      updateCam();
+    });
+    window.addEventListener("pointerup", () => { isDragging = false; });
+    renderer.domElement.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      camDist = Math.max(8, Math.min(56, camDist + e.deltaY * 0.025));
+      updateCam();
+    }, { passive: false });
+
+    window.addEventListener("resize", () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    document.getElementById("liftBtn").addEventListener("pointerdown", () => { autoCycle = false; holdDir = 1; });
+    document.getElementById("lowerBtn").addEventListener("pointerdown", () => { autoCycle = false; holdDir = -1; });
+    window.addEventListener("pointerup", () => { holdDir = 0; });
+
+    document.getElementById("autoBtn").addEventListener("click", (e) => {
+      autoCycle = !autoCycle;
+      e.target.classList.toggle("active", autoCycle);
+    });
+    document.getElementById("resetBtn").addEventListener("click", () => {
+      autoCycle = false;
+      document.getElementById("autoBtn").classList.remove("active");
+      pressSlider.value = 15;
+      loadSlider.value = 180;
+      cableSlider.value = 3.6;
+    });
+    document.getElementById("orbitBtn").addEventListener("click", (e) => {
+      autoOrbit = !autoOrbit;
+      e.target.classList.toggle("active", autoOrbit);
+    });
+    document.getElementById("camCraneBtn").addEventListener("click", () => { camMode = "crane"; setPreset("crane"); });
+    document.getElementById("camLoadBtn").addEventListener("click", () => { camMode = "load"; setPreset("load"); });
+    document.getElementById("resetCamBtn").addEventListener("click", () => { camMode = "crane"; setPreset("crane"); });
+
+    animate();
+  </script>
+</body>
+</html>

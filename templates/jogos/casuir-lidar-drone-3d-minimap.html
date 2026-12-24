@@ -1,0 +1,625 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>CASUIR LiDAR Drone 3D — Minimapa &amp; Joystick</title>
+  <style>
+    :root {
+      --bg: #05090e;
+      --panel: rgba(9, 17, 26, 0.88);
+      --panel-2: rgba(16, 31, 46, 0.94);
+      --text: #eaf6ff;
+      --muted: #8aaac2;
+      --lidar: #39ff88;
+      --cyan: #25e6ff;
+      --amber: #ffbe3b;
+      --red: #ff4d5e;
+      --border: rgba(57, 255, 136, 0.28);
+    }
+
+    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--text);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+
+    #sceneContainer { position: fixed; inset: 0; touch-action: none; }
+    canvas { display: block; width: 100%; height: 100%; }
+
+    .hud {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 12px 16px;
+    }
+
+    .hud-top, .hud-bottom {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: flex-start;
+      justify-content: space-between;
+    }
+
+    .hud-bottom { align-items: flex-end; }
+
+    .hud-group {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      pointer-events: auto;
+    }
+
+    .badge {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 6px 10px;
+      font-size: 12px;
+      backdrop-filter: blur(8px);
+    }
+
+    .badge strong { color: var(--lidar); }
+    .badge.cyan strong { color: var(--cyan); }
+    .badge.warn strong { color: var(--amber); }
+    .badge.danger strong { color: var(--red); }
+
+    button {
+      background: var(--panel-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 7px 11px;
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    button:hover { border-color: var(--lidar); }
+    button.active { background: var(--lidar); color: #04130a; border-color: var(--lidar); }
+
+    /* Minimap radar */
+    .minimap-card {
+      pointer-events: auto;
+      background: var(--panel);
+      border: 1.5px solid rgba(57, 255, 136, 0.45);
+      border-radius: 12px;
+      padding: 8px;
+      backdrop-filter: blur(8px);
+      box-shadow: 0 10px 26px rgba(0, 0, 0, 0.55);
+    }
+
+    .minimap-title {
+      font-size: 10px;
+      color: var(--muted);
+      display: flex;
+      justify-content: space-between;
+      margin-bottom: 5px;
+    }
+
+    .minimap-title b { color: var(--lidar); }
+
+    #minimapCanvas {
+      display: block;
+      width: 156px;
+      height: 156px;
+      border-radius: 8px;
+      background: #04090e;
+      border: 1px solid rgba(37, 230, 255, 0.2);
+    }
+
+    /* Joystick */
+    .joystick-wrap {
+      pointer-events: auto;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .joystick-base {
+      position: relative;
+      width: 126px;
+      height: 126px;
+      border-radius: 50%;
+      background: radial-gradient(circle at 35% 30%, rgba(57, 255, 136, 0.16), rgba(9, 17, 26, 0.94));
+      border: 2px solid rgba(57, 255, 136, 0.5);
+      box-shadow: 0 10px 26px rgba(0, 0, 0, 0.55);
+      touch-action: none;
+    }
+
+    .joystick-knob {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: 50px;
+      height: 50px;
+      margin-left: -25px;
+      margin-top: -25px;
+      border-radius: 50%;
+      background: radial-gradient(circle at 32% 28%, #9dffbe, var(--lidar));
+      border: 2px solid #e9fff1;
+      transform: translate(0, 0);
+      pointer-events: none;
+    }
+
+    .action-stack {
+      pointer-events: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .action-btn {
+      width: 78px;
+      height: 54px;
+      border-radius: 13px;
+      font-size: 11px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 2px;
+    }
+
+    .legend {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 8px 12px;
+      font-size: 11px;
+      color: var(--muted);
+      max-width: 460px;
+      line-height: 1.45;
+      backdrop-filter: blur(8px);
+    }
+
+    .legend b { color: var(--text); }
+  </style>
+</head>
+<body>
+  <div id="sceneContainer"></div>
+
+  <div class="hud">
+    <div class="hud-top">
+      <div class="hud-group">
+        <div class="badge">COBERTURA: <strong id="covVal">0%</strong></div>
+        <div class="badge cyan">PONTOS LiDAR: <strong id="ptsVal">0</strong></div>
+        <div class="badge warn">ALTITUDE: <strong id="altVal">14 m</strong></div>
+        <div class="badge danger">CASCO: <strong id="hpVal">100%</strong></div>
+      </div>
+
+      <div class="hud-group">
+        <button id="lidarBtn" type="button" class="active">LiDAR (L)</button>
+        <button id="forestBtn" type="button" class="active">Floresta</button>
+        <button id="camBtn" type="button" class="active">Seguir Drone</button>
+        <button id="resetBtn" type="button">Reiniciar</button>
+      </div>
+    </div>
+
+    <div class="hud-bottom">
+      <div class="joystick-wrap">
+        <div class="joystick-base" id="joyBase">
+          <div class="joystick-knob" id="joyKnob"></div>
+        </div>
+        <div class="action-stack">
+          <button class="action-btn" id="upBtn" type="button">▲<span>SUBIR</span></button>
+          <button class="action-btn" id="downBtn" type="button">▼<span>DESCER</span></button>
+        </div>
+      </div>
+
+      <div class="minimap-card">
+        <div class="minimap-title"><span>MINIMAPA LiDAR</span><b id="hdgVal">000°</b></div>
+        <canvas id="minimapCanvas" width="156" height="156"></canvas>
+      </div>
+
+      <div class="legend">
+        <b>CASUIR LiDAR 3D:</b> Use o <b>joystick</b> (ou <b>WASD/Setas</b>) para curvar e inclinar; <b>Q/E</b> ajustam altitude. O <b>minimapa</b> mostra células varridas, árvores, rasto e cone de rumo do drone.
+      </div>
+    </div>
+  </div>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js"
+      }
+    }
+  </script>
+
+  <script type="module">
+    import * as THREE from "three";
+
+    const container = document.getElementById("sceneContainer");
+    const minimap = document.getElementById("minimapCanvas");
+    const mctx = minimap.getContext("2d");
+
+    const covEl = document.getElementById("covVal");
+    const ptsEl = document.getElementById("ptsVal");
+    const altEl = document.getElementById("altVal");
+    const hpEl = document.getElementById("hpVal");
+    const hdgEl = document.getElementById("hdgVal");
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.shadowMap.enabled = true;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    container.appendChild(renderer.domElement);
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x060b10);
+    scene.fog = new THREE.FogExp2(0x0a131a, 0.012);
+
+    const camera = new THREE.PerspectiveCamera(52, window.innerWidth / window.innerHeight, 0.1, 320);
+    scene.add(new THREE.HemisphereLight(0xffe7bd, 0x1b3322, 1.05));
+    const sun = new THREE.DirectionalLight(0xffe0a8, 2.0);
+    sun.position.set(45, 55, 25);
+    sun.castShadow = true;
+    scene.add(sun);
+
+    const WORLD_SIZE = 140;
+
+    function terrainHeight(x, z) {
+      return (
+        Math.sin(x * 0.045) * Math.cos(z * 0.045) * 3.8 +
+        Math.sin((x + z) * 0.025) * 2.2
+      );
+    }
+
+    const groundGeo = new THREE.PlaneGeometry(WORLD_SIZE, WORLD_SIZE, 64, 64);
+    groundGeo.rotateX(-Math.PI / 2);
+    const gPos = groundGeo.attributes.position;
+    for (let i = 0; i < gPos.count; i++) {
+      gPos.setY(i, terrainHeight(gPos.getX(i), gPos.getZ(i)));
+    }
+    groundGeo.computeVertexNormals();
+
+    const forestGroup = new THREE.Group();
+    const ground = new THREE.Mesh(
+      groundGeo,
+      new THREE.MeshStandardMaterial({ color: 0x294426, roughness: 0.92 })
+    );
+    ground.receiveShadow = true;
+    forestGroup.add(ground);
+
+    const trees = [];
+    const trunkGeo = new THREE.CylinderGeometry(0.45, 0.72, 11, 7);
+    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x4b3523, roughness: 0.95 });
+    const crownGeo = new THREE.ConeGeometry(3.4, 10, 7);
+    const crownMat = new THREE.MeshStandardMaterial({ color: 0x2d6432, roughness: 0.85 });
+
+    for (let i = 0; i < 150; i++) {
+      const tx = (Math.random() - 0.5) * (WORLD_SIZE - 16);
+      const tz = (Math.random() - 0.5) * (WORLD_SIZE - 16);
+      const ty = terrainHeight(tx, tz);
+      const scale = 0.75 + Math.random() * 0.95;
+
+      const tree = new THREE.Group();
+      const trunk = new THREE.Mesh(trunkGeo, trunkMat);
+      trunk.position.y = 5.5 * scale;
+      trunk.scale.setScalar(scale);
+      trunk.castShadow = true;
+      tree.add(trunk);
+
+      const crown = new THREE.Mesh(crownGeo, crownMat);
+      crown.position.y = 12.5 * scale;
+      crown.scale.setScalar(scale);
+      crown.castShadow = true;
+      tree.add(crown);
+
+      tree.position.set(tx, ty, tz);
+      forestGroup.add(tree);
+      trees.push({ x: tx, z: tz, baseY: ty, height: 17 * scale, radius: 2.8 * scale });
+    }
+    scene.add(forestGroup);
+
+    // Flying-wing drone
+    const drone = new THREE.Group();
+    const wingShape = new THREE.Shape();
+    wingShape.moveTo(0, 2.4);
+    wingShape.lineTo(4.2, -1.6);
+    wingShape.lineTo(1.1, -1.2);
+    wingShape.lineTo(0.5, -2.3);
+    wingShape.lineTo(-0.5, -2.3);
+    wingShape.lineTo(-1.1, -1.2);
+    wingShape.lineTo(-4.2, -1.6);
+    wingShape.closePath();
+
+    const wingGeo = new THREE.ExtrudeGeometry(wingShape, { depth: 0.28, bevelEnabled: true, bevelThickness: 0.08, bevelSize: 0.08 });
+    wingGeo.rotateX(Math.PI / 2);
+    const wingMesh = new THREE.Mesh(wingGeo, new THREE.MeshStandardMaterial({ color: 0xeaf3fa, metalness: 0.35, roughness: 0.32 }));
+    wingMesh.castShadow = true;
+    drone.add(wingMesh);
+
+    const fuse = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.55, 4.4, 12), new THREE.MeshStandardMaterial({ color: 0x1b242d, metalness: 0.6, roughness: 0.35 }));
+    fuse.rotation.x = Math.PI / 2;
+    fuse.position.y = 0.15;
+    drone.add(fuse);
+    scene.add(drone);
+
+    // LiDAR cloud
+    const MAX_POINTS = 28000;
+    const ptPositions = new Float32Array(MAX_POINTS * 3);
+    const ptColors = new Float32Array(MAX_POINTS * 3);
+    const ptGeo = new THREE.BufferGeometry();
+    ptGeo.setAttribute("position", new THREE.BufferAttribute(ptPositions, 3));
+    ptGeo.setAttribute("color", new THREE.BufferAttribute(ptColors, 3));
+    const pointCloud = new THREE.Points(ptGeo, new THREE.PointsMaterial({ size: 0.45, vertexColors: true, transparent: true, opacity: 0.92 }));
+    scene.add(pointCloud);
+
+    const lidarBeam = new THREE.Line(
+      new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, -10, 0)]),
+      new THREE.LineBasicMaterial({ color: 0x39ff88 })
+    );
+    scene.add(lidarBeam);
+
+    // Coverage grid & path
+    const GRID_N = 14;
+    const coverageSet = new Set();
+    const pathHistory = [];
+
+    // Joystick
+    const joyBase = document.getElementById("joyBase");
+    const joyKnob = document.getElementById("joyKnob");
+    let joyActive = false, joyId = null;
+    const joyVec = { x: 0, y: 0 };
+    const JOY_MAX = 36;
+
+    function setJoy(cx, cy) {
+      const r = joyBase.getBoundingClientRect();
+      let dx = cx - (r.left + r.width * 0.5);
+      let dy = cy - (r.top + r.height * 0.5);
+      const d = Math.hypot(dx, dy);
+      if (d > JOY_MAX) { dx = (dx / d) * JOY_MAX; dy = (dy / d) * JOY_MAX; }
+      joyKnob.style.transform = `translate(${dx}px,${dy}px)`;
+      joyVec.x = dx / JOY_MAX;
+      joyVec.y = dy / JOY_MAX;
+    }
+
+    joyBase.addEventListener("pointerdown", e => { joyActive = true; joyId = e.pointerId; joyBase.setPointerCapture(e.pointerId); setJoy(e.clientX, e.clientY); });
+    joyBase.addEventListener("pointermove", e => { if (joyActive && e.pointerId === joyId) setJoy(e.clientX, e.clientY); });
+    const endJoy = e => { if (e && e.pointerId !== joyId) return; joyActive = false; joyId = null; joyVec.x = 0; joyVec.y = 0; joyKnob.style.transform = "translate(0,0)"; };
+    joyBase.addEventListener("pointerup", endJoy);
+    joyBase.addEventListener("pointercancel", endJoy);
+
+    let lidarMode = true, showForest = true, followCam = true;
+    let ptCount = 0, hp = 100, altOffset = 14;
+    let heading = 0, speed = 15, camYaw = 0.5, camPitch = 0.36, camDist = 20;
+    let isDrag = false, lx = 0, ly = 0;
+    const keys = {};
+
+    function resetSim() {
+      drone.position.set(0, terrainHeight(0, 0) + 14, 0);
+      heading = 0; altOffset = 14; hp = 100; ptCount = 0;
+      coverageSet.clear();
+      pathHistory.length = 0;
+      ptGeo.setDrawRange(0, 0);
+    }
+    resetSim();
+
+    function addLidarPoint(x, y, z, isTree) {
+      if (ptCount >= MAX_POINTS) ptCount = 0;
+      const i3 = ptCount * 3;
+      ptPositions[i3] = x; ptPositions[i3 + 1] = y; ptPositions[i3 + 2] = z;
+      if (isTree) { ptColors[i3] = 0.25; ptColors[i3 + 1] = 1.0; ptColors[i3 + 2] = 0.55; }
+      else { ptColors[i3] = 0.18; ptColors[i3 + 1] = 0.85; ptColors[i3 + 2] = 0.98; }
+      ptCount++;
+      ptGeo.attributes.position.needsUpdate = true;
+      ptGeo.attributes.color.needsUpdate = true;
+      ptGeo.setDrawRange(0, ptCount);
+
+      const gx = Math.max(0, Math.min(GRID_N - 1, Math.floor((x + WORLD_SIZE * 0.5) / (WORLD_SIZE / GRID_N))));
+      const gz = Math.max(0, Math.min(GRID_N - 1, Math.floor((z + WORLD_SIZE * 0.5) / (WORLD_SIZE / GRID_N))));
+      coverageSet.add(`${gx},${gz}`);
+    }
+
+    function drawMinimap() {
+      const w = minimap.width;
+      const h = minimap.height;
+      mctx.clearRect(0, 0, w, h);
+      mctx.fillStyle = "#04090e";
+      mctx.fillRect(0, 0, w, h);
+
+      const cell = w / GRID_N;
+      // Scanned coverage cells
+      mctx.fillStyle = "rgba(57, 255, 136, 0.22)";
+      coverageSet.forEach(key => {
+        const [gx, gz] = key.split(",").map(Number);
+        mctx.fillRect(gx * cell, gz * cell, cell - 0.5, cell - 0.5);
+      });
+
+      // Grid lines
+      mctx.strokeStyle = "rgba(37, 230, 255, 0.12)";
+      mctx.lineWidth = 1;
+      for (let i = 0; i <= GRID_N; i++) {
+        const p = i * cell;
+        mctx.beginPath(); mctx.moveTo(p, 0); mctx.lineTo(p, h); mctx.stroke();
+        mctx.beginPath(); mctx.moveTo(0, p); mctx.lineTo(w, p); mctx.stroke();
+      }
+
+      // Trees
+      mctx.fillStyle = "rgba(77, 175, 92, 0.65)";
+      for (let i = 0; i < trees.length; i += 2) {
+        const tr = trees[i];
+        const mx = ((tr.x + WORLD_SIZE * 0.5) / WORLD_SIZE) * w;
+        const my = ((tr.z + WORLD_SIZE * 0.5) / WORLD_SIZE) * h;
+        mctx.beginPath(); mctx.arc(mx, my, 1.8, 0, Math.PI * 2); mctx.fill();
+      }
+
+      // Path trail
+      if (pathHistory.length > 1) {
+        mctx.strokeStyle = "#25e6ff";
+        mctx.lineWidth = 1.6;
+        mctx.beginPath();
+        pathHistory.forEach((pt, idx) => {
+          const mx = ((pt.x + WORLD_SIZE * 0.5) / WORLD_SIZE) * w;
+          const my = ((pt.z + WORLD_SIZE * 0.5) / WORLD_SIZE) * h;
+          if (idx === 0) mctx.moveTo(mx, my); else mctx.lineTo(mx, my);
+        });
+        mctx.stroke();
+      }
+
+      // Drone + heading cone
+      const dx = ((drone.position.x + WORLD_SIZE * 0.5) / WORLD_SIZE) * w;
+      const dy = ((drone.position.z + WORLD_SIZE * 0.5) / WORLD_SIZE) * h;
+      const angle = Math.atan2(Math.sin(heading), Math.cos(heading));
+
+      mctx.save();
+      mctx.translate(dx, dy);
+      mctx.rotate(Math.PI * 0.5 - angle);
+      mctx.fillStyle = "rgba(57, 255, 136, 0.25)";
+      mctx.beginPath();
+      mctx.moveTo(0, 0);
+      mctx.arc(0, 0, 26, -Math.PI * 0.72, -Math.PI * 0.28);
+      mctx.closePath();
+      mctx.fill();
+
+      mctx.fillStyle = "#39ff88";
+      mctx.beginPath();
+      mctx.moveTo(0, -6);
+      mctx.lineTo(4.5, 5);
+      mctx.lineTo(-4.5, 5);
+      mctx.closePath();
+      mctx.fill();
+      mctx.restore();
+    }
+
+    let t = 0;
+    function animate() {
+      requestAnimationFrame(animate);
+      const dt = 0.016;
+      t += dt;
+
+      let turn = joyVec.x;
+      let pitchCmd = joyVec.y;
+      if (keys["ArrowLeft"] || keys["KeyA"]) turn -= 1;
+      if (keys["ArrowRight"] || keys["KeyD"]) turn += 1;
+      if (keys["ArrowUp"] || keys["KeyW"]) pitchCmd -= 1;
+      if (keys["ArrowDown"] || keys["KeyS"]) pitchCmd += 1;
+      if (keys["KeyQ"]) altOffset += 12 * dt;
+      if (keys["KeyE"]) altOffset -= 12 * dt;
+
+      heading -= turn * 1.45 * dt;
+      altOffset = Math.max(4, Math.min(36, altOffset - pitchCmd * 10 * dt));
+
+      drone.position.x += Math.sin(heading) * speed * dt;
+      drone.position.z += Math.cos(heading) * speed * dt;
+      if (Math.abs(drone.position.x) > WORLD_SIZE * 0.46) drone.position.x = -Math.sign(drone.position.x) * WORLD_SIZE * 0.45;
+      if (Math.abs(drone.position.z) > WORLD_SIZE * 0.46) drone.position.z = -Math.sign(drone.position.z) * WORLD_SIZE * 0.45;
+
+      const groundY = terrainHeight(drone.position.x, drone.position.z);
+      drone.position.y += (groundY + altOffset - drone.position.y) * 0.08;
+      drone.rotation.y = heading;
+      drone.rotation.z = -turn * 0.35;
+      drone.rotation.x = pitchCmd * 0.14;
+
+      if (pathHistory.length === 0 || Math.hypot(drone.position.x - pathHistory[pathHistory.length - 1].x, drone.position.z - pathHistory[pathHistory.length - 1].z) > 2.2) {
+        pathHistory.push({ x: drone.position.x, z: drone.position.z });
+        if (pathHistory.length > 140) pathHistory.shift();
+      }
+
+      for (let i = 0; i < trees.length; i++) {
+        const tr = trees[i];
+        if (Math.hypot(drone.position.x - tr.x, drone.position.z - tr.z) < tr.radius * 0.75 && drone.position.y < tr.baseY + tr.height) {
+          hp = Math.max(0, hp - dt * 35);
+        }
+      }
+      if (hp <= 0) resetSim();
+
+      const sweepAngle = t * 9.5;
+      let hitPoint = new THREE.Vector3(drone.position.x, groundY, drone.position.z);
+      for (let r = 0; r < 14; r++) {
+        const ang = sweepAngle + r * 0.45;
+        const dist = 6 + (r % 5) * 4.2;
+        const sx = drone.position.x + Math.cos(ang) * dist;
+        const sz = drone.position.z + Math.sin(ang) * dist;
+        let sy = terrainHeight(sx, sz);
+        let hitTree = false;
+        for (let k = 0; k < trees.length; k += 2) {
+          const tr = trees[k];
+          if (Math.hypot(sx - tr.x, sz - tr.z) < tr.radius) {
+            sy = Math.max(sy, tr.baseY + tr.height * (0.4 + ((r + k) % 6) * 0.1));
+            hitTree = true;
+            break;
+          }
+        }
+        addLidarPoint(sx, sy, sz, hitTree);
+        if (r === 0) hitPoint.set(sx, sy, sz);
+      }
+
+      const posAttr = lidarBeam.geometry.attributes.position;
+      posAttr.setXYZ(0, drone.position.x, drone.position.y - 0.3, drone.position.z);
+      posAttr.setXYZ(1, hitPoint.x, hitPoint.y, hitPoint.z);
+      posAttr.needsUpdate = true;
+
+      forestGroup.visible = showForest;
+      scene.background.setHex(lidarMode ? 0x03070b : 0x16242b);
+      pointCloud.visible = lidarMode;
+
+      const covPct = Math.min(100, Math.round((coverageSet.size / (GRID_N * GRID_N)) * 100));
+      covEl.textContent = `${covPct}%`;
+      ptsEl.textContent = ptCount;
+      altEl.textContent = `${Math.round(drone.position.y - groundY)} m`;
+      hpEl.textContent = `${Math.round(hp)}%`;
+      const deg = ((Math.round((heading * 180) / Math.PI) % 360) + 360) % 360;
+      hdgEl.textContent = `${String(deg).padStart(3, "0")}°`;
+
+      if (followCam) {
+        camera.position.x = drone.position.x - Math.sin(heading) * camDist;
+        camera.position.z = drone.position.z - Math.cos(heading) * camDist;
+        camera.position.y = drone.position.y + camDist * camPitch;
+      } else {
+        camera.position.x = drone.position.x + camDist * Math.cos(camPitch) * Math.cos(camYaw);
+        camera.position.z = drone.position.z + camDist * Math.cos(camPitch) * Math.sin(camYaw);
+        camera.position.y = drone.position.y + camDist * Math.sin(camPitch);
+      }
+      camera.lookAt(drone.position);
+
+      drawMinimap();
+      renderer.render(scene, camera);
+    }
+
+    window.addEventListener("keydown", e => {
+      keys[e.code] = true;
+      if (e.code === "KeyL") { lidarMode = !lidarMode; document.getElementById("lidarBtn").classList.toggle("active", lidarMode); }
+    });
+    window.addEventListener("keyup", e => { keys[e.code] = false; });
+
+    renderer.domElement.addEventListener("pointerdown", e => { isDrag = true; lx = e.clientX; ly = e.clientY; });
+    window.addEventListener("pointermove", e => {
+      if (!isDrag) return;
+      camYaw -= (e.clientX - lx) * 0.006;
+      camPitch = Math.max(0.12, Math.min(1.15, camPitch + (e.clientY - ly) * 0.006));
+      lx = e.clientX; ly = e.clientY;
+    });
+    window.addEventListener("pointerup", () => { isDrag = false; });
+    renderer.domElement.addEventListener("wheel", e => { e.preventDefault(); camDist = Math.max(9, Math.min(48, camDist + e.deltaY * 0.02)); }, { passive: false });
+    window.addEventListener("resize", () => { camera.aspect = window.innerWidth / window.innerHeight; camera.updateProjectionMatrix(); renderer.setSize(window.innerWidth, window.innerHeight); });
+
+    document.getElementById("lidarBtn").addEventListener("click", e => { lidarMode = !lidarMode; e.target.classList.toggle("active", lidarMode); });
+    document.getElementById("forestBtn").addEventListener("click", e => { showForest = !showForest; e.target.classList.toggle("active", showForest); });
+    document.getElementById("camBtn").addEventListener("click", e => { followCam = !followCam; e.target.classList.toggle("active", followCam); });
+    document.getElementById("resetBtn").addEventListener("click", resetSim);
+
+    document.getElementById("upBtn").addEventListener("pointerdown", () => { keys["KeyQ"] = true; });
+    document.getElementById("upBtn").addEventListener("pointerup", () => { keys["KeyQ"] = false; });
+    document.getElementById("downBtn").addEventListener("pointerdown", () => { keys["KeyE"] = true; });
+    document.getElementById("downBtn").addEventListener("pointerup", () => { keys["KeyE"] = false; });
+
+    animate();
+  </script>
+</body>
+</html>

@@ -1,0 +1,741 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>JPDA Radar 3D — Simulador &amp; Jogo Tático</title>
+  <style>
+    :root {
+      --bg: #050a10;
+      --panel: rgba(11, 20, 30, 0.86);
+      --panel-2: rgba(18, 33, 46, 0.92);
+      --text: #e6f4ff;
+      --muted: #7ea3bd;
+      --cyan: #25e6ff;
+      --green: #38f29d;
+      --amber: #ffbe3b;
+      --red: #ff4d5e;
+      --border: rgba(37, 230, 255, 0.24);
+    }
+
+    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--text);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+
+    #sceneContainer {
+      position: fixed;
+      inset: 0;
+      touch-action: none;
+    }
+
+    canvas { display: block; width: 100%; height: 100%; }
+
+    .hud {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 12px 16px;
+    }
+
+    .hud-top {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .hud-group {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      pointer-events: auto;
+    }
+
+    .badge {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 6px 10px;
+      font-size: 12px;
+      backdrop-filter: blur(8px);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .badge strong { color: var(--cyan); }
+    .badge.warn strong { color: var(--amber); }
+    .badge.danger strong { color: var(--red); }
+    .badge.ok strong { color: var(--green); }
+
+    button {
+      background: var(--panel-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 7px 11px;
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: transform 0.08s ease, border-color 0.12s ease, background 0.12s ease;
+    }
+
+    button:hover { border-color: var(--cyan); }
+    button:active { transform: scale(0.96); }
+    button.active {
+      background: var(--cyan);
+      color: #041017;
+      border-color: var(--cyan);
+    }
+
+    .hud-bottom {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: 12px;
+    }
+
+    .legend {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 8px 12px;
+      font-size: 11px;
+      color: var(--muted);
+      max-width: 620px;
+      line-height: 1.45;
+      backdrop-filter: blur(8px);
+    }
+
+    .legend b { color: var(--text); }
+
+    .touch-controls {
+      display: flex;
+      gap: 8px;
+      pointer-events: auto;
+    }
+
+    .touch-btn {
+      width: 54px;
+      height: 54px;
+      border-radius: 14px;
+      font-size: 18px;
+      display: grid;
+      place-items: center;
+      background: var(--panel);
+      border: 1px solid var(--border);
+    }
+
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(4, 9, 14, 0.8);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 30;
+      padding: 16px;
+    }
+
+    .modal-backdrop.open { display: flex; }
+
+    .modal {
+      width: min(460px, 95vw);
+      background: #0d1720;
+      border: 1px solid var(--cyan);
+      border-radius: 14px;
+      padding: 20px;
+      box-shadow: 0 20px 60px rgba(0,0,0,0.7);
+    }
+
+    .modal h2 { margin: 0 0 8px; font-size: 16px; color: var(--cyan); }
+    .modal p { margin: 0 0 14px; font-size: 13px; color: var(--muted); line-height: 1.5; }
+    .modal-actions { display: flex; gap: 8px; justify-content: flex-end; }
+
+    .fallback-msg {
+      position: fixed;
+      inset: 0;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      text-align: center;
+      color: var(--muted);
+    }
+  </style>
+</head>
+<body>
+  <div id="sceneContainer"></div>
+  <div class="fallback-msg" id="fallbackMsg">WebGL não disponível neste navegador.</div>
+
+  <div class="hud">
+    <div class="hud-top">
+      <div class="hud-group">
+        <div class="badge ok">PONTOS: <strong id="scoreVal">0</strong></div>
+        <div class="badge warn">ONDA: <strong id="waveVal">1</strong></div>
+        <div class="badge danger" id="coalBadge">COALESCÊNCIA: <strong id="coalVal">0%</strong></div>
+        <div class="badge">TRILHAS: <strong id="tracksVal">2</strong></div>
+      </div>
+
+      <div class="hud-group">
+        <button id="pauseBtn" type="button">Pausar</button>
+        <button id="gateBtn" type="button" class="active">Janelas 3D</button>
+        <button id="orbitBtn" type="button" class="active">Órbita Auto</button>
+        <button id="spawnFriendBtn" type="button">+ Drone Amigo</button>
+        <button id="restartBtn" type="button">Reiniciar</button>
+      </div>
+    </div>
+
+    <div class="hud-bottom">
+      <div class="legend">
+        <b>Radar JPDA 3D:</b> Arraste para orbitar a câmara, scroll para zoom. Clique numa <b>medição (X)</b> para associar à trilha ativa (<b>1/2</b> ou <b>◀/▶</b> alternam trilhas; <b>Espaço</b> ou <b>⚡</b> interceptam alvos hostis).
+      </div>
+      <div class="touch-controls">
+        <button class="touch-btn" id="prevTrackBtn" type="button" title="Trilha anterior">◀</button>
+        <button class="touch-btn" id="interceptBtn" type="button" title="Intercetar">⚡</button>
+        <button class="touch-btn" id="nextTrackBtn" type="button" title="Próxima trilha">▶</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-backdrop" id="endModal">
+    <div class="modal">
+      <h2 id="endTitle">Coalescência de Trilhas!</h2>
+      <p id="endDesc">As hipóteses JPDA colapsaram por cruzamento ou ruído.</p>
+      <div class="modal-actions">
+        <button id="modalRestartBtn" type="button" class="active">Jogar novamente</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js"
+      }
+    }
+  </script>
+
+  <script type="module">
+    import * as THREE from "three";
+
+    const container = document.getElementById("sceneContainer");
+    const fallbackMsg = document.getElementById("fallbackMsg");
+
+    const scoreEl = document.getElementById("scoreVal");
+    const waveEl = document.getElementById("waveVal");
+    const coalEl = document.getElementById("coalVal");
+    const coalBadge = document.getElementById("coalBadge");
+    const tracksEl = document.getElementById("tracksVal");
+    const endModal = document.getElementById("endModal");
+    const endTitle = document.getElementById("endTitle");
+    const endDesc = document.getElementById("endDesc");
+
+    let renderer, scene, camera;
+    try {
+      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    } catch (e) {
+      fallbackMsg.style.display = "flex";
+      throw e;
+    }
+
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    container.appendChild(renderer.domElement);
+
+    scene = new THREE.Scene();
+    scene.fog = new THREE.FogExp2(0x050a10, 0.018);
+
+    camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 250);
+
+    // Lighting
+    scene.add(new THREE.AmbientLight(0x66a3c7, 0.85));
+    const dirLight = new THREE.DirectionalLight(0x25e6ff, 1.4);
+    dirLight.position.set(18, 30, 20);
+    scene.add(dirLight);
+
+    const RADAR_R = 16;
+
+    // Radar dome & rings
+    const radarGroup = new THREE.Group();
+    scene.add(radarGroup);
+
+    [0.33, 0.66, 1].forEach(f => {
+      const ringGeo = new THREE.RingGeometry(RADAR_R * f - 0.08, RADAR_R * f + 0.08, 72);
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: 0x25e6ff,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: f === 1 ? 0.45 : 0.2
+      });
+      const ring = new THREE.Mesh(ringGeo, ringMat);
+      ring.rotation.x = -Math.PI / 2;
+      radarGroup.add(ring);
+    });
+
+    const grid = new THREE.PolarGridHelper(RADAR_R, 12, 4, 64, 0x1b4e66, 0x0f2b3a);
+    grid.position.y = -0.05;
+    radarGroup.add(grid);
+
+    // Sweep wedge 3D
+    const sweepGeo = new THREE.ConeGeometry(RADAR_R, 0.18, 32, 1, true, 0, 0.45);
+    const sweepMat = new THREE.MeshBasicMaterial({
+      color: 0x25e6ff,
+      transparent: true,
+      opacity: 0.18,
+      side: THREE.DoubleSide
+    });
+    const sweepMesh = new THREE.Mesh(sweepGeo, sweepMat);
+    sweepMesh.position.y = 0.08;
+    radarGroup.add(sweepMesh);
+
+    // Center sensor beacon
+    const centerBeacon = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.75, 0),
+      new THREE.MeshStandardMaterial({ color: 0x25e6ff, emissive: 0x0c6b80, wireframe: false })
+    );
+    centerBeacon.position.y = 0.8;
+    radarGroup.add(centerBeacon);
+
+    // Orbit camera state
+    let camYaw = 0.65;
+    let camPitch = 0.72;
+    let camDist = 34;
+    let autoOrbit = true;
+    let isDragging = false;
+    let dragStartX = 0, dragStartY = 0, dragMoved = false;
+
+    function updateCamera() {
+      const clampedPitch = Math.max(0.22, Math.min(1.38, camPitch));
+      camera.position.x = camDist * Math.cos(clampedPitch) * Math.cos(camYaw);
+      camera.position.y = camDist * Math.sin(clampedPitch);
+      camera.position.z = camDist * Math.cos(clampedPitch) * Math.sin(camYaw);
+      camera.lookAt(0, 0.8, 0);
+    }
+    updateCamera();
+
+    // Game state
+    let showGates = true;
+    let paused = false;
+    let gameOver = false;
+    let score = 0;
+    let wave = 1;
+    let coalescence = 0;
+    let activeTrackIdx = 0;
+    let sweepAngle = 0;
+    let scanTimer = 0;
+    let tracks = [];
+    let measurements = [];
+    let particles = [];
+
+    const entitiesGroup = new THREE.Group();
+    scene.add(entitiesGroup);
+
+    function clearEntities() {
+      while (entitiesGroup.children.length > 0) {
+        entitiesGroup.remove(entitiesGroup.children[0]);
+      }
+    }
+
+    function createDroneMesh(hostile) {
+      const g = new THREE.Group();
+      const bodyColor = hostile ? 0xff4d5e : 0x38f29d;
+      const body = new THREE.Mesh(
+        new THREE.ConeGeometry(0.65, 1.8, 6),
+        new THREE.MeshStandardMaterial({ color: bodyColor, emissive: bodyColor, emissiveIntensity: 0.35 })
+      );
+      body.rotation.x = Math.PI / 2;
+      g.add(body);
+
+      const selRing = new THREE.Mesh(
+        new THREE.TorusGeometry(1.25, 0.07, 8, 28),
+        new THREE.MeshBasicMaterial({ color: 0x25e6ff })
+      );
+      selRing.rotation.x = Math.PI / 2;
+      selRing.name = "selRing";
+      selRing.visible = false;
+      g.add(selRing);
+
+      const gate = new THREE.Mesh(
+        new THREE.SphereGeometry(3.2, 16, 12),
+        new THREE.MeshBasicMaterial({ color: bodyColor, wireframe: true, transparent: true, opacity: 0.18 })
+      );
+      gate.name = "gate";
+      g.add(gate);
+
+      return g;
+    }
+
+    function makeTrack(id, angle, radius, hostile) {
+      const pos = new THREE.Vector3(
+        Math.cos(angle) * radius,
+        1.4 + (Math.random() - 0.5) * 2.2,
+        Math.sin(angle) * radius
+      );
+      const mesh = createDroneMesh(hostile);
+      mesh.position.copy(pos);
+      entitiesGroup.add(mesh);
+
+      return {
+        id,
+        hostile,
+        hp: hostile ? 2 : 99,
+        pos,
+        predPos: pos.clone(),
+        gateRadius: 3.2,
+        mesh,
+        trailPoints: [pos.clone()],
+        trailLine: null
+      };
+    }
+
+    function rebuildTrails() {
+      tracks.forEach(t => {
+        if (t.trailLine) entitiesGroup.remove(t.trailLine);
+        const geo = new THREE.BufferGeometry().setFromPoints(t.trailPoints);
+        const mat = new THREE.LineBasicMaterial({
+          color: t.hostile ? 0xff4d5e : 0x38f29d,
+          transparent: true,
+          opacity: 0.65
+        });
+        t.trailLine = new THREE.Line(geo, mat);
+        entitiesGroup.add(t.trailLine);
+      });
+    }
+
+    function spawnMeasurements() {
+      measurements.forEach(m => entitiesGroup.remove(m.mesh));
+      measurements = [];
+
+      tracks.forEach((t, i) => {
+        const offset = new THREE.Vector3(
+          (Math.random() - 0.5) * 2.2,
+          (Math.random() - 0.5) * 1.1,
+          (Math.random() - 0.5) * 2.2
+        );
+        const mPos = t.predPos.clone().add(offset);
+        const geo = new THREE.OctahedronGeometry(0.45, 0);
+        const mat = new THREE.MeshBasicMaterial({ color: 0xffbe3b, wireframe: true });
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.position.copy(mPos);
+        entitiesGroup.add(mesh);
+        measurements.push({ id: `m-${i}-${Math.random()}`, pos: mPos, trueTrackId: t.id, isClutter: false, mesh, assoc: false });
+      });
+
+      const clutterCount = Math.min(3, 1 + Math.floor(wave * 0.5));
+      for (let c = 0; c < clutterCount; c++) {
+        const base = tracks[c % tracks.length];
+        const mPos = base.predPos.clone().add(new THREE.Vector3(
+          (Math.random() - 0.5) * 4.5,
+          (Math.random() - 0.5) * 1.6,
+          (Math.random() - 0.5) * 4.5
+        ));
+        const mesh = new THREE.Mesh(
+          new THREE.OctahedronGeometry(0.4, 0),
+          new THREE.MeshBasicMaterial({ color: 0xffbe3b, wireframe: true })
+        );
+        mesh.position.copy(mPos);
+        entitiesGroup.add(mesh);
+        measurements.push({ id: `c-${c}-${Math.random()}`, pos: mPos, trueTrackId: null, isClutter: true, mesh, assoc: false });
+      }
+    }
+
+    function initGame() {
+      score = 0;
+      wave = 1;
+      coalescence = 0;
+      activeTrackIdx = 0;
+      gameOver = false;
+      paused = false;
+      endModal.classList.remove("open");
+      clearEntities();
+      particles = [];
+
+      tracks = [
+        makeTrack(1, -0.5, RADAR_R * 0.85, true),
+        makeTrack(2, 2.4, RADAR_R * 0.82, false)
+      ];
+      rebuildTrails();
+      spawnMeasurements();
+      updateHud();
+    }
+
+    function addBurst(pos, colorHex) {
+      for (let i = 0; i < 14; i++) {
+        const mesh = new THREE.Mesh(
+          new THREE.SphereGeometry(0.14, 6, 6),
+          new THREE.MeshBasicMaterial({ color: colorHex })
+        );
+        mesh.position.copy(pos);
+        entitiesGroup.add(mesh);
+        const vel = new THREE.Vector3(
+          (Math.random() - 0.5) * 7,
+          (Math.random() - 0.5) * 7,
+          (Math.random() - 0.5) * 7
+        );
+        particles.push({ mesh, vel, life: 1 });
+      }
+    }
+
+    function associateMeasurement(m, track) {
+      if (!track || m.assoc) return;
+      m.assoc = true;
+      m.mesh.material.color.setHex(0x38f29d);
+
+      track.pos.lerp(m.pos, 0.5);
+      track.trailPoints.push(track.pos.clone());
+      if (track.trailPoints.length > 24) track.trailPoints.shift();
+      rebuildTrails();
+
+      if (m.trueTrackId === track.id) {
+        score += 100;
+        addBurst(m.pos, 0x38f29d);
+      } else if (m.isClutter) {
+        score = Math.max(0, score - 25);
+        coalescence = Math.min(100, coalescence + 6);
+        addBurst(m.pos, 0xffbe3b);
+      } else {
+        score = Math.max(0, score - 60);
+        coalescence = Math.min(100, coalescence + 18);
+        addBurst(m.pos, 0xff4d5e);
+      }
+      updateHud();
+    }
+
+    function interceptActive() {
+      if (gameOver || paused) return;
+      const t = tracks[activeTrackIdx];
+      if (!t) return;
+      if (!t.hostile) {
+        score = Math.max(0, score - 150);
+        coalescence = Math.min(100, coalescence + 15);
+        addBurst(t.pos, 0x38f29d);
+        updateHud();
+        return;
+      }
+      t.hp -= 1;
+      addBurst(t.pos, 0x25e6ff);
+      if (t.hp <= 0) {
+        score += 350;
+        const ang = Math.random() * Math.PI * 2;
+        entitiesGroup.remove(t.mesh);
+        if (t.trailLine) entitiesGroup.remove(t.trailLine);
+        const idx = tracks.indexOf(t);
+        tracks[idx] = makeTrack(t.id, ang, RADAR_R * 0.9, true);
+        if (score % 900 < 350) wave += 1;
+        rebuildTrails();
+      }
+      updateHud();
+    }
+
+    function spawnFriend() {
+      if (gameOver) return;
+      const id = tracks.length + 1;
+      tracks.push(makeTrack(id, Math.random() * Math.PI * 2, RADAR_R * 0.85, false));
+      rebuildTrails();
+      updateHud();
+    }
+
+    function updateHud() {
+      scoreEl.textContent = score;
+      waveEl.textContent = wave;
+      coalEl.textContent = `${Math.round(coalescence)}%`;
+      tracksEl.textContent = tracks.length;
+      coalBadge.classList.toggle("danger", coalescence >= 65);
+      coalBadge.classList.toggle("warn", coalescence >= 35 && coalescence < 65);
+    }
+
+    function step(dt) {
+      if (paused || gameOver) return;
+
+      if (autoOrbit && !isDragging) {
+        camYaw += dt * 0.16;
+        updateCamera();
+      }
+
+      sweepAngle = (sweepAngle + dt * 1.2) % (Math.PI * 2);
+      sweepMesh.rotation.y = sweepAngle;
+      centerBeacon.rotation.y += dt * 1.5;
+
+      tracks.forEach((t, idx) => {
+        const dir = new THREE.Vector3(-t.pos.x, 0, -t.pos.z).normalize();
+        const tang = new THREE.Vector3(-dir.z, 0, dir.x).multiplyScalar(t.id % 2 === 0 ? 0.35 : -0.35);
+        const speed = (t.hostile ? 1.45 + wave * 0.14 : 1.05) * dt;
+        t.pos.addScaledVector(dir.add(tang).normalize(), speed);
+        t.predPos.copy(t.pos).addScaledVector(dir, 1.4);
+
+        t.mesh.position.copy(t.pos);
+        t.mesh.lookAt(0, t.pos.y, 0);
+
+        const sel = t.mesh.getObjectByName("selRing");
+        if (sel) sel.visible = idx === activeTrackIdx;
+        const gate = t.mesh.getObjectByName("gate");
+        if (gate) gate.visible = showGates;
+
+        if (t.hostile && t.pos.length() < 2.2) {
+          coalescence = Math.min(100, coalescence + 22);
+          t.pos.set(Math.cos(Math.random() * 6.28) * RADAR_R * 0.9, 1.5, Math.sin(Math.random() * 6.28) * RADAR_R * 0.9);
+          addBurst(new THREE.Vector3(0, 1, 0), 0xff4d5e);
+        }
+      });
+
+      // Proximity coalescence
+      let prox = 0;
+      for (let i = 0; i < tracks.length; i++) {
+        for (let j = i + 1; j < tracks.length; j++) {
+          const d = tracks[i].pos.distanceTo(tracks[j].pos);
+          if (d < 4.5) prox += (4.5 - d) * 1.8;
+        }
+      }
+      coalescence = prox > 0 ? Math.min(100, coalescence + prox * dt * 2.2) : Math.max(0, coalescence - dt * 1.4);
+
+      scanTimer += dt;
+      if (scanTimer >= 2.6) {
+        scanTimer = 0;
+        spawnMeasurements();
+      }
+
+      measurements.forEach(m => {
+        m.mesh.rotation.y += dt * 2.5;
+        m.mesh.rotation.x += dt * 1.6;
+      });
+
+      particles = particles.filter(p => {
+        p.life -= dt * 1.8;
+        p.mesh.position.addScaledVector(p.vel, dt);
+        p.mesh.scale.setScalar(Math.max(0.01, p.life));
+        if (p.life <= 0) {
+          entitiesGroup.remove(p.mesh);
+          return false;
+        }
+        return true;
+      });
+
+      updateHud();
+
+      if (coalescence >= 100 && !gameOver) {
+        gameOver = true;
+        endTitle.textContent = "Coalescência de Trilhas 3D!";
+        endDesc.textContent = `Pontuação final: ${score} · Onda ${wave}.`;
+        endModal.classList.add("open");
+      }
+    }
+
+    // Raycasting for picking measurements or tracks
+    const raycaster = new THREE.Raycaster();
+    const pointer = new THREE.Vector2();
+
+    renderer.domElement.addEventListener("pointerdown", (e) => {
+      isDragging = true;
+      dragMoved = false;
+      dragStartX = e.clientX;
+      dragStartY = e.clientY;
+    });
+
+    window.addEventListener("pointermove", (e) => {
+      if (!isDragging) return;
+      const dx = e.clientX - dragStartX;
+      const dy = e.clientY - dragStartY;
+      if (Math.hypot(dx, dy) > 5) dragMoved = true;
+      camYaw -= dx * 0.006;
+      camPitch += dy * 0.006;
+      dragStartX = e.clientX;
+      dragStartY = e.clientY;
+      updateCamera();
+    });
+
+    window.addEventListener("pointerup", (e) => {
+      if (!isDragging) return;
+      isDragging = false;
+      if (dragMoved || gameOver || paused) return;
+
+      const rect = renderer.domElement.getBoundingClientRect();
+      pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+      raycaster.setFromCamera(pointer, camera);
+
+      const mMeshes = measurements.map(m => m.mesh);
+      const mHits = raycaster.intersectObjects(mMeshes, true);
+      if (mHits.length > 0) {
+        const hit = measurements.find(m => m.mesh === mHits[0].object);
+        if (hit) { associateMeasurement(hit, tracks[activeTrackIdx]); return; }
+      }
+
+      const tMeshes = tracks.map(t => t.mesh);
+      const tHits = raycaster.intersectObjects(tMeshes, true);
+      if (tHits.length > 0) {
+        const idx = tracks.findIndex(t => t.mesh === tHits[0].object || t.mesh.children.includes(tHits[0].object));
+        if (idx >= 0) activeTrackIdx = idx;
+      }
+    });
+
+    renderer.domElement.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      camDist = Math.max(16, Math.min(62, camDist + e.deltaY * 0.025));
+      updateCamera();
+    }, { passive: false });
+
+    window.addEventListener("resize", () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "1" && tracks[0]) activeTrackIdx = 0;
+      if (e.key === "2" && tracks[1]) activeTrackIdx = 1;
+      if (e.code === "Space") { e.preventDefault(); interceptActive(); }
+      if (e.key.toLowerCase() === "p") paused = !paused;
+    });
+
+    document.getElementById("pauseBtn").addEventListener("click", (e) => {
+      paused = !paused;
+      e.target.textContent = paused ? "Retomar" : "Pausar";
+    });
+    document.getElementById("gateBtn").addEventListener("click", (e) => {
+      showGates = !showGates;
+      e.target.classList.toggle("active", showGates);
+    });
+    document.getElementById("orbitBtn").addEventListener("click", (e) => {
+      autoOrbit = !autoOrbit;
+      e.target.classList.toggle("active", autoOrbit);
+    });
+    document.getElementById("spawnFriendBtn").addEventListener("click", spawnFriend);
+    document.getElementById("restartBtn").addEventListener("click", initGame);
+    document.getElementById("modalRestartBtn").addEventListener("click", initGame);
+    document.getElementById("interceptBtn").addEventListener("click", interceptActive);
+    document.getElementById("prevTrackBtn").addEventListener("click", () => {
+      if (tracks.length) activeTrackIdx = (activeTrackIdx - 1 + tracks.length) % tracks.length;
+    });
+    document.getElementById("nextTrackBtn").addEventListener("click", () => {
+      if (tracks.length) activeTrackIdx = (activeTrackIdx + 1) % tracks.length;
+    });
+
+    initGame();
+    let lastTs = performance.now();
+    function animate(now) {
+      const dt = Math.min(0.05, (now - lastTs) / 1000);
+      lastTs = now;
+      step(dt);
+      renderer.render(scene, camera);
+      requestAnimationFrame(animate);
+    }
+    requestAnimationFrame(animate);
+  </script>
+</body>
+</html>

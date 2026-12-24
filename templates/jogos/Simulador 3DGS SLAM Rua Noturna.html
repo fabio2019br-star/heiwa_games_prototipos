@@ -1,0 +1,786 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>3DGS & SLAM Night Courtyard Simulator</title>
+  <style>
+    :root {
+      --bg: #050609;
+      --panel: rgba(11, 13, 19, 0.78);
+      --border: rgba(255, 255, 255, 0.13);
+      --amber: #f5b35c;
+      --cyan: #7fd4ff;
+      --text: #f3f5f8;
+      --muted: #9aa5b6;
+    }
+
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      user-select: none;
+      touch-action: none;
+    }
+
+    #main-canvas {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+      cursor: grab;
+    }
+    #main-canvas:active { cursor: grabbing; }
+
+    .glass {
+      background: var(--panel);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+    }
+
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-variant-numeric: tabular-nums; }
+
+    /* Top bar */
+    #top-hud {
+      position: fixed;
+      top: 10px;
+      left: 10px;
+      right: 10px;
+      z-index: 20;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      pointer-events: none;
+    }
+
+    .hud-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 5px;
+      pointer-events: auto;
+    }
+
+    button {
+      border: 1px solid var(--border);
+      background: rgba(18, 22, 32, 0.85);
+      color: var(--text);
+      border-radius: 9px;
+      padding: 6px 10px;
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.14s ease, border-color 0.14s ease, transform 0.08s ease;
+    }
+    button:hover { background: rgba(32, 39, 56, 0.95); border-color: rgba(255,255,255,0.28); }
+    button:active { transform: scale(0.97); }
+    button.active {
+      background: rgba(245, 179, 92, 0.22);
+      border-color: var(--amber);
+      color: #ffe3b8;
+    }
+
+    /* PiP inset matching video card */
+    #pip-card {
+      position: fixed;
+      top: 56px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: min(268px, 68vw);
+      aspect-ratio: 16 / 10;
+      z-index: 18;
+      padding: 3px;
+      border-radius: 12px;
+      border: 1.5px solid rgba(245, 179, 92, 0.72);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.65);
+      pointer-events: none;
+      overflow: hidden;
+    }
+    #pip-card.hidden { display: none; }
+    #pip-canvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+      border-radius: 9px;
+      background: #06080d;
+    }
+    #pip-label {
+      position: absolute;
+      bottom: 8px;
+      left: 10px;
+      font-size: 10px;
+      padding: 2px 6px;
+      border-radius: 6px;
+      background: rgba(0, 0, 0, 0.65);
+      color: var(--amber);
+      letter-spacing: 0.04em;
+    }
+
+    /* Inspector drawer */
+    #inspector {
+      position: fixed;
+      top: 56px;
+      right: 10px;
+      width: min(296px, calc(100vw - 20px));
+      max-height: calc(100vh - 148px);
+      overflow-y: auto;
+      z-index: 22;
+      padding: 11px 13px;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+    #inspector.collapsed { display: none; }
+
+    .ctrl { display: flex; flex-direction: column; gap: 3px; }
+    .ctrl-top { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); }
+    .ctrl-top strong { color: var(--text); }
+    input[type="range"] { width: 100%; accent-color: var(--amber); cursor: pointer; }
+
+    .chk-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; font-size: 11px; color: var(--muted); }
+    .chk-grid label {
+      display: flex; align-items: center; gap: 5px;
+      background: rgba(255,255,255,0.04); padding: 5px 7px; border-radius: 8px; cursor: pointer;
+    }
+    .chk-grid input { accent-color: var(--cyan); }
+
+    /* Bottom transport & timeline */
+    #transport {
+      position: fixed;
+      left: 50%;
+      bottom: 10px;
+      transform: translateX(-50%);
+      width: min(640px, calc(100vw - 20px));
+      z-index: 20;
+      padding: 8px 12px;
+      display: flex;
+      align-items: center;
+      gap: 9px;
+    }
+
+    /* Mobile virtual joystick */
+    #joystick {
+      position: fixed;
+      left: 14px;
+      bottom: 66px;
+      width: 96px;
+      height: 96px;
+      border-radius: 50%;
+      background: rgba(11, 13, 19, 0.58);
+      border: 1px solid rgba(255,255,255,0.18);
+      z-index: 21;
+      display: none;
+      align-items: center;
+      justify-content: center;
+    }
+    #joystick-knob {
+      width: 38px;
+      height: 38px;
+      border-radius: 50%;
+      background: rgba(245, 179, 92, 0.85);
+      border: 2px solid rgba(255,255,255,0.65);
+      transform: translate(0, 0);
+    }
+    @media (hover: none) and (pointer: coarse) {
+      #joystick { display: flex; }
+      #pip-card { top: 88px; width: min(210px, 56vw); }
+    }
+  </style>
+</head>
+<body>
+  <canvas id="main-canvas"></canvas>
+
+  <!-- Top HUD -->
+  <header id="top-hud">
+    <div class="hud-row">
+      <button class="stage-btn active" data-stage="reveal" id="btn-stage-reveal">Revelar</button>
+      <button class="stage-btn" data-stage="sfm" id="btn-stage-sfm">SfM</button>
+      <button class="stage-btn" data-stage="slam" id="btn-stage-slam">SLAM</button>
+      <button class="stage-btn" data-stage="orbit" id="btn-stage-orbit">Órbita</button>
+      <button class="stage-btn" data-stage="walk" id="btn-stage-walk">Livre</button>
+    </div>
+    <div class="hud-row">
+      <button id="btn-pip" class="active">PiP</button>
+      <button id="btn-lang" class="mono">PT-PT</button>
+      <button id="btn-hud">HUD</button>
+    </div>
+  </header>
+
+  <!-- PiP Camera Feed Inset -->
+  <div id="pip-card" class="glass">
+    <canvas id="pip-canvas" width="320" height="200"></canvas>
+    <div id="pip-label" class="mono">CAM FEED</div>
+  </div>
+
+  <!-- Inspector Drawer -->
+  <aside id="inspector" class="glass">
+    <div class="ctrl">
+      <div class="ctrl-top"><span id="lbl-density">Densidade / Escala 3DGS</span><strong class="mono" id="val-density">1.00</strong></div>
+      <input id="rng-density" type="range" min="0.25" max="2.0" step="0.05" value="1.0" />
+    </div>
+    <div class="ctrl">
+      <div class="ctrl-top"><span id="lbl-exposure">Exposição</span><strong class="mono" id="val-exposure">1.05</strong></div>
+      <input id="rng-exposure" type="range" min="0.5" max="1.8" step="0.05" value="1.05" />
+    </div>
+    <div class="ctrl">
+      <div class="ctrl-top"><span id="lbl-warmth">Calor Âmbar / Ciano</span><strong class="mono" id="val-warmth">0%</strong></div>
+      <input id="rng-warmth" type="range" min="-50" max="50" step="5" value="0" />
+    </div>
+    <div class="chk-grid">
+      <label><input type="checkbox" id="chk-splats" checked /><span id="lbl-splats">Splats</span></label>
+      <label><input type="checkbox" id="chk-cloud" checked /><span id="lbl-cloud">Nuvem SfM</span></label>
+      <label><input type="checkbox" id="chk-frustum" checked /><span id="lbl-frustum">Frustum</span></label>
+      <label><input type="checkbox" id="chk-trail" checked /><span id="lbl-trail">Trajetória</span></label>
+    </div>
+  </aside>
+
+  <!-- Transport Bar (0s - 25s) -->
+  <footer id="transport" class="glass">
+    <button id="btn-play" class="active mono">▶</button>
+    <input id="rng-time" type="range" min="0" max="25" step="0.05" value="6.5" />
+    <span id="txt-time" class="mono" style="font-size:11.5px;min-width:76px;text-align:right;">06.5s / 25s</span>
+  </footer>
+
+  <!-- Mobile Joystick -->
+  <div id="joystick" aria-label="Joystick">
+    <div id="joystick-knob"></div>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // =====================================================================
+      // 1. Localization (PT-PT default, PT-BR, EN)
+      // =====================================================================
+      const LANGS = ['pt-PT', 'pt-BR', 'en'];
+      const I18N = {
+        'pt-PT': {
+          reveal: 'Revelar', sfm: 'SfM', slam: 'SLAM', orbit: 'Órbita', walk: 'Livre',
+          density: 'Densidade / Escala 3DGS', exposure: 'Exposição', warmth: 'Calor Âmbar / Ciano',
+          splats: 'Splats', cloud: 'Nuvem SfM', frustum: 'Frustum', trail: 'Trajetória',
+          pipLabel: 'CÂMARA LIVE'
+        },
+        'pt-BR': {
+          reveal: 'Revelar', sfm: 'SfM', slam: 'SLAM', orbit: 'Órbita', walk: 'Livre',
+          density: 'Densidade / Escala 3DGS', exposure: 'Exposição', warmth: 'Calor Âmbar / Ciano',
+          splats: 'Splats', cloud: 'Nuvem SfM', frustum: 'Frustum', trail: 'Trilha',
+          pipLabel: 'CÂMERA LIVE'
+        },
+        'en': {
+          reveal: 'Reveal', sfm: 'SfM', slam: 'SLAM', orbit: 'Orbit', walk: 'Free Walk',
+          density: '3DGS Density / Scale', exposure: 'Exposure', warmth: 'Amber / Cyan Tint',
+          splats: 'Splats', cloud: 'SfM Cloud', frustum: 'Frustum', trail: 'Trajectory',
+          pipLabel: 'LIVE CAM'
+        }
+      };
+
+      let langIdx = 0;
+
+      // =====================================================================
+      // 2. Simulation State
+      // =====================================================================
+      const state = {
+        stage: 'reveal',
+        playing: true,
+        simTime: 6.5, // 0..25s
+        duration: 25.0,
+        density: 1.0,
+        exposure: 1.05,
+        warmth: 0,
+        showSplats: true,
+        showCloud: true,
+        showFrustum: true,
+        showTrail: true,
+        showPip: true,
+        yaw: -0.42,
+        pitch: 0.24,
+        dist: 24,
+        freePos: [0, 2.2, 26],
+        freeYaw: 0,
+        freePitch: 0.05
+      };
+
+      // =====================================================================
+      // 3. Deterministic PRNG & Procedural 3D Courtyard Scene
+      // =====================================================================
+      function mulberry32(seed) {
+        let a = seed >>> 0;
+        return function () {
+          a |= 0; a = (a + 0x6d2b79f5) | 0;
+          let t = Math.imul(a ^ (a >>> 15), 1 | a);
+          t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+      }
+      const rng = mulberry32(20260512);
+
+      // Camera dolly trajectory along the courtyard street (0..25s)
+      function evalTrajectory(tNorm) {
+        const u = Math.max(0, Math.min(1, tNorm));
+        const x = -6.5 + u * 13.0;
+        const z = 25.0 - u * 29.0 + Math.sin(u * Math.PI * 2) * 2.2;
+        const y = 2.0 + Math.sin(u * Math.PI) * 1.6;
+        const lookX = Math.sin((u - 0.5) * 1.2) * 4.5;
+        const lookY = 4.6 + Math.cos(u * Math.PI) * 1.1;
+        const lookZ = -18.0;
+        return { pos: [x, y, z], look: [lookX, lookY, lookZ] };
+      }
+
+      // Build 3D Gaussian Splat / Point Cloud primitives for the courtyard
+      const splats = [];
+      function addBoxCloud(cx, cy, cz, sx, sy, sz, count, baseRgb, jitter) {
+        for (let i = 0; i < count; i++) {
+          const px = cx + (rng() - 0.5) * sx;
+          const py = cy + (rng() - 0.5) * sy;
+          const pz = cz + (rng() - 0.5) * sz;
+          const v = (rng() - 0.5) * jitter;
+          splats.push({
+            x: px, y: py, z: pz,
+            rx: (rng() - 0.5) * 14, ry: (rng() - 0.5) * 14, rz: (rng() - 0.5) * 14,
+            r: Math.min(1, Math.max(0, baseRgb[0] + v)),
+            g: Math.min(1, Math.max(0, baseRgb[1] + v)),
+            b: Math.min(1, Math.max(0, baseRgb[2] + v)),
+            size: 1.4 + rng() * 3.1,
+            isCloud: i % 5 === 0
+          });
+        }
+      }
+
+      // Wet asphalt street + specular reflections
+      addBoxCloud(0, 0.05, 4, 15, 0.14, 46, 780, [0.16, 0.19, 0.25], 0.09);
+      addBoxCloud(0, 0.08, -2, 4.6, 0.08, 34, 240, [0.78, 0.62, 0.38], 0.16);
+
+      // Main warm amber facade + arched gate
+      addBoxCloud(0, 6.2, -18, 28, 12.2, 1.4, 920, [0.86, 0.58, 0.25], 0.18);
+      // Glowing arched gate & windows
+      addBoxCloud(0, 2.8, -17.2, 3.8, 5.2, 0.8, 140, [0.35, 0.72, 0.96], 0.14);
+      for (let wy = 3.2; wy <= 10.2; wy += 2.3) {
+        for (let wx = -11; wx <= 11; wx += 3.6) {
+          if (Math.abs(wx) < 2.2 && wy < 5.5) continue;
+          const warm = rng() > 0.25;
+          addBoxCloud(wx, wy, -17.2, 1.3, 1.5, 0.6, 36, warm ? [1.0, 0.78, 0.38] : [0.52, 0.82, 1.0], 0.12);
+        }
+      }
+
+      // Side courtyard buildings
+      addBoxCloud(-12.5, 5.8, 0, 1.6, 11.4, 34, 460, [0.68, 0.49, 0.27], 0.14);
+      addBoxCloud(12.5, 5.8, 0, 1.6, 11.4, 34, 460, [0.62, 0.46, 0.28], 0.14);
+
+      // Bare winter trees (trunks & branches)
+      const treeCoords = [[-6.5, 6], [-6.8, -4], [6.6, 4], [7.2, -7]];
+      treeCoords.forEach(([tx, tz]) => {
+        addBoxCloud(tx, 3.6, tz, 0.55, 7.2, 0.55, 95, [0.22, 0.19, 0.17], 0.08);
+        addBoxCloud(tx, 8.2, tz, 5.2, 4.4, 4.6, 165, [0.34, 0.30, 0.28], 0.14);
+      });
+
+      // Parked cars along curb
+      const carCoords = [[-8.6, 11, [0.22, 0.28, 0.36]], [-8.6, 2, [0.65, 0.24, 0.22]], [8.5, 8, [0.32, 0.36, 0.42]]];
+      carCoords.forEach(([cx, cz, col]) => {
+        addBoxCloud(cx, 0.95, cz, 2.1, 1.35, 4.3, 90, col, 0.12);
+      });
+
+      // Cold cyan/white streetlamps
+      const lamps = [
+        [-6.2, 6.2, 6.4, [0.75, 0.93, 1.0]],
+        [6.2, -3.5, 6.4, [1.0, 0.80, 0.45]],
+        [0, 5.2, 7.2, [0.78, 0.94, 1.0]]
+      ];
+      lamps.forEach(([lx, lz, ly, col]) => {
+        addBoxCloud(lx, ly, lz, 1.4, 1.4, 1.4, 55, col, 0.1);
+      });
+
+      // =====================================================================
+      // 4. Lightweight Software/WebGL-style 3D Projection Engine (Zero CDN)
+      // =====================================================================
+      function makeLookAt(eye, target) {
+        const z = normalize(sub(eye, target));
+        const x = normalize(cross([0, 1, 0], z));
+        const y = cross(z, x);
+        return { eye, x, y, z };
+      }
+      function sub(a, b) { return [a[0] - b[0], a[1] - b[1], a[2] - b[2]]; }
+      function dot(a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+      function cross(a, b) {
+        return [
+          a[1] * b[2] - a[2] * b[1],
+          a[2] * b[0] - a[0] * b[2],
+          a[0] * b[1] - a[1] * b[0]
+        ];
+      }
+      function normalize(v) {
+        const l = Math.hypot(v[0], v[1], v[2]) || 1;
+        return [v[0] / l, v[1] / l, v[2] / l];
+      }
+
+      function projectPoint(p, cam, fovPx, w, h) {
+        const d = sub(p, cam.eye);
+        const cx = dot(d, cam.x);
+        const cy = dot(d, cam.y);
+        const cz = -dot(d, cam.z);
+        if (cz <= 0.4) return null;
+        const invZ = fovPx / cz;
+        return {
+          x: w * 0.5 + cx * invZ,
+          y: h * 0.5 - cy * invZ,
+          z: cz,
+          invZ
+        };
+      }
+
+      function drawLine3D(ctx, a, b, cam, fovPx, w, h, color, width) {
+        const pa = projectPoint(a, cam, fovPx, w, h);
+        const pb = projectPoint(b, cam, fovPx, w, h);
+        if (!pa || !pb) return;
+        ctx.strokeStyle = color;
+        ctx.lineWidth = width;
+        ctx.beginPath();
+        ctx.moveTo(pa.x, pa.y);
+        ctx.lineTo(pb.x, pb.y);
+        ctx.stroke();
+      }
+
+      function drawFrustum(ctx, pose, cam, fovPx, w, h, color) {
+        const [px, py, pz] = pose.pos;
+        const forward = normalize(sub(pose.look, pose.pos));
+        const right = normalize(cross(forward, [0, 1, 0]));
+        const up = cross(right, forward);
+
+        const nearD = 0.8;
+        const farD = 4.2;
+        const nw = 0.55, nh = 0.36;
+        const fw = 2.2, fh = 1.45;
+
+        const corners = (dist, cw, ch) => {
+          const c = [px + forward[0] * dist, py + forward[1] * dist, pz + forward[2] * dist];
+          return [
+            [c[0] - right[0] * cw - up[0] * ch, c[1] - right[1] * cw - up[1] * ch, c[2] - right[2] * cw - up[2] * ch],
+            [c[0] + right[0] * cw - up[0] * ch, c[1] + right[1] * cw - up[1] * ch, c[2] + right[2] * cw - up[2] * ch],
+            [c[0] + right[0] * cw + up[0] * ch, c[1] + right[1] * cw + up[1] * ch, c[2] + right[2] * cw + up[2] * ch],
+            [c[0] - right[0] * cw + up[0] * ch, c[1] - right[1] * cw + up[1] * ch, c[2] - right[2] * cw + up[2] * ch]
+          ];
+        };
+
+        const nC = corners(nearD, nw, nh);
+        const fC = corners(farD, fw, fh);
+        for (let i = 0; i < 4; i++) {
+          const ni = (i + 1) % 4;
+          drawLine3D(ctx, nC[i], nC[ni], cam, fovPx, w, h, color, 1.5);
+          drawLine3D(ctx, fC[i], fC[ni], cam, fovPx, w, h, color, 1.8);
+          drawLine3D(ctx, nC[i], fC[i], cam, fovPx, w, h, color, 1.4);
+          drawLine3D(ctx, pose.pos, fC[i], cam, fovPx, w, h, 'rgba(245,179,92,0.35)', 1.0);
+        }
+      }
+
+      // =====================================================================
+      // 5. Canvas & UI Controls
+      // =====================================================================
+      const mainCanvas = document.getElementById('main-canvas');
+      const mainCtx = mainCanvas.getContext('2d');
+      const pipCanvas = document.getElementById('pip-canvas');
+      const pipCtx = pipCanvas.getContext('2d');
+      const pipCard = document.getElementById('pip-card');
+      const pipLabel = document.getElementById('pip-label');
+
+      let viewW = window.innerWidth;
+      let viewH = window.innerHeight;
+      let dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+      function resize() {
+        viewW = window.innerWidth;
+        viewH = window.innerHeight;
+        dpr = Math.min(window.devicePixelRatio || 1, 2);
+        mainCanvas.width = Math.floor(viewW * dpr);
+        mainCanvas.height = Math.floor(viewH * dpr);
+        mainCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+      window.addEventListener('resize', resize);
+      resize();
+
+      const el = {
+        btnPlay: document.getElementById('btn-play'),
+        rngTime: document.getElementById('rng-time'),
+        txtTime: document.getElementById('txt-time'),
+        btnPip: document.getElementById('btn-pip'),
+        btnLang: document.getElementById('btn-lang'),
+        btnHud: document.getElementById('btn-hud'),
+        inspector: document.getElementById('inspector'),
+        rngDensity: document.getElementById('rng-density'),
+        rngExposure: document.getElementById('rng-exposure'),
+        rngWarmth: document.getElementById('rng-warmth'),
+        valDensity: document.getElementById('val-density'),
+        valExposure: document.getElementById('val-exposure'),
+        valWarmth: document.getElementById('val-warmth'),
+        chkSplats: document.getElementById('chk-splats'),
+        chkCloud: document.getElementById('chk-cloud'),
+        chkFrustum: document.getElementById('chk-frustum'),
+        chkTrail: document.getElementById('chk-trail')
+      };
+
+      function applyLang() {
+        const code = LANGS[langIdx];
+        const t = I18N[code];
+        el.btnLang.textContent = code;
+        document.getElementById('btn-stage-reveal').textContent = t.reveal;
+        document.getElementById('btn-stage-sfm').textContent = t.sfm;
+        document.getElementById('btn-stage-slam').textContent = t.slam;
+        document.getElementById('btn-stage-orbit').textContent = t.orbit;
+        document.getElementById('btn-stage-walk').textContent = t.walk;
+        document.getElementById('lbl-density').textContent = t.density;
+        document.getElementById('lbl-exposure').textContent = t.exposure;
+        document.getElementById('lbl-warmth').textContent = t.warmth;
+        document.getElementById('lbl-splats').textContent = t.splats;
+        document.getElementById('lbl-cloud').textContent = t.cloud;
+        document.getElementById('lbl-frustum').textContent = t.frustum;
+        document.getElementById('lbl-trail').textContent = t.trail;
+        pipLabel.textContent = t.pipLabel;
+      }
+
+      document.querySelectorAll('.stage-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.stage = btn.dataset.stage;
+          document.querySelectorAll('.stage-btn').forEach((b) => b.classList.toggle('active', b === btn));
+          if (state.stage === 'walk') {
+            const pose = evalTrajectory(state.simTime / state.duration);
+            state.freePos = [...pose.pos];
+          }
+        });
+      });
+
+      el.btnPlay.addEventListener('click', () => {
+        state.playing = !state.playing;
+        el.btnPlay.textContent = state.playing ? '▶' : '❚❚';
+        el.btnPlay.classList.toggle('active', state.playing);
+      });
+
+      el.rngTime.addEventListener('input', (e) => { state.simTime = Number(e.target.value); });
+      el.btnPip.addEventListener('click', () => {
+        state.showPip = !state.showPip;
+        el.btnPip.classList.toggle('active', state.showPip);
+        pipCard.classList.toggle('hidden', !state.showPip);
+      });
+      el.btnLang.addEventListener('click', () => { langIdx = (langIdx + 1) % LANGS.length; applyLang(); });
+      el.btnHud.addEventListener('click', () => { el.inspector.classList.toggle('collapsed'); });
+
+      el.rngDensity.addEventListener('input', (e) => { state.density = Number(e.target.value); el.valDensity.textContent = state.density.toFixed(2); });
+      el.rngExposure.addEventListener('input', (e) => { state.exposure = Number(e.target.value); el.valExposure.textContent = state.exposure.toFixed(2); });
+      el.rngWarmth.addEventListener('input', (e) => { state.warmth = Number(e.target.value); el.valWarmth.textContent = `${state.warmth > 0 ? '+' : ''}${state.warmth}%`; });
+
+      el.chkSplats.addEventListener('change', (e) => { state.showSplats = e.target.checked; });
+      el.chkCloud.addEventListener('change', (e) => { state.showCloud = e.target.checked; });
+      el.chkFrustum.addEventListener('change', (e) => { state.showFrustum = e.target.checked; });
+      el.chkTrail.addEventListener('change', (e) => { state.showTrail = e.target.checked; });
+
+      // Pointer drag to orbit/look + wheel zoom
+      let dragging = false, lx = 0, ly = 0;
+      mainCanvas.addEventListener('pointerdown', (e) => { dragging = true; lx = e.clientX; ly = e.clientY; });
+      window.addEventListener('pointermove', (e) => {
+        if (!dragging) return;
+        const dx = e.clientX - lx, dy = e.clientY - ly;
+        lx = e.clientX; ly = e.clientY;
+        if (state.stage === 'walk') {
+          state.freeYaw -= dx * 0.005;
+          state.freePitch = Math.max(-0.8, Math.min(0.8, state.freePitch - dy * 0.005));
+        } else {
+          state.yaw -= dx * 0.006;
+          state.pitch = Math.max(-0.2, Math.min(1.15, state.pitch + dy * 0.006));
+        }
+      });
+      window.addEventListener('pointerup', () => { dragging = false; });
+      mainCanvas.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        state.dist = Math.max(8, Math.min(54, state.dist + e.deltaY * 0.025));
+      }, { passive: false });
+
+      // Keyboard WASD / Arrows
+      const keys = {};
+      window.addEventListener('keydown', (e) => { keys[e.code] = true; });
+      window.addEventListener('keyup', (e) => { keys[e.code] = false; });
+
+      // Mobile Joystick
+      const joy = document.getElementById('joystick');
+      const knob = document.getElementById('joystick-knob');
+      let joyActive = false, joyVec = { x: 0, y: 0 };
+      joy.addEventListener('touchstart', (e) => { e.stopPropagation(); joyActive = true; }, { passive: false });
+      joy.addEventListener('touchmove', (e) => {
+        e.stopPropagation();
+        if (!joyActive) return;
+        const t = e.touches[0], r = joy.getBoundingClientRect();
+        let dx = t.clientX - (r.left + r.width / 2);
+        let dy = t.clientY - (r.top + r.height / 2);
+        const maxR = 32, d = Math.hypot(dx, dy);
+        if (d > maxR) { dx = (dx / d) * maxR; dy = (dy / d) * maxR; }
+        knob.style.transform = `translate(${dx}px, ${dy}px)`;
+        joyVec.x = dx / maxR; joyVec.y = dy / maxR;
+      }, { passive: false });
+      const resetJoy = () => { joyActive = false; joyVec = { x: 0, y: 0 }; knob.style.transform = 'translate(0,0)'; };
+      joy.addEventListener('touchend', resetJoy);
+      joy.addEventListener('touchcancel', resetJoy);
+
+      // =====================================================================
+      // 6. Scene Renderer (Main + PiP)
+      // =====================================================================
+      const trailSamples = Array.from({ length: 70 }, (_, i) => evalTrajectory(i / 69).pos);
+
+      function renderScene(ctx, w, h, cam, revealFactor, isPip) {
+        const bgGrad = ctx.createLinearGradient(0, 0, 0, h);
+        bgGrad.addColorStop(0, '#040508');
+        bgGrad.addColorStop(0.65, '#0b0e16');
+        bgGrad.addColorStop(1, '#121319');
+        ctx.fillStyle = bgGrad;
+        ctx.fillRect(0, 0, w, h);
+
+        const fovPx = Math.min(w, h) * 0.78;
+        const warmShift = state.warmth / 100;
+        const exp = state.exposure;
+
+        // Trajectory ribbon
+        if (state.showTrail && !isPip) {
+          ctx.save();
+          ctx.strokeStyle = 'rgba(245, 179, 92, 0.85)';
+          ctx.lineWidth = 2.2;
+          ctx.beginPath();
+          let started = false;
+          for (let i = 0; i < trailSamples.length; i++) {
+            const p = projectPoint(trailSamples[i], cam, fovPx, w, h);
+            if (!p) { started = false; continue; }
+            if (!started) { ctx.moveTo(p.x, p.y); started = true; }
+            else ctx.lineTo(p.x, p.y);
+          }
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Projected splats & SfM points (depth-sorted stride for crisp FPS)
+        const stride = isPip ? 2 : 1;
+        const projected = [];
+        const dispRatio = state.stage === 'reveal' ? revealFactor : 1.0;
+
+        for (let i = 0; i < splats.length; i += stride) {
+          const s = splats[i];
+          if (s.isCloud && !state.showCloud) continue;
+          if (!s.isCloud && !state.showSplats) continue;
+          if (state.stage === 'sfm' && !s.isCloud) continue;
+
+          const scatter = (1 - dispRatio);
+          const px = s.x + s.rx * scatter;
+          const py = s.y + s.ry * scatter;
+          const pz = s.z + s.rz * scatter;
+          const pr = projectPoint([px, py, pz], cam, fovPx, w, h);
+          if (!pr) continue;
+          projected.push({ s, pr });
+        }
+
+        projected.sort((a, b) => b.pr.z - a.pr.z);
+
+        for (let i = 0; i < projected.length; i++) {
+          const { s, pr } = projected[i];
+          const r = Math.min(255, Math.round((s.r + warmShift * 0.25) * 255 * exp));
+          const g = Math.min(255, Math.round(s.g * 255 * exp));
+          const b = Math.min(255, Math.round((s.b - warmShift * 0.22) * 255 * exp));
+
+          const rad = s.isCloud
+            ? Math.max(1.1, pr.invZ * 0.14)
+            : Math.max(1.8, pr.invZ * s.size * 0.11 * state.density);
+
+          ctx.fillStyle = s.isCloud
+            ? `rgba(${r},${g},${b},0.78)`
+            : `rgba(${r},${g},${b},${isPip ? 0.42 : 0.34})`;
+          ctx.beginPath();
+          ctx.arc(pr.x, pr.y, Math.min(26, rad), 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Camera Frustum at current timeline pose
+        const pose = evalTrajectory(state.simTime / state.duration);
+        if (state.showFrustum && !isPip) {
+          drawFrustum(ctx, pose, cam, fovPx, w, h, 'rgba(245, 179, 92, 0.92)');
+        }
+      }
+
+      // =====================================================================
+      // 7. Main Loop
+      // =====================================================================
+      let lastNow = performance.now();
+      applyLang();
+
+      function loop(now) {
+        const dt = Math.min(0.05, (now - lastNow) / 1000);
+        lastNow = now;
+
+        if (state.playing) {
+          state.simTime = (state.simTime + dt) % state.duration;
+          el.rngTime.value = state.simTime.toFixed(2);
+        }
+        el.txtTime.textContent = `${state.simTime.toFixed(1).padStart(4, '0')}s / 25s`;
+
+        // Free walk movement
+        const speed = 11 * dt;
+        const fwdX = Math.sin(state.freeYaw), fwdZ = -Math.cos(state.freeYaw);
+        const rgtX = Math.cos(state.freeYaw), rgtZ = Math.sin(state.freeYaw);
+        if (keys['KeyW'] || keys['ArrowUp']) { state.freePos[0] += fwdX * speed; state.freePos[2] += fwdZ * speed; }
+        if (keys['KeyS'] || keys['ArrowDown']) { state.freePos[0] -= fwdX * speed; state.freePos[2] -= fwdZ * speed; }
+        if (keys['KeyD'] || keys['ArrowRight']) { state.freePos[0] += rgtX * speed; state.freePos[2] += rgtZ * speed; }
+        if (keys['KeyA'] || keys['ArrowLeft']) { state.freePos[0] -= rgtX * speed; state.freePos[2] -= rgtZ * speed; }
+        if (Math.abs(joyVec.x) > 0.04 || Math.abs(joyVec.y) > 0.04) {
+          state.freePos[0] += (rgtX * joyVec.x - fwdX * joyVec.y) * speed;
+          state.freePos[2] += (rgtZ * joyVec.x - fwdZ * joyVec.y) * speed;
+        }
+
+        const tNorm = state.simTime / state.duration;
+        const pose = evalTrajectory(tNorm);
+        const revealFactor = Math.min(1, 0.22 + tNorm * 1.35);
+
+        // Main camera per stage
+        let mainCam;
+        if (state.stage === 'orbit') {
+          const ang = state.yaw + now * 0.00018;
+          const eye = [
+            Math.sin(ang) * state.dist,
+            5.5 + Math.sin(state.pitch) * state.dist * 0.55,
+            -2.0 + Math.cos(ang) * state.dist
+          ];
+          mainCam = makeLookAt(eye, [0, 4.2, -6.0]);
+        } else if (state.stage === 'walk') {
+          const look = [
+            state.freePos[0] + Math.sin(state.freeYaw) * 14,
+            state.freePos[1] + Math.sin(state.freePitch) * 14,
+            state.freePos[2] - Math.cos(state.freeYaw) * 14
+          ];
+          mainCam = makeLookAt(state.freePos, look);
+        } else {
+          const eye = [
+            pose.pos[0] + Math.sin(state.yaw) * 10.5,
+            pose.pos[1] + 4.8 + state.pitch * 6.5,
+            pose.pos[2] + Math.cos(state.yaw) * 10.5
+          ];
+          mainCam = makeLookAt(eye, [0, 4.6, -12.0]);
+        }
+
+        renderScene(mainCtx, viewW, viewH, mainCam, revealFactor, false);
+
+        if (state.showPip) {
+          const pipCam = makeLookAt(pose.pos, pose.look);
+          renderScene(pipCtx, pipCanvas.width, pipCanvas.height, pipCam, 1.0, true);
+        }
+
+        requestAnimationFrame(loop);
+      }
+
+      requestAnimationFrame(loop);
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,1130 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Weichering 3DGS Day/Night Alignment Simulator</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
+
+    :root {
+      --bg-panel: rgba(11, 13, 18, 0.78);
+      --border-panel: rgba(255, 255, 255, 0.12);
+      --accent-amber: #f5b935;
+      --accent-cyan: #67d4ff;
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #07080c;
+      color: #f3f4f6;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      user-select: none;
+      touch-action: none;
+    }
+
+    .mono {
+      font-family: 'JetBrains Mono', monospace;
+    }
+
+    #canvas-wrap {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 1;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    .glass {
+      background: var(--bg-panel);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid var(--border-panel);
+    }
+
+    /* Custom range sliders */
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 6px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.14);
+      outline: none;
+    }
+
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: var(--accent-amber);
+      border: 2px solid #0b0d12;
+      cursor: pointer;
+      box-shadow: 0 0 10px rgba(245, 185, 53, 0.55);
+    }
+
+    input[type="range"]::-moz-range-thumb {
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: var(--accent-amber);
+      border: 2px solid #0b0d12;
+      cursor: pointer;
+    }
+
+    /* Virtual joystick for mobile */
+    #joystick-zone {
+      position: fixed;
+      left: 16px;
+      bottom: 16px;
+      width: 104px;
+      height: 104px;
+      border-radius: 999px;
+      background: rgba(11, 13, 18, 0.55);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      z-index: 20;
+      display: none;
+      align-items: center;
+      justify-content: center;
+    }
+
+    #joystick-knob {
+      width: 42px;
+      height: 42px;
+      border-radius: 999px;
+      background: rgba(245, 185, 53, 0.82);
+      border: 2px solid rgba(255, 255, 255, 0.65);
+      transform: translate(0px, 0px);
+      transition: transform 0.05s linear;
+    }
+
+    @media (hover: none) and (pointer: coarse) {
+      #joystick-zone {
+        display: flex;
+      }
+    }
+
+    /* Subtle pulse feedback on Auto-Align */
+    @keyframes alignFlash {
+      0% { box-shadow: 0 0 0 0 rgba(103, 212, 255, 0.7); }
+      100% { box-shadow: 0 0 0 18px rgba(103, 212, 255, 0); }
+    }
+    .align-flash {
+      animation: alignFlash 0.75s ease-out;
+    }
+  </style>
+</head>
+<body>
+  <!-- 3D WebGL Canvas Container -->
+  <div id="canvas-wrap"></div>
+
+  <!-- Top Bar: Camera Night Pill, Stage Tabs, Stats & Lang -->
+  <header class="fixed top-3 left-3 right-3 z-20 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+    <!-- Left: Camera Night Mode Pill (inspired by video HUD) -->
+    <div class="flex items-center gap-2 pointer-events-auto">
+      <button id="night-pill" class="glass rounded-full px-3 py-1.5 flex items-center gap-2 text-xs font-semibold hover:border-amber-400/60 transition" title="Toggle Day / Night Mode">
+        <span id="night-icon" class="w-5 h-5 rounded-full bg-amber-400 text-slate-950 flex items-center justify-center text-[11px] font-bold">☾</span>
+        <span id="exposure-label" class="mono text-amber-300">9s</span>
+        <span id="mode-label" class="text-slate-200 hidden sm:inline">NIGHT</span>
+      </button>
+
+      <div class="glass rounded-full px-3 py-1.5 flex items-center gap-2 text-[11px] mono text-slate-300">
+        <span class="text-amber-400 font-semibold">WEICHERING</span>
+        <span class="text-slate-500">|</span>
+        <span id="fps-readout">60 FPS</span>
+        <span class="text-slate-500 hidden md:inline">•</span>
+        <span id="splat-readout" class="hidden md:inline text-cyan-300">0 SPLATS</span>
+      </div>
+    </div>
+
+    <!-- Center: Pipeline Stage Switcher -->
+    <nav class="glass rounded-full p-1 flex items-center gap-1 pointer-events-auto overflow-x-auto max-w-full">
+      <button data-stage="tracking" class="stage-btn px-3 py-1 rounded-full text-[11px] font-medium transition text-slate-300 hover:text-white">
+        1. Tracking
+      </button>
+      <button data-stage="training" class="stage-btn px-3 py-1 rounded-full text-[11px] font-medium transition text-slate-300 hover:text-white">
+        2. 3DGS
+      </button>
+      <button data-stage="alignment" class="stage-btn px-3 py-1 rounded-full text-[11px] font-medium transition text-slate-300 hover:text-white">
+        3. ICP Align
+      </button>
+      <button data-stage="morph" class="stage-btn px-3 py-1 rounded-full text-[11px] font-medium transition bg-amber-400 text-slate-950 font-semibold">
+        4. Day/Night
+      </button>
+    </nav>
+
+    <!-- Right: Play/Orbit, Lang, Inspector Toggle -->
+    <div class="flex items-center gap-1.5 pointer-events-auto">
+      <button id="orbit-btn" class="glass rounded-full px-3 py-1.5 text-xs font-medium text-amber-300 hover:bg-white/10 transition">
+        Orbit: ON
+      </button>
+      <button id="lang-btn" class="glass rounded-full px-2.5 py-1.5 text-xs mono font-semibold text-cyan-300 hover:bg-white/10 transition">
+        PT
+      </button>
+      <button id="inspector-toggle" class="glass rounded-full px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/10 transition">
+        HUD
+      </button>
+    </div>
+  </header>
+
+  <!-- Collapsible Right Inspector Panel -->
+  <aside id="inspector" class="fixed top-16 right-3 z-20 w-[min(92vw,330px)] glass rounded-2xl p-3.5 space-y-3 transition-all duration-200 max-h-[calc(100vh-110px)] overflow-y-auto">
+    <div class="flex items-center justify-between border-b border-white/10 pb-2">
+      <div>
+        <h1 id="panel-title" class="text-xs font-bold tracking-wide uppercase text-amber-300">Pipeline 3DGS</h1>
+        <p id="panel-sub" class="text-[11px] text-slate-400">SfM • 3DGS • ICP • Morph</p>
+      </div>
+      <button id="reset-cam-btn" class="text-[11px] px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-slate-200 transition">
+        Reset Cam
+      </button>
+    </div>
+
+    <!-- 1. Camera Tracking Scrubber -->
+    <div class="space-y-1">
+      <div class="flex justify-between text-[11px]">
+        <span id="lbl-tracking" class="text-slate-300 font-medium">Camera Tracking (SfM)</span>
+        <span id="val-tracking" class="mono text-cyan-300">826 / 826</span>
+      </div>
+      <input id="slider-tracking" type="range" min="21" max="826" value="826" />
+    </div>
+
+    <!-- 2. Training Iterations Scrubber -->
+    <div class="space-y-1">
+      <div class="flex justify-between text-[11px]">
+        <span id="lbl-iters" class="text-slate-300 font-medium">3DGS Iterations</span>
+        <span id="val-iters" class="mono text-amber-300">47,700</span>
+      </div>
+      <input id="slider-iters" type="range" min="0" max="47700" step="100" value="47700" />
+    </div>
+
+    <!-- 3. Dual Scan ICP Alignment -->
+    <div class="space-y-1.5 pt-1 border-t border-white/10">
+      <div class="flex items-center justify-between text-[11px]">
+        <span id="lbl-align" class="text-slate-300 font-medium">Day ↔ Night Offset (ICP)</span>
+        <span id="val-align" class="mono text-emerald-300">0.00m</span>
+      </div>
+      <input id="slider-align" type="range" min="0" max="100" value="0" />
+      <div class="flex items-center gap-2">
+        <button id="auto-align-btn" class="flex-1 py-1.5 rounded-lg bg-cyan-400/20 hover:bg-cyan-400/30 border border-cyan-400/40 text-cyan-200 text-[11px] font-semibold transition">
+          Auto-Align ICP
+        </button>
+        <button id="misalign-btn" class="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-slate-300 text-[11px] transition">
+          Misalign
+        </button>
+      </div>
+    </div>
+
+    <!-- 4. Day / Night Morph Slider -->
+    <div class="space-y-1 pt-1 border-t border-white/10">
+      <div class="flex justify-between text-[11px]">
+        <span id="lbl-morph" class="text-slate-300 font-medium">Day ↔ Night Morph</span>
+        <span id="val-morph" class="mono text-amber-300">65%</span>
+      </div>
+      <input id="slider-morph" type="range" min="0" max="100" value="65" />
+    </div>
+
+    <!-- Layer Toggles -->
+    <div class="grid grid-cols-2 gap-1.5 pt-1 border-t border-white/10 text-[11px]">
+      <label class="flex items-center gap-1.5 bg-white/5 rounded-lg px-2 py-1.5 cursor-pointer">
+        <input id="tog-mesh" type="checkbox" checked class="accent-amber-400" />
+        <span id="lbl-mesh">Station Mesh</span>
+      </label>
+      <label class="flex items-center gap-1.5 bg-white/5 rounded-lg px-2 py-1.5 cursor-pointer">
+        <input id="tog-splats" type="checkbox" checked class="accent-amber-400" />
+        <span id="lbl-splats">Splats (D/N)</span>
+      </label>
+      <label class="flex items-center gap-1.5 bg-white/5 rounded-lg px-2 py-1.5 cursor-pointer">
+        <input id="tog-sfm" type="checkbox" checked class="accent-cyan-400" />
+        <span id="lbl-sfm">SfM Points</span>
+      </label>
+      <label class="flex items-center gap-1.5 bg-white/5 rounded-lg px-2 py-1.5 cursor-pointer">
+        <input id="tog-path" type="checkbox" checked class="accent-amber-400" />
+        <span id="lbl-path">Camera Path</span>
+      </label>
+    </div>
+
+    <!-- Visual Status Banner (audio-free feedback) -->
+    <div id="status-banner" class="rounded-xl bg-white/5 border border-white/10 px-2.5 py-2 text-[11px] text-slate-300 leading-snug">
+      Dual scans aligned • RMSE 0.012m • Drag to orbit, WASD/Arrows to move.
+    </div>
+  </aside>
+
+  <!-- Virtual Joystick for Mobile Touch -->
+  <div id="joystick-zone" aria-label="Move Joystick">
+    <div id="joystick-knob"></div>
+  </div>
+
+  <!-- Bottom Compact Controls Hint -->
+  <footer class="fixed bottom-3 left-1/2 -translate-x-1/2 z-10 pointer-events-none hidden sm:flex">
+    <div class="glass rounded-full px-4 py-1 text-[11px] text-slate-300 mono flex items-center gap-3">
+      <span>Drag: Orbit</span>
+      <span>•</span>
+      <span>Scroll: Zoom</span>
+      <span>•</span>
+      <span>WASD / Arrows: Fly</span>
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // =========================================================
+      // 1. Localization (PT / EN)
+      // =========================================================
+      const I18N = {
+        pt: {
+          panelTitle: 'Pipeline 3DGS',
+          panelSub: 'SfM • 3DGS • ICP • Morph',
+          resetCam: 'Reset Cam',
+          tracking: 'Rastreamento Câmera (SfM)',
+          iters: 'Iterações 3DGS',
+          align: 'Desalinhamento Dia ↔ Noite (ICP)',
+          autoAlign: 'Auto-Alinhar ICP',
+          misalign: 'Desalinhar',
+          morph: 'Transição Dia ↔ Noite',
+          mesh: 'Malha Estação',
+          splats: 'Splats (D/N)',
+          sfm: 'Pontos SfM',
+          path: 'Caminho Câmera',
+          orbitOn: 'Órbita: ON',
+          orbitOff: 'Órbita: OFF',
+          day: 'DIA',
+          night: 'NOITE',
+          alignedMsg: (rmse) => `Scans alinhados • RMSE ${rmse}m • Arraste para orbitar, WASD para voar.`,
+          misalignedMsg: (rmse, off) => `Offset ${off}m • RMSE ${rmse}m • Clique em Auto-Alinhar ICP.`,
+          stageMsg: {
+            tracking: 'Etapa 1: Rastreando poses da câmera (21 → 826) e nuvem esparsa SfM.',
+            training: 'Etapa 2: Otimizando Gaussian Splats 3D até 47.700 iterações.',
+            alignment: 'Etapa 3: Alinhando scans 3D de Dia e Noite via ICP.',
+            morph: 'Etapa 4: Transição contínua entre captura real de Dia e Noite.'
+          }
+        },
+        en: {
+          panelTitle: '3DGS Pipeline',
+          panelSub: 'SfM • 3DGS • ICP • Morph',
+          resetCam: 'Reset Cam',
+          tracking: 'Camera Tracking (SfM)',
+          iters: '3DGS Iterations',
+          align: 'Day ↔ Night Offset (ICP)',
+          autoAlign: 'Auto-Align ICP',
+          misalign: 'Misalign',
+          morph: 'Day ↔ Night Morph',
+          mesh: 'Station Mesh',
+          splats: 'Splats (D/N)',
+          sfm: 'SfM Points',
+          path: 'Camera Path',
+          orbitOn: 'Orbit: ON',
+          orbitOff: 'Orbit: OFF',
+          day: 'DAY',
+          night: 'NIGHT',
+          alignedMsg: (rmse) => `Dual scans aligned • RMSE ${rmse}m • Drag to orbit, WASD to fly.`,
+          misalignedMsg: (rmse, off) => `Offset ${off}m • RMSE ${rmse}m • Click Auto-Align ICP.`,
+          stageMsg: {
+            tracking: 'Stage 1: Tracking camera poses (21 → 826) & sparse SfM points.',
+            training: 'Stage 2: Optimizing 3D Gaussian Splats up to 47,700 iterations.',
+            alignment: 'Stage 3: Aligning Day and Night 3D scans with ICP.',
+            morph: 'Stage 4: Seamless morph between real Day and Night captures.'
+          }
+        }
+      };
+
+      let lang = 'pt';
+
+      // =========================================================
+      // 2. Simulation State
+      // =========================================================
+      const state = {
+        stage: 'morph',
+        trackFrame: 826,
+        iterations: 47700,
+        offset: 0,           // 0..100 (user/ICP offset)
+        targetOffset: 0,     // animated target for Auto-Align / Misalign
+        morph: 0.65,         // 0 = Day, 1 = Night
+        orbitEnabled: true,
+        showMesh: true,
+        showSplats: true,
+        showSfm: true,
+        showPath: true,
+        autoAligning: false
+      };
+
+      // =========================================================
+      // 3. Three.js Scene Setup
+      // =========================================================
+      const wrap = document.getElementById('canvas-wrap');
+      const scene = new THREE.Scene();
+      scene.background = new THREE.Color(0x0b0e14);
+      scene.fog = new THREE.FogExp2(0x0c1018, 0.014);
+
+      const camera = new THREE.PerspectiveCamera(
+        52,
+        window.innerWidth / window.innerHeight,
+        0.1,
+        260
+      );
+
+      const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.15;
+      wrap.appendChild(renderer.domElement);
+
+      // Lighting
+      const hemiLight = new THREE.HemisphereLight(0xdbeafe, 0x1e2430, 0.9);
+      scene.add(hemiLight);
+
+      const sunLight = new THREE.DirectionalLight(0xf1f5f9, 1.4);
+      sunLight.position.set(24, 38, 18);
+      scene.add(sunLight);
+
+      // =========================================================
+      // 4. Railway Station ("Weichering"-style) Geometry
+      // =========================================================
+      const stationGroup = new THREE.Group();
+      scene.add(stationGroup);
+
+      // Ground / ballast
+      const groundMat = new THREE.MeshStandardMaterial({ color: 0x3b3f46, roughness: 0.95 });
+      const ground = new THREE.Mesh(new THREE.PlaneGeometry(140, 120), groundMat);
+      ground.rotation.x = -Math.PI / 2;
+      ground.position.y = -0.25;
+      stationGroup.add(ground);
+
+      // Platform
+      const platMat = new THREE.MeshStandardMaterial({ color: 0x6b7280, roughness: 0.85 });
+      const platform = new THREE.Mesh(new THREE.BoxGeometry(56, 0.45, 5.2), platMat);
+      platform.position.set(0, -0.02, 5.6);
+      stationGroup.add(platform);
+
+      // Platform edge tactile strip
+      const stripMat = new THREE.MeshStandardMaterial({ color: 0xd1d5db, roughness: 0.7 });
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(56, 0.06, 0.4), stripMat);
+      strip.position.set(0, 0.21, 3.25);
+      stationGroup.add(strip);
+
+      // Two railway tracks (rails + sleepers)
+      const railMat = new THREE.MeshStandardMaterial({ color: 0x9ca3af, metalness: 0.8, roughness: 0.3 });
+      const sleeperMat = new THREE.MeshStandardMaterial({ color: 0x2b2623, roughness: 0.95 });
+
+      const trackZPositions = [-4.5, 0.5];
+      trackZPositions.forEach((tz) => {
+        [-0.72, 0.72].forEach((offset) => {
+          const rail = new THREE.Mesh(new THREE.BoxGeometry(110, 0.16, 0.12), railMat);
+          rail.position.set(0, -0.08, tz + offset);
+          stationGroup.add(rail);
+        });
+        for (let x = -50; x <= 50; x += 1.4) {
+          const sleeper = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.12, 2.2), sleeperMat);
+          sleeper.position.set(x, -0.18, tz);
+          stationGroup.add(sleeper);
+        }
+      });
+
+      // Main Station Building (Weichering style)
+      const buildingGroup = new THREE.Group();
+      buildingGroup.position.set(-2, 0, 11.8);
+      stationGroup.add(buildingGroup);
+
+      const wallMat = new THREE.MeshStandardMaterial({ color: 0xc9c5b8, roughness: 0.88 });
+      const mainBody = new THREE.Mesh(new THREE.BoxGeometry(24, 7.2, 6.8), wallMat);
+      mainBody.position.y = 3.6;
+      buildingGroup.add(mainBody);
+
+      const roofMat = new THREE.MeshStandardMaterial({ color: 0x3f434a, roughness: 0.9 });
+      const roof = new THREE.Mesh(new THREE.ConeGeometry(18.5, 3.2, 4), roofMat);
+      roof.rotation.y = Math.PI / 4;
+      roof.scale.set(1.18, 1, 0.45);
+      roof.position.y = 8.7;
+      buildingGroup.add(roof);
+
+      // Windows & glowing night interior
+      const windowMat = new THREE.MeshStandardMaterial({
+        color: 0x263238,
+        emissive: 0xffb74d,
+        emissiveIntensity: 0.25,
+        roughness: 0.2
+      });
+      for (let row = 0; row < 2; row++) {
+        for (let col = -4; col <= 4; col++) {
+          const win = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.5, 0.18), windowMat);
+          win.position.set(col * 2.3, 2.2 + row * 3.1, -3.42);
+          buildingGroup.add(win);
+        }
+      }
+
+      // Blue "Weichering" sign board
+      const signMat = new THREE.MeshStandardMaterial({
+        color: 0x1d4ed8,
+        emissive: 0x1e40af,
+        emissiveIntensity: 0.4
+      });
+      const signBoard = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.7, 0.25), signMat);
+      signBoard.position.set(13.5, 4.2, -5.2);
+      stationGroup.add(signBoard);
+
+      // Platform Lamps + Volumetric Glow Sprites
+      function createGlowTexture(innerColor, outerColor) {
+        const c = document.createElement('canvas');
+        c.width = 128;
+        c.height = 128;
+        const ctx = c.getContext('2d');
+        const g = ctx.createRadialGradient(64, 64, 2, 64, 64, 64);
+        g.addColorStop(0, innerColor);
+        g.addColorStop(0.35, outerColor);
+        g.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, 128, 128);
+        return new THREE.CanvasTexture(c);
+      }
+
+      const amberGlowTex = createGlowTexture('rgba(255,235,180,1)', 'rgba(255,170,40,0.42)');
+      const coolGlowTex = createGlowTexture('rgba(235,248,255,1)', 'rgba(130,200,255,0.38)');
+
+      const lampDefs = [
+        { x: -16, z: 4.5, type: 'amber' },
+        { x: -2,  z: 4.5, type: 'amber' },
+        { x: 12,  z: 4.5, type: 'cool' },
+        { x: 24,  z: 4.5, type: 'cool' },
+        { x: -26, z: -3.2, type: 'amber' }
+      ];
+
+      const lampSprites = [];
+      const lampLights = [];
+      const poleMat = new THREE.MeshStandardMaterial({ color: 0x1f2937, metalness: 0.7, roughness: 0.4 });
+
+      lampDefs.forEach((ld) => {
+        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.16, 6.8, 8), poleMat);
+        pole.position.set(ld.x, 3.4, ld.z);
+        stationGroup.add(pole);
+
+        const isAmber = ld.type === 'amber';
+        const bulb = new THREE.Mesh(
+          new THREE.SphereGeometry(0.32, 10, 10),
+          new THREE.MeshBasicMaterial({ color: isAmber ? 0xffcc66 : 0xdbeafe })
+        );
+        bulb.position.set(ld.x, 6.85, ld.z);
+        stationGroup.add(bulb);
+
+        const sprite = new THREE.Sprite(
+          new THREE.SpriteMaterial({
+            map: isAmber ? amberGlowTex : coolGlowTex,
+            transparent: true,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+            opacity: 0.85
+          })
+        );
+        sprite.position.set(ld.x, 6.85, ld.z);
+        sprite.scale.set(11, 11, 1);
+        stationGroup.add(sprite);
+        lampSprites.push(sprite);
+
+        const pt = new THREE.PointLight(isAmber ? 0xffaa38 : 0x93c5fd, 2.2, 24, 1.6);
+        pt.position.set(ld.x, 6.4, ld.z);
+        stationGroup.add(pt);
+        lampLights.push(pt);
+      });
+
+      // =========================================================
+      // 5. Camera Trajectory Spline & Frustum (SfM Tracking)
+      // =========================================================
+      const pathPoints = [
+        new THREE.Vector3(-24, 2.4, -2.5),
+        new THREE.Vector3(-14, 2.8, -1.8),
+        new THREE.Vector3(-4,  3.2, -1.2),
+        new THREE.Vector3(8,   3.0, -0.8),
+        new THREE.Vector3(20,  2.6, -1.5),
+        new THREE.Vector3(28,  4.2, 2.5)
+      ];
+      const camCurve = new THREE.CatmullRomCurve3(pathPoints);
+
+      const pathGeometry = new THREE.BufferGeometry().setFromPoints(camCurve.getPoints(120));
+      const pathLine = new THREE.Line(
+        pathGeometry,
+        new THREE.LineBasicMaterial({ color: 0xf5b935, transparent: true, opacity: 0.85 })
+      );
+      scene.add(pathLine);
+
+      // Camera Frustum Wireframe
+      const frustumGeom = new THREE.EdgesGeometry(new THREE.ConeGeometry(1.1, 2.0, 4));
+      const frustumMesh = new THREE.LineSegments(
+        frustumGeom,
+        new THREE.LineBasicMaterial({ color: 0x67d4ff })
+      );
+      frustumMesh.rotation.x = Math.PI / 2;
+      const frustumHolder = new THREE.Group();
+      frustumHolder.add(frustumMesh);
+      scene.add(frustumHolder);
+
+      // =========================================================
+      // 6. Sparse SfM Feature Points & Dual Gaussian Splat Clouds
+      // =========================================================
+      function createSplatTexture() {
+        const c = document.createElement('canvas');
+        c.width = 64;
+        c.height = 64;
+        const ctx = c.getContext('2d');
+        const g = ctx.createRadialGradient(32, 32, 1, 32, 32, 32);
+        g.addColorStop(0, 'rgba(255,255,255,1)');
+        g.addColorStop(0.45, 'rgba(255,255,255,0.55)');
+        g.addColorStop(1, 'rgba(255,255,255,0)');
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, 64, 64);
+        return new THREE.CanvasTexture(c);
+      }
+
+      const splatTex = createSplatTexture();
+
+      // Deterministic PRNG for repeatable 3D point clouds
+      function mulberry32(seed) {
+        let a = seed >>> 0;
+        return function () {
+          a |= 0;
+          a = (a + 0x6d2b79f5) | 0;
+          let t = Math.imul(a ^ (a >>> 15), 1 | a);
+          t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+      }
+
+      const rng = mulberry32(20261224);
+
+      function buildStationPointCloud(count, isNight) {
+        const positions = new Float32Array(count * 3);
+        const colors = new Float32Array(count * 3);
+
+        for (let i = 0; i < count; i++) {
+          let x, y, z, r, g, b;
+          const pick = rng();
+
+          if (pick < 0.34) {
+            // Building facade & roof
+            x = -14 + (rng() - 0.5) * 25;
+            y = 0.2 + rng() * 9.5;
+            z = 8.4 + rng() * 6.8;
+            if (isNight) {
+              const nearWin = Math.abs((x % 2.3)) < 0.55 && y > 1.3 && y < 6.4;
+              r = nearWin ? 1.0 : 0.22;
+              g = nearWin ? 0.72 : 0.25;
+              b = nearWin ? 0.35 : 0.34;
+            } else {
+              r = 0.72 + rng() * 0.16;
+              g = 0.71 + rng() * 0.15;
+              b = 0.67 + rng() * 0.14;
+            }
+          } else if (pick < 0.66) {
+            // Tracks & ballast corridor
+            x = (rng() - 0.5) * 66;
+            y = -0.25 + rng() * 0.5;
+            z = -10 + rng() * 17;
+            if (isNight) {
+              const glowBias = Math.exp(-Math.pow((x + 4) / 14, 2));
+              r = 0.22 + glowBias * 0.55;
+              g = 0.26 + glowBias * 0.35;
+              b = 0.38;
+            } else {
+              r = 0.44 + rng() * 0.18;
+              g = 0.46 + rng() * 0.16;
+              b = 0.49 + rng() * 0.15;
+            }
+          } else if (pick < 0.88) {
+            // Platform & surrounding trees
+            x = (rng() - 0.5) * 68;
+            y = rng() * 12;
+            z = (rng() - 0.5) * 28;
+            if (isNight) {
+              r = 0.14 + rng() * 0.18;
+              g = 0.2 + rng() * 0.2;
+              b = 0.28 + rng() * 0.18;
+            } else {
+              r = 0.38 + rng() * 0.22;
+              g = 0.46 + rng() * 0.2;
+              b = 0.42 + rng() * 0.16;
+            }
+          } else {
+            // Lamp halos & night beacons
+            const ld = lampDefs[Math.floor(rng() * lampDefs.length)];
+            const rad = rng() * 3.2;
+            const theta = rng() * Math.PI * 2;
+            const phi = rng() * Math.PI;
+            x = ld.x + rad * Math.sin(phi) * Math.cos(theta);
+            y = 6.8 + rad * Math.cos(phi) * 0.6;
+            z = ld.z + rad * Math.sin(phi) * Math.sin(theta);
+            if (ld.type === 'amber') {
+              r = 1.0; g = 0.72; b = 0.24;
+            } else {
+              r = 0.62; g = 0.85; b = 1.0;
+            }
+          }
+
+          positions[i * 3] = x;
+          positions[i * 3 + 1] = y;
+          positions[i * 3 + 2] = z;
+
+          colors[i * 3] = r;
+          colors[i * 3 + 1] = g;
+          colors[i * 3 + 2] = b;
+        }
+
+        const geom = new THREE.BufferGeometry();
+        geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+        geom.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+        return geom;
+      }
+
+      const SPLAT_COUNT = 14000;
+      const dayGeom = buildStationPointCloud(SPLAT_COUNT, false);
+      const nightGeom = buildStationPointCloud(SPLAT_COUNT, true);
+
+      const dayMat = new THREE.PointsMaterial({
+        size: 0.36,
+        map: splatTex,
+        vertexColors: true,
+        transparent: true,
+        opacity: 0.45,
+        depthWrite: false
+      });
+
+      const nightMat = new THREE.PointsMaterial({
+        size: 0.44,
+        map: splatTex,
+        vertexColors: true,
+        transparent: true,
+        opacity: 0.65,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      });
+
+      const daySplats = new THREE.Points(dayGeom, dayMat);
+      const nightSplats = new THREE.Points(nightGeom, nightMat);
+      scene.add(daySplats);
+      scene.add(nightSplats);
+
+      // Sparse SfM points (subset of dayGeom)
+      const sfmCount = 1600;
+      const sfmPos = new Float32Array(sfmCount * 3);
+      for (let i = 0; i < sfmCount; i++) {
+        const idx = Math.floor(rng() * SPLAT_COUNT) * 3;
+        sfmPos[i * 3] = dayGeom.attributes.position.array[idx];
+        sfmPos[i * 3 + 1] = dayGeom.attributes.position.array[idx + 1];
+        sfmPos[i * 3 + 2] = dayGeom.attributes.position.array[idx + 2];
+      }
+      const sfmGeom = new THREE.BufferGeometry();
+      sfmGeom.setAttribute('position', new THREE.BufferAttribute(sfmPos, 3));
+      const sfmPoints = new THREE.Points(
+        sfmGeom,
+        new THREE.PointsMaterial({ color: 0x67d4ff, size: 0.16, transparent: true, opacity: 0.85 })
+      );
+      scene.add(sfmPoints);
+
+      // =========================================================
+      // 7. Camera Orbit + Free Fly (WASD / Arrows / Touch Joystick)
+      // =========================================================
+      let yaw = -0.55;
+      let pitch = 0.22;
+      let radius = 32;
+      const target = new THREE.Vector3(0, 2.5, 4.5);
+
+      function updateOrbitCamera() {
+        const cx = target.x + radius * Math.cos(pitch) * Math.sin(yaw);
+        const cy = target.y + radius * Math.sin(pitch);
+        const cz = target.z + radius * Math.cos(pitch) * Math.cos(yaw);
+        camera.position.set(cx, cy, cz);
+        camera.lookAt(target);
+      }
+
+      function resetCamera() {
+        yaw = -0.55;
+        pitch = 0.22;
+        radius = 32;
+        target.set(0, 2.5, 4.5);
+        updateOrbitCamera();
+      }
+      resetCamera();
+
+      let isDragging = false;
+      let lastX = 0;
+      let lastY = 0;
+
+      renderer.domElement.addEventListener('pointerdown', (e) => {
+        isDragging = true;
+        lastX = e.clientX;
+        lastY = e.clientY;
+      });
+
+      window.addEventListener('pointermove', (e) => {
+        if (!isDragging) return;
+        const dx = e.clientX - lastX;
+        const dy = e.clientY - lastY;
+        lastX = e.clientX;
+        lastY = e.clientY;
+
+        yaw -= dx * 0.0055;
+        pitch = Math.max(-0.35, Math.min(1.25, pitch + dy * 0.0055));
+        updateOrbitCamera();
+      });
+
+      window.addEventListener('pointerup', () => {
+        isDragging = false;
+      });
+
+      renderer.domElement.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        radius = Math.max(8, Math.min(72, radius + e.deltaY * 0.025));
+        updateOrbitCamera();
+      }, { passive: false });
+
+      const keys = {};
+      window.addEventListener('keydown', (e) => { keys[e.code] = true; });
+      window.addEventListener('keyup', (e) => { keys[e.code] = false; });
+
+      // Mobile Virtual Joystick
+      const joyZone = document.getElementById('joystick-zone');
+      const joyKnob = document.getElementById('joystick-knob');
+      let joyActive = false;
+      let joyVec = { x: 0, y: 0 };
+
+      joyZone.addEventListener('touchstart', (e) => {
+        e.stopPropagation();
+        joyActive = true;
+      }, { passive: false });
+
+      joyZone.addEventListener('touchmove', (e) => {
+        e.stopPropagation();
+        if (!joyActive) return;
+        const t = e.touches[0];
+        const rect = joyZone.getBoundingClientRect();
+        const cx = rect.left + rect.width / 2;
+        const cy = rect.top + rect.height / 2;
+        let dx = t.clientX - cx;
+        let dy = t.clientY - cy;
+        const maxR = 34;
+        const dist = Math.hypot(dx, dy);
+        if (dist > maxR) {
+          dx = (dx / dist) * maxR;
+          dy = (dy / dist) * maxR;
+        }
+        joyKnob.style.transform = `translate(${dx}px, ${dy}px)`;
+        joyVec.x = dx / maxR;
+        joyVec.y = dy / maxR;
+      }, { passive: false });
+
+      const endJoy = () => {
+        joyActive = false;
+        joyVec.x = 0;
+        joyVec.y = 0;
+        joyKnob.style.transform = 'translate(0px, 0px)';
+      };
+      joyZone.addEventListener('touchend', endJoy);
+      joyZone.addEventListener('touchcancel', endJoy);
+
+      // =========================================================
+      // 8. UI Bindings & Localization Sync
+      // =========================================================
+      const el = {
+        nightPill: document.getElementById('night-pill'),
+        nightIcon: document.getElementById('night-icon'),
+        exposureLabel: document.getElementById('exposure-label'),
+        modeLabel: document.getElementById('mode-label'),
+        fpsReadout: document.getElementById('fps-readout'),
+        splatReadout: document.getElementById('splat-readout'),
+        orbitBtn: document.getElementById('orbit-btn'),
+        langBtn: document.getElementById('lang-btn'),
+        inspector: document.getElementById('inspector'),
+        inspectorToggle: document.getElementById('inspector-toggle'),
+        resetCamBtn: document.getElementById('reset-cam-btn'),
+        sliderTracking: document.getElementById('slider-tracking'),
+        sliderIters: document.getElementById('slider-iters'),
+        sliderAlign: document.getElementById('slider-align'),
+        sliderMorph: document.getElementById('slider-morph'),
+        valTracking: document.getElementById('val-tracking'),
+        valIters: document.getElementById('val-iters'),
+        valAlign: document.getElementById('val-align'),
+        valMorph: document.getElementById('val-morph'),
+        autoAlignBtn: document.getElementById('auto-align-btn'),
+        misalignBtn: document.getElementById('misalign-btn'),
+        togMesh: document.getElementById('tog-mesh'),
+        togSplats: document.getElementById('tog-splats'),
+        togSfm: document.getElementById('tog-sfm'),
+        togPath: document.getElementById('tog-path'),
+        statusBanner: document.getElementById('status-banner'),
+        panelTitle: document.getElementById('panel-title'),
+        panelSub: document.getElementById('panel-sub'),
+        lblTracking: document.getElementById('lbl-tracking'),
+        lblIters: document.getElementById('lbl-iters'),
+        lblAlign: document.getElementById('lbl-align'),
+        lblMorph: document.getElementById('lbl-morph'),
+        lblMesh: document.getElementById('lbl-mesh'),
+        lblSplats: document.getElementById('lbl-splats'),
+        lblSfm: document.getElementById('lbl-sfm'),
+        lblPath: document.getElementById('lbl-path')
+      };
+
+      function applyLanguage() {
+        const t = I18N[lang];
+        el.panelTitle.textContent = t.panelTitle;
+        el.panelSub.textContent = t.panelSub;
+        el.resetCamBtn.textContent = t.resetCam;
+        el.lblTracking.textContent = t.tracking;
+        el.lblIters.textContent = t.iters;
+        el.lblAlign.textContent = t.align;
+        el.autoAlignBtn.textContent = t.autoAlign;
+        el.misalignBtn.textContent = t.misalign;
+        el.lblMorph.textContent = t.morph;
+        el.lblMesh.textContent = t.mesh;
+        el.lblSplats.textContent = t.splats;
+        el.lblSfm.textContent = t.sfm;
+        el.lblPath.textContent = t.path;
+        el.orbitBtn.textContent = state.orbitEnabled ? t.orbitOn : t.orbitOff;
+        el.langBtn.textContent = lang === 'pt' ? 'EN' : 'PT';
+      }
+
+      function setStage(stageName) {
+        state.stage = stageName;
+        document.querySelectorAll('.stage-btn').forEach((btn) => {
+          const active = btn.dataset.stage === stageName;
+          btn.className = active
+            ? 'stage-btn px-3 py-1 rounded-full text-[11px] font-semibold transition bg-amber-400 text-slate-950'
+            : 'stage-btn px-3 py-1 rounded-full text-[11px] font-medium transition text-slate-300 hover:text-white';
+        });
+
+        if (stageName === 'tracking') {
+          state.showSfm = true;
+          el.togSfm.checked = true;
+        } else if (stageName === 'training') {
+          state.showSplats = true;
+          el.togSplats.checked = true;
+        } else if (stageName === 'alignment') {
+          if (state.offset < 12) {
+            state.targetOffset = 58;
+            state.autoAligning = false;
+          }
+        }
+      }
+
+      document.querySelectorAll('.stage-btn').forEach((btn) => {
+        btn.addEventListener('click', () => setStage(btn.dataset.stage));
+      });
+
+      el.nightPill.addEventListener('click', () => {
+        state.morph = state.morph > 0.5 ? 0 : 1;
+        el.sliderMorph.value = Math.round(state.morph * 100);
+      });
+
+      el.orbitBtn.addEventListener('click', () => {
+        state.orbitEnabled = !state.orbitEnabled;
+        applyLanguage();
+      });
+
+      el.langBtn.addEventListener('click', () => {
+        lang = lang === 'pt' ? 'en' : 'pt';
+        applyLanguage();
+      });
+
+      el.inspectorToggle.addEventListener('click', () => {
+        el.inspector.classList.toggle('hidden');
+      });
+
+      el.resetCamBtn.addEventListener('click', resetCamera);
+
+      el.sliderTracking.addEventListener('input', (e) => {
+        state.trackFrame = Number(e.target.value);
+      });
+
+      el.sliderIters.addEventListener('input', (e) => {
+        state.iterations = Number(e.target.value);
+      });
+
+      el.sliderAlign.addEventListener('input', (e) => {
+        state.autoAligning = false;
+        state.offset = Number(e.target.value);
+        state.targetOffset = state.offset;
+      });
+
+      el.sliderMorph.addEventListener('input', (e) => {
+        state.morph = Number(e.target.value) / 100;
+      });
+
+      el.autoAlignBtn.addEventListener('click', () => {
+        state.autoAligning = true;
+        state.targetOffset = 0;
+        el.autoAlignBtn.classList.add('align-flash');
+        setTimeout(() => el.autoAlignBtn.classList.remove('align-flash'), 800);
+      });
+
+      el.misalignBtn.addEventListener('click', () => {
+        state.autoAligning = false;
+        state.targetOffset = 72;
+      });
+
+      el.togMesh.addEventListener('change', (e) => { state.showMesh = e.target.checked; });
+      el.togSplats.addEventListener('change', (e) => { state.showSplats = e.target.checked; });
+      el.togSfm.addEventListener('change', (e) => { state.showSfm = e.target.checked; });
+      el.togPath.addEventListener('change', (e) => { state.showPath = e.target.checked; });
+
+      applyLanguage();
+
+      // =========================================================
+      // 9. Resize Handling
+      // =========================================================
+      window.addEventListener('resize', () => {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+      });
+
+      // =========================================================
+      // 10. Main Render Loop
+      // =========================================================
+      let lastTime = performance.now();
+      let fpsAccum = 0;
+      let fpsFrames = 0;
+      let elapsed = 0;
+
+      function animate(now) {
+        requestAnimationFrame(animate);
+
+        const dt = Math.min((now - lastTime) / 1000, 0.05);
+        lastTime = now;
+        elapsed += dt;
+
+        // FPS readout
+        fpsAccum += dt;
+        fpsFrames++;
+        if (fpsAccum >= 0.5) {
+          const fps = Math.round(fpsFrames / fpsAccum);
+          el.fpsReadout.textContent = `${fps} FPS`;
+          fpsAccum = 0;
+          fpsFrames = 0;
+        }
+
+        // Smooth ICP alignment animation
+        if (Math.abs(state.targetOffset - state.offset) > 0.15) {
+          state.offset += (state.targetOffset - state.offset) * Math.min(1, dt * 6.5);
+          el.sliderAlign.value = state.offset.toFixed(1);
+        } else {
+          state.offset = state.targetOffset;
+          state.autoAligning = false;
+        }
+
+        // Keyboard / Joystick free movement
+        const moveSpeed = 14 * dt;
+        const forward = new THREE.Vector3();
+        camera.getWorldDirection(forward);
+        forward.y = 0;
+        forward.normalize();
+        const right = new THREE.Vector3().crossVectors(forward, camera.up).normalize();
+
+        let moved = false;
+        if (keys['KeyW'] || keys['ArrowUp']) { target.addScaledVector(forward, moveSpeed); moved = true; }
+        if (keys['KeyS'] || keys['ArrowDown']) { target.addScaledVector(forward, -moveSpeed); moved = true; }
+        if (keys['KeyD'] || keys['ArrowRight']) { target.addScaledVector(right, moveSpeed); moved = true; }
+        if (keys['KeyA'] || keys['ArrowLeft']) { target.addScaledVector(right, -moveSpeed); moved = true; }
+        if (Math.abs(joyVec.x) > 0.04 || Math.abs(joyVec.y) > 0.04) {
+          target.addScaledVector(right, joyVec.x * moveSpeed);
+          target.addScaledVector(forward, -joyVec.y * moveSpeed);
+          moved = true;
+        }
+
+        if (state.orbitEnabled && !isDragging) {
+          yaw += dt * 0.16;
+          moved = true;
+        }
+        if (moved) updateOrbitCamera();
+
+        // Update Camera Frustum along spline based on tracking frame
+        const trackNorm = (state.trackFrame - 21) / (826 - 21);
+        const pos = camCurve.getPointAt(Math.max(0, Math.min(1, trackNorm)));
+        const lookAtPos = camCurve.getPointAt(Math.max(0, Math.min(1, trackNorm + 0.04)));
+        frustumHolder.position.copy(pos);
+        frustumHolder.lookAt(lookAtPos);
+
+        // Iterations factor (0 -> 47,700)
+        const iterFactor = Math.max(0.05, state.iterations / 47700);
+        const m = state.morph; // 0 = Day, 1 = Night
+
+        // ICP offset applied to Night splat cloud
+        const offsetMeters = (state.offset / 100) * 4.5;
+        nightSplats.position.set(offsetMeters, offsetMeters * 0.25, -offsetMeters * 0.35);
+
+        // Visibility & opacity
+        stationGroup.visible = state.showMesh;
+        sfmPoints.visible = state.showSfm;
+        pathLine.visible = state.showPath;
+        frustumHolder.visible = state.showPath;
+
+        daySplats.visible = state.showSplats;
+        nightSplats.visible = state.showSplats;
+
+        dayMat.opacity = (1 - m * 0.72) * iterFactor * 0.62;
+        nightMat.opacity = (0.12 + m * 0.78) * iterFactor * 0.78;
+        sfmPoints.material.opacity = state.stage === 'tracking' ? 0.95 : 0.38;
+
+        // Environment lighting morph (Day overcast -> Night station lights)
+        const dayBg = new THREE.Color(0x9aa4b2);
+        const nightBg = new THREE.Color(0x07090f);
+        const curBg = dayBg.clone().lerp(nightBg, m);
+        scene.background.copy(curBg);
+        scene.fog.color.copy(curBg);
+
+        sunLight.intensity = 1.65 * (1 - m * 0.88);
+        hemiLight.intensity = 1.05 * (1 - m * 0.72);
+        windowMat.emissiveIntensity = 0.15 + m * 1.45;
+        signBoard.material.emissiveIntensity = 0.25 + m * 1.1;
+
+        lampLights.forEach((pt) => { pt.intensity = 0.3 + m * 3.4; });
+        lampSprites.forEach((sp, idx) => {
+          sp.material.opacity = 0.15 + m * 0.85;
+          const pulse = 1 + Math.sin(elapsed * 2.2 + idx) * 0.05;
+          sp.scale.set(11 * pulse, 11 * pulse, 1);
+        });
+
+        // HUD updates
+        const t = I18N[lang];
+        const exposureSec = Math.round(4 + m * 5); // 4s -> 9s like video
+        el.exposureLabel.textContent = `${exposureSec}s`;
+        el.modeLabel.textContent = m > 0.5 ? t.night : t.day;
+        el.nightIcon.textContent = m > 0.5 ? '☾' : '☀';
+
+        el.valTracking.textContent = `${state.trackFrame} / 826`;
+        el.valIters.textContent = state.iterations.toLocaleString();
+        el.valAlign.textContent = `${offsetMeters.toFixed(2)}m`;
+        el.valMorph.textContent = `${Math.round(m * 100)}%`;
+
+        const activeSplats = state.showSplats ? Math.round(SPLAT_COUNT * 2 * iterFactor) : 0;
+        el.splatReadout.textContent = `${activeSplats.toLocaleString()} SPLATS`;
+
+        const rmse = (0.012 + (state.offset / 100) * 1.84).toFixed(3);
+        el.statusBanner.textContent = state.offset < 2
+          ? t.alignedMsg(rmse)
+          : t.misalignedMsg(rmse, offsetMeters.toFixed(2));
+
+        renderer.render(scene, camera);
+      }
+
+      requestAnimationFrame(animate);
+    })();
+  </script>
+</body>
+</html>

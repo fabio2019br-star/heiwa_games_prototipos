@@ -1,0 +1,930 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Simulador 3D • Docagem Robô de Segurança Spot</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap');
+
+    * {
+      box-sizing: border-box;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      background: #0d1015;
+      color: #f4f4f6;
+    }
+
+    .font-mono {
+      font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+    }
+
+    #canvas-host {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      cursor: grab;
+    }
+
+    canvas:active {
+      cursor: grabbing;
+    }
+
+    .glass {
+      background: rgba(14, 18, 25, 0.78);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.48);
+    }
+
+    .mode-btn.active {
+      background: linear-gradient(135deg, #0284c7, #0369a1);
+      color: #ffffff;
+      border-color: rgba(125, 211, 252, 0.55);
+    }
+
+    .cam-btn.active {
+      background: rgba(56, 189, 248, 0.25);
+      border-color: rgba(125, 211, 252, 0.55);
+      color: #ffffff;
+    }
+  </style>
+</head>
+<body>
+  <div id="canvas-host"></div>
+
+  <div id="fallback-overlay" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/90 p-5 text-center">
+    <div class="glass rounded-2xl max-w-md p-6">
+      <h2 class="text-base font-semibold text-white mb-2">Motor 3D indisponível</h2>
+      <p id="fallback-msg" class="text-xs text-zinc-300 leading-relaxed">
+        Não foi possível carregar o Three.js. Verifique a ligação à internet ou o bloqueio de rede e recarregue a página.
+      </p>
+    </div>
+  </div>
+
+  <header class="fixed top-2.5 left-2.5 right-2.5 z-20 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+    <div class="glass rounded-2xl px-3.5 py-2 pointer-events-auto flex items-center gap-2.5">
+      <span class="w-2.5 h-2.5 rounded-full bg-cyan-400"></span>
+      <div>
+        <h1 class="text-xs sm:text-sm font-semibold text-white leading-none">
+          Spot Segurança • Docagem 3D
+        </h1>
+        <p class="text-[10px] text-zinc-400 mt-0.5 hidden sm:block">
+          Arraste para orbitar • Roda para zoom • Nicho de madeira &amp; AprilTag
+        </p>
+      </div>
+    </div>
+
+    <div class="glass rounded-2xl p-1 pointer-events-auto flex flex-wrap items-center gap-1">
+      <button data-cam="niche" class="cam-btn active px-2.5 py-1.5 rounded-xl text-[11px] font-medium border border-transparent text-zinc-200">Nicho</button>
+      <button data-cam="closeup" class="cam-btn px-2.5 py-1.5 rounded-xl text-[11px] font-medium border border-transparent text-zinc-200">Doca</button>
+      <button data-cam="side" class="cam-btn px-2.5 py-1.5 rounded-xl text-[11px] font-medium border border-transparent text-zinc-200">Perfil</button>
+      <button data-cam="overview" class="cam-btn px-2.5 py-1.5 rounded-xl text-[11px] font-medium border border-transparent text-zinc-200">Geral</button>
+      <button id="btn-play" class="px-2.5 py-1.5 rounded-xl text-[11px] font-medium bg-white/10 hover:bg-white/20 text-white">Pausar</button>
+      <button id="btn-export" class="px-2.5 py-1.5 rounded-xl text-[11px] font-medium bg-sky-600/85 hover:bg-sky-600 text-white">Exportar HTML</button>
+      <button id="btn-toggle-panel" class="px-3 py-1.5 rounded-xl text-[11px] font-medium bg-amber-500/85 hover:bg-amber-500 text-zinc-950 font-semibold">
+        Painel: Fechado
+      </button>
+    </div>
+  </header>
+
+  <div id="charge-toast" class="fixed top-16 left-1/2 -translate-x-1/2 z-20 glass rounded-2xl px-4 py-2 border border-cyan-400/45 flex items-center gap-3 pointer-events-none opacity-0 transition-opacity duration-300">
+    <span class="w-2.5 h-2.5 rounded-full bg-cyan-400 animate-pulse"></span>
+    <div class="text-xs">
+      <div class="font-semibold text-cyan-200">A iniciar carregamento...</div>
+      <div class="font-mono text-[10px] text-zinc-300">00:10 • DOCAGEM ATIVA • Contatos acoplados</div>
+    </div>
+  </div>
+
+  <aside id="side-panel" class="fixed top-16 right-2.5 bottom-12 z-20 w-80 max-w-[calc(100vw-1.25rem)] glass rounded-2xl p-3.5 pointer-events-auto hidden flex-col overflow-y-auto space-y-3.5 text-xs">
+    <div>
+      <div class="text-[10px] uppercase tracking-wider text-zinc-400 font-semibold mb-1.5">Modos de Operação</div>
+      <div class="grid grid-cols-2 gap-1.5">
+        <button data-mode="docagem" class="mode-btn active px-2.5 py-2 rounded-xl border border-white/10 bg-white/5 text-[11px] font-medium text-left">
+          Docagem
+        </button>
+        <button data-mode="patrulha" class="mode-btn px-2.5 py-2 rounded-xl border border-white/10 bg-white/5 text-[11px] font-medium text-left">
+          Patrulha
+        </button>
+        <button data-mode="alerta" class="mode-btn px-2.5 py-2 rounded-xl border border-white/10 bg-white/5 text-[11px] font-medium text-left">
+          Alerta
+        </button>
+        <button data-mode="espera" class="mode-btn px-2.5 py-2 rounded-xl border border-white/10 bg-white/5 text-[11px] font-medium text-left">
+          Espera
+        </button>
+      </div>
+      <button id="btn-sensors" class="mt-1.5 w-full px-2.5 py-2 rounded-xl border border-cyan-400/35 bg-cyan-500/15 text-cyan-200 text-[11px] font-medium text-left">
+        Camada LiDAR: ON
+      </button>
+    </div>
+
+    <div class="pt-2 border-t border-white/10 space-y-2">
+      <div class="text-[10px] uppercase tracking-wider text-cyan-300 font-semibold">Sequência de Docagem</div>
+      <div class="grid grid-cols-2 gap-1.5">
+        <button data-phase="0" class="phase-jump py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-[10px]">1. Aproximação</button>
+        <button data-phase="1" class="phase-jump py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-[10px]">2. Alinhar Tag</button>
+        <button data-phase="2" class="phase-jump py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-[10px]">3. Encaixe</button>
+        <button data-phase="3" class="phase-jump py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-[10px]">4. Carregamento</button>
+      </div>
+    </div>
+
+    <div class="pt-2 border-t border-white/10 space-y-2">
+      <div class="flex justify-between text-[11px]">
+        <span class="text-zinc-300">Bateria</span>
+        <span id="panel-battery" class="font-mono text-emerald-300">74%</span>
+      </div>
+      <div class="w-full h-2.5 rounded-full bg-white/10 overflow-hidden">
+        <div id="battery-bar" class="h-full bg-gradient-to-r from-amber-400 via-cyan-400 to-emerald-400 transition-all duration-200" style="width: 74%"></div>
+      </div>
+
+      <div class="grid grid-cols-2 gap-2 pt-1 font-mono text-[11px]">
+        <div class="bg-black/40 rounded-xl p-2 border border-white/5">
+          <div class="text-[9px] text-zinc-400">Dist. AprilTag</div>
+          <div id="panel-dist" class="text-sky-300">1.45 m</div>
+        </div>
+        <div class="bg-black/40 rounded-xl p-2 border border-white/5">
+          <div class="text-[9px] text-zinc-400">Fase Ativa</div>
+          <div id="panel-phase" class="text-amber-300 truncate">Aproximação</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="pt-2 border-t border-white/10">
+      <div class="text-[10px] uppercase tracking-wider text-zinc-400 font-semibold mb-1.5">Estado das Juntas (IK)</div>
+      <div id="joints-grid" class="grid grid-cols-2 gap-1.5 font-mono text-[10px]"></div>
+    </div>
+  </aside>
+
+  <footer class="fixed bottom-2.5 left-2.5 z-20 glass rounded-2xl px-3.5 py-1.5 text-[11px] flex flex-wrap items-center gap-3 pointer-events-auto">
+    <span class="text-zinc-400">Modo: <strong id="hud-mode" class="text-white">Docagem</strong></span>
+    <span class="text-zinc-400">Fase: <strong id="hud-phase" class="text-cyan-300">Aproximação</strong></span>
+    <span class="text-zinc-400">Tag: <strong id="hud-dist" class="font-mono text-white">1.45 m</strong></span>
+    <span class="text-zinc-400">Bat: <strong id="hud-bat" class="font-mono text-emerald-300">74%</strong></span>
+  </footer>
+
+  <script type="module">
+    const host = document.getElementById('canvas-host');
+    const fallbackOverlay = document.getElementById('fallback-overlay');
+    const fallbackMsg = document.getElementById('fallback-msg');
+
+    function showFallback(msg) {
+      fallbackMsg.textContent = msg;
+      fallbackOverlay.classList.remove('hidden');
+      fallbackOverlay.classList.add('flex');
+    }
+
+    async function loadThreeSafe() {
+      if (window.THREE) return window.THREE;
+      const timeoutMs = 4500;
+      try {
+        await new Promise((resolve, reject) => {
+          const timer = setTimeout(() => reject(new Error('Tempo limite excedido ao carregar Three.js.')), timeoutMs);
+          const s = document.createElement('script');
+          s.src = 'https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js';
+          s.async = true;
+          s.onload = () => { clearTimeout(timer); resolve(); };
+          s.onerror = () => { clearTimeout(timer); reject(new Error('Falha CDN')); };
+          document.head.appendChild(s);
+        });
+        if (window.THREE) return window.THREE;
+      } catch (_) {}
+
+      const mod = await Promise.race([
+        import('https://unpkg.com/three@0.128.0/build/three.module.js'),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('Sem ligação ao motor 3D.')), timeoutMs))
+      ]);
+      return mod;
+    }
+
+    try {
+      const THREE = await loadThreeSafe();
+      startSpotSimulator(THREE);
+    } catch (err) {
+      showFallback(err && err.message ? err.message : 'Sem ligação ao motor 3D.');
+    }
+
+    function startSpotSimulator(THREE) {
+      const COXA_LEN = 0.24;
+      const TIBIA_LEN = 0.26;
+      const DOCK_Z = -1.35;
+
+      const LEG_SPECS = [
+        { id: 'fl', x: 0.16, z: 0.34, side: 1, phase: 0 },
+        { id: 'fr', x: -0.16, z: 0.34, side: -1, phase: Math.PI },
+        { id: 'rl', x: 0.16, z: -0.34, side: 1, phase: Math.PI },
+        { id: 'rr', x: -0.16, z: -0.34, side: -1, phase: 0 }
+      ];
+
+      const PHASES = [
+        { name: 'Aproximação', duration: 3.4 },
+        { name: 'Alinhar AprilTag', duration: 2.6 },
+        { name: 'Agachar / Encaixe', duration: 2.8 },
+        { name: 'Carregamento', duration: 6.0 }
+      ];
+
+      const state = {
+        playing: true,
+        panelOpen: false,
+        mode: 'docagem', // 'docagem' | 'patrulha' | 'alerta' | 'espera'
+        sensorsOn: true,
+        phaseIndex: 0,
+        phaseTime: 0,
+        simTime: 0,
+        battery: 74.0,
+        charging: false,
+        posZ: 0.55,
+        posY: 0.50,
+        yaw: Math.PI,
+        pitch: 0,
+        roll: 0,
+        gaitPhase: 0,
+        joints: {
+          fl: { yaw: 0, hip: 0, knee: 0 },
+          fr: { yaw: 0, hip: 0, knee: 0 },
+          rl: { yaw: 0, hip: 0, knee: 0 },
+          rr: { yaw: 0, hip: 0, knee: 0 }
+        },
+        camTheta: 0.52,
+        camPhi: 1.24,
+        camDist: 3.55,
+        targetTheta: 0.52,
+        targetPhi: 1.24,
+        targetDist: 3.55
+      };
+
+      // Objetos reutilizáveis para evitar alocações por frame
+      const camTarget = new THREE.Vector3(0.45, 0.72, -1.15);
+      const targetCamTarget = new THREE.Vector3(0.45, 0.72, -1.15);
+      const bodyEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+
+      const scene = new THREE.Scene();
+      scene.background = new THREE.Color(0x11151d);
+      scene.fog = new THREE.FogExp2(0x11151d, 0.055);
+
+      const camera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.05, 45);
+      const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.08;
+      host.appendChild(renderer.domElement);
+
+      scene.add(new THREE.HemisphereLight(0xfffbeb, 0x334155, 0.95));
+      const keyLight = new THREE.DirectionalLight(0xfff3dc, 1.45);
+      keyLight.position.set(2.8, 4.4, 2.8);
+      keyLight.castShadow = true;
+      keyLight.shadow.mapSize.set(1024, 1024);
+      keyLight.shadow.bias = -0.0005;
+      scene.add(keyLight);
+
+      const chargeGlowLight = new THREE.PointLight(0x22d3ee, 0, 2.4);
+      chargeGlowLight.position.set(0, 0.25, DOCK_Z);
+      scene.add(chargeGlowLight);
+
+      function createWoodTexture() {
+        const c = document.createElement('canvas');
+        c.width = 256; c.height = 256;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#b48252';
+        ctx.fillRect(0, 0, 256, 256);
+        for (let y = 0; y < 256; y += 4) {
+          ctx.fillStyle = y % 8 === 0 ? 'rgba(72,42,18,0.16)' : 'rgba(245,212,175,0.08)';
+          ctx.fillRect(0, y, 256, 2);
+        }
+        const tex = new THREE.CanvasTexture(c);
+        tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+        return tex;
+      }
+
+      function createLabelTexture(text) {
+        const c = document.createElement('canvas');
+        c.width = 512; c.height = 96;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#a77749';
+        ctx.fillRect(0, 0, 512, 96);
+        ctx.fillStyle = '#241c15';
+        ctx.font = '600 26px Inter, sans-serif';
+        ctx.fillText(text, 18, 58);
+        return new THREE.CanvasTexture(c);
+      }
+
+      function createAprilTagTexture() {
+        const c = document.createElement('canvas');
+        c.width = 256; c.height = 256;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, 256, 256);
+        ctx.fillStyle = '#09090b';
+        ctx.fillRect(22, 22, 212, 212);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(48, 48, 160, 160);
+        const cells = [
+          [1,0,1,1,0],[0,1,1,0,1],[1,1,0,1,0],[0,0,1,1,1],[1,0,0,1,0]
+        ];
+        const cell = 32;
+        ctx.fillStyle = '#09090b';
+        for (let r = 0; r < 5; r++) {
+          for (let col = 0; col < 5; col++) {
+            if (cells[r][col]) ctx.fillRect(48 + col * cell, 48 + r * cell, cell, cell);
+          }
+        }
+        return new THREE.CanvasTexture(c);
+      }
+
+      const woodMat = new THREE.MeshStandardMaterial({ map: createWoodTexture(), roughness: 0.68, metalness: 0.04 });
+      const floorMat = new THREE.MeshStandardMaterial({ color: 0xc8ccd0, roughness: 0.36, metalness: 0.08 });
+
+      const floor = new THREE.Mesh(new THREE.PlaneGeometry(18, 18), floorMat);
+      floor.rotation.x = -Math.PI / 2;
+      floor.receiveShadow = true;
+      scene.add(floor);
+
+      const nicheGroup = new THREE.Group();
+      scene.add(nicheGroup);
+
+      const nicheCenters = [0, 1.92];
+      nicheCenters.forEach((cx) => {
+        const w = 1.85;
+        const back = new THREE.Mesh(new THREE.BoxGeometry(w, 2.55, 0.08), woodMat);
+        back.position.set(cx, 1.275, -2.25);
+        back.receiveShadow = true;
+        nicheGroup.add(back);
+
+        const top = new THREE.Mesh(new THREE.BoxGeometry(w, 0.14, 1.35), woodMat);
+        top.position.set(cx, 2.48, -1.62);
+        top.castShadow = true;
+        nicheGroup.add(top);
+
+        const leftWall = new THREE.Mesh(new THREE.BoxGeometry(0.08, 2.55, 1.35), woodMat);
+        leftWall.position.set(cx - w * 0.5, 1.275, -1.62);
+        leftWall.castShadow = true;
+        nicheGroup.add(leftWall);
+
+        const rightWall = new THREE.Mesh(new THREE.BoxGeometry(0.08, 2.55, 1.35), woodMat);
+        rightWall.position.set(cx + w * 0.5, 1.275, -1.62);
+        rightWall.castShadow = true;
+        nicheGroup.add(rightWall);
+
+        const ledStrip = new THREE.Mesh(
+          new THREE.BoxGeometry(w - 0.18, 0.025, 0.05),
+          new THREE.MeshBasicMaterial({ color: 0xffdf9e })
+        );
+        ledStrip.position.set(cx, 2.39, -1.04);
+        nicheGroup.add(ledStrip);
+
+        const signMat = new THREE.MeshBasicMaterial({ map: createLabelTexture('Módulo de Segurança + Spot') });
+        const sign = new THREE.Mesh(new THREE.PlaneGeometry(1.15, 0.21), signMat);
+        sign.position.set(cx - 0.28, 2.18, -0.94);
+        nicheGroup.add(sign);
+      });
+
+      const dockBase = new THREE.Mesh(
+        new THREE.BoxGeometry(0.76, 0.06, 1.18),
+        new THREE.MeshStandardMaterial({ color: 0x1e222a, roughness: 0.55, metalness: 0.6 })
+      );
+      dockBase.position.set(0, 0.03, DOCK_Z);
+      dockBase.receiveShadow = true;
+      scene.add(dockBase);
+
+      const dockContactMat = new THREE.MeshStandardMaterial({
+        color: 0xf59e0b,
+        emissive: 0x06b6d4,
+        emissiveIntensity: 0.4,
+        roughness: 0.25,
+        metalness: 0.9
+      });
+      for (const cx of [-0.14, 0.14]) {
+        const pad = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.025, 0.14), dockContactMat);
+        pad.position.set(cx, 0.068, DOCK_Z + 0.12);
+        scene.add(pad);
+      }
+
+      const aprilTag = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.38, 0.38),
+        new THREE.MeshBasicMaterial({ map: createAprilTagTexture() })
+      );
+      aprilTag.position.set(0, 0.52, -2.19);
+      scene.add(aprilTag);
+
+      const yellowArmorMat = new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.34, metalness: 0.18 });
+      const darkMat = new THREE.MeshStandardMaterial({ color: 0x171b22, roughness: 0.48, metalness: 0.62 });
+      const steelMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.25, metalness: 0.88 });
+      const cableMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.85, metalness: 0.1 });
+      const rubberMat = new THREE.MeshStandardMaterial({ color: 0x111318, roughness: 0.92, metalness: 0.04 });
+      const secBlueMat = new THREE.MeshStandardMaterial({ color: 0x1d4ed8, roughness: 0.35, metalness: 0.35 });
+      const lensMat = new THREE.MeshPhysicalMaterial({
+        color: 0x090d16,
+        roughness: 0.05,
+        metalness: 0.1,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.04
+      });
+      const frontLedMat = new THREE.MeshBasicMaterial({ color: 0x22d3ee });
+      const lidarLedMat = new THREE.MeshBasicMaterial({ color: 0x22d3ee });
+
+      function addHexBolt(parent, x, y, z, rotAxis = 'z') {
+        const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.014, 6), steelMat);
+        bolt.position.set(x, y, z);
+        if (rotAxis === 'x') bolt.rotation.x = Math.PI / 2;
+        if (rotAxis === 'z') bolt.rotation.z = Math.PI / 2;
+        parent.add(bolt);
+      }
+
+      function buildSpotRobot(isStowed) {
+        const root = new THREE.Group();
+        const body = new THREE.Group();
+        root.add(body);
+
+        const innerFrame = new THREE.Mesh(new THREE.BoxGeometry(0.40, 0.14, 0.88), darkMat);
+        innerFrame.castShadow = true;
+        body.add(innerFrame);
+
+        const armorUpper = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.065, 0.94), yellowArmorMat);
+        armorUpper.position.set(0, 0.088, 0);
+        armorUpper.castShadow = true;
+        body.add(armorUpper);
+
+        const armorSideL = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.09, 0.84), yellowArmorMat);
+        armorSideL.position.set(0.228, 0.01, 0);
+        body.add(armorSideL);
+
+        const armorSideR = armorSideL.clone();
+        armorSideR.position.x = -0.228;
+        body.add(armorSideR);
+
+        for (const zBolt of [-0.32, -0.1, 0.12, 0.32]) {
+          addHexBolt(body, 0.246, 0.045, zBolt, 'z');
+          addHexBolt(body, -0.246, 0.045, zBolt, 'z');
+        }
+
+        const grille = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.085, 0.04), darkMat);
+        grille.position.set(0, -0.025, 0.475);
+        body.add(grille);
+        for (let s = -3; s <= 3; s++) {
+          const slat = new THREE.Mesh(new THREE.BoxGeometry(0.31, 0.008, 0.05), steelMat);
+          slat.position.set(0, -0.025 + s * 0.011, 0.478);
+          body.add(slat);
+        }
+
+        for (const cx of [-0.14, 0.14]) {
+          const contact = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.024, 0.13), steelMat);
+          contact.position.set(cx, -0.082, 0.08);
+          body.add(contact);
+        }
+
+        const secMod = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.12, 0.76), darkMat);
+        secMod.position.set(0, 0.165, -0.02);
+        secMod.castShadow = true;
+        body.add(secMod);
+
+        const ptzDome = new THREE.Group();
+        ptzDome.position.set(0, 0.255, 0.23);
+        body.add(ptzDome);
+
+        const domeShell = new THREE.Mesh(new THREE.SphereGeometry(0.092, 18, 14, 0, Math.PI * 2, 0, Math.PI * 0.65), yellowArmorMat);
+        domeShell.castShadow = true;
+        ptzDome.add(domeShell);
+
+        for (const lx of [-0.036, 0.036]) {
+          const camLens = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.025, 14), lensMat);
+          camLens.rotation.x = Math.PI / 2;
+          camLens.position.set(lx, 0.01, 0.078);
+          ptzDome.add(camLens);
+        }
+
+        const lidarTurret = new THREE.Group();
+        lidarTurret.position.set(0, 0.255, -0.14);
+        body.add(lidarTurret);
+
+        const lidarCan = new THREE.Mesh(new THREE.CylinderGeometry(0.078, 0.078, 0.105, 20), steelMat);
+        lidarCan.castShadow = true;
+        lidarTurret.add(lidarCan);
+
+        const lidarBand = new THREE.Mesh(new THREE.CylinderGeometry(0.082, 0.082, 0.022, 20), lidarLedMat);
+        lidarTurret.add(lidarBand);
+
+        const frontLed = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.03, 0.022), frontLedMat);
+        frontLed.position.set(0, 0.032, 0.478);
+        body.add(frontLed);
+
+        const legs = {};
+        for (const spec of LEG_SPECS) {
+          const hipYaw = new THREE.Group();
+          hipYaw.position.set(spec.x, -0.03, spec.z);
+          body.add(hipYaw);
+
+          const actuator = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.056, 0.095, 18), darkMat);
+          actuator.rotation.z = Math.PI / 2;
+          actuator.castShadow = true;
+          hipYaw.add(actuator);
+
+          for (const sealOffset of [-0.032, 0.032]) {
+            const seal = new THREE.Mesh(new THREE.TorusGeometry(0.057, 0.005, 10, 20), steelMat);
+            seal.rotation.y = Math.PI / 2;
+            seal.position.x = sealOffset;
+            hipYaw.add(seal);
+          }
+
+          const cableCurve = new THREE.CatmullRomCurve3([
+            new THREE.Vector3(0, 0.02, 0),
+            new THREE.Vector3(spec.side * 0.05, 0.075, -spec.z * 0.14),
+            new THREE.Vector3(spec.side * 0.02, 0.095, -spec.z * 0.28)
+          ]);
+          const cable = new THREE.Mesh(new THREE.TubeGeometry(cableCurve, 10, 0.011, 8, false), cableMat);
+          hipYaw.add(cable);
+
+          const hipPitch = new THREE.Group();
+          hipYaw.add(hipPitch);
+
+          const coxaArmor = new THREE.Mesh(new THREE.BoxGeometry(0.102, COXA_LEN, 0.118), spec.id.startsWith('f') ? secBlueMat : yellowArmorMat);
+          coxaArmor.position.set(0, -COXA_LEN * 0.5, spec.side * 0.035);
+          coxaArmor.castShadow = true;
+          hipPitch.add(coxaArmor);
+
+          addHexBolt(hipPitch, 0.055, -0.04, spec.side * 0.035, 'z');
+          addHexBolt(hipPitch, -0.055, -0.04, spec.side * 0.035, 'z');
+
+          const kneePitch = new THREE.Group();
+          kneePitch.position.set(0, -COXA_LEN, spec.side * 0.035);
+          hipPitch.add(kneePitch);
+
+          const kneeJoint = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, 0.085, 16), steelMat);
+          kneeJoint.rotation.z = Math.PI / 2;
+          kneePitch.add(kneeJoint);
+
+          const tibia = new THREE.Mesh(new THREE.BoxGeometry(0.074, TIBIA_LEN, 0.082), darkMat);
+          tibia.position.set(0, -TIBIA_LEN * 0.5, 0);
+          tibia.castShadow = true;
+          kneePitch.add(tibia);
+
+          const damperRod = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, TIBIA_LEN * 0.65, 10), steelMat);
+          damperRod.position.set(spec.side * 0.046, -TIBIA_LEN * 0.45, 0);
+          kneePitch.add(damperRod);
+
+          for (let coil = 0; coil < 5; coil++) {
+            const ring = new THREE.Mesh(new THREE.TorusGeometry(0.022, 0.0045, 8, 14), yellowArmorMat);
+            ring.rotation.x = Math.PI / 2;
+            ring.position.set(spec.side * 0.046, -0.05 - coil * 0.026, 0);
+            kneePitch.add(ring);
+          }
+
+          const foot = new THREE.Mesh(new THREE.BoxGeometry(0.082, 0.032, 0.11), rubberMat);
+          foot.position.set(0, -TIBIA_LEN - 0.012, 0.015);
+          foot.castShadow = true;
+          kneePitch.add(foot);
+
+          legs[spec.id] = { hipYaw, hipPitch, kneePitch, spec };
+        }
+
+        if (isStowed) {
+          legs.fl.hipPitch.rotation.x = 1.25; legs.fl.kneePitch.rotation.x = -2.1;
+          legs.fr.hipPitch.rotation.x = 1.25; legs.fr.kneePitch.rotation.x = -2.1;
+          legs.rl.hipPitch.rotation.x = -1.25; legs.rl.kneePitch.rotation.x = 2.1;
+          legs.rr.hipPitch.rotation.x = -1.25; legs.rr.kneePitch.rotation.x = 2.1;
+        }
+
+        return { root, body, ptzDome, lidarTurret, frontLed, legs };
+      }
+
+      const spot = buildSpotRobot(false);
+      scene.add(spot.root);
+
+      const spareSpot = buildSpotRobot(true);
+      spareSpot.root.position.set(1.92, 0.21, -1.45);
+      spareSpot.root.rotation.y = Math.PI * 0.5;
+      scene.add(spareSpot.root);
+
+      const sensorGroup = new THREE.Group();
+      spot.lidarTurret.add(sensorGroup);
+      const beamMat = new THREE.MeshBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.22, side: THREE.DoubleSide });
+      for (let i = 0; i < 12; i++) {
+        const ang = (i / 12) * Math.PI * 2;
+        const ray = new THREE.Mesh(new THREE.PlaneGeometry(0.025, 1.35), beamMat);
+        ray.position.set(Math.sin(ang) * 0.7, 0, Math.cos(ang) * 0.7);
+        ray.rotation.y = ang;
+        ray.rotation.x = Math.PI * 0.5;
+        sensorGroup.add(ray);
+      }
+      const fovCone = new THREE.Mesh(
+        new THREE.ConeGeometry(0.68, 1.5, 20, 1, true),
+        new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.11, side: THREE.DoubleSide })
+      );
+      fovCone.rotation.x = Math.PI * 0.5;
+      fovCone.position.set(0, -0.14, 1.15);
+      spot.body.add(fovCone);
+
+      function solveLegIK(targetY, targetZ) {
+        const dy = Math.max(0.14, -targetY);
+        const reach = THREE.MathUtils.clamp(Math.hypot(targetZ, dy), 0.12, COXA_LEN + TIBIA_LEN - 0.01);
+        const cosKnee = THREE.MathUtils.clamp(
+          (COXA_LEN * COXA_LEN + TIBIA_LEN * TIBIA_LEN - reach * reach) / (2 * COXA_LEN * TIBIA_LEN),
+          -1, 1
+        );
+        const knee = -(Math.PI - Math.acos(cosKnee)) * 0.55;
+        const aim = Math.atan2(targetZ, dy);
+        const hip = THREE.MathUtils.clamp(aim - knee * 0.5, -1.45, 1.45);
+        return { yaw: 0, hip, knee };
+      }
+
+      const chargeToast = document.getElementById('charge-toast');
+      const hudMode = document.getElementById('hud-mode');
+      const hudPhase = document.getElementById('hud-phase');
+      const hudDist = document.getElementById('hud-dist');
+      const hudBat = document.getElementById('hud-bat');
+      const panelBattery = document.getElementById('panel-battery');
+      const batteryBar = document.getElementById('battery-bar');
+      const panelDist = document.getElementById('panel-dist');
+      const panelPhase = document.getElementById('panel-phase');
+      const jointsGrid = document.getElementById('joints-grid');
+
+      // Pré-cria cartões das juntas uma única vez para evitar rebuilds de DOM por frame
+      const jointCells = {};
+      jointsGrid.innerHTML = ['fl', 'fr', 'rl', 'rr'].map((k) =>
+        `<div class="bg-black/40 rounded-lg p-1.5 border border-white/5">
+          <div class="text-cyan-300 font-semibold">${k.toUpperCase()}</div>
+          <div id="joint-${k}">H 0° K 0°</div>
+        </div>`
+      ).join('');
+      for (const k of ['fl', 'fr', 'rl', 'rr']) {
+        jointCells[k] = document.getElementById(`joint-${k}`);
+      }
+
+      let lastHudUpdate = -1;
+
+      function stepSimulation(dt) {
+        state.simTime += dt;
+        spot.lidarTurret.rotation.y += dt * (state.mode === 'alerta' ? 9.5 : 4.2);
+        sensorGroup.visible = state.sensorsOn;
+        fovCone.visible = state.sensorsOn;
+
+        const phaseInfo = PHASES[state.phaseIndex];
+        let targetPosZ = 0.55;
+        let targetPosY = 0.50;
+        let targetPitch = 0;
+        let moving = false;
+        state.charging = false;
+
+        if (state.mode === 'docagem') {
+          state.phaseTime += dt;
+          if (state.phaseTime >= phaseInfo.duration) {
+            state.phaseTime = 0;
+            state.phaseIndex = (state.phaseIndex + 1) % PHASES.length;
+          }
+          const p = state.phaseTime / PHASES[state.phaseIndex].duration;
+          if (state.phaseIndex === 0) {
+            targetPosZ = THREE.MathUtils.lerp(0.95, -0.45, p);
+            targetPosY = 0.50;
+            moving = true;
+          } else if (state.phaseIndex === 1) {
+            targetPosZ = THREE.MathUtils.lerp(-0.45, DOCK_Z + 0.22, p);
+            targetPosY = 0.49;
+            moving = true;
+          } else if (state.phaseIndex === 2) {
+            targetPosZ = THREE.MathUtils.lerp(DOCK_Z + 0.22, DOCK_Z, p);
+            targetPosY = THREE.MathUtils.lerp(0.49, 0.28, p);
+            targetPitch = -0.05 * p;
+          } else {
+            targetPosZ = DOCK_Z;
+            targetPosY = 0.27;
+            state.charging = true;
+            state.battery = Math.min(100, state.battery + dt * 2.8);
+          }
+        } else if (state.mode === 'patrulha') {
+          state.phaseIndex = 0;
+          targetPosZ = 0.25 + Math.sin(state.simTime * 0.7) * 0.55;
+          targetPosY = 0.50;
+          moving = true;
+        } else if (state.mode === 'alerta') {
+          state.phaseIndex = 1;
+          targetPosZ = -0.45 + Math.sin(state.simTime * 2.8) * 0.14;
+          targetPosY = 0.55 + Math.abs(Math.sin(state.simTime * 4.5)) * 0.03;
+          targetPitch = Math.sin(state.simTime * 3.2) * 0.09;
+          moving = true;
+        } else {
+          state.phaseIndex = 3;
+          targetPosZ = DOCK_Z;
+          targetPosY = 0.22;
+        }
+
+        if (moving) state.gaitPhase += dt * (state.mode === 'alerta' ? 10.5 : 7.2);
+
+        spot.ptzDome.rotation.y = state.mode === 'alerta'
+          ? Math.sin(state.simTime * 4.2) * 0.95
+          : state.mode === 'patrulha'
+            ? Math.sin(state.simTime * 1.3) * 0.45
+            : 0;
+
+        const pulse = 0.65 + 0.35 * Math.sin(state.simTime * 6.5);
+        if (state.mode === 'alerta') {
+          frontLedMat.color.setHex(pulse > 0.75 ? 0xef4444 : 0xf59e0b);
+          lidarLedMat.color.setHex(0xef4444);
+        } else if (state.charging) {
+          frontLedMat.color.setHex(pulse > 0.8 ? 0x34d399 : 0x22d3ee);
+          lidarLedMat.color.setHex(0x34d399);
+        } else if (state.mode === 'patrulha') {
+          frontLedMat.color.setHex(0xf59e0b);
+          lidarLedMat.color.setHex(0xf59e0b);
+        } else {
+          frontLedMat.color.setHex(0x22d3ee);
+          lidarLedMat.color.setHex(0x22d3ee);
+        }
+
+        state.posZ = THREE.MathUtils.lerp(state.posZ, targetPosZ, 0.12);
+        state.posY = THREE.MathUtils.lerp(state.posY, targetPosY, 0.12);
+        state.pitch = THREE.MathUtils.lerp(state.pitch, targetPitch, 0.12);
+
+        spot.root.position.set(0, state.posY, state.posZ);
+        bodyEuler.set(state.pitch, state.yaw, state.roll, 'YXZ');
+        spot.root.rotation.copy(bodyEuler);
+
+        for (const key of ['fl', 'fr', 'rl', 'rr']) {
+          const rig = spot.legs[key];
+          if (state.mode === 'espera') {
+            rig.hipPitch.rotation.x = THREE.MathUtils.lerp(rig.hipPitch.rotation.x, key.startsWith('f') ? 1.25 : -1.25, 0.15);
+            rig.kneePitch.rotation.x = THREE.MathUtils.lerp(rig.kneePitch.rotation.x, key.startsWith('f') ? -2.1 : 2.1, 0.15);
+            state.joints[key] = { yaw: 0, hip: rig.hipPitch.rotation.x, knee: rig.kneePitch.rotation.x };
+          } else {
+            const stride = moving ? Math.sin(state.gaitPhase + rig.spec.phase) * 0.18 : 0;
+            const lift = moving ? Math.max(0, Math.cos(state.gaitPhase + rig.spec.phase)) * 0.11 : 0;
+            const sol = solveLegIK(state.posY - lift, stride);
+            rig.hipPitch.rotation.x = THREE.MathUtils.lerp(rig.hipPitch.rotation.x, sol.hip, 0.25);
+            rig.kneePitch.rotation.x = THREE.MathUtils.lerp(rig.kneePitch.rotation.x, sol.knee, 0.25);
+            state.joints[key] = sol;
+          }
+        }
+
+        chargeGlowLight.intensity = state.charging ? 1.4 + Math.sin(state.simTime * 6) * 0.45 : 0;
+        chargeToast.style.opacity = state.charging ? '1' : '0';
+
+        if (state.simTime - lastHudUpdate >= 0.12 || lastHudUpdate < 0) {
+          lastHudUpdate = state.simTime;
+          const distTag = Math.abs(state.posZ - (-2.19)).toFixed(2);
+          const modeLabel = state.mode === 'docagem' ? 'Docagem' : state.mode === 'patrulha' ? 'Patrulha' : state.mode === 'alerta' ? 'Alerta' : 'Espera';
+          const phaseLabel = state.charging
+            ? 'DOCAGEM ATIVA'
+            : state.mode === 'patrulha'
+              ? 'Patrulha Ativa'
+              : state.mode === 'alerta'
+                ? 'ALERTA DE SEGURANÇA'
+                : state.mode === 'espera'
+                  ? 'EM ESPERA'
+                  : PHASES[state.phaseIndex].name;
+
+          hudMode.textContent = modeLabel;
+          hudPhase.textContent = phaseLabel;
+          hudDist.textContent = `${distTag} m`;
+          hudBat.textContent = `${Math.round(state.battery)}%`;
+
+          panelBattery.textContent = `${Math.round(state.battery)}%`;
+          batteryBar.style.width = `${state.battery.toFixed(0)}%`;
+          panelDist.textContent = `${distTag} m`;
+          panelPhase.textContent = phaseLabel;
+
+          for (const k of ['fl', 'fr', 'rl', 'rr']) {
+            const j = state.joints[k];
+            jointCells[k].textContent = `H ${(j.hip * 57.3).toFixed(0)}° K ${(j.knee * 57.3).toFixed(0)}°`;
+          }
+        }
+      }
+
+      function setCam(preset) {
+        document.querySelectorAll('.cam-btn').forEach((b) => b.classList.toggle('active', b.dataset.cam === preset));
+        if (preset === 'closeup') {
+          state.targetTheta = 0.32; state.targetPhi = 1.32; state.targetDist = 1.95; targetCamTarget.set(0, 0.48, -1.35);
+        } else if (preset === 'side') {
+          state.targetTheta = 1.55; state.targetPhi = 1.35; state.targetDist = 2.85; targetCamTarget.set(0.25, 0.65, -1.2);
+        } else if (preset === 'overview') {
+          state.targetTheta = 0.78; state.targetPhi = 0.96; state.targetDist = 5.2; targetCamTarget.set(0.75, 0.85, -1.25);
+        } else {
+          state.targetTheta = 0.52; state.targetPhi = 1.24; state.targetDist = 3.55; targetCamTarget.set(0.45, 0.72, -1.15);
+        }
+      }
+
+      let drag = false, px = 0, py = 0;
+      renderer.domElement.addEventListener('pointerdown', (e) => { drag = true; px = e.clientX; py = e.clientY; });
+      window.addEventListener('pointermove', (e) => {
+        if (!drag) return;
+        state.targetTheta -= (e.clientX - px) * 0.008;
+        state.targetPhi = THREE.MathUtils.clamp(state.targetPhi - (e.clientY - py) * 0.008, 0.25, Math.PI * 0.49);
+        px = e.clientX; py = e.clientY;
+      });
+      window.addEventListener('pointerup', () => { drag = false; });
+      renderer.domElement.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        state.targetDist = THREE.MathUtils.clamp(state.targetDist + e.deltaY * 0.003, 1.2, 8.5);
+      }, { passive: false });
+
+      document.querySelectorAll('.cam-btn').forEach((b) => b.addEventListener('click', () => setCam(b.dataset.cam)));
+
+      const sidePanel = document.getElementById('side-panel');
+      const btnTogglePanel = document.getElementById('btn-toggle-panel');
+      btnTogglePanel.addEventListener('click', () => {
+        state.panelOpen = !state.panelOpen;
+        sidePanel.classList.toggle('hidden', !state.panelOpen);
+        sidePanel.classList.toggle('flex', state.panelOpen);
+        btnTogglePanel.textContent = state.panelOpen ? 'Painel: Aberto' : 'Painel: Fechado';
+      });
+
+      document.querySelectorAll('.mode-btn').forEach((b) => {
+        b.addEventListener('click', () => {
+          state.mode = b.dataset.mode;
+          document.querySelectorAll('.mode-btn').forEach((x) => x.classList.toggle('active', x === b));
+        });
+      });
+
+      document.querySelectorAll('.phase-jump').forEach((b) => {
+        b.addEventListener('click', () => {
+          state.mode = 'docagem';
+          state.phaseIndex = parseInt(b.dataset.phase, 10);
+          state.phaseTime = 0;
+          document.querySelectorAll('.mode-btn').forEach((x) => x.classList.toggle('active', x.dataset.mode === 'docagem'));
+        });
+      });
+
+      const btnSensors = document.getElementById('btn-sensors');
+      btnSensors.addEventListener('click', () => {
+        state.sensorsOn = !state.sensorsOn;
+        btnSensors.textContent = `Camada LiDAR: ${state.sensorsOn ? 'ON' : 'OFF'}`;
+      });
+
+      const btnPlay = document.getElementById('btn-play');
+      btnPlay.addEventListener('click', () => {
+        state.playing = !state.playing;
+        btnPlay.textContent = state.playing ? 'Pausar' : 'Retomar';
+      });
+
+      document.getElementById('btn-export').addEventListener('click', () => {
+        const blob = new Blob(['<!DOCTYPE html>\n' + document.documentElement.outerHTML], { type: 'text/html;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'spot_security_dock_simulator.html';
+        a.click();
+        URL.revokeObjectURL(url);
+      });
+
+      window.addEventListener('resize', () => {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+      });
+
+      let lastNow = performance.now();
+      let rafId = 0;
+
+      function loop(now) {
+        rafId = requestAnimationFrame(loop);
+        try {
+          const dt = Math.min(Math.max((now - lastNow) / 1000, 0), 0.05);
+          lastNow = now;
+
+          if (state.playing) stepSimulation(dt);
+
+          state.camTheta += (state.targetTheta - state.camTheta) * 0.1;
+          state.camPhi += (state.targetPhi - state.camPhi) * 0.1;
+          state.camDist += (state.targetDist - state.camDist) * 0.1;
+          camTarget.lerp(targetCamTarget, 0.1);
+
+          const sinPhi = Math.sin(state.camPhi);
+          camera.position.set(
+            camTarget.x + state.camDist * sinPhi * Math.sin(state.camTheta),
+            camTarget.y + state.camDist * Math.cos(state.camPhi),
+            camTarget.z + state.camDist * sinPhi * Math.cos(state.camTheta)
+          );
+          camera.lookAt(camTarget);
+
+          renderer.render(scene, camera);
+        } catch (_) {
+          cancelAnimationFrame(rafId);
+          showFallback('Erro no ciclo de renderização 3D. Recarregue a página.');
+        }
+      }
+
+      stepSimulation(0.016);
+      rafId = requestAnimationFrame(loop);
+    }
+  </script>
+</body>
+</html>

@@ -1,0 +1,894 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>4DGS Forest Spatio-Temporal Trajectory Simulator</title>
+  <style>
+    :root {
+      --bg-cream: #efeadd;
+      --bg-cream-deep: #e6e0cc;
+      --ink: #1d211d;
+      --muted: #555c52;
+      --crimson: #d92b3a;
+      --crimson-glow: rgba(217, 43, 58, 0.28);
+      --panel: rgba(247, 244, 234, 0.78);
+      --border: rgba(29, 33, 29, 0.16);
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg-cream);
+      color: var(--ink);
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      user-select: none;
+      touch-action: none;
+    }
+
+    #sim-canvas {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+      cursor: grab;
+    }
+    #sim-canvas:active { cursor: grabbing; }
+
+    .glass {
+      background: var(--panel);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      box-shadow: 0 8px 24px rgba(29, 33, 29, 0.08);
+    }
+
+    .mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Top HUD */
+    #top-bar {
+      position: fixed;
+      top: 10px;
+      left: 10px;
+      right: 10px;
+      z-index: 20;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      pointer-events: none;
+    }
+
+    .hud-group {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 5px;
+      pointer-events: auto;
+    }
+
+    button {
+      border: 1px solid var(--border);
+      background: rgba(255, 253, 247, 0.86);
+      color: var(--ink);
+      border-radius: 11px;
+      padding: 8px 11px;
+      min-height: 36px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.14s ease, border-color 0.14s ease, transform 0.08s ease;
+    }
+    button:hover { background: #ffffff; border-color: rgba(29, 33, 29, 0.32); }
+    button:active { transform: scale(0.97); }
+    button.active {
+      background: var(--crimson);
+      color: #fff9f6;
+      border-color: var(--crimson);
+    }
+
+    /* Collapsible Inspector */
+    #inspector {
+      position: fixed;
+      top: 60px;
+      right: 10px;
+      width: min(304px, calc(100vw - 20px));
+      max-height: calc(100vh - 165px);
+      overflow-y: auto;
+      z-index: 22;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    #inspector.collapsed { display: none; }
+
+    .ctrl { display: flex; flex-direction: column; gap: 3px; }
+    .ctrl-top { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--muted); }
+    .ctrl-top strong { color: var(--ink); }
+    input[type="range"] { width: 100%; accent-color: var(--crimson); cursor: pointer; }
+
+    .toggle-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      color: var(--ink);
+      padding-top: 2px;
+    }
+    .toggle-row input { accent-color: var(--crimson); width: 16px; height: 16px; cursor: pointer; }
+
+    /* Bottom Transport Bar */
+    #transport {
+      position: fixed;
+      left: 50%;
+      bottom: 10px;
+      transform: translateX(-50%);
+      width: min(720px, calc(100vw - 20px));
+      z-index: 20;
+      padding: 8px 12px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .speed-group { display: flex; gap: 4px; }
+    .speed-btn { padding: 6px 9px; min-height: 34px; font-size: 11px; }
+
+    /* Mobile Virtual Joystick */
+    #joystick {
+      position: fixed;
+      left: 14px;
+      bottom: 76px;
+      width: 102px;
+      height: 102px;
+      border-radius: 50%;
+      background: rgba(247, 244, 234, 0.72);
+      border: 1.5px solid var(--border);
+      z-index: 21;
+      display: none;
+      align-items: center;
+      justify-content: center;
+    }
+    #joystick-knob {
+      width: 42px;
+      height: 42px;
+      border-radius: 50%;
+      background: var(--crimson);
+      border: 2px solid #fff9f6;
+      transform: translate(0, 0);
+    }
+    @media (hover: none) and (pointer: coarse) {
+      #joystick { display: flex; }
+      #transport { bottom: 8px; }
+    }
+  </style>
+</head>
+<body>
+  <canvas id="sim-canvas"></canvas>
+
+  <!-- Top HUD -->
+  <header id="top-bar">
+    <div class="hud-group">
+      <button class="cam-btn active" data-cam="director" id="btn-cam-director">Auto Director</button>
+      <button class="cam-btn" data-cam="follow" id="btn-cam-follow">Seguir</button>
+      <button class="cam-btn" data-cam="overview" id="btn-cam-overview">Vista Rastro</button>
+      <button class="cam-btn" data-cam="bbox" id="btn-cam-bbox">Caixa 4D</button>
+      <button class="cam-btn" data-cam="free" id="btn-cam-free">Livre</button>
+    </div>
+    <div class="hud-group">
+      <button id="btn-audio">🔇 Som</button>
+      <button id="btn-lang" class="mono">PT-PT</button>
+      <button id="btn-hud">HUD</button>
+    </div>
+  </header>
+
+  <!-- Collapsible Inspector -->
+  <aside id="inspector" class="glass collapsed">
+    <div class="ctrl">
+      <div class="ctrl-top"><span id="lbl-ghosts">Densidade de Fantasmas (4D)</span><strong class="mono" id="val-ghosts">14</strong></div>
+      <input id="rng-ghosts" type="range" min="0" max="28" step="1" value="14" />
+    </div>
+    <div class="ctrl">
+      <div class="ctrl-top"><span id="lbl-window">Janela Temporal</span><strong class="mono" id="val-window">3.8 s</strong></div>
+      <input id="rng-window" type="range" min="0.8" max="8.0" step="0.2" value="3.8" />
+    </div>
+    <div class="ctrl">
+      <div class="ctrl-top"><span id="lbl-opacity">Opacidade dos Splats</span><strong class="mono" id="val-opacity">0.62</strong></div>
+      <input id="rng-opacity" type="range" min="0.15" max="1.0" step="0.02" value="0.62" />
+    </div>
+    <div class="ctrl">
+      <div class="ctrl-top"><span id="lbl-ribbon">Espessura da Fita</span><strong class="mono" id="val-ribbon">1.00×</strong></div>
+      <input id="rng-ribbon" type="range" min="0.35" max="2.2" step="0.05" value="1.0" />
+    </div>
+    <label class="toggle-row">
+      <span id="lbl-bbox">Caixa Delimitadora 3D</span>
+      <input id="chk-bbox" type="checkbox" checked />
+    </label>
+  </aside>
+
+  <!-- Timeline Transport (0.0s - 15.5s) -->
+  <footer id="transport" class="glass">
+    <button id="btn-play" class="active mono" aria-label="Play/Pause">❚❚</button>
+    <input id="rng-time" type="range" min="0" max="15.5" step="0.05" value="2.4" style="flex:1;min-width:120px;" />
+    <span id="txt-time" class="mono" style="font-size:12px;min-width:86px;text-align:right;">02.4s / 15.5s</span>
+    <div class="speed-group">
+      <button class="speed-btn mono" data-speed="0.5">0.5×</button>
+      <button class="speed-btn mono active" data-speed="1">1×</button>
+      <button class="speed-btn mono" data-speed="2">2×</button>
+    </div>
+  </footer>
+
+  <!-- Mobile Joystick -->
+  <div id="joystick" aria-label="Move Joystick">
+    <div id="joystick-knob"></div>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // =====================================================================
+      // 1. Localization (PT-PT default, PT-BR, EN)
+      // =====================================================================
+      const LANGS = ['pt-PT', 'pt-BR', 'en'];
+      const I18N = {
+        'pt-PT': {
+          director: 'Auto Director', follow: 'Seguir', overview: 'Vista Rastro', bbox: 'Caixa 4D', free: 'Livre',
+          ghosts: 'Densidade de Fantasmas (4D)', window: 'Janela Temporal', opacity: 'Opacidade dos Splats',
+          ribbon: 'Espessura da Fita', bboxToggle: 'Caixa Delimitadora 3D',
+          audioMuted: '🔇 Som', audioOn: '🔊 Som'
+        },
+        'pt-BR': {
+          director: 'Auto Director', follow: 'Seguir', overview: 'Vista Trilha', bbox: 'Caixa 4D', free: 'Livre',
+          ghosts: 'Densidade de Fantasmas (4D)', window: 'Janela Temporal', opacity: 'Opacidade dos Splats',
+          ribbon: 'Espessura da Fita', bboxToggle: 'Caixa Delimitadora 3D',
+          audioMuted: '🔇 Som', audioOn: '🔊 Som'
+        },
+        'en': {
+          director: 'Auto Director', follow: 'Follow Cam', overview: 'Ribbon View', bbox: '4D Box', free: 'Free Walk',
+          ghosts: 'Ghost Trail Density (4D)', window: 'Time Window', opacity: 'Splat Opacity',
+          ribbon: 'Ribbon Thickness', bboxToggle: '3D Bounding Box',
+          audioMuted: '🔇 Audio', audioOn: '🔊 Audio'
+        }
+      };
+      let langIdx = 0;
+
+      // =====================================================================
+      // 2. Simulation State & Web Audio Ambient Synth (Muted by default)
+      // =====================================================================
+      const state = {
+        duration: 15.5,
+        simTime: 2.4,
+        playing: true,
+        speed: 1.0,
+        camMode: 'director',
+        ghostCount: 14,
+        timeWindow: 3.8,
+        splatOpacity: 0.62,
+        ribbonScale: 1.0,
+        showBbox: true,
+        audioEnabled: false,
+
+        // Orbit / Free Walk camera state
+        yaw: 0.35,
+        pitch: 0.62,
+        dist: 34,
+        freePos: [0, 6.5, 24],
+        freeYaw: 0,
+        freePitch: -0.18
+      };
+
+      let audioCtx = null;
+      let windGain = null;
+      let lastStepIdx = -1;
+
+      function toggleAudio() {
+        state.audioEnabled = !state.audioEnabled;
+        if (state.audioEnabled) {
+          if (!audioCtx) {
+            const Ctx = window.AudioContext || window.webkitAudioContext;
+            if (Ctx) {
+              audioCtx = new Ctx();
+              const bufSize = audioCtx.sampleRate * 2;
+              const buf = audioCtx.createBuffer(1, bufSize, audioCtx.sampleRate);
+              const data = buf.getChannelData(0);
+              for (let i = 0; i < bufSize; i++) data[i] = Math.random() * 2 - 1;
+
+              const src = audioCtx.createBufferSource();
+              src.buffer = buf;
+              src.loop = true;
+
+              const filter = audioCtx.createBiquadFilter();
+              filter.type = 'bandpass';
+              filter.frequency.value = 340;
+              filter.Q.value = 1.4;
+
+              windGain = audioCtx.createGain();
+              windGain.gain.value = 0.035;
+
+              src.connect(filter);
+              filter.connect(windGain);
+              windGain.connect(audioCtx.destination);
+              src.start();
+            }
+          }
+          if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+        } else if (windGain && audioCtx) {
+          windGain.gain.setTargetAtTime(0.0, audioCtx.currentTime, 0.08);
+        }
+        applyLang();
+      }
+
+      function playFootstep() {
+        if (!state.audioEnabled || !audioCtx || audioCtx.state !== 'running') return;
+        const now = audioCtx.currentTime;
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(115 + Math.random() * 25, now);
+        osc.frequency.exponentialRampToValueAtTime(42, now + 0.07);
+        gain.gain.setValueAtTime(0.045, now);
+        gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.08);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start(now);
+        osc.stop(now + 0.09);
+      }
+
+      // =====================================================================
+      // 3. Deterministic PRNG & Winding Forest Spline
+      // =====================================================================
+      function mulberry32(seed) {
+        let a = seed >>> 0;
+        return function () {
+          a |= 0; a = (a + 0x6d2b79f5) | 0;
+          let t = Math.imul(a ^ (a >>> 15), 1 | a);
+          t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+      }
+      const rng = mulberry32(20261505);
+
+      const controlPts = [
+        [-9.5, 0.2, 16.5],
+        [-7.2, 0.7, 10.2],
+        [-1.8, 1.3, 6.4],
+        [4.5,  1.8, 3.1],
+        [7.6,  2.2, -2.8],
+        [2.2,  2.8, -6.6],
+        [-5.4, 3.3, -9.8],
+        [-6.8, 3.9, -15.4],
+        [1.4,  4.4, -18.2],
+        [8.4,  4.9, -14.6]
+      ];
+
+      function catmullRom(p0, p1, p2, p3, t) {
+        const t2 = t * t, t3 = t2 * t;
+        const out = [0, 0, 0];
+        for (let i = 0; i < 3; i++) {
+          out[i] = 0.5 * (
+            (2 * p1[i]) +
+            (-p0[i] + p2[i]) * t +
+            (2 * p0[i] - 5 * p1[i] + 4 * p2[i] - p3[i]) * t2 +
+            (-p0[i] + 3 * p1[i] - 3 * p2[i] + p3[i]) * t3
+          );
+        }
+        return out;
+      }
+
+      function evalPath(u) {
+        const clamped = Math.max(0, Math.min(1, u));
+        const segs = controlPts.length - 1;
+        const scaled = clamped * segs;
+        const idx = Math.min(segs - 1, Math.floor(scaled));
+        const localT = scaled - idx;
+        const p0 = controlPts[Math.max(0, idx - 1)];
+        const p1 = controlPts[idx];
+        const p2 = controlPts[idx + 1];
+        const p3 = controlPts[Math.min(segs, idx + 2)];
+        const pos = catmullRom(p0, p1, p2, p3, localT);
+
+        const next = catmullRom(
+          p0, p1, p2, p3,
+          Math.min(1, localT + 0.04)
+        );
+        const tangent = normalize([next[0] - pos[0], next[1] - pos[1], next[2] - pos[2]]);
+        return { pos, tangent };
+      }
+
+      // Generate procedural 4DGS forest splats (conifers, moss, dry grass, frost)
+      const forestSplats = [];
+      const treeClusters = [];
+      for (let i = 0; i < 42; i++) {
+        const u = rng();
+        const base = evalPath(u).pos;
+        const side = (rng() > 0.5 ? 1 : -1) * (3.2 + rng() * 11.5);
+        const tx = base[0] + side + (rng() - 0.5) * 4;
+        const tz = base[2] + (rng() - 0.5) * 7;
+        const height = 4.2 + rng() * 6.8;
+        treeClusters.push({ x: tx, z: tz, h: height, r: 1.3 + rng() * 1.4 });
+      }
+
+      // Conifer splats
+      treeClusters.forEach((tr) => {
+        const tiers = 5;
+        for (let t = 0; t < tiers; t++) {
+          const frac = t / tiers;
+          const cy = frac * tr.h + 0.8;
+          const radius = tr.r * (1.12 - frac * 0.78);
+          const count = 24;
+          for (let k = 0; k < count; k++) {
+            const ang = rng() * Math.PI * 2;
+            const rad = Math.sqrt(rng()) * radius;
+            const frost = rng() > 0.84;
+            forestSplats.push({
+              x: tr.x + Math.cos(ang) * rad,
+              y: cy + (rng() - 0.5) * 1.1,
+              z: tr.z + Math.sin(ang) * rad,
+              size: 1.9 + rng() * 2.4,
+              color: frost ? [226, 234, 224] : [36 + rng() * 26, 68 + rng() * 34, 48 + rng() * 24],
+              alpha: 0.78
+            });
+          }
+        }
+      });
+
+      // Moss, dry grass & frost ground splats
+      for (let i = 0; i < 1650; i++) {
+        const gx = -18 + rng() * 36;
+        const gz = -24 + rng() * 46;
+        const sample = evalPath(rng()).pos;
+        const gy = sample[1] - 0.35 + (rng() - 0.5) * 0.35;
+        const pick = rng();
+        let col;
+        if (pick < 0.42) col = [118, 128, 72];        // moss
+        else if (pick < 0.78) col = [156, 134, 88];   // dry grass
+        else col = [235, 232, 220];                 // snow/frost pocket
+        forestSplats.push({
+          x: gx, y: gy, z: gz,
+          size: 2.2 + rng() * 3.4,
+          color: col,
+          alpha: 0.55
+        });
+      }
+
+      // Bounding box corners (matching video 0:10-0:14)
+      const bboxMin = [-15.5, -0.5, -22.0];
+      const bboxMax = [15.5,  11.8, 20.5];
+      const bboxEdges = [
+        [[bboxMin[0], bboxMin[1], bboxMin[2]], [bboxMax[0], bboxMin[1], bboxMin[2]]],
+        [[bboxMax[0], bboxMin[1], bboxMin[2]], [bboxMax[0], bboxMin[1], bboxMax[2]]],
+        [[bboxMax[0], bboxMin[1], bboxMax[2]], [bboxMin[0], bboxMin[1], bboxMax[2]]],
+        [[bboxMin[0], bboxMin[1], bboxMax[2]], [bboxMin[0], bboxMin[1], bboxMin[2]]],
+        [[bboxMin[0], bboxMax[1], bboxMin[2]], [bboxMax[0], bboxMax[1], bboxMin[2]]],
+        [[bboxMax[0], bboxMax[1], bboxMin[2]], [bboxMax[0], bboxMax[1], bboxMax[2]]],
+        [[bboxMax[0], bboxMax[1], bboxMax[2]], [bboxMin[0], bboxMax[1], bboxMax[2]]],
+        [[bboxMin[0], bboxMax[1], bboxMax[2]], [bboxMin[0], bboxMax[1], bboxMin[2]]],
+        [[bboxMin[0], bboxMin[1], bboxMin[2]], [bboxMin[0], bboxMax[1], bboxMin[2]]],
+        [[bboxMax[0], bboxMin[1], bboxMin[2]], [bboxMax[0], bboxMax[1], bboxMin[2]]],
+        [[bboxMax[0], bboxMin[1], bboxMax[2]], [bboxMax[0], bboxMax[1], bboxMax[2]]],
+        [[bboxMin[0], bboxMin[1], bboxMax[2]], [bboxMin[0], bboxMax[1], bboxMax[2]]]
+      ];
+
+      // =====================================================================
+      // 4. Math & Camera Projection
+      // =====================================================================
+      function sub(a, b) { return [a[0] - b[0], a[1] - b[1], a[2] - b[2]]; }
+      function dot(a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+      function cross(a, b) {
+        return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+      }
+      function normalize(v) {
+        const l = Math.hypot(v[0], v[1], v[2]) || 1;
+        return [v[0] / l, v[1] / l, v[2] / l];
+      }
+      function makeLookAt(eye, target) {
+        const z = normalize(sub(eye, target));
+        const x = normalize(cross([0, 1, 0], z));
+        const y = cross(z, x);
+        return { eye, x, y, z };
+      }
+      function project(p, cam, fovPx, w, h) {
+        const d = sub(p, cam.eye);
+        const cx = dot(d, cam.x);
+        const cy = dot(d, cam.y);
+        const cz = -dot(d, cam.z);
+        if (cz <= 0.4) return null;
+        const invZ = fovPx / cz;
+        return { x: w * 0.5 + cx * invZ, y: h * 0.5 - cy * invZ, z: cz, invZ };
+      }
+
+      // =====================================================================
+      // 5. Canvas & UI Bindings
+      // =====================================================================
+      const canvas = document.getElementById('sim-canvas');
+      const ctx = canvas.getContext('2d');
+
+      let viewW = window.innerWidth;
+      let viewH = window.innerHeight;
+      let dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+      function resize() {
+        viewW = window.innerWidth;
+        viewH = window.innerHeight;
+        dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = Math.floor(viewW * dpr);
+        canvas.height = Math.floor(viewH * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+      window.addEventListener('resize', resize);
+      resize();
+
+      const el = {
+        btnPlay: document.getElementById('btn-play'),
+        rngTime: document.getElementById('rng-time'),
+        txtTime: document.getElementById('txt-time'),
+        btnAudio: document.getElementById('btn-audio'),
+        btnLang: document.getElementById('btn-lang'),
+        btnHud: document.getElementById('btn-hud'),
+        inspector: document.getElementById('inspector'),
+        rngGhosts: document.getElementById('rng-ghosts'),
+        rngWindow: document.getElementById('rng-window'),
+        rngOpacity: document.getElementById('rng-opacity'),
+        rngRibbon: document.getElementById('rng-ribbon'),
+        chkBbox: document.getElementById('chk-bbox'),
+        valGhosts: document.getElementById('val-ghosts'),
+        valWindow: document.getElementById('val-window'),
+        valOpacity: document.getElementById('val-opacity'),
+        valRibbon: document.getElementById('val-ribbon')
+      };
+
+      function applyLang() {
+        const t = I18N[LANGS[langIdx]];
+        el.btnLang.textContent = LANGS[langIdx];
+        document.getElementById('btn-cam-director').textContent = t.director;
+        document.getElementById('btn-cam-follow').textContent = t.follow;
+        document.getElementById('btn-cam-overview').textContent = t.overview;
+        document.getElementById('btn-cam-bbox').textContent = t.bbox;
+        document.getElementById('btn-cam-free').textContent = t.free;
+        document.getElementById('lbl-ghosts').textContent = t.ghosts;
+        document.getElementById('lbl-window').textContent = t.window;
+        document.getElementById('lbl-opacity').textContent = t.opacity;
+        document.getElementById('lbl-ribbon').textContent = t.ribbon;
+        document.getElementById('lbl-bbox').textContent = t.bboxToggle;
+        el.btnAudio.textContent = state.audioEnabled ? t.audioOn : t.audioMuted;
+      }
+
+      document.querySelectorAll('.cam-btn').forEach((b) => {
+        b.addEventListener('click', () => {
+          state.camMode = b.dataset.cam;
+          document.querySelectorAll('.cam-btn').forEach((x) => x.classList.toggle('active', x === b));
+          if (state.camMode === 'free') {
+            const cur = evalPath(state.simTime / state.duration).pos;
+            state.freePos = [cur[0], cur[1] + 4.5, cur[2] + 9.0];
+          }
+        });
+      });
+
+      document.querySelectorAll('.speed-btn').forEach((b) => {
+        b.addEventListener('click', () => {
+          state.speed = Number(b.dataset.speed);
+          document.querySelectorAll('.speed-btn').forEach((x) => x.classList.toggle('active', x === b));
+        });
+      });
+
+      el.btnPlay.addEventListener('click', () => {
+        state.playing = !state.playing;
+        el.btnPlay.textContent = state.playing ? '❚❚' : '▶';
+        el.btnPlay.classList.toggle('active', state.playing);
+      });
+
+      el.rngTime.addEventListener('input', (e) => { state.simTime = Number(e.target.value); });
+      el.btnAudio.addEventListener('click', toggleAudio);
+      el.btnLang.addEventListener('click', () => { langIdx = (langIdx + 1) % LANGS.length; applyLang(); });
+      el.btnHud.addEventListener('click', () => { el.inspector.classList.toggle('collapsed'); });
+
+      el.rngGhosts.addEventListener('input', (e) => { state.ghostCount = Number(e.target.value); el.valGhosts.textContent = state.ghostCount; });
+      el.rngWindow.addEventListener('input', (e) => { state.timeWindow = Number(e.target.value); el.valWindow.textContent = `${state.timeWindow.toFixed(1)} s`; });
+      el.rngOpacity.addEventListener('input', (e) => { state.splatOpacity = Number(e.target.value); el.valOpacity.textContent = state.splatOpacity.toFixed(2); });
+      el.rngRibbon.addEventListener('input', (e) => { state.ribbonScale = Number(e.target.value); el.valRibbon.textContent = `${state.ribbonScale.toFixed(2)}×`; });
+      el.chkBbox.addEventListener('change', (e) => { state.showBbox = e.target.checked; });
+
+      // Pointer drag & wheel
+      let dragging = false, lx = 0, ly = 0;
+      canvas.addEventListener('pointerdown', (e) => { dragging = true; lx = e.clientX; ly = e.clientY; });
+      window.addEventListener('pointermove', (e) => {
+        if (!dragging) return;
+        const dx = e.clientX - lx, dy = e.clientY - ly;
+        lx = e.clientX; ly = e.clientY;
+        if (state.camMode === 'free') {
+          state.freeYaw -= dx * 0.005;
+          state.freePitch = Math.max(-0.9, Math.min(0.6, state.freePitch - dy * 0.005));
+        } else {
+          state.yaw -= dx * 0.006;
+          state.pitch = Math.max(0.15, Math.min(1.42, state.pitch + dy * 0.006));
+        }
+      });
+      window.addEventListener('pointerup', () => { dragging = false; });
+      canvas.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        state.dist = Math.max(12, Math.min(72, state.dist + e.deltaY * 0.03));
+      }, { passive: false });
+
+      // Keyboard WASD / Arrows
+      const keys = {};
+      window.addEventListener('keydown', (e) => { keys[e.code] = true; });
+      window.addEventListener('keyup', (e) => { keys[e.code] = false; });
+
+      // Mobile Joystick
+      const joy = document.getElementById('joystick');
+      const knob = document.getElementById('joystick-knob');
+      let joyActive = false, joyVec = { x: 0, y: 0 };
+      joy.addEventListener('touchstart', (e) => { e.stopPropagation(); joyActive = true; }, { passive: false });
+      joy.addEventListener('touchmove', (e) => {
+        e.stopPropagation();
+        if (!joyActive) return;
+        const t = e.touches[0], r = joy.getBoundingClientRect();
+        let dx = t.clientX - (r.left + r.width / 2);
+        let dy = t.clientY - (r.top + r.height / 2);
+        const maxR = 32, d = Math.hypot(dx, dy);
+        if (d > maxR) { dx = (dx / d) * maxR; dy = (dy / d) * maxR; }
+        knob.style.transform = `translate(${dx}px, ${dy}px)`;
+        joyVec.x = dx / maxR; joyVec.y = dy / maxR;
+      }, { passive: false });
+      const endJoy = () => { joyActive = false; joyVec = { x: 0, y: 0 }; knob.style.transform = 'translate(0,0)'; };
+      joy.addEventListener('touchend', endJoy);
+      joy.addEventListener('touchcancel', endJoy);
+
+      // =====================================================================
+      // 6. Walker Silhouette Drawing Helper (Red sweater, dark trousers, blonde hair)
+      // =====================================================================
+      function drawWalker(ctx, screenPos, scalePx, stridePhase, alpha, isActive) {
+        const { x, y } = screenPos;
+        const bob = Math.abs(Math.sin(stridePhase)) * 0.14 * scalePx;
+        const legSwing = Math.sin(stridePhase) * 0.34 * scalePx;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(x, y - bob);
+
+        // Shadow
+        ctx.fillStyle = 'rgba(29, 33, 29, 0.25)';
+        ctx.beginPath();
+        ctx.ellipse(0, bob + 2, 0.42 * scalePx, 0.16 * scalePx, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Legs (dark trousers)
+        ctx.strokeStyle = '#232629';
+        ctx.lineWidth = Math.max(2, 0.26 * scalePx);
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(-0.14 * scalePx, -0.75 * scalePx);
+        ctx.lineTo(-0.18 * scalePx + legSwing, 0);
+        ctx.moveTo(0.14 * scalePx, -0.75 * scalePx);
+        ctx.lineTo(0.18 * scalePx - legSwing, 0);
+        ctx.stroke();
+
+        // Torso (crimson/red sweater)
+        ctx.fillStyle = isActive ? '#d92b3a' : '#c93441';
+        ctx.beginPath();
+        ctx.roundRect(-0.42 * scalePx, -1.68 * scalePx, 0.84 * scalePx, 0.98 * scalePx, 0.28 * scalePx);
+        ctx.fill();
+
+        // Blonde hair / head
+        ctx.fillStyle = '#e5c17b';
+        ctx.beginPath();
+        ctx.arc(0, -1.96 * scalePx, 0.26 * scalePx, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.restore();
+      }
+
+      // =====================================================================
+      // 7. Director Camera Arc (0.0s - 15.5s)
+      // =====================================================================
+      function evalDirectorCamera(t, walkerPos) {
+        const u = t / state.duration;
+        if (u < 0.25) {
+          // Beat 1: Overhead ribbon sweep
+          const k = u / 0.25;
+          return makeLookAt(
+            [6 + k * 10, 26 - k * 11, 22 - k * 6],
+            [0, 1.5, -2]
+          );
+        } else if (u < 0.52) {
+          // Beat 2: Follow cam behind walker
+          return makeLookAt(
+            [walkerPos[0] + 1.8, walkerPos[1] + 4.4, walkerPos[2] + 8.5],
+            [walkerPos[0], walkerPos[1] + 1.2, walkerPos[2] - 4.0]
+          );
+        } else if (u < 0.78) {
+          // Beat 3: Pull-back 4D bounding box reveal
+          const k = (u - 0.52) / 0.26;
+          const ang = 0.55 + k * 0.85;
+          const r = 34 + k * 10;
+          return makeLookAt(
+            [Math.sin(ang) * r, 22 + k * 8, Math.cos(ang) * r],
+            [0, 4.2, -1.0]
+          );
+        } else {
+          // Beat 4: Orbit inspection
+          const k = (u - 0.78) / 0.22;
+          const ang = 1.4 + k * 1.1;
+          return makeLookAt(
+            [Math.sin(ang) * 38, 25, Math.cos(ang) * 38],
+            [0, 3.8, -1.0]
+          );
+        }
+      }
+
+      // =====================================================================
+      // 8. Main Render Loop
+      // =====================================================================
+      let lastNow = performance.now();
+      applyLang();
+
+      function render(now) {
+        const dt = Math.min(0.05, (now - lastNow) / 1000);
+        lastNow = now;
+
+        if (state.playing) {
+          state.simTime = (state.simTime + dt * state.speed) % state.duration;
+          el.rngTime.value = state.simTime.toFixed(2);
+        }
+        el.txtTime.textContent = `${state.simTime.toFixed(1).padStart(4, '0')}s / 15.5s`;
+
+        const uNow = state.simTime / state.duration;
+        const activeSample = evalPath(uNow);
+        const stepIdx = Math.floor(state.simTime * 3.2);
+        if (state.playing && stepIdx !== lastStepIdx) {
+          lastStepIdx = stepIdx;
+          playFootstep();
+        }
+
+        // Free walk movement
+        const moveSpd = 12 * dt;
+        const fwdX = Math.sin(state.freeYaw), fwdZ = -Math.cos(state.freeYaw);
+        const rgtX = Math.cos(state.freeYaw), rgtZ = Math.sin(state.freeYaw);
+        if (keys['KeyW'] || keys['ArrowUp']) { state.freePos[0] += fwdX * moveSpd; state.freePos[2] += fwdZ * moveSpd; }
+        if (keys['KeyS'] || keys['ArrowDown']) { state.freePos[0] -= fwdX * moveSpd; state.freePos[2] -= fwdZ * moveSpd; }
+        if (keys['KeyD'] || keys['ArrowRight']) { state.freePos[0] += rgtX * moveSpd; state.freePos[2] += rgtZ * moveSpd; }
+        if (keys['KeyA'] || keys['ArrowLeft']) { state.freePos[0] -= rgtX * moveSpd; state.freePos[2] -= rgtZ * moveSpd; }
+        if (Math.abs(joyVec.x) > 0.04 || Math.abs(joyVec.y) > 0.04) {
+          state.freePos[0] += (rgtX * joyVec.x - fwdX * joyVec.y) * moveSpd;
+          state.freePos[2] += (rgtZ * joyVec.x - fwdZ * joyVec.y) * moveSpd;
+        }
+
+        // Camera selection
+        let cam;
+        if (state.camMode === 'director') {
+          cam = evalDirectorCamera(state.simTime, activeSample.pos);
+        } else if (state.camMode === 'follow') {
+          cam = makeLookAt(
+            [activeSample.pos[0] + 1.5, activeSample.pos[1] + 4.2, activeSample.pos[2] + 8.0],
+            [activeSample.pos[0], activeSample.pos[1] + 1.1, activeSample.pos[2] - 4.0]
+          );
+        } else if (state.camMode === 'overview') {
+          cam = makeLookAt([0, 44, 10], [0, 2.0, -2.0]);
+        } else if (state.camMode === 'bbox') {
+          cam = makeLookAt(
+            [Math.sin(state.yaw) * 44, 24 + state.pitch * 12, Math.cos(state.yaw) * 44],
+            [0, 4.5, -1.0]
+          );
+        } else {
+          cam = makeLookAt(
+            state.freePos,
+            [
+              state.freePos[0] + Math.sin(state.freeYaw) * 14,
+              state.freePos[1] + Math.sin(state.freePitch) * 14,
+              state.freePos[2] - Math.cos(state.freeYaw) * 14
+            ]
+          );
+        }
+
+        // Cream studio backdrop
+        const bg = ctx.createRadialGradient(viewW * 0.5, viewH * 0.45, 60, viewW * 0.5, viewH * 0.5, Math.max(viewW, viewH) * 0.78);
+        bg.addColorStop(0, '#f5f1e6');
+        bg.addColorStop(1, '#e2dac4');
+        ctx.fillStyle = bg;
+        ctx.fillRect(0, 0, viewW, viewH);
+
+        const fovPx = Math.min(viewW, viewH) * 0.85 * (34 / Math.max(14, state.dist));
+
+        // 3D Bounding Box Wireframe
+        if (state.showBbox) {
+          ctx.save();
+          ctx.strokeStyle = 'rgba(29, 33, 29, 0.24)';
+          ctx.lineWidth = 1.3;
+          ctx.beginPath();
+          bboxEdges.forEach(([a, b]) => {
+            const pa = project(a, cam, fovPx, viewW, viewH);
+            const pb = project(b, cam, fovPx, viewW, viewH);
+            if (!pa || !pb) return;
+            ctx.moveTo(pa.x, pa.y);
+            ctx.lineTo(pb.x, pb.y);
+          });
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Depth-sort forest splats + trajectory ribbon nodes
+        const drawList = [];
+        for (let i = 0; i < forestSplats.length; i++) {
+          const s = forestSplats[i];
+          const pr = project([s.x, s.y, s.z], cam, fovPx, viewW, viewH);
+          if (!pr) continue;
+          drawList.push({ kind: 'splat', s, pr });
+        }
+
+        const ribbonSteps = 120;
+        for (let i = 0; i <= ribbonSteps; i++) {
+          const u = i / ribbonSteps;
+          const samp = evalPath(u);
+          const pr = project([samp.pos[0], samp.pos[1] + 0.9, samp.pos[2]], cam, fovPx, viewW, viewH);
+          if (!pr) continue;
+          const activeGlow = u <= uNow ? 1.0 : 0.45;
+          drawList.push({ kind: 'ribbon', u, pr, activeGlow });
+        }
+
+        // Temporal ghosts along time window
+        const winNorm = state.timeWindow / state.duration;
+        for (let g = 1; g <= state.ghostCount; g++) {
+          const frac = g / (state.ghostCount + 1);
+          const uGhost = uNow - frac * winNorm;
+          if (uGhost < 0) continue;
+          const gSamp = evalPath(uGhost);
+          const pr = project([gSamp.pos[0], gSamp.pos[1], gSamp.pos[2]], cam, fovPx, viewW, viewH);
+          if (!pr) continue;
+          drawList.push({ kind: 'ghost', u: uGhost, alpha: (1 - frac) * 0.58, pr });
+        }
+
+        // Active walker
+        const activePr = project(activeSample.pos, cam, fovPx, viewW, viewH);
+        if (activePr) drawList.push({ kind: 'walker', u: uNow, pr: activePr });
+
+        drawList.sort((a, b) => b.pr.z - a.pr.z);
+
+        for (let i = 0; i < drawList.length; i++) {
+          const item = drawList[i];
+          if (item.kind === 'splat') {
+            const { s, pr } = item;
+            const r = Math.min(26, Math.max(2.4, pr.invZ * s.size * 0.24));
+            ctx.fillStyle = `rgba(${s.color[0] | 0},${s.color[1] | 0},${s.color[2] | 0},${s.alpha * state.splatOpacity})`;
+            ctx.beginPath();
+            ctx.arc(pr.x, pr.y, r, 0, Math.PI * 2);
+            ctx.fill();
+          } else if (item.kind === 'ribbon') {
+            const rad = Math.min(24, Math.max(4, item.pr.invZ * 0.52 * state.ribbonScale));
+            ctx.fillStyle = `rgba(217, 43, 58, ${0.42 * item.activeGlow})`;
+            ctx.beginPath();
+            ctx.arc(item.pr.x, item.pr.y, rad, 0, Math.PI * 2);
+            ctx.fill();
+          } else if (item.kind === 'ghost') {
+            const sc = Math.max(9, Math.min(48, item.pr.invZ * 1.15));
+            drawWalker(ctx, item.pr, sc, item.u * 68, item.alpha, false);
+          } else if (item.kind === 'walker') {
+            const sc = Math.max(11, Math.min(56, item.pr.invZ * 1.25));
+            drawWalker(ctx, item.pr, sc, state.simTime * 7.2, 1.0, true);
+          }
+        }
+
+        requestAnimationFrame(render);
+      }
+
+      requestAnimationFrame(render);
+    })();
+  </script>
+</body>
+</html>
