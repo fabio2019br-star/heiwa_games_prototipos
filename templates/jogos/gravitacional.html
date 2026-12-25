@@ -1,0 +1,727 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Simulador de Curvatura do Espaço-Tempo — Gravity Probe B</title>
+  <style>
+    :root {
+      --bg: #03060c;
+      --panel: rgba(8, 16, 30, 0.82);
+      --border: rgba(56, 214, 255, 0.25);
+      --cyan: #38d6ff;
+      --cyan-dim: rgba(56, 214, 255, 0.14);
+      --gold: #ffbe3b;
+      --text: #e6f4ff;
+      --muted: #8cb2cc;
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif;
+    }
+
+    #canvas-container {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
+
+    /* HUD superior compacto */
+    .hud-top {
+      position: fixed;
+      top: 10px;
+      left: 10px;
+      right: 10px;
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 10px;
+      pointer-events: none;
+      z-index: 10;
+    }
+
+    .badge {
+      pointer-events: auto;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      backdrop-filter: blur(8px);
+      border-radius: 10px;
+      padding: 8px 12px;
+      font-size: 12px;
+      line-height: 1.35;
+      box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45);
+    }
+
+    .badge strong {
+      color: var(--cyan);
+      font-weight: 600;
+      letter-spacing: 0.03em;
+    }
+
+    .telemetry {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      font-variant-numeric: tabular-nums;
+      color: var(--muted);
+    }
+
+    .telemetry span b {
+      color: var(--text);
+      font-weight: 600;
+    }
+
+    /* Painel de controlo colapsável */
+    .controls-toggle {
+      position: fixed;
+      bottom: 14px;
+      right: 14px;
+      z-index: 20;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      color: var(--cyan);
+      border-radius: 12px;
+      padding: 10px 14px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      backdrop-filter: blur(8px);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .controls-panel {
+      position: fixed;
+      bottom: 14px;
+      left: 14px;
+      z-index: 15;
+      width: min(320px, calc(100vw - 110px));
+      background: var(--panel);
+      border: 1px solid var(--border);
+      backdrop-filter: blur(10px);
+      border-radius: 14px;
+      padding: 12px 14px;
+      display: grid;
+      gap: 10px;
+      transition: transform 0.22s ease, opacity 0.22s ease;
+    }
+
+    .controls-panel.collapsed {
+      opacity: 0;
+      pointer-events: none;
+      transform: translateY(16px);
+    }
+
+    .control-row {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 6px 10px;
+      align-items: center;
+      font-size: 12px;
+    }
+
+    .control-row label {
+      color: var(--muted);
+    }
+
+    .control-row .val {
+      color: var(--cyan);
+      font-variant-numeric: tabular-nums;
+      font-weight: 600;
+    }
+
+    .control-row input[type="range"] {
+      grid-column: 1 / -1;
+      width: 100%;
+      accent-color: var(--cyan);
+      cursor: pointer;
+    }
+
+    .btn-row {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+    }
+
+    button.action {
+      background: var(--cyan-dim);
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 8px;
+      padding: 8px 6px;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    button.action.active {
+      background: rgba(56, 214, 255, 0.3);
+      border-color: var(--cyan);
+      color: #fff;
+    }
+
+    /* Joystick virtual + botões de ação para mobile/paisagem */
+    .touch-layer {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 12;
+      display: none;
+    }
+
+    @media (hover: none) and (pointer: coarse) {
+      .touch-layer { display: block; }
+    }
+
+    .joystick-zone {
+      position: fixed;
+      bottom: 18px;
+      left: 18px;
+      width: 112px;
+      height: 112px;
+      border-radius: 50%;
+      background: rgba(8, 16, 30, 0.55);
+      border: 1px solid var(--border);
+      pointer-events: auto;
+      touch-action: none;
+    }
+
+    .joystick-knob {
+      position: absolute;
+      width: 44px;
+      height: 44px;
+      left: 34px;
+      top: 34px;
+      border-radius: 50%;
+      background: rgba(56, 214, 255, 0.45);
+      border: 1px solid var(--cyan);
+    }
+
+    .touch-actions {
+      position: fixed;
+      bottom: 66px;
+      right: 14px;
+      display: flex;
+      gap: 8px;
+      pointer-events: auto;
+    }
+
+    .touch-btn {
+      width: 54px;
+      height: 54px;
+      border-radius: 50%;
+      background: var(--panel);
+      border: 1px solid var(--cyan);
+      color: var(--cyan);
+      font-size: 18px;
+      font-weight: 700;
+      display: grid;
+      place-items: center;
+    }
+  </style>
+</head>
+<body>
+  <div id="canvas-container"></div>
+
+  <div class="hud-top">
+    <div class="badge">
+      <div><strong>ESPAÇO-TEMPO &amp; GRAVITY PROBE B</strong></div>
+      <div class="telemetry">
+        <span>Poço: <b id="hud-well">1.0×</b></span>
+        <span>Dilatação: <b id="hud-dilation">0.9999999993</b></span>
+        <span>Precessão: <b id="hud-precession">0.0°</b></span>
+      </div>
+    </div>
+    <div class="badge" style="text-align:right;">
+      <div>Arraste: <b>Órbita</b> · Scroll: <b>Zoom</b></div>
+      <div style="color:var(--muted);">WASD/Setas: <b>Satélite</b> · R: <b>Reset</b></div>
+    </div>
+  </div>
+
+  <div class="controls-panel" id="controls-panel">
+    <div class="control-row">
+      <label for="mass-slider">Massa / Profundidade do Poço</label>
+      <span class="val" id="mass-val">1.0×</span>
+      <input id="mass-slider" type="range" min="0.2" max="3.0" step="0.05" value="1.0" />
+    </div>
+    <div class="control-row">
+      <label for="speed-slider">Velocidade Orbital</label>
+      <span class="val" id="speed-val">1.0×</span>
+      <input id="speed-slider" type="range" min="0.0" max="3.0" step="0.05" value="1.0" />
+    </div>
+    <div class="control-row">
+      <label for="spin-slider">Rotação da Terra (Arrastamento de Referencial)</label>
+      <span class="val" id="spin-val">1.0×</span>
+      <input id="spin-slider" type="range" min="0.0" max="4.0" step="0.1" value="1.0" />
+    </div>
+    <div class="btn-row">
+      <button class="action active" id="btn-trail" type="button">Trilha</button>
+      <button class="action active" id="btn-beam" type="button">Feixe</button>
+      <button class="action" id="btn-reset" type="button">Reiniciar</button>
+    </div>
+  </div>
+
+  <button class="controls-toggle" id="btn-toggle" type="button">⚙ Controles</button>
+
+  <div class="touch-layer">
+    <div class="joystick-zone" id="joystick-zone">
+      <div class="joystick-knob" id="joystick-knob"></div>
+    </div>
+    <div class="touch-actions">
+      <button class="touch-btn" id="touch-zoom-in" type="button">+</button>
+      <button class="touch-btn" id="touch-zoom-out" type="button">−</button>
+    </div>
+  </div>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/"
+      }
+    }
+  </script>
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+    const container = document.getElementById('canvas-container');
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x020409);
+
+    const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 300);
+    camera.position.set(0, 14.5, 24);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.15;
+    container.appendChild(renderer.domElement);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.06;
+    controls.minDistance = 6;
+    controls.maxDistance = 65;
+    controls.target.set(0, -1.2, 0);
+
+    // Iluminação
+    const ambient = new THREE.AmbientLight(0x88b8e8, 0.7);
+    scene.add(ambient);
+
+    const sunLight = new THREE.DirectionalLight(0xffffff, 2.4);
+    sunLight.position.set(22, 16, 18);
+    scene.add(sunLight);
+
+    const rimLight = new THREE.DirectionalLight(0x38d6ff, 0.8);
+    rimLight.position.set(-18, -8, -14);
+    scene.add(rimLight);
+
+    // Campo de estrelas
+    const starCount = 2600;
+    const starPositions = new Float32Array(starCount * 3);
+    for (let i = 0; i < starCount; i++) {
+      const r = 65 + Math.random() * 90;
+      const theta = Math.random() * Math.PI * 2;
+      const phi = Math.acos(2 * Math.random() - 1);
+      starPositions[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+      starPositions[i * 3 + 1] = r * Math.cos(phi);
+      starPositions[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
+    }
+    const starGeo = new THREE.BufferGeometry();
+    starGeo.setAttribute('position', new THREE.BufferAttribute(starPositions, 3));
+    const starMat = new THREE.PointsMaterial({ color: 0xdff4ff, size: 0.45, transparent: true, opacity: 0.85 });
+    scene.add(new THREE.Points(starGeo, starMat));
+
+    // Parâmetros físicos simulados
+    const state = {
+      mass: 1.0,
+      speed: 1.0,
+      spin: 1.0,
+      showTrail: true,
+      showBeam: true,
+      angle: 0.7,
+      precession: 0,
+      radius: 6.4,
+      joyX: 0,
+      joyY: 0,
+      keys: {}
+    };
+
+    // Malha radial/circular do espaço-tempo (semelhante à imagem de referência)
+    const gridRadius = 24;
+    const radialRings = 34;
+    const angularSegs = 84;
+    const gridPositions = [];
+    const gridIndices = [];
+
+    function wellDepth(r, mass) {
+      const sigma = 3.2;
+      return -mass * 6.8 * Math.exp(-(r * r) / (2 * sigma * sigma)) - mass * 2.2 / (1 + (r / 5.5) ** 2);
+    }
+
+    for (let i = 0; i <= radialRings; i++) {
+      const t = i / radialRings;
+      const r = 0.65 + Math.pow(t, 1.15) * (gridRadius - 0.65);
+      for (let j = 0; j < angularSegs; j++) {
+        const a = (j / angularSegs) * Math.PI * 2;
+        gridPositions.push(Math.cos(a) * r, 0, Math.sin(a) * r);
+      }
+    }
+
+    for (let i = 0; i <= radialRings; i++) {
+      for (let j = 0; j < angularSegs; j++) {
+        const curr = i * angularSegs + j;
+        const next = i * angularSegs + ((j + 1) % angularSegs);
+        gridIndices.push(curr, next);
+      }
+    }
+    for (let j = 0; j < angularSegs; j += 2) {
+      for (let i = 0; i < radialRings; i++) {
+        const curr = i * angularSegs + j;
+        const next = (i + 1) * angularSegs + j;
+        gridIndices.push(curr, next);
+      }
+    }
+
+    const gridGeo = new THREE.BufferGeometry();
+    gridGeo.setAttribute('position', new THREE.Float32BufferAttribute(gridPositions, 3));
+    gridGeo.setIndex(gridIndices);
+    const baseGridPositions = new Float32Array(gridPositions);
+
+    const gridMat = new THREE.LineBasicMaterial({
+      color: 0x16b8d8,
+      transparent: true,
+      opacity: 0.72
+    });
+    const spacetimeMesh = new THREE.LineSegments(gridGeo, gridMat);
+    scene.add(spacetimeMesh);
+
+    function updateSpacetimeGrid(time) {
+      const pos = gridGeo.attributes.position;
+      for (let i = 0; i < pos.count; i++) {
+        const bx = baseGridPositions[i * 3];
+        const bz = baseGridPositions[i * 3 + 2];
+        const r = Math.hypot(bx, bz);
+        const swirl = state.spin * 0.08 * Math.exp(-r / 9) * Math.sin(r * 0.7 - time * 2.2);
+        const y = wellDepth(r, state.mass) + swirl;
+        pos.setXYZ(i, bx, y, bz);
+      }
+      pos.needsUpdate = true;
+    }
+
+    // Textura procedural da Terra
+    function createEarthTexture() {
+      const canvas = document.createElement('canvas');
+      canvas.width = 512;
+      canvas.height = 256;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#144c8a';
+      ctx.fillRect(0, 0, 512, 256);
+
+      // Continentes estilizados
+      ctx.fillStyle = '#3b7a4b';
+      const blobs = [
+        [115, 92, 58, 36, -0.2],
+        [145, 155, 34, 52, 0.3],
+        [265, 88, 65, 32, 0.1],
+        [285, 148, 38, 48, -0.15],
+        [375, 102, 54, 34, 0.25],
+        [425, 185, 36, 22, 0]
+      ];
+      for (const [x, y, rx, ry, rot] of blobs) {
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(rot);
+        ctx.beginPath();
+        ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Nuvens
+      ctx.fillStyle = 'rgba(255,255,255,0.42)';
+      for (let i = 0; i < 45; i++) {
+        ctx.beginPath();
+        ctx.ellipse(
+          (i * 73) % 512,
+          (i * 37) % 256,
+          18 + (i % 24),
+          4 + (i % 7),
+          0.1,
+          0,
+          Math.PI * 2
+        );
+        ctx.fill();
+      }
+      return new THREE.CanvasTexture(canvas);
+    }
+
+    const earthGeo = new THREE.SphereGeometry(2.35, 48, 48);
+    const earthMat = new THREE.MeshStandardMaterial({
+      map: createEarthTexture(),
+      roughness: 0.65,
+      metalness: 0.08
+    });
+    const earth = new THREE.Mesh(earthGeo, earthMat);
+    scene.add(earth);
+
+    // Halo atmosférico
+    const atmoGeo = new THREE.SphereGeometry(2.52, 40, 40);
+    const atmoMat = new THREE.MeshBasicMaterial({
+      color: 0x38d6ff,
+      transparent: true,
+      opacity: 0.14,
+      side: THREE.BackSide
+    });
+    scene.add(new THREE.Mesh(atmoGeo, atmoMat));
+
+    // Satélite Gravity Probe B (com painéis solares e guia de estrela)
+    const satGroup = new THREE.Group();
+
+    const bodyMat = new THREE.MeshStandardMaterial({ color: 0xf0b429, metalness: 0.75, roughness: 0.28 });
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.52, 1.35, 16), bodyMat);
+    satGroup.add(body);
+
+    const panelGeo = new THREE.BoxGeometry(1.75, 0.05, 0.72);
+    const panelMat = new THREE.MeshStandardMaterial({ color: 0x1b4fd8, metalness: 0.5, roughness: 0.25 });
+    const leftPanel = new THREE.Mesh(panelGeo, panelMat);
+    leftPanel.position.set(-1.25, 0.05, 0.25);
+    leftPanel.rotation.set(0.35, 0.2, -0.25);
+    satGroup.add(leftPanel);
+
+    const rightPanel = new THREE.Mesh(panelGeo, panelMat);
+    rightPanel.position.set(1.25, -0.05, -0.25);
+    rightPanel.rotation.set(-0.35, -0.2, 0.25);
+    satGroup.add(rightPanel);
+
+    // Estrela-guia (IM Pegasi / HR 8703) e feixe de alinhamento
+    const guideStarPos = new THREE.Vector3(-18, 12.5, -14);
+    const guideStar = new THREE.Mesh(
+      new THREE.SphereGeometry(0.32, 16, 16),
+      new THREE.MeshBasicMaterial({ color: 0xffffff })
+    );
+    guideStar.position.copy(guideStarPos);
+    scene.add(guideStar);
+
+    const beamGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), guideStarPos]);
+    const beamMat = new THREE.LineBasicMaterial({ color: 0xffe89e, transparent: true, opacity: 0.85 });
+    const guideBeam = new THREE.Line(beamGeo, beamMat);
+    scene.add(guideBeam);
+
+    scene.add(satGroup);
+
+    // Trilha orbital
+    const trailMax = 180;
+    const trailPts = [];
+    const trailGeo = new THREE.BufferGeometry();
+    const trailMat = new THREE.LineBasicMaterial({ color: 0xffbe3b, transparent: true, opacity: 0.8 });
+    const trailLine = new THREE.Line(trailGeo, trailMat);
+    scene.add(trailLine);
+
+    // UI bindings
+    const massSlider = document.getElementById('mass-slider');
+    const speedSlider = document.getElementById('speed-slider');
+    const spinSlider = document.getElementById('spin-slider');
+    const massVal = document.getElementById('mass-val');
+    const speedVal = document.getElementById('speed-val');
+    const spinVal = document.getElementById('spin-val');
+
+    massSlider.addEventListener('input', () => {
+      state.mass = parseFloat(massSlider.value);
+      massVal.textContent = `${state.mass.toFixed(1)}×`;
+    });
+    speedSlider.addEventListener('input', () => {
+      state.speed = parseFloat(speedSlider.value);
+      speedVal.textContent = `${state.speed.toFixed(1)}×`;
+    });
+    spinSlider.addEventListener('input', () => {
+      state.spin = parseFloat(spinSlider.value);
+      spinVal.textContent = `${state.spin.toFixed(1)}×`;
+    });
+
+    const btnTrail = document.getElementById('btn-trail');
+    const btnBeam = document.getElementById('btn-beam');
+    const btnReset = document.getElementById('btn-reset');
+    const btnToggle = document.getElementById('btn-toggle');
+    const controlsPanel = document.getElementById('controls-panel');
+
+    btnTrail.addEventListener('click', () => {
+      state.showTrail = !state.showTrail;
+      trailLine.visible = state.showTrail;
+      btnTrail.classList.toggle('active', state.showTrail);
+    });
+
+    btnBeam.addEventListener('click', () => {
+      state.showBeam = !state.showBeam;
+      guideBeam.visible = state.showBeam;
+      guideStar.visible = state.showBeam;
+      btnBeam.classList.toggle('active', state.showBeam);
+    });
+
+    function resetSim() {
+      state.mass = 1.0;
+      state.speed = 1.0;
+      state.spin = 1.0;
+      state.radius = 6.4;
+      state.angle = 0.7;
+      state.precession = 0;
+      massSlider.value = '1.0';
+      speedSlider.value = '1.0';
+      spinSlider.value = '1.0';
+      massVal.textContent = '1.0×';
+      speedVal.textContent = '1.0×';
+      spinVal.textContent = '1.0×';
+      trailPts.length = 0;
+      camera.position.set(0, 14.5, 24);
+      controls.target.set(0, -1.2, 0);
+    }
+
+    btnReset.addEventListener('click', resetSim);
+    btnToggle.addEventListener('click', () => {
+      controlsPanel.classList.toggle('collapsed');
+    });
+
+    // Teclado
+    window.addEventListener('keydown', (e) => {
+      state.keys[e.key.toLowerCase()] = true;
+      if (e.key.toLowerCase() === 'r') resetSim();
+    });
+    window.addEventListener('keyup', (e) => {
+      state.keys[e.key.toLowerCase()] = false;
+    });
+
+    // Joystick virtual
+    const joyZone = document.getElementById('joystick-zone');
+    const joyKnob = document.getElementById('joystick-knob');
+    let joyActive = false;
+
+    function setJoy(clientX, clientY) {
+      const rect = joyZone.getBoundingClientRect();
+      const cx = rect.left + rect.width / 2;
+      const cy = rect.top + rect.height / 2;
+      const maxR = rect.width / 2 - 22;
+      let dx = clientX - cx;
+      let dy = clientY - cy;
+      const dist = Math.hypot(dx, dy);
+      if (dist > maxR) {
+        dx = (dx / dist) * maxR;
+        dy = (dy / dist) * maxR;
+      }
+      joyKnob.style.transform = `translate(${dx}px, ${dy}px)`;
+      state.joyX = dx / maxR;
+      state.joyY = dy / maxR;
+    }
+
+    joyZone.addEventListener('pointerdown', (e) => {
+      joyActive = true;
+      joyZone.setPointerCapture(e.pointerId);
+      setJoy(e.clientX, e.clientY);
+    });
+    joyZone.addEventListener('pointermove', (e) => {
+      if (joyActive) setJoy(e.clientX, e.clientY);
+    });
+    joyZone.addEventListener('pointerup', () => {
+      joyActive = false;
+      joyKnob.style.transform = 'translate(0px, 0px)';
+      state.joyX = 0;
+      state.joyY = 0;
+    });
+
+    document.getElementById('touch-zoom-in').addEventListener('click', () => {
+      camera.position.lerp(controls.target, 0.16);
+    });
+    document.getElementById('touch-zoom-out').addEventListener('click', () => {
+      const dir = camera.position.clone().sub(controls.target).normalize();
+      camera.position.addScaledVector(dir, 3.2);
+    });
+
+    // HUD refs
+    const hudWell = document.getElementById('hud-well');
+    const hudDilation = document.getElementById('hud-dilation');
+    const hudPrecession = document.getElementById('hud-precession');
+
+    const clock = new THREE.Clock();
+
+    function animate() {
+      requestAnimationFrame(animate);
+      const dt = Math.min(clock.getDelta(), 0.05);
+      const elapsed = clock.elapsedTime;
+
+      // Controlo manual do raio/velocidade do satélite
+      const moveX = (state.keys['d'] || state.keys['arrowright'] ? 1 : 0) - (state.keys['a'] || state.keys['arrowleft'] ? 1 : 0) + state.joyX;
+      const moveY = (state.keys['s'] || state.keys['arrowdown'] ? 1 : 0) - (state.keys['w'] || state.keys['arrowup'] ? 1 : 0) + state.joyY;
+
+      state.radius = THREE.MathUtils.clamp(state.radius + moveY * dt * 4.5, 4.1, 14.5);
+      state.angle += dt * state.speed * (0.55 + moveX * 0.45);
+      state.precession += dt * (0.04 * state.mass + 0.03 * state.spin);
+
+      // Rotação da Terra e poço gravitacional
+      earth.rotation.y += dt * 0.35 * state.spin;
+      const earthY = wellDepth(0, state.mass) * 0.32;
+      earth.position.y = earthY;
+      atmoGeo.parent || null;
+      scene.children.forEach((obj) => {
+        if (obj.geometry === atmoGeo) obj.position.y = earthY;
+      });
+
+      updateSpacetimeGrid(elapsed);
+
+      // Posição do satélite sobre a curvatura
+      const sx = Math.cos(state.angle) * state.radius;
+      const sz = Math.sin(state.angle) * state.radius;
+      const sy = wellDepth(state.radius, state.mass) + 1.8;
+      satGroup.position.set(sx, sy, sz);
+      satGroup.rotation.y = -state.angle + Math.PI * 0.5 + state.precession;
+      satGroup.rotation.z = 0.25 * Math.sin(state.precession * 2);
+
+      // Atualiza feixe até à estrela-guia
+      const beamAttr = guideBeam.geometry.attributes.position;
+      beamAttr.setXYZ(0, sx, sy, sz);
+      beamAttr.setXYZ(1, guideStarPos.x, guideStarPos.y, guideStarPos.z);
+      beamAttr.needsUpdate = true;
+
+      // Trilha orbital
+      if (state.showTrail) {
+        trailPts.push(new THREE.Vector3(sx, sy, sz));
+        if (trailPts.length > trailMax) trailPts.shift();
+        trailGeo.setFromPoints(trailPts);
+      }
+
+      // Telemetria simplificada
+      const rsRatio = (0.06 * state.mass) / Math.max(state.radius * 0.15, 0.2);
+      const dilation = Math.sqrt(Math.max(0.05, 1 - rsRatio));
+      hudWell.textContent = `${state.mass.toFixed(1)}×`;
+      hudDilation.textContent = dilation.toFixed(6);
+      hudPrecession.textContent = `${((state.precession * 180) / Math.PI % 360).toFixed(1)}°`;
+
+      controls.update();
+      renderer.render(scene, camera);
+    }
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    animate();
+  </script>
+</body>
+</html>

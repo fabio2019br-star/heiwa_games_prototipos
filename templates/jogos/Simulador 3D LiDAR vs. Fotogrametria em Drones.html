@@ -1,0 +1,778 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Simulador 3D LiDAR vs. Fotogrametria em Drones</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+            mono: ['ui-monospace', 'SFMono-Regular', 'Menlo', 'Monaco', 'Consolas', 'monospace']
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    html, body {
+      overflow: hidden;
+      height: 100%;
+      width: 100%;
+      margin: 0;
+      background: #020617;
+    }
+    .glass-panel {
+      background: rgba(2, 6, 23, 0.84);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+    }
+    .custom-scroll::-webkit-scrollbar {
+      width: 6px;
+    }
+    .custom-scroll::-webkit-scrollbar-thumb {
+      background: rgba(148, 163, 184, 0.35);
+      border-radius: 9999px;
+    }
+  </style>
+</head>
+<body class="text-slate-100 font-sans select-none">
+  <!-- Viewport 3D a ocupar todo o ecrã -->
+  <div id="viewport-root" class="relative w-screen h-screen overflow-hidden bg-slate-950">
+    <!-- Canvas Three.js (WebGL) -->
+    <div id="three-container" class="absolute inset-0 w-full h-full cursor-grab active:cursor-grabbing"></div>
+    <!-- Fallback procedural em Canvas 2D caso WebGL/Three.js não carregue -->
+    <canvas id="fallback-canvas" class="hidden absolute inset-0 w-full h-full cursor-grab active:cursor-grabbing"></canvas>
+
+    <!-- Barra superior compacta -->
+    <header class="absolute top-3 left-3 right-3 z-20 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+      <div class="pointer-events-auto glass-panel border border-slate-700/70 rounded-2xl px-3.5 py-2 flex items-center gap-3 shadow-2xl">
+        <div class="w-8 h-8 rounded-xl bg-gradient-to-br from-sky-400 via-cyan-500 to-orange-500 text-slate-950 font-black text-xs flex items-center justify-center shrink-0">
+          3D
+        </div>
+        <div class="min-w-0">
+          <div class="text-xs sm:text-sm font-bold tracking-tight truncate">
+            LiDAR vs. Fotogrametria 3D
+          </div>
+          <div id="engine-badge" class="text-[10px] font-mono text-sky-300 truncate">
+            Three.js WebGL • Arraste: órbita • Scroll: zoom
+          </div>
+        </div>
+      </div>
+
+      <!-- Presets de câmara + Botão minimizar/expandir menu (atalho M) -->
+      <div class="pointer-events-auto flex flex-wrap items-center gap-1.5">
+        <div class="glass-panel border border-slate-700/70 rounded-xl p-1 flex items-center gap-1 shadow-xl">
+          <button type="button" data-cam="perspective" class="cam-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-sky-500 text-slate-950 transition">
+            Perspetiva
+          </button>
+          <button type="button" data-cam="aerial" class="cam-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-300 hover:text-white transition">
+            Aérea
+          </button>
+          <button type="button" data-cam="section" class="cam-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-300 hover:text-white transition">
+            Corte 3D
+          </button>
+        </div>
+
+        <button id="btn-toggle-menu" type="button" aria-expanded="true" class="glass-panel border border-cyan-400/60 hover:border-cyan-300 text-cyan-200 px-3.5 py-2 rounded-xl text-xs font-bold shadow-xl transition flex items-center gap-1.5">
+          <span id="toggle-menu-icon">−</span>
+          <span id="toggle-menu-label">Minimizar menu</span>
+          <span class="hidden sm:inline text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">M</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Barra flutuante compacta quando o menu está minimizado -->
+    <div id="minimized-bar" class="hidden absolute bottom-4 left-1/2 -translate-x-1/2 z-30 glass-panel border border-slate-700/80 rounded-2xl px-3 py-2 shadow-2xl flex flex-wrap items-center gap-2 max-w-[95vw]">
+      <button id="btn-reopen-menu" type="button" class="px-3 py-1.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-bold transition">
+        Expandir menu (M)
+      </button>
+      <div class="inline-flex rounded-xl bg-slate-900/90 p-1 border border-slate-800">
+        <button type="button" data-mode="photo" class="quick-mode px-2.5 py-1 rounded-lg text-xs font-semibold text-slate-300 hover:text-white transition">
+          Fotogrametria
+        </button>
+        <button type="button" data-mode="lidar" class="quick-mode px-2.5 py-1 rounded-lg text-xs font-semibold bg-orange-500 text-slate-950 transition">
+          LiDAR
+        </button>
+        <button type="button" data-mode="fusion" class="quick-mode px-2.5 py-1 rounded-lg text-xs font-semibold text-slate-300 hover:text-white transition">
+          Fusão
+        </button>
+      </div>
+      <span id="mini-kpi" class="text-[11px] font-mono text-slate-300 px-1.5 hidden sm:inline"></span>
+    </div>
+
+    <!-- Menu recolhível / minimizável de controlos -->
+    <aside id="control-drawer" class="absolute top-16 right-3 bottom-3 z-20 w-[calc(100vw-1.5rem)] sm:w-96 glass-panel border border-slate-700/75 rounded-2xl shadow-2xl flex flex-col overflow-hidden transition-all duration-200">
+      <div class="px-4 py-3 border-b border-slate-800 flex items-center justify-between gap-2 shrink-0">
+        <div>
+          <h2 class="text-xs font-bold uppercase tracking-wider text-cyan-300">Painel de Missão &amp; Sensor</h2>
+          <p class="text-[11px] text-slate-400">Simulação 3D em tempo real</p>
+        </div>
+        <button id="btn-play" type="button" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 transition">
+          Pausar voo
+        </button>
+      </div>
+
+      <div class="p-4 overflow-y-auto custom-scroll space-y-4 flex-1">
+        <!-- KPIs -->
+        <div class="grid grid-cols-2 gap-2 font-mono">
+          <div class="rounded-xl bg-slate-900/90 border border-slate-800 px-3 py-2">
+            <div class="text-[10px] uppercase text-slate-400">Taxa / Amostra</div>
+            <div id="kpi-rate" class="text-xs font-bold text-orange-300 mt-0.5">2,0M pts/s</div>
+          </div>
+          <div class="rounded-xl bg-slate-900/90 border border-slate-800 px-3 py-2">
+            <div class="text-[10px] uppercase text-slate-400">Penetração solo</div>
+            <div id="kpi-pen" class="text-xs font-bold text-emerald-300 mt-0.5">68%</div>
+          </div>
+          <div class="rounded-xl bg-slate-900/90 border border-slate-800 px-3 py-2">
+            <div class="text-[10px] uppercase text-slate-400">Luz / Viabilidade</div>
+            <div id="kpi-light" class="text-xs font-bold text-amber-300 mt-0.5">OK (Ativo)</div>
+          </div>
+          <div class="rounded-xl bg-slate-900/90 border border-slate-800 px-3 py-2">
+            <div class="text-[10px] uppercase text-slate-400">Cor / Textura</div>
+            <div id="kpi-color" class="text-xs font-bold text-sky-300 mt-0.5">Intensidade</div>
+          </div>
+        </div>
+
+        <!-- Cenários de missão -->
+        <div class="space-y-2">
+          <h3 class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Cenários de missão</h3>
+          <div class="grid grid-cols-2 gap-1.5">
+            <button type="button" data-scenario="forest" class="scen-btn px-2.5 py-2 rounded-xl border border-orange-400 bg-orange-500/15 text-orange-200 text-xs font-semibold text-left transition">
+              Floresta densa
+            </button>
+            <button type="button" data-scenario="open" class="scen-btn px-2.5 py-2 rounded-xl border border-slate-800 bg-slate-900/70 text-slate-300 text-xs font-semibold text-left transition">
+              Área aberta / obra
+            </button>
+            <button type="button" data-scenario="stockpile" class="scen-btn px-2.5 py-2 rounded-xl border border-slate-800 bg-slate-900/70 text-slate-300 text-xs font-semibold text-left transition">
+              Pilha de material
+            </button>
+            <button type="button" data-scenario="facade" class="scen-btn px-2.5 py-2 rounded-xl border border-slate-800 bg-slate-900/70 text-slate-300 text-xs font-semibold text-left transition">
+              Fachada / inspeção
+            </button>
+          </div>
+          <div class="rounded-xl bg-slate-900/90 border border-slate-800 p-2.5 text-xs text-slate-300 leading-relaxed">
+            <div class="flex items-center justify-between mb-1">
+              <span class="text-[10px] uppercase font-bold text-slate-400">Recomendação</span>
+              <span id="rec-badge" class="text-[10px] font-mono px-2 py-0.5 rounded bg-orange-500/20 text-orange-300 font-bold">LiDAR</span>
+            </div>
+            <p id="rec-text"></p>
+          </div>
+        </div>
+
+        <!-- Modos de sensor -->
+        <div class="space-y-1.5">
+          <h3 class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Modo de sensor</h3>
+          <div class="grid grid-cols-3 gap-1 bg-slate-950 p-1 rounded-xl border border-slate-800">
+            <button type="button" data-mode="photo" class="mode-btn py-1.5 rounded-lg text-xs font-semibold text-slate-300">Fotogrametria</button>
+            <button type="button" data-mode="lidar" class="mode-btn py-1.5 rounded-lg text-xs font-semibold bg-orange-500 text-slate-950">LiDAR</button>
+            <button type="button" data-mode="fusion" class="mode-btn py-1.5 rounded-lg text-xs font-semibold text-slate-300">Fusão</button>
+          </div>
+        </div>
+
+        <!-- Camadas -->
+        <div class="space-y-1.5">
+          <h3 class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Camada visualizada</h3>
+          <div class="grid grid-cols-3 gap-1 bg-slate-950 p-1 rounded-xl border border-slate-800">
+            <button type="button" data-layer="mds" class="layer-btn py-1.5 rounded-lg text-xs font-semibold text-slate-300">MDS</button>
+            <button type="button" data-layer="mdt" class="layer-btn py-1.5 rounded-lg text-xs font-semibold bg-sky-500 text-slate-950">MDT</button>
+            <button type="button" data-layer="color" class="layer-btn py-1.5 rounded-lg text-xs font-semibold text-slate-300">Nuvem cor</button>
+          </div>
+        </div>
+
+        <!-- Iluminação -->
+        <div class="space-y-1.5">
+          <h3 class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Iluminação</h3>
+          <div class="grid grid-cols-3 gap-1.5">
+            <button type="button" data-light="noon" class="light-btn py-1.5 rounded-xl border border-slate-800 bg-slate-950 text-xs font-semibold text-slate-300">Meio-dia</button>
+            <button type="button" data-light="low" class="light-btn py-1.5 rounded-xl border border-amber-400 bg-amber-500/15 text-xs font-semibold text-amber-200">Sol baixo</button>
+            <button type="button" data-light="night" class="light-btn py-1.5 rounded-xl border border-slate-800 bg-slate-950 text-xs font-semibold text-slate-300">Noite</button>
+          </div>
+        </div>
+
+        <!-- Sliders -->
+        <div class="space-y-2.5">
+          <div>
+            <div class="flex justify-between text-xs mb-1">
+              <label for="slider-veg" class="text-slate-300">Densidade de vegetação</label>
+              <span id="val-veg" class="font-mono text-emerald-300">70%</span>
+            </div>
+            <input id="slider-veg" type="range" min="0" max="100" value="70" class="w-full accent-emerald-400 cursor-pointer" />
+          </div>
+          <div>
+            <div class="flex justify-between text-xs mb-1">
+              <label for="slider-alt" class="text-slate-300">Altitude de voo</label>
+              <span id="val-alt" class="font-mono text-sky-300">65 m</span>
+            </div>
+            <input id="slider-alt" type="range" min="25" max="120" value="65" class="w-full accent-sky-400 cursor-pointer" />
+          </div>
+          <div>
+            <div class="flex justify-between text-xs mb-1">
+              <label for="slider-overlap" class="text-slate-300">Sobreposição (traslape)</label>
+              <span id="val-overlap" class="font-mono text-fuchsia-300">75%</span>
+            </div>
+            <input id="slider-overlap" type="range" min="40" max="90" value="75" class="w-full accent-fuchsia-400 cursor-pointer" />
+          </div>
+        </div>
+
+        <!-- Perfil de corte transversal em tempo real -->
+        <div class="space-y-1.5">
+          <div class="flex items-center justify-between text-[10px] font-mono text-slate-400">
+            <span>CORTE TRANSVERSAL</span>
+            <span class="text-orange-300">● Laser</span>
+            <span class="text-sky-300">■ Ótica</span>
+          </div>
+          <canvas id="profile-canvas" width="340" height="92" class="w-full h-24 rounded-xl border border-slate-800 bg-slate-950 block"></canvas>
+        </div>
+
+        <!-- Ações de relatório e exportação -->
+        <div class="grid grid-cols-2 gap-2 pt-1">
+          <button id="btn-copy-report" type="button" class="px-3 py-2 rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 transition">
+            Copiar relatório
+          </button>
+          <button id="btn-export-html" type="button" class="px-3 py-2 rounded-xl text-xs font-semibold bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold transition">
+            Descarregar .html
+          </button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Toast não-bloqueante -->
+    <div id="toast" class="fixed bottom-20 right-4 z-40 hidden max-w-xs px-4 py-2.5 rounded-xl glass-panel border border-cyan-400/60 text-cyan-200 text-xs font-medium shadow-2xl">
+      <span id="toast-msg"></span>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      const state = {
+        menuMinimized: false,
+        running: true,
+        cameraPreset: 'perspective', // perspective | aerial | section
+        scenario: 'forest',          // forest | open | stockpile | facade
+        mode: 'lidar',               // photo | lidar | fusion
+        layer: 'mdt',                // mds | mdt | color
+        light: 'low',                // noon | low | night
+        vegetation: 70,
+        altitude: 65,
+        overlap: 75,
+        droneT: 0,
+        orbitYaw: 0.65,
+        orbitPitch: 0.58,
+        orbitDist: 28,
+        dragging: false,
+        lastX: 0,
+        lastY: 0,
+        lastTime: performance.now()
+      };
+
+      const SCENARIO_INFO = {
+        forest: {
+          title: 'Floresta densa',
+          rec: 'LiDAR',
+          badgeClass: 'bg-orange-500/20 text-orange-300',
+          text: 'Múltiplos retornos atravessam o dossel até ao solo nu para gerar MDT e curvas de nível reais.'
+        },
+        open: {
+          title: 'Área aberta / obra',
+          rec: 'Fotogrametria',
+          badgeClass: 'bg-sky-500/20 text-sky-300',
+          text: 'Em terreno aberto com boa iluminação, a fotogrametria entrega malha colorida de elevada densidade.'
+        },
+        stockpile: {
+          title: 'Pilha de material',
+          rec: 'Fusão / Foto',
+          badgeClass: 'bg-emerald-500/20 text-emerald-300',
+          text: 'Combina cubagem volumétrica fiável com textura visual para controlo de obra.'
+        },
+        facade: {
+          title: 'Fachada / inspeção',
+          rec: 'Fusão (RGB + LiDAR)',
+          badgeClass: 'bg-fuchsia-500/20 text-fuchsia-300',
+          text: 'Integra precisão geométrica de curto alcance com detalhe cromático em zonas sombreadas.'
+        }
+      };
+
+      function showToast(msg) {
+        const el = document.getElementById('toast');
+        document.getElementById('toast-msg').textContent = msg;
+        el.classList.remove('hidden');
+        clearTimeout(showToast._t);
+        showToast._t = setTimeout(() => el.classList.add('hidden'), 2400);
+      }
+
+      // Altura procedural do terreno (x, z em [-10, 10])
+      function terrainHeight(x, z) {
+        const r = Math.hypot(x, z);
+        let h = Math.sin(x * 0.25) * Math.cos(z * 0.25) * 1.15 + Math.cos((x + z) * 0.14) * 0.55;
+        if (state.scenario === 'stockpile') {
+          h += Math.exp(-Math.pow((x - 1.2) / 3.2, 2) - Math.pow((z + 0.5) / 3.2, 2)) * 4.2;
+        } else if (state.scenario === 'facade') {
+          h *= 0.35;
+        }
+        return h - Math.max(0, r - 13) * 0.08;
+      }
+
+      function computeMetrics() {
+        const veg = state.vegetation / 100;
+        const lightFactor = state.light === 'noon' ? 1.0 : state.light === 'low' ? 0.55 : 0.12;
+        const pen = state.mode === 'photo'
+          ? Math.round((1 - veg * 0.92) * 32)
+          : Math.round((1 - veg * 0.42) * 95);
+        const rate = state.mode === 'photo'
+          ? `${Math.round(40 * (state.overlap / 80))} pts/m²`
+          : state.mode === 'lidar' ? '2,0M pts/s' : '2,0M + RGB';
+        const light = state.mode === 'lidar'
+          ? 'OK (Ativo)'
+          : state.light === 'night' ? 'Crítico (Noite)' : state.light === 'low' ? 'Sombras longas' : 'Ideal (Sol)';
+        const color = state.mode === 'lidar'
+          ? (state.layer === 'color' ? 'RGB + Intens.' : 'Intensidade')
+          : lightFactor < 0.2 ? 'Sem cor' : 'Ortomosaico';
+        return { rate, pen, light, color, lightFactor };
+      }
+
+      // =========================================================================
+      // Motor Three.js + Fallback Canvas 2D
+      // =========================================================================
+      let useThree = false;
+      let scene, camera, renderer, terrainMesh, canopyPoints, groundPoints, droneGroup, beamLine;
+
+      function initThree() {
+        if (!window.THREE) return false;
+        const container = document.getElementById('three-container');
+        try {
+          renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+          renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+          renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
+          container.appendChild(renderer.domElement);
+
+          scene = new THREE.Scene();
+          scene.background = new THREE.Color(0x020617);
+          scene.fog = new THREE.FogExp2(0x020617, 0.022);
+
+          camera = new THREE.PerspectiveCamera(48, (container.clientWidth || 1) / (container.clientHeight || 1), 0.1, 180);
+
+          const ambient = new THREE.AmbientLight(0x94a3b8, 0.9);
+          scene.add(ambient);
+          const dirLight = new THREE.DirectionalLight(0xffffff, 1.15);
+          dirLight.position.set(16, 26, 14);
+          scene.add(dirLight);
+
+          // Grade de referência
+          const grid = new THREE.GridHelper(28, 28, 0x38bdf8, 0x1e293b);
+          grid.position.y = -3.8;
+          scene.add(grid);
+
+          // Drone 3D simples
+          droneGroup = new THREE.Group();
+          const body = new THREE.Mesh(
+            new THREE.BoxGeometry(1.5, 0.45, 1.5),
+            new THREE.MeshStandardMaterial({ color: 0x0f172a, emissive: 0x0ea5e9, emissiveIntensity: 0.35 })
+          );
+          droneGroup.add(body);
+          [-1.3, 1.3].forEach(ax => {
+            [-1.3, 1.3].forEach(az => {
+              const arm = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.55, 0.55, 0.06, 12),
+                new THREE.MeshBasicMaterial({ color: 0xfb923c, wireframe: true })
+              );
+              arm.position.set(ax, 0.25, az);
+              droneGroup.add(arm);
+            });
+          });
+          scene.add(droneGroup);
+
+          // Feixe de varredura
+          const beamGeo = new THREE.BufferGeometry().setFromPoints([
+            new THREE.Vector3(0, 0, 0),
+            new THREE.Vector3(0, -10, 0)
+          ]);
+          beamLine = new THREE.Line(beamGeo, new THREE.LineBasicMaterial({ color: 0xfb923c, transparent: true, opacity: 0.75 }));
+          scene.add(beamLine);
+
+          rebuildSceneGeometry();
+          useThree = true;
+          return true;
+        } catch (err) {
+          return false;
+        }
+      }
+
+      function rebuildSceneGeometry() {
+        if (!useThree) return;
+        if (terrainMesh) scene.remove(terrainMesh);
+        if (canopyPoints) scene.remove(canopyPoints);
+        if (groundPoints) scene.remove(groundPoints);
+
+        const size = 20;
+        const segs = 46;
+        const geo = new THREE.PlaneGeometry(size, size, segs, segs);
+        geo.rotateX(-Math.PI / 2);
+        const pos = geo.attributes.position;
+        const colors = [];
+
+        for (let i = 0; i < pos.count; i++) {
+          const x = pos.getX(i);
+          const z = pos.getZ(i);
+          const y = terrainHeight(x, z);
+          pos.setY(i, y);
+
+          if (state.layer === 'color') {
+            colors.push(0.22, 0.78, 0.45);
+          } else if (state.layer === 'mds') {
+            colors.push(0.22, 0.74, 0.97);
+          } else {
+            colors.push(0.98, 0.75, 0.14);
+          }
+        }
+        geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+        geo.computeVertexNormals();
+
+        const isPhoto = state.mode === 'photo' || state.mode === 'fusion';
+        const mat = new THREE.MeshStandardMaterial({
+          vertexColors: true,
+          wireframe: state.mode === 'lidar',
+          transparent: true,
+          opacity: isPhoto ? 0.86 : 0.32,
+          roughness: 0.75
+        });
+        terrainMesh = new THREE.Mesh(geo, mat);
+        scene.add(terrainMesh);
+
+        // Nuvem de pontos LiDAR (solo + dossel)
+        const gVerts = [];
+        const cVerts = [];
+        const vegCount = Math.floor((state.vegetation / 100) * 1400);
+
+        for (let i = 0; i < 1600; i++) {
+          const x = (Math.random() - 0.5) * size;
+          const z = (Math.random() - 0.5) * size;
+          const y = terrainHeight(x, z);
+          gVerts.push(x, y + 0.08, z);
+
+          if (i < vegCount && state.scenario !== 'open') {
+            const hTree = 1.4 + Math.random() * 2.8;
+            cVerts.push(x + (Math.random() - 0.5) * 0.7, y + hTree, z + (Math.random() - 0.5) * 0.7);
+          }
+        }
+
+        const gGeo = new THREE.BufferGeometry();
+        gGeo.setAttribute('position', new THREE.Float32BufferAttribute(gVerts, 3));
+        groundPoints = new THREE.Points(
+          gGeo,
+          new THREE.PointsMaterial({ color: 0xfb923c, size: 0.22, transparent: true, opacity: state.mode === 'photo' ? 0.15 : 0.9 })
+        );
+        scene.add(groundPoints);
+
+        const cGeo = new THREE.BufferGeometry();
+        cGeo.setAttribute('position', new THREE.Float32BufferAttribute(cVerts, 3));
+        canopyPoints = new THREE.Points(
+          cGeo,
+          new THREE.PointsMaterial({ color: 0x38bdf8, size: 0.28, transparent: true, opacity: state.layer === 'mdt' ? 0.45 : 0.95 })
+        );
+        scene.add(canopyPoints);
+
+        // Iluminação
+        const bgHex = state.light === 'noon' ? 0x071526 : state.light === 'low' ? 0x110a1c : 0x010309;
+        scene.background = new THREE.Color(bgHex);
+        scene.fog.color.setHex(bgHex);
+      }
+
+      // =========================================================================
+      // Perfil de corte transversal em tempo real
+      // =========================================================================
+      function drawProfile() {
+        const pc = document.getElementById('profile-canvas');
+        const pctx = pc.getContext('2d');
+        const w = pc.width;
+        const h = pc.height;
+        pctx.fillStyle = '#020617';
+        pctx.fillRect(0, 0, w, h);
+
+        // Solo (MDT)
+        pctx.strokeStyle = '#facc15';
+        pctx.lineWidth = 2;
+        pctx.beginPath();
+        for (let i = 0; i <= 80; i++) {
+          const u = i / 80;
+          const x = (u - 0.5) * 18;
+          const y = h - 18 - (terrainHeight(x, 0) + 3.5) * 11;
+          if (i === 0) pctx.moveTo(u * w, y); else pctx.lineTo(u * w, y);
+        }
+        pctx.stroke();
+
+        // Dossel / superfície ótica (MDS)
+        const vegH = (state.vegetation / 100) * 24;
+        pctx.strokeStyle = '#38bdf8';
+        pctx.lineWidth = 1.8;
+        pctx.beginPath();
+        for (let i = 0; i <= 80; i++) {
+          const u = i / 80;
+          const x = (u - 0.5) * 18;
+          const canopy = state.scenario === 'open' ? 0 : Math.abs(Math.sin(u * Math.PI * 9)) * vegH;
+          const y = h - 18 - (terrainHeight(x, 0) + 3.5) * 11 - canopy;
+          if (i === 0) pctx.moveTo(u * w, y); else pctx.lineTo(u * w, y);
+        }
+        pctx.stroke();
+      }
+
+      // =========================================================================
+      // Menu minimizável & sincronização de UI
+      // =========================================================================
+      function setMenuMinimized(min) {
+        state.menuMinimized = min;
+        const drawer = document.getElementById('control-drawer');
+        const miniBar = document.getElementById('minimized-bar');
+        const icon = document.getElementById('toggle-menu-icon');
+        const label = document.getElementById('toggle-menu-label');
+        const btn = document.getElementById('btn-toggle-menu');
+
+        drawer.classList.toggle('hidden', min);
+        miniBar.classList.toggle('hidden', !min);
+        btn.setAttribute('aria-expanded', String(!min));
+        icon.textContent = min ? '+' : '−';
+        label.textContent = min ? 'Expandir menu' : 'Minimizar menu';
+      }
+
+      function syncUI() {
+        const info = SCENARIO_INFO[state.scenario];
+        const m = computeMetrics();
+
+        document.getElementById('rec-badge').textContent = info.rec;
+        document.getElementById('rec-badge').className = `text-[10px] font-mono px-2 py-0.5 rounded font-bold ${info.badgeClass}`;
+        document.getElementById('rec-text').textContent = info.text;
+
+        document.getElementById('kpi-rate').textContent = m.rate;
+        document.getElementById('kpi-pen').textContent = `${m.pen}%`;
+        document.getElementById('kpi-light').textContent = m.light;
+        document.getElementById('kpi-color').textContent = m.color;
+        document.getElementById('mini-kpi').textContent = `${info.title} • Solo ${m.pen}%`;
+
+        document.getElementById('val-veg').textContent = `${state.vegetation}%`;
+        document.getElementById('val-alt').textContent = `${state.altitude} m`;
+        document.getElementById('val-overlap').textContent = `${state.overlap}%`;
+
+        document.querySelectorAll('.cam-btn').forEach(b => {
+          b.className = b.dataset.cam === state.cameraPreset
+            ? 'cam-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-sky-500 text-slate-950 transition'
+            : 'cam-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-300 hover:text-white transition';
+        });
+
+        document.querySelectorAll('.scen-btn').forEach(b => {
+          b.className = b.dataset.scenario === state.scenario
+            ? 'scen-btn px-2.5 py-2 rounded-xl border border-orange-400 bg-orange-500/15 text-orange-200 text-xs font-semibold text-left transition'
+            : 'scen-btn px-2.5 py-2 rounded-xl border border-slate-800 bg-slate-900/70 text-slate-300 text-xs font-semibold text-left transition';
+        });
+
+        document.querySelectorAll('.mode-btn').forEach(b => {
+          b.className = b.dataset.mode === state.mode
+            ? 'mode-btn py-1.5 rounded-lg text-xs font-semibold bg-orange-500 text-slate-950'
+            : 'mode-btn py-1.5 rounded-lg text-xs font-semibold text-slate-300';
+        });
+
+        document.querySelectorAll('.quick-mode').forEach(b => {
+          b.className = b.dataset.mode === state.mode
+            ? 'quick-mode px-2.5 py-1 rounded-lg text-xs font-semibold bg-orange-500 text-slate-950 transition'
+            : 'quick-mode px-2.5 py-1 rounded-lg text-xs font-semibold text-slate-300 hover:text-white transition';
+        });
+
+        document.querySelectorAll('.layer-btn').forEach(b => {
+          b.className = b.dataset.layer === state.layer
+            ? 'layer-btn py-1.5 rounded-lg text-xs font-semibold bg-sky-500 text-slate-950'
+            : 'layer-btn py-1.5 rounded-lg text-xs font-semibold text-slate-300';
+        });
+
+        document.querySelectorAll('.light-btn').forEach(b => {
+          b.className = b.dataset.light === state.light
+            ? 'light-btn py-1.5 rounded-xl border border-amber-400 bg-amber-500/15 text-xs font-semibold text-amber-200'
+            : 'light-btn py-1.5 rounded-xl border border-slate-800 bg-slate-950 text-xs font-semibold text-slate-300';
+        });
+
+        rebuildSceneGeometry();
+        drawProfile();
+      }
+
+      // Órbita por arrasto + zoom
+      const inputSurface = document.getElementById('viewport-root');
+      inputSurface.addEventListener('pointerdown', e => {
+        if (e.target.closest('aside, header, #minimized-bar, button, input')) return;
+        state.dragging = true;
+        state.lastX = e.clientX;
+        state.lastY = e.clientY;
+      });
+      window.addEventListener('pointerup', () => { state.dragging = false; });
+      window.addEventListener('pointermove', e => {
+        if (!state.dragging) return;
+        state.orbitYaw -= (e.clientX - state.lastX) * 0.008;
+        state.orbitPitch = Math.max(0.18, Math.min(1.35, state.orbitPitch + (e.clientY - state.lastY) * 0.008));
+        state.lastX = e.clientX;
+        state.lastY = e.clientY;
+      });
+      inputSurface.addEventListener('wheel', e => {
+        e.preventDefault();
+        state.orbitDist = Math.max(12, Math.min(52, state.orbitDist + e.deltaY * 0.015));
+      }, { passive: false });
+
+      // Atalho de teclado M para minimizar/expandir
+      window.addEventListener('keydown', e => {
+        if (e.key && e.key.toLowerCase() === 'm' && !['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) {
+          setMenuMinimized(!state.menuMinimized);
+        }
+      });
+
+      // Eventos dos botões
+      document.getElementById('btn-toggle-menu').addEventListener('click', () => setMenuMinimized(!state.menuMinimized));
+      document.getElementById('btn-reopen-menu').addEventListener('click', () => setMenuMinimized(false));
+
+      document.querySelectorAll('.cam-btn').forEach(b => {
+        b.addEventListener('click', () => {
+          state.cameraPreset = b.dataset.cam;
+          if (state.cameraPreset === 'aerial') { state.orbitPitch = 1.32; state.orbitDist = 30; }
+          else if (state.cameraPreset === 'section') { state.orbitYaw = 0; state.orbitPitch = 0.24; state.orbitDist = 26; }
+          else { state.orbitYaw = 0.65; state.orbitPitch = 0.58; state.orbitDist = 28; }
+          syncUI();
+        });
+      });
+
+      document.querySelectorAll('.scen-btn').forEach(b => {
+        b.addEventListener('click', () => {
+          state.scenario = b.dataset.scenario;
+          if (state.scenario === 'forest') { state.mode = 'lidar'; state.layer = 'mdt'; state.vegetation = 75; }
+          if (state.scenario === 'open') { state.mode = 'photo'; state.layer = 'color'; state.vegetation = 15; }
+          if (state.scenario === 'stockpile') { state.mode = 'fusion'; state.layer = 'color'; state.vegetation = 20; }
+          if (state.scenario === 'facade') { state.mode = 'fusion'; state.layer = 'mds'; state.vegetation = 25; }
+          document.getElementById('slider-veg').value = state.vegetation;
+          syncUI();
+        });
+      });
+
+      const setMode = m => { state.mode = m; syncUI(); };
+      document.querySelectorAll('.mode-btn, .quick-mode').forEach(b => b.addEventListener('click', () => setMode(b.dataset.mode)));
+      document.querySelectorAll('.layer-btn').forEach(b => b.addEventListener('click', () => { state.layer = b.dataset.layer; syncUI(); }));
+      document.querySelectorAll('.light-btn').forEach(b => b.addEventListener('click', () => { state.light = b.dataset.light; syncUI(); }));
+
+      document.getElementById('slider-veg').addEventListener('input', e => { state.vegetation = Number(e.target.value); syncUI(); });
+      document.getElementById('slider-alt').addEventListener('input', e => { state.altitude = Number(e.target.value); syncUI(); });
+      document.getElementById('slider-overlap').addEventListener('input', e => { state.overlap = Number(e.target.value); syncUI(); });
+
+      const btnPlay = document.getElementById('btn-play');
+      btnPlay.addEventListener('click', () => {
+        state.running = !state.running;
+        btnPlay.textContent = state.running ? 'Pausar voo' : 'Retomar voo';
+      });
+
+      function buildReport() {
+        const m = computeMetrics();
+        const info = SCENARIO_INFO[state.scenario];
+        return [
+          'Relatório — Simulador 3D LiDAR vs. Fotogrametria',
+          `Cenário: ${info.title} | Recomendação: ${info.rec}`,
+          `Modo: ${state.mode} | Camada: ${state.layer} | Iluminação: ${state.light}`,
+          `Vegetação: ${state.vegetation}% | Altitude: ${state.altitude} m | Sobreposição: ${state.overlap}%`,
+          `Taxa: ${m.rate} | Penetração solo: ${m.pen}% | Luz: ${m.light} | Cor: ${m.color}`
+        ].join('\n');
+      }
+
+      document.getElementById('btn-copy-report').addEventListener('click', () => {
+        const ta = document.createElement('textarea');
+        ta.value = buildReport();
+        ta.style.position = 'fixed';
+        ta.style.left = '-9999px';
+        document.body.appendChild(ta);
+        ta.select();
+        try { document.execCommand('copy'); showToast('Relatório copiado.'); } catch (_) { showToast('Falha ao copiar.'); }
+        ta.remove();
+      });
+
+      document.getElementById('btn-export-html').addEventListener('click', () => {
+        try {
+          const html = '<!DOCTYPE html>\n' + document.documentElement.outerHTML;
+          const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = 'lidar-vs-fotogrametria-3d.html';
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+          showToast('Ficheiro .html descarregado.');
+        } catch (_) {
+          showToast('Erro ao exportar .html.');
+        }
+      });
+
+      // Redimensionamento responsivo
+      window.addEventListener('resize', () => {
+        const c = document.getElementById('three-container');
+        if (useThree && renderer && camera) {
+          const w = c.clientWidth || window.innerWidth;
+          const h = c.clientHeight || window.innerHeight;
+          camera.aspect = w / h;
+          camera.updateProjectionMatrix();
+          renderer.setSize(w, h);
+        } else {
+          const fc = document.getElementById('fallback-canvas');
+          fc.width = window.innerWidth;
+          fc.height = window.innerHeight;
+        }
+      });
+
+      function animate(now) {
+        const dt = Math.min(0.05, (now - state.lastTime) / 1000);
+        state.lastTime = now;
+        if (state.running) state.droneT += dt * 0.65;
+
+        if (useThree) {
+          const dx = Math.sin(state.droneT) * 7.5;
+          const dz = Math.cos(state.droneT * 0.5) * 4.5;
+          const dy = 5.5 + (state.altitude - 25) * 0.08;
+          droneGroup.position.set(dx, dy, dz);
+          droneGroup.rotation.y = -state.droneT;
+
+          const groundY = terrainHeight(dx, dz);
+          const posAttr = beamLine.geometry.attributes.position;
+          posAttr.setXYZ(0, dx, dy - 0.2, dz);
+          posAttr.setXYZ(1, dx, groundY, dz);
+          posAttr.needsUpdate = true;
+
+          const cx = Math.sin(state.orbitYaw) * Math.cos(state.orbitPitch) * state.orbitDist;
+          const cy = Math.sin(state.orbitPitch) * state.orbitDist;
+          const cz = Math.cos(state.orbitYaw) * Math.cos(state.orbitPitch) * state.orbitDist;
+          camera.position.set(cx, cy, cz);
+          camera.lookAt(0, 0.5, 0);
+          renderer.render(scene, camera);
+        } else {
+          const fc = document.getElementById('fallback-canvas');
+          fc.classList.remove('hidden');
+          const fctx = fc.getContext('2d');
+          fc.width = window.innerWidth;
+          fc.height = window.innerHeight;
+          fctx.fillStyle = '#020617';
+          fctx.fillRect(0, 0, fc.width, fc.height);
+          fctx.strokeStyle = '#38bdf8';
+          fctx.beginPath();
+          for (let i = 0; i <= 60; i++) {
+            const u = i / 60;
+            const x = u * fc.width;
+            const y = fc.height * 0.65 - terrainHeight((u - 0.5) * 20, 0) * 22;
+            if (i === 0) fctx.moveTo(x, y); else fctx.lineTo(x, y);
+          }
+          fctx.stroke();
+        }
+        requestAnimationFrame(animate);
+      }
+
+      if (!initThree()) {
+        document.getElementById('engine-badge').textContent = 'Fallback Canvas 2D • WebGL indisponível';
+      }
+      syncUI();
+      requestAnimationFrame(animate);
+    })();
+  </script>
+</body>
+</html>

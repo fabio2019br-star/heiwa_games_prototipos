@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="pt-PT">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+  <title>Simulador FPV Fibra Ótica (Leve)</title>
+  <style>
+    html, body {
+      margin: 0;
+      height: 100%;
+      background: #0b0f14;
+      color: #e5eef7;
+      font-family: system-ui, -apple-system, sans-serif;
+      overflow: hidden;
+      touch-action: none;
+    }
+    canvas { display: block; width: 100vw; height: 100vh; }
+    .hud {
+      position: fixed;
+      top: 12px;
+      left: 12px;
+      background: rgba(11,15,20,.82);
+      padding: 10px 12px;
+      border-radius: 8px;
+      border: 1px solid rgba(255,255,255,.14);
+      font-size: 13px;
+      line-height: 1.45;
+      z-index: 10;
+    }
+    .row { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
+    button {
+      padding: 5px 10px;
+      cursor: pointer;
+      background: #1b2838;
+      color: #e5eef7;
+      border: 1px solid rgba(255,255,255,.18);
+      border-radius: 6px;
+      font-size: 12px;
+    }
+    button.active { background: #2c6e58; border-color: #6ee7b7; }
+    .touch-pad {
+      position: fixed;
+      bottom: 16px;
+      left: 16px;
+      right: 16px;
+      display: flex;
+      justify-content: space-between;
+      pointer-events: none;
+      z-index: 10;
+    }
+    .touch-group { display: flex; gap: 8px; pointer-events: auto; }
+    .tbtn {
+      width: 54px;
+      height: 54px;
+      border-radius: 12px;
+      font-size: 18px;
+      background: rgba(15,23,34,.75);
+      border: 1px solid rgba(255,255,255,.2);
+    }
+  </style>
+</head>
+<body>
+  <div class="hud" id="hud">
+    <div><strong>FPV Fibra Ótica</strong> — WASD / Setas para voar · R para reiniciar</div>
+    <div id="stats">Cabo: 0 / 5000 m · Vel: 42 m/s · Estado: OK</div>
+    <div class="row">
+      <button type="button" class="spool active" data-spool="5000">Bobina 5 km</button>
+      <button type="button" class="spool" data-spool="10000">Bobina 10 km</button>
+      <button type="button" class="spool" data-spool="20000">Bobina 20 km</button>
+      <button id="resetBtn" type="button">Reiniciar</button>
+    </div>
+  </div>
+  <div class="touch-pad" aria-hidden="true">
+    <div class="touch-group">
+      <button class="tbtn" data-key="arrowleft">◀</button>
+      <button class="tbtn" data-key="arrowright">▶</button>
+    </div>
+    <div class="touch-group">
+      <button class="tbtn" data-key="arrowdown">▼</button>
+      <button class="tbtn" data-key="arrowup">▲</button>
+    </div>
+  </div>
+  <canvas id="c"></canvas>
+  <script>
+    const canvas = document.getElementById('c');
+    const ctx = canvas.getContext('2d', { alpha: false });
+    const stats = document.getElementById('stats');
+
+    let w = 0, h = 0;
+    function resize() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      w = canvas.clientWidth || window.innerWidth;
+      h = canvas.clientHeight || window.innerHeight;
+      canvas.width = Math.floor(w * dpr);
+      canvas.height = Math.floor(h * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    window.addEventListener('resize', resize, { passive: true });
+    resize();
+
+    const keys = new Set();
+    window.addEventListener('keydown', e => {
+      const k = e.key.toLowerCase();
+      keys.add(k);
+      if (k === 'r') reset();
+    });
+    window.addEventListener('keyup', e => keys.delete(e.key.toLowerCase()));
+
+    for (const btn of document.querySelectorAll('.tbtn')) {
+      const k = btn.dataset.key;
+      const down = e => { e.preventDefault(); keys.add(k); };
+      const up = e => { e.preventDefault(); keys.delete(k); };
+      btn.addEventListener('pointerdown', down);
+      btn.addEventListener('pointerup', up);
+      btn.addEventListener('pointerleave', up);
+      btn.addEventListener('pointercancel', up);
+    }
+
+    let maxCable = 5000;
+    const spoolButtons = Array.from(document.querySelectorAll('.spool'));
+    for (const btn of spoolButtons) {
+      btn.addEventListener('click', () => {
+        maxCable = Number(btn.dataset.spool);
+        spoolButtons.forEach(b => b.classList.toggle('active', b === btn));
+        reset();
+      });
+    }
+
+    let state;
+    function reset() {
+      const weightFactor = maxCable === 20000 ? 0.78 : (maxCable === 10000 ? 0.9 : 1);
+      state = { x: 0, y: 12, z: 0, yaw: 0, speed: 42 * weightFactor, cable: 0, status: 'OK', dead: false, weightFactor };
+    }
+    reset();
+    document.getElementById('resetBtn').addEventListener('click', reset);
+
+    const gates = Array.from({ length: 36 }, (_, i) => ({
+      z: 180 + i * 240,
+      x: Math.sin(i * 1.1) * 90,
+      gap: 70
+    }));
+
+    let last = performance.now();
+    function loop(now) {
+      const dt = Math.min((now - last) / 1000, 0.05);
+      last = now;
+
+      if (!state.dead) {
+        const turn = (keys.has('a') || keys.has('arrowleft') ? -1 : 0) + (keys.has('d') || keys.has('arrowright') ? 1 : 0);
+        const pitch = (keys.has('w') || keys.has('arrowup') ? 1 : 0) - (keys.has('s') || keys.has('arrowdown') ? 1 : 0);
+        state.yaw += turn * 1.4 * state.weightFactor * dt;
+        const maxSpeed = 85 * state.weightFactor;
+        const minSpeed = 15 * state.weightFactor;
+        state.speed = Math.max(minSpeed, Math.min(maxSpeed, state.speed + pitch * 45 * dt));
+
+        const dx = Math.sin(state.yaw) * state.speed * dt;
+        const dz = Math.cos(state.yaw) * state.speed * dt;
+        state.x += dx;
+        state.z += dz;
+        state.cable += Math.hypot(dx, dz);
+
+        if (state.cable >= maxCable) { state.status = 'Fibra esgotada'; state.dead = true; }
+        for (const g of gates) {
+          if (Math.abs(state.z - g.z) < 8 && Math.abs(state.x - g.x) > g.gap) {
+            state.status = 'Colisão em rede/obstáculo';
+            state.dead = true;
+            break;
+          }
+        }
+      }
+
+      ctx.fillStyle = '#142233';
+      ctx.fillRect(0, 0, w, h * 0.52);
+      ctx.fillStyle = '#1d2b1f';
+      ctx.fillRect(0, h * 0.52, w, h * 0.48);
+
+      const fov = Math.min(w, h) * 0.75;
+      for (const g of gates) {
+        const dz = g.z - state.z;
+        if (dz <= 5 || dz > 1400) continue;
+        const scale = fov / dz;
+        const sx = w * 0.5 + (g.x - state.x) * scale;
+        const sy = h * 0.52;
+        const gw = g.gap * scale;
+        const gh = 90 * scale;
+
+        ctx.strokeStyle = '#ff6b4a';
+        ctx.lineWidth = Math.max(1, 3 * scale);
+        ctx.strokeRect(sx - gw, sy - gh * 0.5, gw * 2, gh);
+      }
+
+      ctx.strokeStyle = 'rgba(130, 230, 180, 0.8)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(w * 0.5 - 14, h * 0.5); ctx.lineTo(w * 0.5 + 14, h * 0.5);
+      ctx.moveTo(w * 0.5, h * 0.5 - 14); ctx.lineTo(w * 0.5, h * 0.5 + 14);
+      ctx.stroke();
+
+      stats.textContent = `Cabo: ${Math.round(state.cable)} / ${maxCable} m · Vel: ${Math.round(state.speed)} m/s · Estado: ${state.status}`;
+      requestAnimationFrame(loop);
+    }
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>

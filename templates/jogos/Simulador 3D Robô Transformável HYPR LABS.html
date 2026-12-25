@@ -1,0 +1,817 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Simulador 3D — Robô Transformável HYPR LABS</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+            mono: ['ui-monospace', 'SFMono-Regular', 'Menlo', 'Monaco', 'Consolas', 'monospace']
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #0f172a;
+    }
+    .glass-ui {
+      background: rgba(15, 23, 42, 0.78);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+    }
+    .custom-scroll::-webkit-scrollbar {
+      width: 6px;
+    }
+    .custom-scroll::-webkit-scrollbar-thumb {
+      background: rgba(148, 163, 184, 0.35);
+      border-radius: 9999px;
+    }
+  </style>
+</head>
+<body class="text-slate-100 font-sans select-none">
+  <div id="app-root" class="relative w-screen h-screen overflow-hidden">
+    <!-- Cena Three.js (WebGL) -->
+    <div id="three-stage" class="absolute inset-0 w-full h-full cursor-grab active:cursor-grabbing"></div>
+    <!-- Fallback automático em Canvas 2D -->
+    <canvas id="fallback-canvas" class="hidden absolute inset-0 w-full h-full cursor-grab active:cursor-grabbing"></canvas>
+
+    <!-- Barra superior flutuante (sempre compacta e visível mesmo com menu minimizado) -->
+    <header class="absolute top-3 left-3 right-3 z-30 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+      <div class="pointer-events-auto glass-ui border border-slate-600/50 rounded-2xl px-3.5 py-2 flex items-center gap-3 shadow-xl">
+        <div class="w-8 h-8 rounded-xl bg-slate-100 text-slate-950 font-black text-xs flex items-center justify-center shrink-0">
+          HL
+        </div>
+        <div class="min-w-0">
+          <div class="text-xs sm:text-sm font-bold tracking-tight truncate">
+            HYPR LABS • Dual-Wheel Transform Bot
+          </div>
+          <div id="engine-status" class="text-[10px] font-mono text-sky-300 truncate">
+            Three.js WebGL • PID Ativo • Arraste: órbita
+          </div>
+        </div>
+      </div>
+
+      <div class="pointer-events-auto flex flex-wrap items-center gap-1.5">
+        <!-- Telemetria compacta quando minimizado -->
+        <div id="mini-hud" class="hidden xl:flex glass-ui border border-slate-600/50 rounded-xl px-3 py-1.5 items-center gap-3 text-[11px] font-mono shadow-xl">
+          <span>Estado: <strong id="mini-state" class="text-amber-300">COMPACTO</strong></span>
+          <span>Ext: <strong id="mini-ext" class="text-sky-300">0%</strong></span>
+          <span>Incl: <strong id="mini-pitch" class="text-emerald-300">0.0°</strong></span>
+        </div>
+
+        <button id="btn-mini-impulse" type="button" class="glass-ui border border-amber-400/70 hover:border-amber-300 text-amber-200 px-3 py-2 rounded-xl text-xs font-bold shadow-xl transition">
+          Impulso PID
+        </button>
+
+        <button id="btn-toggle-menu" type="button" aria-expanded="true" class="glass-ui border border-sky-400/70 hover:border-sky-300 text-sky-200 px-3.5 py-2 rounded-xl text-xs font-bold shadow-xl transition flex items-center gap-1.5">
+          <span id="menu-icon">−</span>
+          <span id="menu-label">Minimizar menu</span>
+          <span class="hidden sm:inline text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-900 text-slate-300">M</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- HUD inferior esquerdo -->
+    <div class="absolute bottom-3 left-3 z-20 glass-ui border border-slate-600/45 rounded-2xl px-3.5 py-2.5 shadow-xl pointer-events-none">
+      <div class="grid grid-cols-4 gap-3 sm:gap-4 font-mono text-center">
+        <div>
+          <div class="text-[9px] uppercase text-slate-400">Estado</div>
+          <div id="hud-state" class="text-xs sm:text-sm font-bold text-amber-300">COMPACTO</div>
+        </div>
+        <div>
+          <div class="text-[9px] uppercase text-slate-400">Extensão</div>
+          <div id="hud-ext" class="text-xs sm:text-sm font-bold text-sky-300">0%</div>
+        </div>
+        <div>
+          <div class="text-[9px] uppercase text-slate-400">Inclinação</div>
+          <div id="hud-pitch" class="text-xs sm:text-sm font-bold text-emerald-300">0.0°</div>
+        </div>
+        <div>
+          <div class="text-[9px] uppercase text-slate-400">Rodas / Energia</div>
+          <div id="hud-wheels" class="text-xs sm:text-sm font-bold text-fuchsia-300">LOCK • 98%</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Menu lateral minimizável -->
+    <aside id="side-menu" class="absolute top-16 right-3 bottom-3 z-20 w-[calc(100vw-1.5rem)] sm:w-88 glass-ui border border-slate-600/50 rounded-2xl shadow-2xl flex flex-col overflow-hidden">
+      <div class="px-4 py-3 border-b border-slate-700/70 flex items-center justify-between gap-2 shrink-0">
+        <div>
+          <h1 class="text-xs font-bold uppercase tracking-wider text-sky-300">Controlos do Robô</h1>
+          <p class="text-[11px] text-slate-400">Ciclo telescópico + PID</p>
+        </div>
+        <div class="flex items-center gap-1.5">
+          <button id="btn-play" type="button" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 border border-slate-600 transition">
+            Pausar
+          </button>
+          <button id="btn-reset" type="button" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 border border-slate-600 transition">
+            Reiniciar
+          </button>
+        </div>
+      </div>
+
+      <div class="p-4 overflow-y-auto custom-scroll space-y-4 flex-1">
+        <!-- Presets de câmara -->
+        <div class="space-y-1.5">
+          <h2 class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Presets de câmara</h2>
+          <div class="grid grid-cols-2 gap-1.5">
+            <button type="button" data-cam="perspective" class="cam-btn px-2.5 py-1.5 rounded-xl border border-sky-400 bg-sky-500/20 text-sky-200 text-xs font-semibold">
+              Perspetiva
+            </button>
+            <button type="button" data-cam="side" class="cam-btn px-2.5 py-1.5 rounded-xl border border-slate-700 bg-slate-900/70 text-slate-300 text-xs font-semibold">
+              Lateral
+            </button>
+            <button type="button" data-cam="front" class="cam-btn px-2.5 py-1.5 rounded-xl border border-slate-700 bg-slate-900/70 text-slate-300 text-xs font-semibold">
+              Frontal
+            </button>
+            <button type="button" data-cam="detail" class="cam-btn px-2.5 py-1.5 rounded-xl border border-slate-700 bg-slate-900/70 text-slate-300 text-xs font-semibold">
+              Detalhe
+            </button>
+          </div>
+        </div>
+
+        <!-- Ciclo automático e impulso -->
+        <div class="grid grid-cols-2 gap-2">
+          <button id="btn-auto-cycle" type="button" class="px-3 py-2 rounded-xl border border-emerald-400/70 bg-emerald-500/20 text-emerald-200 text-xs font-bold transition">
+            Ciclo Auto: LIGADO
+          </button>
+          <button id="btn-impulse" type="button" class="px-3 py-2 rounded-xl border border-amber-400/70 bg-amber-500/20 text-amber-200 text-xs font-bold transition">
+            Empurrão PID
+          </button>
+        </div>
+
+        <!-- Sliders -->
+        <div class="space-y-3">
+          <div>
+            <div class="flex justify-between text-xs mb-1">
+              <label for="slider-ext" class="text-slate-300">Altura / Extensão manual</label>
+              <span id="val-ext" class="font-mono text-sky-300">0%</span>
+            </div>
+            <input id="slider-ext" type="range" min="0" max="100" step="1" value="0" class="w-full accent-sky-400 cursor-pointer" />
+          </div>
+
+          <div>
+            <div class="flex justify-between text-xs mb-1">
+              <label for="slider-kp" class="text-slate-300">Ganho Kp (rigidez)</label>
+              <span id="val-kp" class="font-mono text-emerald-300">28.0</span>
+            </div>
+            <input id="slider-kp" type="range" min="5" max="60" step="0.5" value="28" class="w-full accent-emerald-400 cursor-pointer" />
+          </div>
+
+          <div>
+            <div class="flex justify-between text-xs mb-1">
+              <label for="slider-kd" class="text-slate-300">Ganho Kd (amortecimento)</label>
+              <span id="val-kd" class="font-mono text-cyan-300">6.5</span>
+            </div>
+            <input id="slider-kd" type="range" min="1" max="18" step="0.5" value="6.5" class="w-full accent-cyan-400 cursor-pointer" />
+          </div>
+
+          <div>
+            <div class="flex justify-between text-xs mb-1">
+              <label for="slider-speed" class="text-slate-300">Velocidade do ciclo</label>
+              <span id="val-speed" class="font-mono text-fuchsia-300">1.0×</span>
+            </div>
+            <input id="slider-speed" type="range" min="0.2" max="2.5" step="0.1" value="1.0" class="w-full accent-fuchsia-400 cursor-pointer" />
+          </div>
+        </div>
+
+        <!-- Mini gráfico de resposta PID -->
+        <div class="rounded-xl bg-slate-950/80 border border-slate-800 p-2.5 space-y-1.5">
+          <div class="flex items-center justify-between text-[10px] font-mono text-slate-400">
+            <span>RESPOSTA PID (INCLINAÇÃO)</span>
+            <span id="pid-effort" class="text-amber-300">TORQUE: 0.0 Nm</span>
+          </div>
+          <canvas id="pid-canvas" width="320" height="72" class="w-full h-16 rounded-lg bg-slate-950 border border-slate-800/80 block"></canvas>
+        </div>
+
+        <!-- Exportar standalone -->
+        <button id="btn-export" type="button" class="w-full py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs sm:text-sm transition shadow-lg shadow-emerald-500/20">
+          Exportar .html standalone
+        </button>
+      </div>
+    </aside>
+
+    <!-- Toast não-bloqueante -->
+    <div id="toast" class="fixed bottom-20 right-4 z-40 hidden max-w-xs px-4 py-2.5 rounded-xl glass-ui border border-emerald-400/60 text-emerald-200 text-xs font-medium shadow-2xl">
+      <span id="toast-msg"></span>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      const CAM_PRESETS = {
+        perspective: { yaw: 0.36, pitch: 0.24, dist: 6.2, target: [0, 1.35, 0] },
+        side:        { yaw: 1.52, pitch: 0.16, dist: 6.4, target: [0, 1.35, 0] },
+        front:       { yaw: 0.02, pitch: 0.14, dist: 6.0, target: [0, 1.35, 0] },
+        detail:      { yaw: 0.55, pitch: 0.32, dist: 3.3, target: [0, 1.65, 0] }
+      };
+
+      const state = {
+        paused: false,
+        menuMinimized: false,
+        autoCycle: true,
+        camPreset: 'perspective',
+        cycleTime: 0,
+        cycleDuration: 11.0,
+        phaseName: 'COMPACTO',
+        extension: 0.0,         // 0..1
+        targetExtension: 0.0,
+        // Física PID de inclinação (pitch em radianos)
+        pitchAngle: 0.0,
+        pitchVel: 0.0,
+        pidIntegral: 0.0,
+        kp: 28.0,
+        kd: 6.5,
+        torque: 0.0,
+        wheelSpin: 0.0,
+        wheelSep: 0.0,          // abertura lateral subtil das rodas
+        energy: 98.0,
+        simSpeed: 1.0,
+        // Câmara orbital
+        yaw: CAM_PRESETS.perspective.yaw,
+        pitch: CAM_PRESETS.perspective.pitch,
+        dist: CAM_PRESETS.perspective.dist,
+        target: [...CAM_PRESETS.perspective.target],
+        dragging: false,
+        lastX: 0,
+        lastY: 0,
+        lastFrame: performance.now(),
+        pidHistory: new Array(90).fill(0)
+      };
+
+      function showToast(msg) {
+        const el = document.getElementById('toast');
+        document.getElementById('toast-msg').textContent = msg;
+        el.classList.remove('hidden');
+        clearTimeout(showToast._t);
+        showToast._t = setTimeout(() => el.classList.add('hidden'), 2400);
+      }
+
+      // =====================================================================
+      // Ciclo de transformação + Controlador PID de equilíbrio
+      // =====================================================================
+      function updateCycleAndPID(dt) {
+        const sdt = dt * state.simSpeed;
+        state.cycleTime = (state.cycleTime + (state.autoCycle ? sdt : 0)) % state.cycleDuration;
+        const u = state.cycleTime / state.cycleDuration;
+
+        let targetExt = state.targetExtension;
+        let balanceDisturbance = 0;
+
+        if (state.autoCycle) {
+          if (u < 0.16) {
+            state.phaseName = 'COMPACTO';
+            targetExt = 0.0;
+          } else if (u < 0.42) {
+            state.phaseName = 'ABRINDO';
+            const k = (u - 0.16) / 0.26;
+            targetExt = k * k * (3 - 2 * k);
+          } else if (u < 0.74) {
+            state.phaseName = 'EQUILÍBRIO';
+            targetExt = 1.0;
+            const b = (u - 0.42) / 0.32;
+            balanceDisturbance = Math.sin(b * Math.PI * 3) * 0.045;
+          } else {
+            state.phaseName = 'RECOLHENDO';
+            const k = (u - 0.74) / 0.26;
+            targetExt = 1.0 - k * k * (3 - 2 * k);
+          }
+          state.targetExtension = targetExt;
+          document.getElementById('slider-ext').value = String(Math.round(targetExt * 100));
+        } else {
+          state.phaseName = targetExt > 0.85 ? 'ESTENDIDO' : targetExt < 0.08 ? 'COMPACTO' : 'ARTICULANDO';
+        }
+
+        // Interpolação suave da extensão telescópica e separação das rodas
+        state.extension += (targetExt - state.extension) * Math.min(1, sdt * 4.5);
+        const desiredSep = state.extension * 0.18;
+        state.wheelSep += (desiredSep - state.wheelSep) * Math.min(1, sdt * 5.0);
+
+        // Controlador PID de equilíbrio em pé
+        const setpoint = balanceDisturbance;
+        const error = setpoint - state.pitchAngle;
+        state.pidIntegral = Math.max(-0.4, Math.min(0.4, state.pidIntegral + error * sdt));
+        const dError = -state.pitchVel;
+        const ki = 4.5;
+        const control = state.kp * error + ki * state.pidIntegral + state.kd * dError;
+        state.torque = control;
+
+        // Dinâmica angular (mais sensível quando a coluna está estendida)
+        const heightFactor = 0.35 + state.extension * 0.95;
+        const gravityTorque = Math.sin(state.pitchAngle) * 14.0 * heightFactor;
+        const angularAcc = (gravityTorque - control * 0.55) / (0.45 + state.extension * 0.55);
+
+        state.pitchVel += angularAcc * sdt;
+        state.pitchVel *= Math.pow(0.92, sdt * 60);
+        state.pitchAngle += state.pitchVel * sdt;
+        state.pitchAngle = Math.max(-0.55, Math.min(0.55, state.pitchAngle));
+
+        // Rotação das rodas em resposta ao equilíbrio e extensão
+        state.wheelSpin += (state.pitchVel * 1.4 + (state.extension > 0.05 ? Math.sin(state.cycleTime * 3) * 0.8 : 0)) * sdt;
+        state.energy = Math.max(15, state.energy - sdt * (0.08 + state.extension * 0.18));
+
+        // Histórico PID
+        state.pidHistory.push(state.pitchAngle);
+        if (state.pidHistory.length > 90) state.pidHistory.shift();
+
+        // Atualizar HUD
+        const extPct = Math.round(state.extension * 100);
+        const deg = (state.pitchAngle * 180 / Math.PI).toFixed(1);
+        const wheelMode = state.extension < 0.05 ? 'LOCK' : 'PID';
+
+        document.getElementById('hud-state').textContent = state.phaseName;
+        document.getElementById('hud-ext').textContent = `${extPct}%`;
+        document.getElementById('hud-pitch').textContent = `${deg}°`;
+        document.getElementById('hud-wheels').textContent = `${wheelMode} • ${Math.round(state.energy)}%`;
+
+        document.getElementById('mini-state').textContent = state.phaseName;
+        document.getElementById('mini-ext').textContent = `${extPct}%`;
+        document.getElementById('mini-pitch').textContent = `${deg}°`;
+        document.getElementById('val-ext').textContent = `${extPct}%`;
+        document.getElementById('pid-effort').textContent = `TORQUE: ${state.torque.toFixed(1)} Nm`;
+      }
+
+      function applyImpulse() {
+        const dir = Math.random() > 0.5 ? 1 : -1;
+        state.pitchVel += dir * 1.85;
+        state.pitchAngle += dir * 0.14;
+        showToast('Impulso aplicado — recuperação PID em curso.');
+      }
+
+      // =====================================================================
+      // Textura procedural para parede de estúdio ("HYPR LABS" + ícones)
+      // =====================================================================
+      function createStudioWallTexture() {
+        const c = document.createElement('canvas');
+        c.width = 1024;
+        c.height = 512;
+        const g = c.getContext('2d');
+        g.fillStyle = '#e8ecf2';
+        g.fillRect(0, 0, c.width, c.height);
+
+        // Ícones geométricos minimalistas no topo
+        g.fillStyle = '#0f172a';
+        const iconY = 145;
+        const xs = [200, 395, 590, 785];
+        // 1. Braço/articulação
+        g.fillRect(xs[0] - 28, iconY - 12, 56, 16);
+        g.beginPath(); g.arc(xs[0] + 18, iconY + 18, 16, 0, Math.PI * 2); g.fill();
+        // 2. Coração geométrico
+        g.beginPath();
+        g.arc(xs[1] - 14, iconY - 6, 18, 0, Math.PI * 2);
+        g.arc(xs[1] + 14, iconY - 6, 18, 0, Math.PI * 2);
+        g.moveTo(xs[1] - 31, iconY + 4);
+        g.lineTo(xs[1] + 31, iconY + 4);
+        g.lineTo(xs[1], iconY + 34);
+        g.closePath();
+        g.fill();
+        // 3. Núcleo/cérebro
+        g.strokeStyle = '#0f172a';
+        g.lineWidth = 6;
+        g.beginPath(); g.arc(xs[2], iconY + 4, 28, 0, Math.PI * 2); g.stroke();
+        g.fillRect(xs[2] - 14, iconY - 8, 28, 6);
+        g.fillRect(xs[2] - 10, iconY + 6, 20, 6);
+        // 4. Explosão/pulso
+        for (let i = 0; i < 8; i++) {
+          const a = (i / 8) * Math.PI * 2;
+          g.beginPath();
+          g.moveTo(xs[3], iconY + 4);
+          g.lineTo(xs[3] + Math.cos(a) * 34, iconY + 4 + Math.sin(a) * 34);
+          g.stroke();
+        }
+
+        // Marcação discreta HYPR LABS
+        g.fillStyle = '#0f172a';
+        g.font = '900 54px Inter, system-ui, sans-serif';
+        g.textAlign = 'center';
+        g.fillText('HYPR LABS', c.width / 2, 315);
+        g.fillStyle = '#475569';
+        g.font = '700 22px monospace';
+        g.fillText('HYPR.CO  •  TRANSFORMABLE DUAL-WHEEL UNIT', c.width / 2, 362);
+
+        const tex = new THREE.CanvasTexture(c);
+        tex.anisotropy = 4;
+        return tex;
+      }
+
+      // =====================================================================
+      // Cena Three.js + Fallback Canvas 2D
+      // =====================================================================
+      let useThree = false;
+      let scene, camera, renderer;
+      let leftWheel, rightWheel, chassisPivot, midMast, topMast, sensorHead, cableLine;
+
+      function initThree() {
+        if (!window.THREE) return false;
+        const stage = document.getElementById('three-stage');
+        try {
+          renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+          renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+          renderer.setSize(stage.clientWidth || window.innerWidth, stage.clientHeight || window.innerHeight);
+          renderer.shadowMap.enabled = true;
+          stage.appendChild(renderer.domElement);
+
+          scene = new THREE.Scene();
+          scene.background = new THREE.Color(0xdbe2ea);
+          scene.fog = new THREE.Fog(0xdbe2ea, 14, 34);
+
+          camera = new THREE.PerspectiveCamera(42, (stage.clientWidth || 1) / (stage.clientHeight || 1), 0.1, 100);
+
+          // Luz de estúdio
+          const hemi = new THREE.HemisphereLight(0xffffff, 0x64748b, 1.05);
+          scene.add(hemi);
+          const keyLight = new THREE.DirectionalLight(0xffffff, 1.1);
+          keyLight.position.set(6, 12, 8);
+          keyLight.castShadow = true;
+          scene.add(keyLight);
+
+          // Chão de laboratório com grelha
+          const floor = new THREE.Mesh(
+            new THREE.PlaneGeometry(36, 26),
+            new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.85 })
+          );
+          floor.rotation.x = -Math.PI / 2;
+          floor.receiveShadow = true;
+          scene.add(floor);
+
+          const grid = new THREE.GridHelper(28, 28, 0x475569, 0x64748b);
+          grid.position.y = 0.01;
+          scene.add(grid);
+
+          // Parede de fundo estilo estúdio
+          const wall = new THREE.Mesh(
+            new THREE.PlaneGeometry(24, 10),
+            new THREE.MeshStandardMaterial({ map: createStudioWallTexture(), roughness: 0.9 })
+          );
+          wall.position.set(0, 4.9, -4.6);
+          scene.add(wall);
+
+          // Duas rodas largas paralelas com rastos/padrão de piso e cubo central
+          const tireMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.72, metalness: 0.12 });
+          const rimMat = new THREE.MeshStandardMaterial({ color: 0x3f3f46, metalness: 0.75, roughness: 0.3 });
+          const treadMat = new THREE.MeshStandardMaterial({ color: 0x27272a, roughness: 0.85 });
+
+          function makeWideWheel(side) {
+            const grp = new THREE.Group();
+            const tire = new THREE.Mesh(new THREE.CylinderGeometry(0.96, 0.96, 0.56, 36), tireMat);
+            tire.rotation.z = Math.PI / 2;
+            tire.castShadow = true;
+            grp.add(tire);
+
+            const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.62, 20), rimMat);
+            hub.rotation.z = Math.PI / 2;
+            grp.add(hub);
+
+            // Rastos/sulcos de piso em anel
+            for (let i = 0; i < 18; i++) {
+              const a = (i / 18) * Math.PI * 2;
+              const cleat = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.05, 0.09), treadMat);
+              cleat.position.set(0, Math.cos(a) * 0.97, Math.sin(a) * 0.97);
+              cleat.rotation.x = -a;
+              grp.add(cleat);
+            }
+            grp.position.set(side * 0.34, 0.96, 0);
+            return grp;
+          }
+
+          leftWheel = makeWideWheel(-1);
+          rightWheel = makeWideWheel(1);
+          scene.add(leftWheel);
+          scene.add(rightWheel);
+
+          // Eixo central
+          const axle = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 1.35, 16), rimMat);
+          axle.rotation.z = Math.PI / 2;
+          axle.position.set(0, 0.96, 0);
+          scene.add(axle);
+
+          // Coluna/chassi articulado telescópico entre as rodas
+          chassisPivot = new THREE.Group();
+          chassisPivot.position.set(0, 0.96, 0);
+          scene.add(chassisPivot);
+
+          const baseBlock = new THREE.Mesh(
+            new THREE.BoxGeometry(0.46, 0.44, 0.52),
+            new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.6, roughness: 0.35 })
+          );
+          baseBlock.position.set(0, 0.12, 0);
+          chassisPivot.add(baseBlock);
+
+          midMast = new THREE.Mesh(
+            new THREE.BoxGeometry(0.32, 0.82, 0.34),
+            new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.65, roughness: 0.3 })
+          );
+          midMast.position.set(0, 0.42, 0);
+          chassisPivot.add(midMast);
+
+          topMast = new THREE.Mesh(
+            new THREE.BoxGeometry(0.22, 0.72, 0.24),
+            new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.7, roughness: 0.25 })
+          );
+          topMast.position.set(0, 0.78, 0);
+          chassisPivot.add(topMast);
+
+          // Cabeça de sensores + antenas no topo
+          sensorHead = new THREE.Group();
+          const headBox = new THREE.Mesh(
+            new THREE.BoxGeometry(0.38, 0.22, 0.32),
+            new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.3, roughness: 0.35 })
+          );
+          sensorHead.add(headBox);
+
+          const visor = new THREE.Mesh(
+            new THREE.BoxGeometry(0.28, 0.08, 0.06),
+            new THREE.MeshBasicMaterial({ color: 0x38bdf8 })
+          );
+          visor.position.set(0, 0.02, 0.16);
+          sensorHead.add(visor);
+
+          [-0.14, 0.14].forEach(ax => {
+            const ant = new THREE.Mesh(
+              new THREE.CylinderGeometry(0.015, 0.015, 0.36, 8),
+              new THREE.MeshStandardMaterial({ color: 0x94a3b8 })
+            );
+            ant.position.set(ax, 0.26, -0.05);
+            sensorHead.add(ant);
+          });
+          chassisPivot.add(sensorHead);
+
+          // Cabo mecânico/detalhe lateral
+          const cableGeo = new THREE.BufferGeometry().setFromPoints([
+            new THREE.Vector3(0.22, 0.15, 0.1),
+            new THREE.Vector3(0.34, 0.75, 0.14),
+            new THREE.Vector3(0.18, 1.35, 0.12)
+          ]);
+          cableLine = new THREE.Line(cableGeo, new THREE.LineBasicMaterial({ color: 0xf59e0b }));
+          chassisPivot.add(cableLine);
+
+          useThree = true;
+          return true;
+        } catch (err) {
+          return false;
+        }
+      }
+
+      function renderThree() {
+        const ext = state.extension;
+        leftWheel.position.x = -(0.34 + state.wheelSep);
+        rightWheel.position.x = 0.34 + state.wheelSep;
+        leftWheel.rotation.x = state.wheelSpin;
+        rightWheel.rotation.x = state.wheelSpin;
+
+        chassisPivot.rotation.x = state.pitchAngle;
+        midMast.position.y = 0.35 + ext * 0.65;
+        topMast.position.y = 0.52 + ext * 1.35;
+        sensorHead.position.y = 0.65 + ext * 1.72;
+
+        const cPos = cableLine.geometry.attributes.position;
+        cPos.setXYZ(1, 0.33 + ext * 0.06, 0.45 + ext * 0.92, 0.14);
+        cPos.setXYZ(2, 0.18, 0.62 + ext * 1.66, 0.12);
+        cPos.needsUpdate = true;
+
+        const cx = state.target[0] + Math.sin(state.yaw) * Math.cos(state.pitch) * state.dist;
+        const cy = state.target[1] + Math.sin(state.pitch) * state.dist;
+        const cz = state.target[2] + Math.cos(state.yaw) * Math.cos(state.pitch) * state.dist;
+        camera.position.set(cx, cy, cz);
+        camera.lookAt(state.target[0], state.target[1] + ext * 0.55, state.target[2]);
+        renderer.render(scene, camera);
+      }
+
+      function renderFallback2D() {
+        const fc = document.getElementById('fallback-canvas');
+        fc.classList.remove('hidden');
+        const ctx = fc.getContext('2d');
+        const w = fc.width = window.innerWidth;
+        const h = fc.height = window.innerHeight;
+
+        ctx.fillStyle = '#dce2ea';
+        ctx.fillRect(0, 0, w, h);
+
+        const baseY = h * 0.72;
+        ctx.fillStyle = '#94a3b8';
+        ctx.fillRect(0, baseY, w, h - baseY);
+
+        const extH = 38 + state.extension * 155;
+        ctx.save();
+        ctx.translate(w * 0.5, baseY - 56);
+        ctx.rotate(state.pitchAngle);
+        ctx.fillStyle = '#1e293b';
+        ctx.fillRect(-16, -extH, 32, extH);
+        ctx.fillStyle = '#38bdf8';
+        ctx.fillRect(-18, -extH - 14, 36, 14);
+        ctx.restore();
+
+        // Duas rodas largas paralelas
+        const sep = 42 + state.wheelSep * 90;
+        [-sep, sep].forEach(ox => {
+          ctx.fillStyle = '#18181b';
+          ctx.beginPath();
+          ctx.roundRect(w * 0.5 + ox - 36, baseY - 112, 72, 112, 24);
+          ctx.fill();
+        });
+      }
+
+      function drawPidGraph() {
+        const pc = document.getElementById('pid-canvas');
+        const pctx = pc.getContext('2d');
+        const w = pc.width;
+        const h = pc.height;
+        pctx.fillStyle = '#020617';
+        pctx.fillRect(0, 0, w, h);
+
+        pctx.strokeStyle = 'rgba(148,163,184,0.25)';
+        pctx.beginPath();
+        pctx.moveTo(0, h / 2);
+        pctx.lineTo(w, h / 2);
+        pctx.stroke();
+
+        pctx.strokeStyle = '#34d399';
+        pctx.lineWidth = 2;
+        pctx.beginPath();
+        state.pidHistory.forEach((val, idx) => {
+          const x = (idx / (state.pidHistory.length - 1)) * w;
+          const y = h / 2 - val * 85;
+          if (idx === 0) pctx.moveTo(x, y); else pctx.lineTo(x, y);
+        });
+        pctx.stroke();
+      }
+
+      // =====================================================================
+      // Controlos, menu minimizável (M) e exportação
+      // =====================================================================
+      function setMenuMinimized(min) {
+        state.menuMinimized = min;
+        document.getElementById('side-menu').classList.toggle('hidden', min);
+        document.getElementById('mini-hud').classList.toggle('hidden', !min);
+        document.getElementById('btn-toggle-menu').setAttribute('aria-expanded', String(!min));
+        document.getElementById('menu-icon').textContent = min ? '+' : '−';
+        document.getElementById('menu-label').textContent = min ? 'Expandir menu' : 'Minimizar menu';
+      }
+
+      function syncButtons() {
+        document.querySelectorAll('.cam-btn').forEach(b => {
+          b.className = b.dataset.cam === state.camPreset
+            ? 'cam-btn px-2.5 py-1.5 rounded-xl border border-sky-400 bg-sky-500/20 text-sky-200 text-xs font-semibold'
+            : 'cam-btn px-2.5 py-1.5 rounded-xl border border-slate-700 bg-slate-900/70 text-slate-300 text-xs font-semibold';
+        });
+        const autoBtn = document.getElementById('btn-auto-cycle');
+        autoBtn.textContent = state.autoCycle ? 'Ciclo Auto: LIGADO' : 'Ciclo Auto: MANUAL';
+        autoBtn.className = state.autoCycle
+          ? 'px-3 py-2 rounded-xl border border-emerald-400/70 bg-emerald-500/20 text-emerald-200 text-xs font-bold transition'
+          : 'px-3 py-2 rounded-xl border border-slate-600 bg-slate-800/80 text-slate-200 text-xs font-bold transition';
+        document.getElementById('btn-play').textContent = state.paused ? 'Retomar' : 'Pausar';
+      }
+
+      document.getElementById('btn-toggle-menu').addEventListener('click', () => setMenuMinimized(!state.menuMinimized));
+      window.addEventListener('keydown', e => {
+        if (e.key && e.key.toLowerCase() === 'm' && !['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) {
+          setMenuMinimized(!state.menuMinimized);
+        }
+      });
+
+      document.getElementById('btn-play').addEventListener('click', () => {
+        state.paused = !state.paused;
+        syncButtons();
+      });
+
+      document.getElementById('btn-reset').addEventListener('click', () => {
+        state.cycleTime = 0;
+        state.targetExtension = 0;
+        state.pitchAngle = 0;
+        state.pitchVel = 0;
+        state.pidIntegral = 0;
+        state.energy = 98;
+        document.getElementById('slider-ext').value = '0';
+        showToast('Robô reiniciado no modo compacto.');
+      });
+
+      document.getElementById('btn-auto-cycle').addEventListener('click', () => {
+        state.autoCycle = !state.autoCycle;
+        syncButtons();
+      });
+
+      document.getElementById('btn-impulse').addEventListener('click', applyImpulse);
+      document.getElementById('btn-mini-impulse').addEventListener('click', applyImpulse);
+
+      document.querySelectorAll('.cam-btn').forEach(b => {
+        b.addEventListener('click', () => {
+          state.camPreset = b.dataset.cam;
+          const p = CAM_PRESETS[state.camPreset];
+          state.yaw = p.yaw;
+          state.pitch = p.pitch;
+          state.dist = p.dist;
+          state.target = [...p.target];
+          syncButtons();
+        });
+      });
+
+      document.getElementById('slider-ext').addEventListener('input', e => {
+        state.autoCycle = false;
+        state.targetExtension = Number(e.target.value) / 100;
+        syncButtons();
+      });
+
+      document.getElementById('slider-kp').addEventListener('input', e => {
+        state.kp = Number(e.target.value);
+        document.getElementById('val-kp').textContent = state.kp.toFixed(1);
+      });
+
+      document.getElementById('slider-kd').addEventListener('input', e => {
+        state.kd = Number(e.target.value);
+        document.getElementById('val-kd').textContent = state.kd.toFixed(1);
+      });
+
+      document.getElementById('slider-speed').addEventListener('input', e => {
+        state.simSpeed = Number(e.target.value);
+        document.getElementById('val-speed').textContent = `${state.simSpeed.toFixed(1)}×`;
+      });
+
+      // Órbita por arrasto e zoom
+      const root = document.getElementById('app-root');
+      root.addEventListener('pointerdown', e => {
+        if (e.target.closest('aside, header, button, input')) return;
+        state.dragging = true;
+        state.lastX = e.clientX;
+        state.lastY = e.clientY;
+      });
+      window.addEventListener('pointerup', () => { state.dragging = false; });
+      window.addEventListener('pointermove', e => {
+        if (!state.dragging) return;
+        state.yaw -= (e.clientX - state.lastX) * 0.007;
+        state.pitch = Math.max(0.06, Math.min(1.25, state.pitch + (e.clientY - state.lastY) * 0.007));
+        state.lastX = e.clientX;
+        state.lastY = e.clientY;
+      });
+      root.addEventListener('wheel', e => {
+        e.preventDefault();
+        state.dist = Math.max(2.2, Math.min(14.0, state.dist + e.deltaY * 0.005));
+      }, { passive: false });
+
+      // Exportar standalone .html
+      document.getElementById('btn-export').addEventListener('click', () => {
+        try {
+          const html = '<!DOCTYPE html>\n' + document.documentElement.outerHTML;
+          const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = 'hypr-labs-transformable-bot-3d.html';
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+          showToast('Ficheiro .html standalone exportado.');
+        } catch (_) {
+          showToast('Falha ao exportar .html.');
+        }
+      });
+
+      window.addEventListener('resize', () => {
+        const stage = document.getElementById('three-stage');
+        if (useThree && renderer && camera) {
+          const w = stage.clientWidth || window.innerWidth;
+          const h = stage.clientHeight || window.innerHeight;
+          camera.aspect = w / h;
+          camera.updateProjectionMatrix();
+          renderer.setSize(w, h);
+        }
+      });
+
+      function loop(now) {
+        const dt = Math.min(0.05, (now - state.lastFrame) / 1000);
+        state.lastFrame = now;
+
+        if (!state.paused) {
+          updateCycleAndPID(dt);
+        }
+
+        if (useThree) renderThree();
+        else renderFallback2D();
+        drawPidGraph();
+
+        requestAnimationFrame(loop);
+      }
+
+      if (!initThree()) {
+        document.getElementById('engine-status').textContent = 'Fallback Canvas 2D • PID Ativo';
+      }
+      syncButtons();
+      updateCycleAndPID(0.016);
+      requestAnimationFrame(loop);
+    })();
+  </script>
+</body>
+</html>

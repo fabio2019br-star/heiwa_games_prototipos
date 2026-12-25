@@ -1,0 +1,664 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Every Flock Has One — Simulador 3D FPV</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <style>
+    * { box-sizing: border-box; user-select: none; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #0a0f16;
+      color: #f1f5f9;
+      font-family: 'Inter', sans-serif;
+    }
+    .font-mono-tech { font-family: 'JetBrains Mono', monospace; }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+    }
+    .glass {
+      background: rgba(10, 15, 24, 0.74);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid rgba(148, 163, 184, 0.2);
+    }
+    input[type="range"].sim-slider {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 5px;
+      border-radius: 999px;
+      background: rgba(148, 163, 184, 0.28);
+      outline: none;
+    }
+    input[type="range"].sim-slider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: #38bdf8;
+      border: 2px solid #0f172a;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <div id="sceneRoot" class="relative w-full h-full"></div>
+
+  <!-- HUD Superior Esquerdo -->
+  <header class="fixed top-3 left-3 z-20 glass rounded-xl px-3.5 py-2.5 max-w-[270px] sm:max-w-xs pointer-events-none">
+    <div class="flex items-center gap-2 text-[10px] font-mono-tech uppercase tracking-wider text-sky-300">
+      <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+      <span>Three.js 3D · Cockpit FPV</span>
+    </div>
+    <h1 class="text-sm sm:text-base font-semibold text-white mt-0.5">Every Flock Has One</h1>
+    <p id="hudReadout" class="text-[11px] font-mono-tech text-slate-300 mt-0.5">
+      Estado: A dormir · Câmara: FPV
+    </p>
+  </header>
+
+  <!-- Legenda Flutuante Alternável -->
+  <div id="captionBox" class="fixed top-20 right-3 md:right-[340px] z-20 pointer-events-none transition-opacity duration-200">
+    <div class="bg-slate-50/95 text-slate-900 px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold shadow-lg border border-slate-300/80">
+      <span id="captionText">Every flock has one</span>
+    </div>
+  </div>
+
+  <!-- Botão Recolher/Abrir Painel -->
+  <button id="togglePanelBtn" class="fixed top-3 right-3 z-30 glass px-3 py-2 rounded-xl text-xs font-medium text-white hover:bg-slate-800/80 transition flex items-center gap-1.5">
+    <svg class="w-4 h-4 text-sky-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+      <path stroke-linecap="round" stroke-linejoin="round" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4"/>
+    </svg>
+    <span id="togglePanelText">Controlos</span>
+  </button>
+
+  <!-- Painel Lateral de Controlos -->
+  <aside id="controlPanel" class="fixed top-14 right-3 z-20 w-[calc(100vw-1.5rem)] sm:w-80 max-h-[calc(100vh-8.5rem)] overflow-y-auto glass rounded-2xl p-4 space-y-4">
+    <!-- Câmaras -->
+    <div class="space-y-2">
+      <span class="text-[11px] font-mono-tech uppercase tracking-wider text-slate-300">Câmara 3D</span>
+      <div class="grid grid-cols-3 gap-1.5">
+        <button data-cam="fpv" class="cam-btn px-2 py-1.5 rounded-lg text-xs font-medium bg-sky-500/25 border border-sky-400/50 text-white transition">FPV</button>
+        <button data-cam="cockpit" class="cam-btn px-2 py-1.5 rounded-lg text-xs font-medium bg-slate-800/80 border border-white/10 transition">Cockpit</button>
+        <button data-cam="orbit" class="cam-btn px-2 py-1.5 rounded-lg text-xs font-medium bg-slate-800/80 border border-white/10 transition">Órbita</button>
+      </div>
+    </div>
+
+    <!-- Estados do Ganso no Colo -->
+    <div class="space-y-2 border-t border-white/10 pt-3">
+      <div class="flex items-center justify-between">
+        <span class="text-[11px] font-mono-tech uppercase tracking-wider text-slate-300">Ganso no Colo</span>
+        <button id="cycleStateBtn" class="text-[11px] px-2 py-0.5 rounded bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/30 text-sky-200 transition">
+          Próximo
+        </button>
+      </div>
+      <div class="grid grid-cols-2 gap-1.5">
+        <button data-state="alert" class="state-btn px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-800/80 border border-white/10 transition">Alerta</button>
+        <button data-state="looking" class="state-btn px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-800/80 border border-white/10 transition">A olhar p/ mão</button>
+        <button data-state="tucking" class="state-btn px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-800/80 border border-white/10 transition">A encaixar bico</button>
+        <button data-state="sleeping" class="state-btn px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-800/80 border border-white/10 transition">A dormir</button>
+      </div>
+    </div>
+
+    <!-- Parâmetros de Voo -->
+    <div class="space-y-3 border-t border-white/10 pt-3">
+      <div>
+        <div class="flex justify-between text-xs mb-1">
+          <span class="text-slate-300">Tamanho do bando (V)</span>
+          <span id="flockVal" class="font-mono-tech text-sky-300">9</span>
+        </div>
+        <input id="flockSlider" type="range" min="3" max="15" step="2" value="9" class="sim-slider">
+      </div>
+      <div>
+        <div class="flex justify-between text-xs mb-1">
+          <span class="text-slate-300">Velocidade de voo</span>
+          <span id="speedVal" class="font-mono-tech text-sky-300">1.0x</span>
+        </div>
+        <input id="speedSlider" type="range" min="0.2" max="2.5" step="0.1" value="1.0" class="sim-slider">
+      </div>
+      <div>
+        <div class="flex justify-between text-xs mb-1">
+          <span class="text-slate-300">Neblina atmosférica</span>
+          <span id="fogVal" class="font-mono-tech text-sky-300">50%</span>
+        </div>
+        <input id="fogSlider" type="range" min="15" max="90" step="5" value="50" class="sim-slider">
+      </div>
+    </div>
+
+    <!-- Mão e Legenda -->
+    <div class="space-y-2 border-t border-white/10 pt-3">
+      <div class="flex items-center justify-between">
+        <span class="text-xs text-slate-300">Mão enluvada automática</span>
+        <button id="autoHandBtn" class="px-2.5 py-1 rounded-lg text-[11px] font-medium bg-emerald-500/25 border border-emerald-400/50 text-emerald-100 transition">
+          Ligado
+        </button>
+      </div>
+      <div class="grid grid-cols-3 gap-1.5 pt-1">
+        <button data-caption="en" class="caption-btn px-2 py-1.5 rounded-lg text-[11px] font-medium bg-white/20 border border-white/30">Original</button>
+        <button data-caption="pt" class="caption-btn px-2 py-1.5 rounded-lg text-[11px] font-medium bg-slate-800/80 border border-white/10">PT-PT</button>
+        <button data-caption="off" class="caption-btn px-2 py-1.5 rounded-lg text-[11px] font-medium bg-slate-800/80 border border-white/10">Ocultar</button>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Barra Inferior de Reprodução -->
+  <div class="fixed bottom-3 left-1/2 -translate-x-1/2 z-20 glass rounded-xl px-3 py-2 flex items-center gap-2">
+    <button id="playPauseBtn" class="px-3 py-1.5 rounded-lg bg-sky-500/25 hover:bg-sky-500/35 border border-sky-400/40 text-xs font-medium text-white transition">
+      Pausar
+    </button>
+    <button id="resetBtn" class="px-3 py-1.5 rounded-lg bg-slate-800/80 hover:bg-slate-700/80 border border-white/10 text-xs font-medium text-slate-100 transition">
+      Repor
+    </button>
+    <button id="honkBtn" class="px-3 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/35 border border-amber-300/30 text-xs font-medium text-amber-100 transition">
+      Chamar bando
+    </button>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      const STATES = ['alert', 'looking', 'tucking', 'sleeping'];
+      const STATE_LABELS = {
+        alert: 'Alerta',
+        looking: 'A olhar p/ mão',
+        tucking: 'A encaixar bico',
+        sleeping: 'A dormir'
+      };
+      const CAM_LABELS = {
+        fpv: 'FPV',
+        cockpit: 'Cockpit',
+        orbit: 'Órbita'
+      };
+
+      const state = {
+        playing: true,
+        panelOpen: window.innerWidth >= 768,
+        cameraMode: 'fpv',
+        lapState: 'sleeping',
+        flockCount: 9,
+        speed: 1.0,
+        fogDensity: 0.0085,
+        captionMode: 'en',
+        autoHand: true,
+        time: 0,
+        honkPulse: 0,
+        pointerNDC: { x: -0.55, y: -0.1 },
+        isDragging: false,
+        dragStart: { x: 0, y: 0 },
+        orbitAngle: 0.35,
+        orbitPitch: 0.25,
+        tuckFactor: 1.0,
+        lookFactor: 0.0
+      };
+
+      // --- Cena Three.js ---
+      const root = document.getElementById('sceneRoot');
+      const scene = new THREE.Scene();
+      const skyColor = new THREE.Color(0x9aa6b0);
+      scene.background = skyColor;
+      scene.fog = new THREE.FogExp2(0xa9b3bc, state.fogDensity);
+
+      const camera = new THREE.PerspectiveCamera(56, window.innerWidth / window.innerHeight, 0.1, 450);
+      camera.position.set(0, 1.45, 2.2);
+
+      const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      root.appendChild(renderer.domElement);
+
+      // --- Iluminação ---
+      const hemiLight = new THREE.HemisphereLight(0xe2e8f0, 0x475569, 1.05);
+      scene.add(hemiLight);
+
+      const sunLight = new THREE.DirectionalLight(0xfffbeb, 1.25);
+      sunLight.position.set(22, 34, 16);
+      sunLight.castShadow = true;
+      sunLight.shadow.mapSize.set(1024, 1024);
+      scene.add(sunLight);
+
+      // --- Domo do Céu e Nuvens ---
+      const skyDome = new THREE.Mesh(
+        new THREE.SphereGeometry(240, 32, 24),
+        new THREE.MeshBasicMaterial({ color: 0x9aa7b2, side: THREE.BackSide, fog: false })
+      );
+      scene.add(skyDome);
+
+      const cloudsGroup = new THREE.Group();
+      const cloudMat = new THREE.MeshStandardMaterial({
+        color: 0xe2e8f0,
+        roughness: 0.95,
+        metalness: 0.0,
+        transparent: true,
+        opacity: 0.65
+      });
+      for (let i = 0; i < 24; i++) {
+        const puff = new THREE.Mesh(new THREE.DodecahedronGeometry(3 + Math.random() * 5, 1), cloudMat);
+        puff.position.set(
+          (Math.random() - 0.5) * 160,
+          -6 + Math.random() * 14,
+          -20 - Math.random() * 180
+        );
+        puff.scale.set(2.2, 0.35, 1.4);
+        cloudsGroup.add(puff);
+      }
+      scene.add(cloudsGroup);
+
+      // --- Terreno Estilizado em Paralaxe ---
+      const terrainGeo = new THREE.PlaneGeometry(360, 360, 48, 48);
+      terrainGeo.rotateX(-Math.PI / 2);
+      const posAttr = terrainGeo.attributes.position;
+      for (let i = 0; i < posAttr.count; i++) {
+        const x = posAttr.getX(i);
+        const z = posAttr.getZ(i);
+        const h = Math.sin(x * 0.06) * Math.cos(z * 0.06) * 2.4 + Math.sin(x * 0.17 + z * 0.11) * 0.8;
+        posAttr.setY(i, h);
+      }
+      terrainGeo.computeVertexNormals();
+      const terrainMat = new THREE.MeshStandardMaterial({
+        color: 0x5d6d63,
+        roughness: 0.95,
+        flatShading: true
+      });
+      const terrain = new THREE.Mesh(terrainGeo, terrainMat);
+      terrain.position.y = -26;
+      scene.add(terrain);
+
+      // --- Construtor de Ganso 3D ---
+      function createGooseMesh(scale = 1) {
+        const group = new THREE.Group();
+
+        const bodyMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.78 });
+        const bellyMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.82 });
+        const neckMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.65 });
+        const cheekMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.6 });
+        const beakMat = new THREE.MeshStandardMaterial({ color: 0x020617, roughness: 0.5 });
+
+        const body = new THREE.Mesh(new THREE.SphereGeometry(0.42, 12, 10), bodyMat);
+        body.scale.set(0.85, 0.72, 1.45);
+        body.castShadow = true;
+        group.add(body);
+
+        const belly = new THREE.Mesh(new THREE.SphereGeometry(0.32, 10, 8), bellyMat);
+        belly.position.set(0, -0.14, 0.05);
+        belly.scale.set(0.75, 0.5, 1.15);
+        group.add(belly);
+
+        // Pivô do pescoço/cabeça
+        const headPivot = new THREE.Group();
+        headPivot.position.set(0, 0.12, 0.48);
+
+        const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.15, 0.52, 8), neckMat);
+        neck.position.set(0, 0.22, 0.08);
+        neck.rotation.x = 0.35;
+        headPivot.add(neck);
+
+        const head = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 10), neckMat);
+        head.position.set(0, 0.47, 0.18);
+        head.scale.set(0.88, 0.9, 1.25);
+        headPivot.add(head);
+
+        const cheek = new THREE.Mesh(new THREE.SphereGeometry(0.12, 8, 8), cheekMat);
+        cheek.position.set(0, 0.44, 0.22);
+        cheek.scale.set(0.95, 0.68, 0.9);
+        headPivot.add(cheek);
+
+        const beak = new THREE.Mesh(new THREE.ConeGeometry(0.065, 0.22, 6), beakMat);
+        beak.rotation.x = Math.PI * 0.62;
+        beak.position.set(0, 0.41, 0.36);
+        headPivot.add(beak);
+
+        group.add(headPivot);
+
+        // Asas esquerda e direita
+        const leftWing = new THREE.Group();
+        leftWing.position.set(-0.32, 0.08, 0.05);
+        const lMesh = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.06, 0.42), bodyMat);
+        lMesh.position.set(-0.56, 0, -0.05);
+        leftWing.add(lMesh);
+        group.add(leftWing);
+
+        const rightWing = new THREE.Group();
+        rightWing.position.set(0.32, 0.08, 0.05);
+        const rMesh = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.06, 0.42), bodyMat);
+        rMesh.position.set(0.56, 0, -0.05);
+        rightWing.add(rMesh);
+        group.add(rightWing);
+
+        group.scale.setScalar(scale);
+        group.userData = { headPivot, leftWing, rightWing };
+        return group;
+      }
+
+      // --- Bando em Formação em V ---
+      const flockGroup = new THREE.Group();
+      flockGroup.position.set(0, 5.8, -24);
+      scene.add(flockGroup);
+
+      const flockBirds = [];
+      for (let i = 0; i < 15; i++) {
+        const rank = Math.ceil(i / 2);
+        const side = i === 0 ? 0 : (i % 2 === 1 ? -1 : 1);
+        const bird = createGooseMesh(Math.max(0.55, 1.05 - rank * 0.06));
+        bird.position.set(side * rank * 1.95, -rank * 0.22, -rank * 1.65);
+        bird.userData.phase = i * 0.7;
+        flockGroup.add(bird);
+        flockBirds.push(bird);
+      }
+
+      // --- Ganso Rebelde / Lateral ---
+      const rogueGoose = createGooseMesh(1.15);
+      rogueGoose.position.set(-3.2, 2.2, -5.2);
+      scene.add(rogueGoose);
+
+      // --- Cockpit / Trike e Piloto ---
+      const cockpitGroup = new THREE.Group();
+      scene.add(cockpitGroup);
+
+      const frameMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 0.6, roughness: 0.35 });
+      const tireMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.9 });
+      const jeansMat = new THREE.MeshStandardMaterial({ color: 0x3b5978, roughness: 0.85 });
+      const bootMat = new THREE.MeshStandardMaterial({ color: 0x5c4632, roughness: 0.85 });
+
+      // Roda dianteira
+      const frontWheel = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.22, 16), tireMat);
+      frontWheel.rotation.z = Math.PI / 2;
+      frontWheel.position.set(0, 0.15, -1.55);
+      cockpitGroup.add(frontWheel);
+
+      const strut = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 1.25, 8), frameMat);
+      strut.position.set(0, 0.65, -1.25);
+      strut.rotation.x = 0.55;
+      cockpitGroup.add(strut);
+
+      const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 1.15, 8), frameMat);
+      bar.rotation.z = Math.PI / 2;
+      bar.position.set(0, 0.92, -1.0);
+      cockpitGroup.add(bar);
+
+      // Pernas e botas
+      [-0.25, 0.25].forEach(xPos => {
+        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.17, 1.35, 10), jeansMat);
+        leg.position.set(xPos, 0.72, -0.45);
+        leg.rotation.x = Math.PI * 0.44;
+        cockpitGroup.add(leg);
+
+        const boot = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.18, 0.42), bootMat);
+        boot.position.set(xPos * 1.15, 0.62, -1.12);
+        cockpitGroup.add(boot);
+      });
+
+      // --- Ganso no Colo ---
+      const lapGoose = createGooseMesh(1.22);
+      lapGoose.position.set(0, 0.92, -0.15);
+      lapGoose.rotation.y = Math.PI;
+      cockpitGroup.add(lapGoose);
+
+      // --- Mão Enluvada Interativa ---
+      const handGroup = new THREE.Group();
+      const gloveMat = new THREE.MeshStandardMaterial({ color: 0x1e242b, roughness: 0.9 });
+      const palm = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.11, 0.28), gloveMat);
+      handGroup.add(palm);
+      for (let f = 0; f < 4; f++) {
+        const finger = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.06, 0.16), gloveMat);
+        finger.position.set(-0.09 + f * 0.06, -0.01, -0.2);
+        handGroup.add(finger);
+      }
+      handGroup.position.set(-0.78, 0.92, -0.58);
+      cockpitGroup.add(handGroup);
+
+      // --- UI Helpers ---
+      function updateStateButtons() {
+        document.querySelectorAll('.state-btn').forEach(btn => {
+          const active = btn.dataset.state === state.lapState;
+          btn.className = active
+            ? 'state-btn px-2.5 py-1.5 rounded-lg text-xs font-medium bg-sky-500/25 border border-sky-400/60 text-white transition'
+            : 'state-btn px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-800/80 border border-white/10 transition';
+        });
+      }
+
+      function updateCamButtons() {
+        document.querySelectorAll('.cam-btn').forEach(btn => {
+          const active = btn.dataset.cam === state.cameraMode;
+          btn.className = active
+            ? 'cam-btn px-2 py-1.5 rounded-lg text-xs font-medium bg-sky-500/25 border border-sky-400/50 text-white transition'
+            : 'cam-btn px-2 py-1.5 rounded-lg text-xs font-medium bg-slate-800/80 border border-white/10 transition';
+        });
+      }
+
+      function updateCaptionUI() {
+        const box = document.getElementById('captionBox');
+        const txt = document.getElementById('captionText');
+        if (state.captionMode === 'off') {
+          box.classList.add('opacity-0');
+        } else {
+          box.classList.remove('opacity-0');
+          txt.textContent = state.captionMode === 'en' ? 'Every flock has one' : 'Todos os bandos têm um';
+        }
+        document.querySelectorAll('.caption-btn').forEach(btn => {
+          const active = btn.dataset.caption === state.captionMode;
+          btn.className = active
+            ? 'caption-btn px-2 py-1.5 rounded-lg text-[11px] font-medium bg-white/25 border border-white/40'
+            : 'caption-btn px-2 py-1.5 rounded-lg text-[11px] font-medium bg-slate-800/80 border border-white/10';
+        });
+      }
+
+      function syncPanel() {
+        const panel = document.getElementById('controlPanel');
+        const label = document.getElementById('togglePanelText');
+        panel.classList.toggle('hidden', !state.panelOpen);
+        label.textContent = state.panelOpen ? 'Ocultar' : 'Controlos';
+      }
+
+      // --- Eventos ---
+      window.addEventListener('resize', () => {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+      });
+
+      document.getElementById('togglePanelBtn').addEventListener('click', () => {
+        state.panelOpen = !state.panelOpen;
+        syncPanel();
+      });
+
+      document.querySelectorAll('.cam-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.cameraMode = btn.dataset.cam;
+          updateCamButtons();
+        });
+      });
+
+      document.querySelectorAll('.state-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.lapState = btn.dataset.state;
+          updateStateButtons();
+        });
+      });
+
+      document.getElementById('cycleStateBtn').addEventListener('click', () => {
+        const idx = (STATES.indexOf(state.lapState) + 1) % STATES.length;
+        state.lapState = STATES[idx];
+        updateStateButtons();
+      });
+
+      document.getElementById('flockSlider').addEventListener('input', (e) => {
+        state.flockCount = Number(e.target.value);
+        document.getElementById('flockVal').textContent = String(state.flockCount);
+      });
+
+      document.getElementById('speedSlider').addEventListener('input', (e) => {
+        state.speed = Number(e.target.value);
+        document.getElementById('speedVal').textContent = `${state.speed.toFixed(1)}x`;
+      });
+
+      document.getElementById('fogSlider').addEventListener('input', (e) => {
+        const pct = Number(e.target.value);
+        state.fogDensity = 0.002 + (pct / 100) * 0.014;
+        scene.fog.density = state.fogDensity;
+        document.getElementById('fogVal').textContent = `${pct}%`;
+      });
+
+      document.getElementById('autoHandBtn').addEventListener('click', (e) => {
+        state.autoHand = !state.autoHand;
+        e.currentTarget.textContent = state.autoHand ? 'Ligado' : 'Desligado';
+        e.currentTarget.className = state.autoHand
+          ? 'px-2.5 py-1 rounded-lg text-[11px] font-medium bg-emerald-500/25 border border-emerald-400/50 text-emerald-100 transition'
+          : 'px-2.5 py-1 rounded-lg text-[11px] font-medium bg-slate-800 border border-white/15 text-slate-300 transition';
+      });
+
+      document.querySelectorAll('.caption-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.captionMode = btn.dataset.caption;
+          updateCaptionUI();
+        });
+      });
+
+      document.getElementById('playPauseBtn').addEventListener('click', (e) => {
+        state.playing = !state.playing;
+        e.currentTarget.textContent = state.playing ? 'Pausar' : 'Retomar';
+      });
+
+      document.getElementById('resetBtn').addEventListener('click', () => {
+        state.time = 0;
+        state.orbitAngle = 0.35;
+        state.orbitPitch = 0.25;
+        state.lapState = 'sleeping';
+        state.autoHand = true;
+        updateStateButtons();
+      });
+
+      document.getElementById('honkBtn').addEventListener('click', () => {
+        state.honkPulse = 1.0;
+        state.lapState = 'alert';
+        updateStateButtons();
+      });
+
+      renderer.domElement.addEventListener('pointerdown', (e) => {
+        state.isDragging = true;
+        state.dragStart = { x: e.clientX, y: e.clientY };
+      });
+
+      renderer.domElement.addEventListener('pointermove', (e) => {
+        const nx = (e.clientX / window.innerWidth) * 2 - 1;
+        const ny = -((e.clientY / window.innerHeight) * 2 - 1);
+        state.pointerNDC = { x: nx, y: ny };
+
+        if (state.isDragging && state.cameraMode === 'orbit') {
+          const dx = e.clientX - state.dragStart.x;
+          const dy = e.clientY - state.dragStart.y;
+          state.orbitAngle += dx * 0.008;
+          state.orbitPitch = Math.max(-0.4, Math.min(1.1, state.orbitPitch + dy * 0.006));
+          state.dragStart = { x: e.clientX, y: e.clientY };
+        }
+      });
+
+      window.addEventListener('pointerup', () => {
+        state.isDragging = false;
+      });
+
+      // --- Loop Principal ---
+      let lastTs = performance.now();
+      function animate(now) {
+        requestAnimationFrame(animate);
+        const dt = Math.min(0.05, (now - lastTs) / 1000);
+        lastTs = now;
+
+        if (state.playing) {
+          state.time += dt * state.speed;
+        }
+        state.honkPulse = Math.max(0, state.honkPulse - dt * 1.3);
+
+        // Vibração subtil do cockpit
+        cockpitGroup.position.y = Math.sin(state.time * 28) * 0.012;
+
+        // Movimento do terreno e nuvens
+        terrain.position.z = (state.time * 16) % 30;
+        cloudsGroup.position.z = (state.time * 6) % 40;
+
+        // Bando em V
+        flockBirds.forEach((bird, idx) => {
+          bird.visible = idx < state.flockCount;
+          if (!bird.visible) return;
+          const flap = Math.sin(state.time * 7.5 + bird.userData.phase) * 0.52;
+          bird.userData.leftWing.rotation.z = flap;
+          bird.userData.rightWing.rotation.z = -flap;
+          bird.position.y += Math.sin(state.time * 2.2 + bird.userData.phase) * 0.002;
+        });
+
+        // Mão enluvada reativa
+        const targetHandX = state.autoHand
+          ? -0.82 + Math.sin(state.time * 0.85) * 0.22
+          : THREE.MathUtils.clamp(state.pointerNDC.x * 1.3, -1.25, -0.35);
+        const targetHandY = state.autoHand
+          ? 0.96 + Math.cos(state.time * 1.1) * 0.08
+          : THREE.MathUtils.clamp(1.0 + state.pointerNDC.y * 0.45, 0.72, 1.38);
+
+        handGroup.position.x += (targetHandX - handGroup.position.x) * 0.08;
+        handGroup.position.y += (targetHandY - handGroup.position.y) * 0.08;
+        handGroup.rotation.y = Math.sin(state.time * 1.6) * 0.14;
+
+        // Ganso lateral reage à proximidade da mão
+        const handProximity = THREE.MathUtils.clamp((handGroup.position.x + 1.1) / 0.85, 0, 1);
+        rogueGoose.position.x += (-4.4 + handProximity * 2.5 - rogueGoose.position.x) * 0.05;
+        rogueGoose.position.y = 2.05 + Math.sin(state.time * 2.5) * 0.16 + state.honkPulse * 0.25;
+        rogueGoose.rotation.y = 0.75 + handProximity * 0.45;
+        const rogueFlap = Math.sin(state.time * 6.5) * 0.42;
+        rogueGoose.userData.leftWing.rotation.z = rogueFlap;
+        rogueGoose.userData.rightWing.rotation.z = -rogueFlap;
+
+        // Estados do ganso no colo
+        const targetTuck = state.lapState === 'sleeping' ? 1.0 : state.lapState === 'tucking' ? 0.65 : 0.0;
+        const targetLook = state.lapState === 'looking' ? 0.75 : state.lapState === 'alert' ? -0.15 : 0.0;
+        state.tuckFactor += (targetTuck - state.tuckFactor) * 0.08;
+        state.lookFactor += (targetLook - state.lookFactor) * 0.1;
+
+        const headPivot = lapGoose.userData.headPivot;
+        headPivot.rotation.x = state.tuckFactor * 1.25;
+        headPivot.rotation.y = state.lookFactor;
+        headPivot.position.y = 0.12 - state.tuckFactor * 0.22;
+
+        // Câmaras
+        if (state.cameraMode === 'fpv') {
+          camera.position.lerp(new THREE.Vector3(Math.sin(state.time * 0.5) * 0.04, 1.56, 1.38), 0.08);
+          camera.lookAt(0, 1.48, -14);
+        } else if (state.cameraMode === 'cockpit') {
+          camera.position.lerp(new THREE.Vector3(-1.35, 1.85, 1.85), 0.08);
+          camera.lookAt(0.1, 1.05, -2.5);
+        } else {
+          const r = 6.2;
+          const ox = Math.sin(state.orbitAngle) * r * Math.cos(state.orbitPitch);
+          const oy = 1.2 + Math.sin(state.orbitPitch) * r * 0.65;
+          const oz = Math.cos(state.orbitAngle) * r * Math.cos(state.orbitPitch);
+          camera.position.lerp(new THREE.Vector3(ox, oy, oz), 0.08);
+          camera.lookAt(0, 1.2, -3.5);
+        }
+
+        document.getElementById('hudReadout').textContent =
+          `Estado: ${STATE_LABELS[state.lapState]} · Câmara: ${CAM_LABELS[state.cameraMode]}`;
+
+        renderer.render(scene, camera);
+      }
+
+      syncPanel();
+      updateStateButtons();
+      updateCamButtons();
+      updateCaptionUI();
+      requestAnimationFrame(animate);
+    })();
+  </script>
+</body>
+</html>

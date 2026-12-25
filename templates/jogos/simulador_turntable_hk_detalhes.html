@@ -1,0 +1,452 @@
+<!doctype html>
+<html lang="pt-PT">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+  <title>Simulador Turntable 3D — Edifício HK (Partículas & Detalhes)</title>
+  <style>
+    :root {
+      --bg: #cfd4d8;
+      --panel: rgba(16, 20, 26, 0.88);
+      --panel-2: rgba(28, 35, 45, 0.94);
+      --border: rgba(255, 255, 255, 0.16);
+      --text: #eef3f7;
+      --muted: #a6b4c2;
+      --accent: #ef4444;
+      --warn: #f59e0b;
+      --ok: #10b981;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      overflow: hidden;
+    }
+    canvas {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+      cursor: grab;
+      touch-action: none;
+    }
+    canvas:active { cursor: grabbing; }
+    .hud {
+      position: fixed;
+      top: 14px;
+      left: 14px;
+      width: 332px;
+      max-width: calc(100vw - 28px);
+      background: var(--panel);
+      backdrop-filter: blur(8px);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px 14px;
+      display: grid;
+      gap: 9px;
+      z-index: 10;
+    }
+    h1 { margin: 0; font-size: 14px; letter-spacing: .02em; }
+    .sub { font-size: 11px; color: var(--muted); }
+    .row { display: flex; gap: 6px; flex-wrap: wrap; }
+    button {
+      background: var(--panel-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 6px 9px;
+      font-size: 11.5px;
+      cursor: pointer;
+    }
+    button.active { background: #b91c1c; border-color: #fca5a5; font-weight: 600; }
+    .ctrl { display: grid; gap: 3px; font-size: 11.5px; color: var(--muted); }
+    .ctrl label { display: flex; justify-content: space-between; }
+    input[type="range"] { width: 100%; accent-color: #ef4444; }
+    .metrics {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+      font-size: 11px;
+    }
+    .box {
+      background: rgba(255,255,255,.06);
+      border-radius: 7px;
+      padding: 6px 7px;
+    }
+    .box strong { display: block; font-size: 12.5px; color: #fff; }
+    .status {
+      font-size: 11px;
+      padding: 6px 8px;
+      border-radius: 7px;
+      background: rgba(16,185,129,.16);
+      color: #6ee7b7;
+    }
+    .status.warn { background: rgba(245,158,11,.2); color: #fcd34d; }
+  </style>
+</head>
+<body>
+  <div class="hud">
+    <div>
+      <h1>Turntable 3D · Tenement HK (Detalhes)</h1>
+      <div class="sub">Arraste para rodar · Roda zoom · Espaço pausa</div>
+    </div>
+    <div class="row">
+      <button id="playBtn" class="active" type="button">Rodar</button>
+      <button id="neonBtn" class="active" type="button">Néons</button>
+      <button id="laundryBtn" class="active" type="button">Roupas</button>
+      <button id="partBtn" class="active" type="button">Partículas</button>
+      <button id="resetBtn" type="button">Repor</button>
+    </div>
+    <div class="ctrl">
+      <label><span>Velocidade rotação</span><span id="spdVal">36°/s</span></label>
+      <input id="spdSlider" type="range" min="-120" max="120" value="36" />
+    </div>
+    <div class="ctrl">
+      <label><span>Carga nos balcões (vento/peso)</span><span id="loadVal">65%</span></label>
+      <input id="loadSlider" type="range" min="0" max="100" value="65" />
+    </div>
+    <div class="ctrl">
+      <label><span>Densidade partículas</span><span id="partVal">90</span></label>
+      <input id="partSlider" type="range" min="0" max="180" value="90" />
+    </div>
+    <div class="metrics">
+      <div class="box"><span>Ângulo</span><strong id="angOut">0°</strong></div>
+      <div class="box"><span>Estabilidade</span><strong id="stabOut">92%</strong></div>
+      <div class="box"><span>Partículas</span><strong id="partOut">90</strong></div>
+    </div>
+    <div id="status" class="status">Apoio central em equilíbrio · Sem carga lateral crítica</div>
+  </div>
+  <canvas id="c"></canvas>
+
+  <script>
+    (() => {
+      const canvas = document.getElementById('c');
+      const ctx = canvas.getContext('2d', { alpha: false });
+
+      let w = 0, h = 0;
+      function resize() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+        w = canvas.clientWidth || window.innerWidth;
+        h = canvas.clientHeight || window.innerHeight;
+        canvas.width = Math.floor(w * dpr);
+        canvas.height = Math.floor(h * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+      window.addEventListener('resize', resize, { passive: true });
+      resize();
+
+      let yaw = 0.25;
+      let zoom = 1;
+      let speedDeg = 36;
+      let loadPct = 65;
+      let targetParticles = 90;
+      let playing = true;
+      let showNeon = true;
+      let showLaundry = true;
+      let showParticles = true;
+      let dragging = false;
+      let lastX = 0;
+
+      const $ = id => document.getElementById(id);
+      const playBtn = $('playBtn');
+      const neonBtn = $('neonBtn');
+      const laundryBtn = $('laundryBtn');
+      const partBtn = $('partBtn');
+
+      const particles = Array.from({ length: 180 }, (_, i) => ({
+        kind: i % 3 === 0 ? 'spark' : (i % 3 === 1 ? 'dust' : 'vapor'),
+        x: (Math.random() - 0.5) * 420,
+        y: (Math.random() - 0.5) * 360,
+        vx: (Math.random() - 0.5) * 16,
+        vy: -14 - Math.random() * 28,
+        r: 1.2 + Math.random() * 2.8,
+        life: Math.random()
+      }));
+
+      function respawnParticle(p, cx, cy, scale) {
+        if (p.kind === 'spark') {
+          p.x = cx + (Math.random() - 0.5) * 80 * scale;
+          p.y = cy - 45 * scale;
+          p.vx = (Math.random() - 0.5) * 26 + loadPct * 0.22;
+          p.vy = -22 - Math.random() * 44;
+          p.r = 1.4 + Math.random() * 2.1;
+          p.life = 1;
+        } else if (p.kind === 'vapor') {
+          p.x = cx + (Math.random() - 0.5) * 130 * scale;
+          p.y = cy - (10 + Math.random() * 140) * scale;
+          p.vx = 18 + loadPct * 0.55 + Math.random() * 24;
+          p.vy = -4 + Math.random() * 10;
+          p.r = 2.2 + Math.random() * 4.2;
+          p.life = 0.7 + Math.random() * 0.3;
+        } else {
+          p.x = Math.random() * w;
+          p.y = Math.random() * h;
+          p.vx = 8 + loadPct * 0.4 + Math.random() * 14;
+          p.vy = (Math.random() - 0.5) * 8;
+          p.r = 1 + Math.random() * 1.8;
+          p.life = 0.4 + Math.random() * 0.5;
+        }
+      }
+
+      playBtn.addEventListener('click', () => {
+        playing = !playing;
+        playBtn.classList.toggle('active', playing);
+        playBtn.textContent = playing ? 'Rodar' : 'Pausa';
+      });
+      neonBtn.addEventListener('click', () => {
+        showNeon = !showNeon;
+        neonBtn.classList.toggle('active', showNeon);
+      });
+      laundryBtn.addEventListener('click', () => {
+        showLaundry = !showLaundry;
+        laundryBtn.classList.toggle('active', showLaundry);
+      });
+      partBtn.addEventListener('click', () => {
+        showParticles = !showParticles;
+        partBtn.classList.toggle('active', showParticles);
+      });
+      $('resetBtn').addEventListener('click', () => {
+        yaw = 0.25; zoom = 1; speedDeg = 36; loadPct = 65; targetParticles = 90;
+        $('spdSlider').value = 36; $('loadSlider').value = 65; $('partSlider').value = 90;
+        updateLabels();
+      });
+
+      function updateLabels() {
+        $('spdVal').textContent = `${speedDeg}°/s`;
+        $('loadVal').textContent = `${loadPct}%`;
+        $('partVal').textContent = `${targetParticles}`;
+        $('partOut').textContent = showParticles ? `${targetParticles}` : '0';
+      }
+      $('spdSlider').addEventListener('input', e => { speedDeg = Number(e.target.value); updateLabels(); });
+      $('loadSlider').addEventListener('input', e => { loadPct = Number(e.target.value); updateLabels(); });
+      $('partSlider').addEventListener('input', e => { targetParticles = Number(e.target.value); updateLabels(); });
+      updateLabels();
+
+      window.addEventListener('keydown', e => {
+        if (e.code === 'Space') { e.preventDefault(); playBtn.click(); }
+      });
+
+      canvas.addEventListener('pointerdown', e => { dragging = true; lastX = e.clientX; });
+      window.addEventListener('pointermove', e => {
+        if (!dragging) return;
+        yaw += (e.clientX - lastX) * 0.01;
+        lastX = e.clientX;
+      });
+      window.addEventListener('pointerup', () => { dragging = false; });
+      canvas.addEventListener('wheel', e => {
+        e.preventDefault();
+        zoom = Math.max(0.65, Math.min(1.45, zoom - e.deltaY * 0.001));
+      }, { passive: false });
+
+      const faces = [
+        { name: 'front', n: [0, 0, 1], color: '#cfc4b2', trim: '#8b7e6d', neon: true, label: '霓虹 · 藥房' },
+        { name: 'right', n: [1, 0, 0], color: '#b7ab98', trim: '#746858', neon: false, label: '空調 · 管道' },
+        { name: 'back',  n: [0, 0, -1], color: '#9c9284', trim: '#62594d', neon: false, label: '後牆 · 儲物' },
+        { name: 'left',  n: [-1, 0, 0], color: '#a89d8d', trim: '#6c6255', neon: true, label: '招牌 · 商舖' }
+      ];
+
+      function flOffset(name) {
+        return name === 'front' ? 0 : name === 'right' ? 1 : name === 'back' ? 2 : 3;
+      }
+
+      let last = performance.now();
+      function loop(now) {
+        const dt = Math.min((now - last) / 1000, 0.05);
+        last = now;
+
+        if (playing && !dragging) {
+          yaw += (speedDeg * Math.PI / 180) * dt;
+        }
+
+        // Fundo estúdio neutro com vinheta subtil
+        const bgGrad = ctx.createRadialGradient(w * 0.5, h * 0.45, 40, w * 0.5, h * 0.5, Math.max(w, h) * 0.72);
+        bgGrad.addColorStop(0, '#dde2e6');
+        bgGrad.addColorStop(1, '#bcc4cb');
+        ctx.fillStyle = bgGrad;
+        ctx.fillRect(0, 0, w, h);
+
+        const cx = w * 0.5;
+        const cy = h * 0.56;
+        const scale = Math.min(w, h) * 0.00135 * zoom;
+
+        // Sombra do pilar central e disco de turntable
+        ctx.fillStyle = 'rgba(20, 26, 34, 0.14)';
+        ctx.beginPath();
+        ctx.ellipse(cx, cy + 172 * scale, 152 * scale, 26 * scale, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = 'rgba(30, 41, 59, 0.25)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.ellipse(cx, cy + 172 * scale, 128 * scale, 20 * scale, 0, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Pilar cilíndrico de suporte com anéis estruturais
+        const pillarW = 46 * scale;
+        const pGrad = ctx.createLinearGradient(cx - pillarW, 0, cx + pillarW, 0);
+        pGrad.addColorStop(0, '#5a6066');
+        pGrad.addColorStop(0.5, '#b6bcc2');
+        pGrad.addColorStop(1, '#4c5258');
+        ctx.fillStyle = pGrad;
+        ctx.fillRect(cx - pillarW * 0.65, cy + 92 * scale, pillarW * 1.3, 80 * scale);
+        ctx.fillStyle = '#334155';
+        ctx.fillRect(cx - pillarW * 0.75, cy + 92 * scale, pillarW * 1.5, 6 * scale);
+        ctx.fillRect(cx - pillarW * 0.75, cy + 164 * scale, pillarW * 1.5, 8 * scale);
+
+        const W = 128, topY = -165, baseY = 92;
+        const ordered = faces.map((f, idx) => {
+          const facing = Math.cos(yaw) * f.n[2] + Math.sin(yaw) * f.n[0];
+          return { ...f, idx, facing };
+        }).sort((a, b) => a.facing - b.facing);
+
+        for (const f of ordered) {
+          if (f.facing < -0.25) continue;
+          const signX = f.n[0];
+          const signZ = f.n[2];
+          const faceW = (signZ !== 0 ? W : 92) * scale * (0.42 + 0.58 * Math.abs(f.facing));
+          const fx = cx + (signX !== 0 ? signX * 52 * scale * Math.cos(yaw) : -signZ * 52 * scale * Math.sin(yaw));
+          const fyTop = cy + topY * scale;
+          const faceH = (baseY - topY) * scale;
+          const left = fx - faceW * 0.5;
+
+          // Corpo da fachada
+          ctx.fillStyle = f.color;
+          ctx.fillRect(left, fyTop, faceW, faceH);
+          ctx.strokeStyle = 'rgba(30,35,42,0.35)';
+          ctx.strokeRect(left, fyTop, faceW, faceH);
+
+          // Tubagens verticais de drenagem
+          ctx.strokeStyle = 'rgba(71, 85, 105, 0.55)';
+          ctx.lineWidth = Math.max(1.5, 2.5 * scale);
+          ctx.beginPath();
+          ctx.moveTo(left + faceW * 0.12, fyTop);
+          ctx.lineTo(left + faceW * 0.12, fyTop + faceH);
+          ctx.stroke();
+
+          // Pisos, janelas, aparelhos de AC e roupas
+          const floors = 6;
+          for (let fl = 0; fl < floors; fl++) {
+            const y = fyTop + fl * (faceH / floors);
+            ctx.fillStyle = f.trim;
+            ctx.fillRect(left, y, faceW, 4);
+
+            const cols = 4;
+            for (let c = 0; c < cols; c++) {
+              const wx = left + ((c + 0.5) / cols) * faceW - (faceW * 0.085);
+              const wy = y + 7;
+              const ww = Math.max(5, faceW * 0.17);
+              const wh = Math.max(7, faceH / floors - 13);
+              const lit = ((fl * 7 + c * 3 + f.idx) % 5 === 0) && showNeon;
+              ctx.fillStyle = lit ? '#fde68a' : ((fl + c) % 3 === 0 ? '#3b4a59' : '#1f2933');
+              ctx.fillRect(wx, wy, ww, wh);
+              ctx.strokeStyle = 'rgba(255,255,255,0.16)';
+              ctx.lineWidth = 1;
+              ctx.strokeRect(wx, wy, ww, wh);
+
+              // Caixa de ar condicionado em alguns vãos
+              if ((fl + c + f.idx) % 4 === 1 && faceW > 36) {
+                ctx.fillStyle = '#64748b';
+                ctx.fillRect(wx + ww + 2, wy + 2, Math.max(6, ww * 0.72), Math.max(5, wh * 0.65));
+              }
+            }
+
+            if (showLaundry && fl > 0 && fl < 5) {
+              const sway = Math.sin(now * 0.004 + fl + loadPct * 0.04) * (2.5 + loadPct * 0.07);
+              ctx.fillStyle = fl % 2 === 0 ? '#334155' : '#94a3b8';
+              ctx.fillRect(left - 8 + sway, y + 6, 7, 13);
+              ctx.fillRect(left + faceW + 1 + sway, y + 10, 7, 12);
+            }
+          }
+
+          // Placa vertical de néon + halo
+          if (showNeon && f.neon) {
+            const pulse = 0.78 + Math.sin(now * 0.008) * 0.22;
+            const nx = signZ > 0 ? left - 22 * scale : left + faceW + 4 * scale;
+            const ny = fyTop + faceH * 0.32;
+            const nw = Math.max(12, 18 * scale);
+            const nh = faceH * 0.4;
+            ctx.fillStyle = `rgba(239, 68, 68, ${0.22 * pulse})`;
+            ctx.fillRect(nx - 6, ny - 6, nw + 12, nh + 12);
+            ctx.fillStyle = `rgba(220, 38, 38, ${pulse})`;
+            ctx.fillRect(nx, ny, nw, nh);
+            ctx.strokeStyle = '#fecaca';
+            ctx.strokeRect(nx, ny, nw, nh);
+          }
+
+          // Lojas e toldos no rés-do-chão
+          const groundY = fyTop + faceH - 36 * scale;
+          const shopColors = ['#475569', '#7f1d1d', '#1d4ed8', '#14532d'];
+          for (let s = 0; s < 3; s++) {
+            const sx = left + (s / 3) * faceW + 2;
+            const sw = faceW / 3 - 4;
+            ctx.fillStyle = shopColors[(s + flOffset(f.name)) % shopColors.length];
+            ctx.fillRect(sx, groundY, sw, 34 * scale);
+            ctx.fillStyle = 'rgba(255,255,255,0.22)';
+            ctx.fillRect(sx, groundY - 5 * scale, sw, 5 * scale);
+          }
+        }
+
+        // Antenas e grelha de cobertura no topo
+        ctx.strokeStyle = '#334155';
+        ctx.lineWidth = 1.5;
+        for (let a = -2; a <= 2; a++) {
+          const ax = cx + a * 22 * scale;
+          const ay = cy + topY * scale;
+          ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(ax, ay - 28 * scale); ctx.stroke();
+          if (Math.abs(a) === 1) {
+            ctx.beginPath();
+            ctx.moveTo(ax - 8 * scale, ay - 20 * scale);
+            ctx.lineTo(ax + 8 * scale, ay - 20 * scale);
+            ctx.stroke();
+          }
+        }
+
+        // Partículas (faíscas do néon/apoio, vapor de AC e poeira ao vento)
+        if (showParticles && targetParticles > 0) {
+          for (let i = 0; i < targetParticles; i++) {
+            const p = particles[i];
+            p.x += p.vx * dt;
+            p.y += p.vy * dt;
+            p.life -= dt * (p.kind === 'spark' ? 0.55 : 0.22);
+
+            if (p.life <= 0 || p.x < -30 || p.x > w + 30 || p.y < -30 || p.y > h + 30) {
+              respawnParticle(p, cx, cy, scale);
+            }
+
+            const alpha = Math.max(0, Math.min(0.85, p.life));
+            if (p.kind === 'spark') {
+              ctx.fillStyle = `rgba(251, 146, 60, ${alpha})`;
+            } else if (p.kind === 'vapor') {
+              ctx.fillStyle = `rgba(241, 245, 249, ${alpha * 0.55})`;
+            } else {
+              ctx.fillStyle = `rgba(100, 116, 139, ${alpha * 0.45})`;
+            }
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+
+        const deg = Math.round(((yaw * 180 / Math.PI) % 360 + 360) % 360);
+        const stability = Math.max(35, Math.min(99, Math.round(100 - loadPct * 0.14 - Math.abs(Math.sin(yaw * 2)) * 6)));
+        $('angOut').textContent = `${deg}°`;
+        $('stabOut').textContent = `${stability}%`;
+        const st = $('status');
+        if (stability < 78) {
+          st.textContent = 'Sobrecarga nos balcões / vento elevado';
+          st.className = 'status warn';
+        } else {
+          st.textContent = 'Apoio central em equilíbrio · Sem carga lateral crítica';
+          st.className = 'status';
+        }
+
+        requestAnimationFrame(loop);
+      }
+
+      requestAnimationFrame(loop);
+    })();
+  </script>
+</body>
+</html>

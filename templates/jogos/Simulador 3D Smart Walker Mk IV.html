@@ -1,0 +1,881 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Simulador 3D — Smart Walker Mk IV (first start)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+            mono: ['ui-monospace', 'SFMono-Regular', 'Menlo', 'Monaco', 'Consolas', 'monospace']
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #0b1622;
+    }
+    .glass-panel {
+      background: rgba(11, 22, 34, 0.82);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+    }
+    .custom-scroll::-webkit-scrollbar {
+      width: 6px;
+    }
+    .custom-scroll::-webkit-scrollbar-thumb {
+      background: rgba(56, 189, 248, 0.35);
+      border-radius: 9999px;
+    }
+  </style>
+</head>
+<body class="text-slate-100 font-sans select-none">
+  <div id="app-root" class="relative w-screen h-screen overflow-hidden">
+    <!-- Viewport Three.js -->
+    <div id="three-stage" class="absolute inset-0 w-full h-full cursor-grab active:cursor-grabbing"></div>
+    <!-- Fallback automático em Canvas 2D -->
+    <canvas id="fallback-canvas" class="hidden absolute inset-0 w-full h-full cursor-grab active:cursor-grabbing"></canvas>
+
+    <!-- Barra superior compacta -->
+    <header class="absolute top-3 left-3 right-3 z-30 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+      <div class="pointer-events-auto glass-panel border border-cyan-400/30 rounded-2xl px-3.5 py-2 flex items-center gap-3 shadow-2xl">
+        <div class="w-8 h-8 rounded-xl bg-gradient-to-br from-teal-400 via-cyan-500 to-orange-400 text-slate-950 font-black text-xs flex items-center justify-center shrink-0">
+          04
+        </div>
+        <div class="min-w-0">
+          <div class="text-xs sm:text-sm font-bold tracking-tight truncate">
+            Smart Walker Mk IV • first start
+          </div>
+          <div id="engine-status" class="text-[10px] font-mono text-cyan-300 truncate">
+            Three.js WebGL • Arraste: órbita • Scroll: zoom
+          </div>
+        </div>
+      </div>
+
+      <div class="pointer-events-auto flex flex-wrap items-center gap-1.5">
+        <!-- Faixa compacta quando o menu está minimizado -->
+        <div id="mini-status" class="hidden xl:flex glass-panel border border-slate-700/80 rounded-xl px-3 py-1.5 items-center gap-3 text-[11px] font-mono shadow-xl">
+          <span>Etapa: <strong id="mini-stage" class="text-cyan-300">STANDBY</strong></span>
+          <span>Link: <strong id="mini-link" class="text-amber-300">0%</strong></span>
+          <span>Estado: <strong id="mini-online" class="text-emerald-300">OFFLINE</strong></span>
+        </div>
+
+        <button id="btn-audio" type="button" class="glass-panel border border-slate-700 hover:border-cyan-400/60 text-cyan-200 px-3 py-2 rounded-xl text-xs font-semibold shadow-xl transition">
+          Áudio: ON
+        </button>
+
+        <button id="btn-seq-toggle" type="button" class="glass-panel border border-teal-400/70 hover:border-teal-300 text-teal-200 px-3 py-2 rounded-xl text-xs font-bold shadow-xl transition">
+          Iniciar First Start
+        </button>
+
+        <button id="btn-toggle-menu" type="button" aria-expanded="true" class="glass-panel border border-cyan-400/75 hover:border-cyan-300 text-cyan-100 px-3.5 py-2 rounded-xl text-xs font-bold shadow-xl transition flex items-center gap-1.5">
+          <span id="menu-icon">−</span>
+          <span id="menu-label">Minimizar menu</span>
+          <span class="hidden sm:inline text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-900 text-slate-300">M</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- HUD inferior esquerdo -->
+    <div class="absolute bottom-3 left-3 z-20 glass-panel border border-slate-700/75 rounded-2xl px-3.5 py-2.5 shadow-xl pointer-events-none">
+      <div class="grid grid-cols-4 gap-3 sm:gap-4 font-mono text-center">
+        <div>
+          <div class="text-[9px] uppercase text-slate-400">Link</div>
+          <div id="hud-link" class="text-xs sm:text-sm font-bold text-amber-300">0%</div>
+        </div>
+        <div>
+          <div class="text-[9px] uppercase text-slate-400">L_hip / R_knee</div>
+          <div id="hud-joints" class="text-xs sm:text-sm font-bold text-cyan-300">-6.4° / -130°</div>
+        </div>
+        <div>
+          <div class="text-[9px] uppercase text-slate-400">IMU</div>
+          <div id="hud-imu" class="text-xs sm:text-sm font-bold text-emerald-300">OK</div>
+        </div>
+        <div>
+          <div class="text-[9px] uppercase text-slate-400">Unidade</div>
+          <div id="hud-unit" class="text-xs sm:text-sm font-bold text-orange-300">04 • MK IV</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Menu lateral minimizável -->
+    <aside id="side-menu" class="absolute top-16 right-3 bottom-3 z-20 w-[calc(100vw-1.5rem)] sm:w-96 glass-panel border border-cyan-400/30 rounded-2xl shadow-2xl flex flex-col overflow-hidden">
+      <div class="px-4 py-3 border-b border-slate-800 flex items-center justify-between gap-2 shrink-0">
+        <div>
+          <h1 class="text-xs font-bold uppercase tracking-wider text-cyan-300">Controlo Mk IV</h1>
+          <p class="text-[11px] text-slate-400">Sequência first start • Gestos • Telemetria</p>
+        </div>
+        <button id="btn-reset" type="button" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 border border-slate-600 transition">
+          Repetir
+        </button>
+      </div>
+
+      <div class="p-4 overflow-y-auto custom-scroll space-y-4 flex-1">
+        <!-- Etapas manuais da sequência -->
+        <div class="space-y-1.5">
+          <h2 class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Etapas do arranque</h2>
+          <div class="grid grid-cols-2 gap-1.5">
+            <button type="button" data-step="0" class="step-btn px-2.5 py-2 rounded-xl border border-cyan-400 bg-cyan-500/20 text-cyan-200 text-xs font-semibold text-left">1. Inserir Smartphone</button>
+            <button type="button" data-step="1" class="step-btn px-2.5 py-2 rounded-xl border border-slate-700 bg-slate-900/70 text-slate-300 text-xs font-semibold text-left">2. Link 5% → 100%</button>
+            <button type="button" data-step="2" class="step-btn px-2.5 py-2 rounded-xl border border-slate-700 bg-slate-900/70 text-slate-300 text-xs font-semibold text-left">3. Fechar Tampa</button>
+            <button type="button" data-step="3" class="step-btn px-2.5 py-2 rounded-xl border border-slate-700 bg-slate-900/70 text-slate-300 text-xs font-semibold text-left">4. Online / Olhos LED</button>
+          </div>
+        </div>
+
+        <!-- Presets de câmara -->
+        <div class="space-y-1.5">
+          <h2 class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Câmara</h2>
+          <div class="grid grid-cols-2 gap-1.5">
+            <button type="button" data-cam="overview" class="cam-btn px-2.5 py-1.5 rounded-lg border border-cyan-400 bg-cyan-500/20 text-cyan-200 text-xs font-semibold">Geral</button>
+            <button type="button" data-cam="phone" class="cam-btn px-2.5 py-1.5 rounded-lg border border-slate-700 bg-slate-900/70 text-slate-300 text-xs font-semibold">Frontal / Ecrã</button>
+            <button type="button" data-cam="visor" class="cam-btn px-2.5 py-1.5 rounded-lg border border-slate-700 bg-slate-900/70 text-slate-300 text-xs font-semibold">Visor 04</button>
+            <button type="button" data-cam="side" class="cam-btn px-2.5 py-1.5 rounded-lg border border-slate-700 bg-slate-900/70 text-slate-300 text-xs font-semibold">Lateral</button>
+          </div>
+        </div>
+
+        <!-- Poses e gestos -->
+        <div class="space-y-1.5">
+          <h2 class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Poses &amp; gestos</h2>
+          <div class="grid grid-cols-2 gap-1.5">
+            <button type="button" data-gesture="wave" class="gesture-btn px-2.5 py-2 rounded-xl border border-slate-700 bg-slate-900/70 text-slate-200 text-xs font-semibold">Acenar</button>
+            <button type="button" data-gesture="claw" class="gesture-btn px-2.5 py-2 rounded-xl border border-orange-400/60 bg-orange-500/15 text-orange-200 text-xs font-semibold">Abrir / Fechar Garras</button>
+            <button type="button" data-gesture="march" class="gesture-btn px-2.5 py-2 rounded-xl border border-slate-700 bg-slate-900/70 text-slate-200 text-xs font-semibold">Marcha Teste</button>
+            <button type="button" data-gesture="idle" class="gesture-btn px-2.5 py-2 rounded-xl border border-cyan-400/60 bg-cyan-500/15 text-cyan-200 text-xs font-semibold">Postura Base</button>
+          </div>
+        </div>
+
+        <!-- Expressões LED -->
+        <div class="space-y-1.5">
+          <h2 class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Expressão matricial LED</h2>
+          <div class="grid grid-cols-3 gap-1.5">
+            <button type="button" data-expr="happy" class="expr-btn py-1.5 rounded-lg border border-emerald-400 bg-emerald-500/20 text-emerald-200 text-xs font-semibold">Feliz</button>
+            <button type="button" data-expr="alert" class="expr-btn py-1.5 rounded-lg border border-slate-700 bg-slate-900/70 text-slate-300 text-xs font-semibold">Alerta</button>
+            <button type="button" data-expr="scan" class="expr-btn py-1.5 rounded-lg border border-slate-700 bg-slate-900/70 text-slate-300 text-xs font-semibold">Scan</button>
+          </div>
+        </div>
+
+        <!-- Telemetria de juntas -->
+        <div class="rounded-xl bg-slate-950/90 border border-slate-800 p-3 font-mono text-[11px] space-y-1">
+          <div class="text-[10px] uppercase text-slate-400 font-sans font-bold">Telemetria Exoskeleton Link</div>
+          <div id="telemetry-lines" class="text-cyan-200/95 space-y-0.5 leading-snug"></div>
+        </div>
+
+        <!-- Exportação -->
+        <div class="grid grid-cols-2 gap-2">
+          <button id="btn-copy-report" type="button" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs font-semibold transition">
+            Copiar relatório
+          </button>
+          <button id="btn-export-html" type="button" class="px-3 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold transition">
+            Baixar .html
+          </button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Toast não-bloqueante -->
+    <div id="toast" class="fixed bottom-20 right-4 z-40 hidden max-w-xs px-4 py-2.5 rounded-xl glass-panel border border-cyan-400/60 text-cyan-200 text-xs font-medium shadow-2xl">
+      <span id="toast-msg"></span>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      // =====================================================================
+      // Web Audio API (bips industriais de handshake e confirmação)
+      // =====================================================================
+      const AudioFX = (() => {
+        let ctx = null, enabled = true;
+        function ensure() {
+          if (!enabled) return null;
+          if (!ctx) {
+            const AC = window.AudioContext || window.webkitAudioContext;
+            if (AC) ctx = new AC();
+          }
+          if (ctx && ctx.state === 'suspended') ctx.resume().catch(() => {});
+          return ctx;
+        }
+        return {
+          toggle() { enabled = !enabled; return enabled; },
+          isEnabled() { return enabled; },
+          beep(freq = 640, dur = 0.06, type = 'square') {
+            const ac = ensure(); if (!ac) return;
+            const now = ac.currentTime;
+            const osc = ac.createOscillator();
+            const g = ac.createGain();
+            osc.type = type;
+            osc.frequency.setValueAtTime(freq, now);
+            g.gain.setValueAtTime(0.025, now);
+            g.gain.exponentialRampToValueAtTime(0.0005, now + dur);
+            osc.connect(g); g.connect(ac.destination);
+            osc.start(now); osc.stop(now + dur + 0.01);
+          },
+          chime() {
+            this.beep(587, 0.08, 'triangle');
+            setTimeout(() => this.beep(880, 0.14, 'triangle'), 90);
+          }
+        };
+      })();
+
+      // =====================================================================
+      // Estado global da simulação
+      // =====================================================================
+      const CAM_PRESETS = {
+        overview: { pos: [0, 2.35, 8.2], target: [0, 1.85, 0] },
+        phone:    { pos: [0.35, 2.45, 4.1], target: [0, 2.35, 0.45] },
+        visor:    { pos: [-0.35, 2.55, 3.8], target: [0, 2.4, 0.55] },
+        side:     { pos: [6.4, 2.2, 1.2], target: [0, 1.8, 0] }
+      };
+
+      const state = {
+        autoSeq: true,
+        seqPlaying: true,
+        seqTime: 0,
+        seqDuration: 15.0,
+        step: 0,                 // 0: phone | 1: link | 2: close | 3: online
+        linkProgress: 5,         // 5..100
+        phoneInsert: 0.0,        // 0..1
+        lidClosed: 0.0,          // 0..1
+        camPreset: 'overview',
+        gesture: 'idle',         // idle | wave | claw | march
+        clawOpen: 0.35,
+        expression: 'happy',     // happy | alert | scan
+        menuMinimized: false,
+        yaw: 0.22,
+        pitch: 0.14,
+        dist: 8.2,
+        dragging: false,
+        lastX: 0,
+        lastY: 0,
+        lastFrame: performance.now(),
+        lastBeepStep: -1
+      };
+
+      function showToast(msg) {
+        const el = document.getElementById('toast');
+        document.getElementById('toast-msg').textContent = msg;
+        el.classList.remove('hidden');
+        clearTimeout(showToast._t);
+        showToast._t = setTimeout(() => el.classList.add('hidden'), 2400);
+      }
+
+      // =====================================================================
+      // Texturas procedurais: Ecrã do Smartphone + Visor LED 04
+      // =====================================================================
+      let phoneCanvas, phoneTex, visorCanvas, visorTex;
+
+      function drawPhoneScreen() {
+        if (!phoneCanvas) {
+          phoneCanvas = document.createElement('canvas');
+          phoneCanvas.width = 512;
+          phoneCanvas.height = 960;
+        }
+        const g = phoneCanvas.getContext('2d');
+        g.fillStyle = '#070d16';
+        g.fillRect(0, 0, 512, 960);
+
+        // Cabeçalho do smartphone
+        g.fillStyle = '#e2e8f0';
+        g.font = '700 54px Inter, system-ui, sans-serif';
+        g.textAlign = 'center';
+        g.fillText('09:41', 256, 118);
+        g.fillStyle = '#94a3b8';
+        g.font = '500 24px Inter, system-ui, sans-serif';
+        g.fillText('Wednesday, 23 December', 256, 162);
+
+        // Cartão SMART WALKER
+        g.fillStyle = '#0f1c2e';
+        g.fillRect(36, 206, 440, 220);
+        g.strokeStyle = '#22d3ee';
+        g.lineWidth = 3;
+        g.strokeRect(36, 206, 440, 220);
+
+        g.fillStyle = '#38bdf8';
+        g.font = '800 32px monospace';
+        g.textAlign = 'left';
+        g.fillText('SMART WALKER', 60, 260);
+        g.fillStyle = '#94a3b8';
+        g.font = '600 20px monospace';
+        g.fillText('MK IV / 04', 330, 260);
+
+        g.fillStyle = '#e2e8f0';
+        g.font = '700 22px monospace';
+        g.fillText('EXOSKELETON LINK', 60, 314);
+        g.fillStyle = '#fbbf24';
+        g.textAlign = 'right';
+        g.fillText(`${Math.round(state.linkProgress)}%`, 452, 314);
+
+        // Barra de progresso
+        g.fillStyle = '#1e293b';
+        g.fillRect(60, 334, 392, 34);
+        const pct = Math.max(0.05, Math.min(1, state.linkProgress / 100));
+        g.fillStyle = state.linkProgress >= 100 ? '#34d399' : '#fbbf24';
+        g.fillRect(64, 338, (392 - 8) * pct, 26);
+
+        g.textAlign = 'left';
+        g.fillStyle = state.linkProgress >= 100 ? '#34d399' : '#cbd5e1';
+        g.font = '700 20px monospace';
+        g.fillText(state.linkProgress >= 100 ? '✓ LINK ESTABLISHED' : 'READING JOINTS...', 60, 404);
+
+        // Logs de telemetria
+        const logs = [
+          'walker --pilot --body mk4    found',
+          'usb    ACM0 ESP32-S3         ok',
+          'link   handshake 3/3         match',
+          'L001   L_hip_yaw   -6.4°     ok',
+          'L004   R_knee_pit  -130.0°   ok',
+          'L007   L_ankle_rol -1.8°     ok',
+          'imu    sync_body_state       ok'
+        ];
+        g.font = '500 20px monospace';
+        logs.forEach((line, idx) => {
+          g.fillStyle = idx === 6 && state.linkProgress >= 100 ? '#34d399' : '#7dd3fc';
+          g.fillText(line, 44, 476 + idx * 42);
+        });
+
+        if (phoneTex) phoneTex.needsUpdate = true;
+      }
+
+      function drawVisorScreen(t) {
+        if (!visorCanvas) {
+          visorCanvas = document.createElement('canvas');
+          visorCanvas.width = 512;
+          visorCanvas.height = 512;
+        }
+        const g = visorCanvas.getContext('2d');
+        g.fillStyle = '#e7edf2';
+        g.fillRect(0, 0, 512, 512);
+
+        // Moldura azul-petróleo industrial
+        g.strokeStyle = '#15607a';
+        g.lineWidth = 18;
+        g.strokeRect(9, 9, 494, 494);
+
+        // Visor matricial de olhos LED
+        g.fillStyle = '#09111a';
+        g.fillRect(72, 54, 368, 128);
+
+        const blink = Math.sin(t * 2.2) > 0.96;
+        const eyeColor = state.expression === 'alert' ? '#fb923c' : state.expression === 'scan' ? '#38bdf8' : '#7dd3fc';
+
+        function drawLedEye(ox, oy) {
+          const cols = 12, rows = 6;
+          for (let r = 0; r < rows; r++) {
+            for (let c = 0; c < cols; c++) {
+              let lit = !blink;
+              if (state.expression === 'happy' && r === 0 && (c < 2 || c > 9)) lit = false;
+              if (state.expression === 'alert' && (r === 0 || r === 5) && (c > 3 && c < 8)) lit = false;
+              if (state.expression === 'scan') lit = ((c + Math.floor(t * 8)) % 4) !== 0;
+              g.fillStyle = lit ? eyeColor : '#162436';
+              g.fillRect(ox + c * 11, oy + r * 11, 8, 8);
+            }
+          }
+        }
+        drawLedEye(102, 82);
+        drawLedEye(278, 82);
+
+        // Marcação central 04
+        g.fillStyle = '#0f172a';
+        g.font = '900 185px Inter, system-ui, sans-serif';
+        g.textAlign = 'center';
+        g.fillText('04', 256, 376);
+
+        g.fillStyle = '#334155';
+        g.font = '700 24px monospace';
+        g.fillText('SMART WALKER  ///  MK IV', 256, 434);
+        g.fillStyle = '#0d9488';
+        g.fillText('● online', 256, 474);
+
+        if (visorTex) visorTex.needsUpdate = true;
+      }
+
+      // =====================================================================
+      // Atualização da sequência first start e telemetria
+      // =====================================================================
+      function updateSequence(dt) {
+        if (state.autoSeq && state.seqPlaying) {
+          state.seqTime = (state.seqTime + dt) % state.seqDuration;
+          const u = state.seqTime / state.seqDuration;
+          if (u < 0.22) {
+            state.step = 0;
+            state.phoneInsert = u / 0.22;
+            state.linkProgress = 5;
+            state.lidClosed = 0;
+          } else if (u < 0.62) {
+            state.step = 1;
+            state.phoneInsert = 1;
+            const k = (u - 0.22) / 0.40;
+            state.linkProgress = 5 + k * 95;
+            state.lidClosed = 0;
+          } else if (u < 0.80) {
+            state.step = 2;
+            state.phoneInsert = 1;
+            state.linkProgress = 100;
+            const k = (u - 0.62) / 0.18;
+            state.lidClosed = k * k * (3 - 2 * k);
+          } else {
+            state.step = 3;
+            state.phoneInsert = 1;
+            state.linkProgress = 100;
+            state.lidClosed = 1;
+          }
+        }
+
+        if (state.lastBeepStep !== state.step) {
+          state.lastBeepStep = state.step;
+          if (state.step === 3) AudioFX.chime();
+          else AudioFX.beep(520 + state.step * 110, 0.07);
+        }
+
+        const stageNames = ['INSERIR SMARTPHONE', 'EXOSKELETON LINK', 'FECHAR TAMPA', 'ONLINE'];
+        const lp = Math.round(state.linkProgress);
+        document.getElementById('hud-link').textContent = `${lp}%`;
+        document.getElementById('mini-stage').textContent = stageNames[state.step];
+        document.getElementById('mini-link').textContent = `${lp}%`;
+        document.getElementById('mini-online').textContent = state.lidClosed > 0.7 ? 'ONLINE' : 'LINKING';
+        document.getElementById('hud-imu').textContent = state.linkProgress >= 100 ? 'SYNC OK' : 'CALIB';
+
+        const hip = (-6.4 + Math.sin(state.seqTime * 2.1) * 1.2).toFixed(1);
+        const knee = (-130.0 + Math.cos(state.seqTime * 1.7) * 2.5).toFixed(1);
+        const ankle = (-1.8 + Math.sin(state.seqTime * 2.5) * 0.6).toFixed(1);
+        document.getElementById('hud-joints').textContent = `${hip}° / ${knee}°`;
+
+        document.getElementById('telemetry-lines').innerHTML = [
+          `<div>L_hip_yaw: ${hip}° &nbsp;|&nbsp; R_knee: ${knee}°</div>`,
+          `<div>L_ankle_roll: ${ankle}° &nbsp;|&nbsp; IMU: 24.1°C</div>`,
+          `<div>LINK_BUF: ${lp}% &nbsp;|&nbsp; GESTURE: ${state.gesture.toUpperCase()}</div>`
+        ].join('');
+
+        syncButtons();
+        drawPhoneScreen();
+      }
+
+      // =====================================================================
+      // Cena Three.js + Fallback Canvas 2D
+      // =====================================================================
+      let useThree = false;
+      let scene, camera, renderer, robotRoot, leftArm, rightArm, leftJaw, rightJaw, leftLeg, rightLeg, phoneMesh, lidPivot, statusLed;
+
+      function initThree() {
+        if (!window.THREE) return false;
+        const stage = document.getElementById('three-stage');
+        try {
+          renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+          renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+          renderer.setSize(stage.clientWidth || window.innerWidth, stage.clientHeight || window.innerHeight);
+          renderer.shadowMap.enabled = true;
+          stage.appendChild(renderer.domElement);
+
+          scene = new THREE.Scene();
+          scene.background = new THREE.Color(0x0c1926);
+          scene.fog = new THREE.FogExp2(0x0c1926, 0.032);
+
+          camera = new THREE.PerspectiveCamera(42, (stage.clientWidth || 1) / (stage.clientHeight || 1), 0.1, 100);
+
+          // Iluminação de estúdio industrial
+          scene.add(new THREE.AmbientLight(0xcbd5e1, 0.85));
+          const key = new THREE.DirectionalLight(0xf8fafc, 1.25);
+          key.position.set(5, 9, 7);
+          key.castShadow = true;
+          scene.add(key);
+          const rim = new THREE.DirectionalLight(0x22d3ee, 0.55);
+          rim.position.set(-6, 4, -5);
+          scene.add(rim);
+
+          // Chão reflexivo escuro
+          const floor = new THREE.Mesh(
+            new THREE.CircleGeometry(14, 48),
+            new THREE.MeshStandardMaterial({ color: 0x102030, metalness: 0.45, roughness: 0.35 })
+          );
+          floor.rotation.x = -Math.PI / 2;
+          floor.receiveShadow = true;
+          scene.add(floor);
+
+          const grid = new THREE.GridHelper(18, 18, 0x0e7490, 0x1e293b);
+          grid.position.y = 0.01;
+          scene.add(grid);
+
+          // Materiais do Smart Walker Mk IV
+          const creamMat = new THREE.MeshStandardMaterial({ color: 0xe4e0d5, roughness: 0.6, metalness: 0.15 });
+          const tealMat = new THREE.MeshStandardMaterial({ color: 0x1b6d85, roughness: 0.5, metalness: 0.25 });
+          const darkMat = new THREE.MeshStandardMaterial({ color: 0x26323d, roughness: 0.55, metalness: 0.6 });
+          const orangeMat = new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.42, metalness: 0.2 });
+
+          robotRoot = new THREE.Group();
+          scene.add(robotRoot);
+
+          // Pernas articuladas + pés largos com marcações MS STOP / L1
+          function makeLeg(side) {
+            const leg = new THREE.Group();
+            const foot = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.24, 1.38), creamMat);
+            foot.position.set(0, 0.12, 0.14);
+            leg.add(foot);
+
+            const ankle = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.45, 0.65), darkMat);
+            ankle.position.set(0, 0.42, 0);
+            leg.add(ankle);
+
+            const shin = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.72, 0.62), creamMat);
+            shin.position.set(0, 0.92, -0.02);
+            leg.add(shin);
+
+            const knee = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.34, 0.74), tealMat);
+            knee.position.set(0, 1.32, 0.04);
+            leg.add(knee);
+
+            const thigh = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.56, 0.58), darkMat);
+            thigh.position.set(0, 1.66, 0);
+            leg.add(thigh);
+
+            leg.position.set(side * 0.72, 0, 0);
+            return leg;
+          }
+          leftLeg = makeLeg(-1);
+          rightLeg = makeLeg(1);
+          robotRoot.add(leftLeg, rightLeg);
+
+          // Tronco / chassis principal
+          const torso = new THREE.Mesh(new THREE.BoxGeometry(2.15, 1.75, 1.48), creamMat);
+          torso.position.set(0, 2.55, 0);
+          robotRoot.add(torso);
+
+          const frameTrim = new THREE.Mesh(new THREE.BoxGeometry(2.24, 0.32, 1.54), tealMat);
+          frameTrim.position.set(0, 3.34, 0);
+          robotRoot.add(frameTrim);
+
+          // Sensor / câmara laranja lateral com aviso LASER
+          const laserPod = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.22, 0.55, 16), orangeMat);
+          laserPod.rotation.z = Math.PI / 2;
+          laserPod.position.set(-1.26, 3.12, 0.25);
+          robotRoot.add(laserPod);
+
+          // LED lateral de estado (âmbar -> verde)
+          statusLed = new THREE.Mesh(
+            new THREE.SphereGeometry(0.11, 14, 14),
+            new THREE.MeshBasicMaterial({ color: 0xf59e0b })
+          );
+          statusLed.position.set(1.14, 2.95, 0.42);
+          robotRoot.add(statusLed);
+
+          // Braços articulados + garras laranja
+          function makeArm(side) {
+            const arm = new THREE.Group();
+            const upper = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.88, 0.46), tealMat);
+            upper.position.set(0, -0.44, 0);
+            arm.add(upper);
+
+            const elbow = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.32, 0.52), darkMat);
+            elbow.position.set(0, -0.92, 0);
+            arm.add(elbow);
+
+            const fore = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.65, 0.42), creamMat);
+            fore.position.set(0, -1.28, 0.08);
+            arm.add(fore);
+
+            const clawGroup = new THREE.Group();
+            clawGroup.position.set(0, -1.68, 0.14);
+            const jawA = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.44, 0.24), orangeMat);
+            jawA.position.set(-0.18, -0.14, 0.08);
+            const jawB = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.44, 0.24), orangeMat);
+            jawB.position.set(0.18, -0.14, 0.08);
+            clawGroup.add(jawA, jawB);
+            arm.add(clawGroup);
+
+            arm.position.set(side * 1.38, 3.12, 0);
+            arm.userData = { jawA, jawB };
+            return arm;
+          }
+          leftArm = makeArm(-1);
+          rightArm = makeArm(1);
+          robotRoot.add(leftArm, rightArm);
+          leftJaw = leftArm.userData;
+          rightJaw = rightArm.userData;
+
+          // Smartphone encaixado na baía frontal
+          drawPhoneScreen();
+          phoneTex = new THREE.CanvasTexture(phoneCanvas);
+          const phoneBody = new THREE.Mesh(
+            new THREE.BoxGeometry(1.12, 1.88, 0.12),
+            new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.25, metalness: 0.7 })
+          );
+          const phoneScreen = new THREE.Mesh(
+            new THREE.PlaneGeometry(1.02, 1.74),
+            new THREE.MeshBasicMaterial({ map: phoneTex })
+          );
+          phoneScreen.position.z = 0.065;
+          phoneMesh = new THREE.Group();
+          phoneMesh.add(phoneBody, phoneScreen);
+          phoneMesh.position.set(0, 2.52, 0.85);
+          robotRoot.add(phoneMesh);
+
+          // Tampa frontal basculante com visor LED 04
+          drawVisorScreen(0);
+          visorTex = new THREE.CanvasTexture(visorCanvas);
+          lidPivot = new THREE.Group();
+          lidPivot.position.set(0, 3.44, 0.78);
+
+          const lidPlate = new THREE.Mesh(
+            new THREE.BoxGeometry(1.62, 1.94, 0.14),
+            new THREE.MeshStandardMaterial({ map: visorTex, roughness: 0.45, metalness: 0.2 })
+          );
+          lidPlate.position.set(0, -0.97, 0.07);
+          lidPivot.add(lidPlate);
+          robotRoot.add(lidPivot);
+
+          useThree = true;
+          return true;
+        } catch (err) {
+          return false;
+        }
+      }
+
+      function renderThree(t) {
+        // Animação da baía frontal e smartphone
+        const pEase = state.phoneInsert * state.phoneInsert * (3 - 2 * state.phoneInsert);
+        phoneMesh.position.z = 1.85 - pEase * 1.05;
+        phoneMesh.position.y = 2.65 - pEase * 0.12;
+        lidPivot.rotation.x = -(1 - state.lidClosed) * 1.48;
+
+        // LED lateral (âmbar -> verde)
+        statusLed.material.color.setHex(state.lidClosed > 0.75 ? 0x22c55e : 0xf59e0b);
+
+        // Gestos e poses
+        const marchAmp = state.gesture === 'march' ? 0.26 : 0.02;
+        const waveAmp = state.gesture === 'wave' ? 0.85 : 0.08;
+        const clawSpread = state.gesture === 'claw' ? (0.14 + 0.16 * (0.5 + 0.5 * Math.sin(t * 4))) : state.clawOpen;
+
+        leftLeg.rotation.x = Math.sin(t * 5) * marchAmp;
+        rightLeg.rotation.x = -Math.sin(t * 5) * marchAmp;
+        robotRoot.position.y = state.gesture === 'march' ? Math.abs(Math.sin(t * 5)) * 0.12 : 0;
+
+        rightArm.rotation.x = -0.35 - Math.abs(Math.sin(t * 4.5)) * waveAmp;
+        rightArm.rotation.z = -0.22 - Math.abs(Math.sin(t * 4.5)) * 0.35;
+        leftArm.rotation.x = -0.22 + Math.sin(t * 5) * marchAmp * 0.8;
+        leftArm.rotation.z = 0.16;
+
+        leftJaw.jawA.position.x = -clawSpread;
+        leftJaw.jawB.position.x = clawSpread;
+        rightJaw.jawA.position.x = -clawSpread;
+        rightJaw.jawB.position.x = clawSpread;
+
+        drawVisorScreen(t);
+
+        const preset = CAM_PRESETS[state.camPreset] || CAM_PRESETS.overview;
+        const cx = preset.target[0] + Math.sin(state.yaw) * Math.cos(state.pitch) * state.dist;
+        const cy = preset.target[1] + Math.sin(state.pitch) * state.dist;
+        const cz = preset.target[2] + Math.cos(state.yaw) * Math.cos(state.pitch) * state.dist;
+        camera.position.lerp(new THREE.Vector3(cx, cy, cz), 0.12);
+        camera.lookAt(preset.target[0], preset.target[1], preset.target[2]);
+        renderer.render(scene, camera);
+      }
+
+      function renderFallback2D(t) {
+        const fc = document.getElementById('fallback-canvas');
+        fc.classList.remove('hidden');
+        const ctx = fc.getContext('2d');
+        const w = fc.width = window.innerWidth;
+        const h = fc.height = window.innerHeight;
+        ctx.fillStyle = '#0c1926';
+        ctx.fillRect(0, 0, w, h);
+
+        const cx = w * 0.5, cy = h * 0.54;
+        ctx.fillStyle = '#e4e0d5';
+        ctx.fillRect(cx - 95, cy - 120, 190, 175);
+        ctx.fillStyle = '#1b6d85';
+        ctx.fillRect(cx - 102, cy - 135, 204, 28);
+
+        if (state.lidClosed > 0.65) {
+          drawVisorScreen(t);
+          ctx.drawImage(visorCanvas, cx - 76, cy - 106, 152, 152);
+        } else {
+          drawPhoneScreen();
+          ctx.drawImage(phoneCanvas, cx - 54, cy - 102, 108, 148);
+        }
+      }
+
+      // =====================================================================
+      // Controlos, menu minimizável (M), relatórios e exportação
+      // =====================================================================
+      function setMenuMinimized(min) {
+        state.menuMinimized = min;
+        document.getElementById('side-menu').classList.toggle('hidden', min);
+        document.getElementById('mini-status').classList.toggle('hidden', !min);
+        document.getElementById('btn-toggle-menu').setAttribute('aria-expanded', String(!min));
+        document.getElementById('menu-icon').textContent = min ? '+' : '−';
+        document.getElementById('menu-label').textContent = min ? 'Expandir menu' : 'Minimizar menu';
+      }
+
+      function syncButtons() {
+        const seqBtn = document.getElementById('btn-seq-toggle');
+        seqBtn.textContent = state.seqPlaying ? 'Pausar First Start' : 'Retomar First Start';
+
+        document.querySelectorAll('.step-btn').forEach(b => {
+          const active = Number(b.dataset.step) === state.step;
+          b.className = active
+            ? 'step-btn px-2.5 py-2 rounded-xl border border-cyan-400 bg-cyan-500/20 text-cyan-200 text-xs font-semibold text-left'
+            : 'step-btn px-2.5 py-2 rounded-xl border border-slate-700 bg-slate-900/70 text-slate-300 text-xs font-semibold text-left';
+        });
+
+        document.querySelectorAll('.cam-btn').forEach(b => {
+          b.className = b.dataset.cam === state.camPreset
+            ? 'cam-btn px-2.5 py-1.5 rounded-lg border border-cyan-400 bg-cyan-500/20 text-cyan-200 text-xs font-semibold'
+            : 'cam-btn px-2.5 py-1.5 rounded-lg border border-slate-700 bg-slate-900/70 text-slate-300 text-xs font-semibold';
+        });
+
+        document.querySelectorAll('.expr-btn').forEach(b => {
+          b.className = b.dataset.expr === state.expression
+            ? 'expr-btn py-1.5 rounded-lg border border-emerald-400 bg-emerald-500/20 text-emerald-200 text-xs font-semibold'
+            : 'expr-btn py-1.5 rounded-lg border border-slate-700 bg-slate-900/70 text-slate-300 text-xs font-semibold';
+        });
+      }
+
+      document.getElementById('btn-toggle-menu').addEventListener('click', () => setMenuMinimized(!state.menuMinimized));
+      window.addEventListener('keydown', e => {
+        if (e.key && e.key.toLowerCase() === 'm' && !['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) {
+          setMenuMinimized(!state.menuMinimized);
+        }
+      });
+
+      document.getElementById('btn-audio').addEventListener('click', e => {
+        const on = AudioFX.toggle();
+        e.currentTarget.textContent = on ? 'Áudio: ON' : 'Áudio: OFF';
+        showToast(on ? 'Áudio ativado.' : 'Áudio silenciado.');
+      });
+
+      document.getElementById('btn-seq-toggle').addEventListener('click', () => {
+        state.autoSeq = true;
+        state.seqPlaying = !state.seqPlaying;
+        syncButtons();
+      });
+
+      document.getElementById('btn-reset').addEventListener('click', () => {
+        state.autoSeq = true;
+        state.seqPlaying = true;
+        state.seqTime = 0;
+        state.lastBeepStep = -1;
+        state.gesture = 'idle';
+        state.expression = 'happy';
+        showToast('Sequência first start reiniciada.');
+      });
+
+      document.querySelectorAll('.step-btn').forEach(b => {
+        b.addEventListener('click', () => {
+          state.autoSeq = false;
+          state.seqPlaying = false;
+          const s = Number(b.dataset.step);
+          state.step = s;
+          if (s === 0) { state.phoneInsert = 0.65; state.linkProgress = 5; state.lidClosed = 0; }
+          if (s === 1) { state.phoneInsert = 1; state.linkProgress = 72; state.lidClosed = 0; }
+          if (s === 2) { state.phoneInsert = 1; state.linkProgress = 100; state.lidClosed = 0.55; }
+          if (s === 3) { state.phoneInsert = 1; state.linkProgress = 100; state.lidClosed = 1; AudioFX.chime(); }
+          syncButtons();
+        });
+      });
+
+      document.querySelectorAll('.cam-btn').forEach(b => {
+        b.addEventListener('click', () => {
+          state.camPreset = b.dataset.cam;
+          state.dist = CAM_PRESETS[state.camPreset].pos[2];
+          syncButtons();
+        });
+      });
+
+      document.querySelectorAll('.gesture-btn').forEach(b => {
+        b.addEventListener('click', () => {
+          state.gesture = b.dataset.gesture;
+          AudioFX.beep(740, 0.06);
+          showToast(`Gesto ativo: ${b.textContent.trim()}.`);
+        });
+      });
+
+      document.querySelectorAll('.expr-btn').forEach(b => {
+        b.addEventListener('click', () => {
+          state.expression = b.dataset.expr;
+          AudioFX.beep(660, 0.06);
+          syncButtons();
+        });
+      });
+
+      const root = document.getElementById('app-root');
+      root.addEventListener('pointerdown', e => {
+        if (e.target.closest('aside, header, button, input')) return;
+        state.dragging = true; state.lastX = e.clientX; state.lastY = e.clientY;
+      });
+      window.addEventListener('pointerup', () => { state.dragging = false; });
+      window.addEventListener('pointermove', e => {
+        if (!state.dragging) return;
+        state.yaw -= (e.clientX - state.lastX) * 0.007;
+        state.pitch = Math.max(-0.2, Math.min(1.05, state.pitch + (e.clientY - state.lastY) * 0.007));
+        state.lastX = e.clientX; state.lastY = e.clientY;
+      });
+      root.addEventListener('wheel', e => {
+        e.preventDefault();
+        state.dist = Math.max(3.1, Math.min(14.5, state.dist + e.deltaY * 0.006));
+      }, { passive: false });
+
+      document.getElementById('btn-copy-report').addEventListener('click', () => {
+        const text = [
+          'Relatório — Smart Walker Mk IV (Unidade 04)',
+          `Etapa: ${state.step + 1}/4 | Link: ${Math.round(state.linkProgress)}% | Tampa: ${state.lidClosed > 0.7 ? 'ONLINE' : 'ABERTA'}`,
+          `Gesto: ${state.gesture} | Expressão LED: ${state.expression} | Câmara: ${state.camPreset}`
+        ].join('\n');
+        const ta = document.createElement('textarea');
+        ta.value = text; ta.style.position = 'fixed'; ta.style.left = '-9999px';
+        document.body.appendChild(ta); ta.select();
+        try { document.execCommand('copy'); showToast('Relatório copiado.'); } catch (_) { showToast('Falha ao copiar.'); }
+        ta.remove();
+      });
+
+      document.getElementById('btn-export-html').addEventListener('click', () => {
+        try {
+          const html = '<!DOCTYPE html>\n' + document.documentElement.outerHTML;
+          const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = 'simulador-smart-walker-mk4-3d.html';
+          document.body.appendChild(a); a.click(); a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+          showToast('Ficheiro .html standalone transferido.');
+        } catch (_) { showToast('Erro ao exportar .html.'); }
+      });
+
+      window.addEventListener('resize', () => {
+        const stage = document.getElementById('three-stage');
+        if (useThree && renderer && camera) {
+          const w = stage.clientWidth || window.innerWidth;
+          const h = stage.clientHeight || window.innerHeight;
+          camera.aspect = w / h; camera.updateProjectionMatrix();
+          renderer.setSize(w, h);
+        }
+      });
+
+      function loop(now) {
+        const dt = Math.min(0.05, (now - state.lastFrame) / 1000);
+        state.lastFrame = now;
+        updateSequence(dt);
+        if (useThree) renderThree(now * 0.001);
+        else renderFallback2D(now * 0.001);
+        requestAnimationFrame(loop);
+      }
+
+      if (!initThree()) {
+        document.getElementById('engine-status').textContent = 'Fallback Canvas 2D • WebGL indisponível';
+      }
+      updateSequence(0.016);
+      requestAnimationFrame(loop);
+    })();
+  </script>
+</body>
+</html>

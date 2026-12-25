@@ -1,0 +1,510 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LUNAR SWARM — Simulador 3D (Living Systems)</title>
+  <style>
+    :root {
+      --bg: #07090e;
+      --panel: rgba(14, 19, 30, 0.9);
+      --border: rgba(148, 178, 224, 0.22);
+      --text: #eef3fc;
+      --muted: #9fb0c9;
+      --accent: #63b3ed;
+      --solar: #f6ad55;
+      --ok: #48bb78;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%; height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      overflow: hidden;
+    }
+    #canvas-wrap { position: fixed; inset: 0; width: 100%; height: 100%; }
+    canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+
+    .top-bar {
+      position: fixed; top: 12px; left: 12px; right: 12px;
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      pointer-events: none; z-index: 20;
+    }
+    .pill {
+      pointer-events: auto;
+      display: inline-flex; align-items: center; gap: 8px;
+      background: var(--panel); border: 1px solid var(--border);
+      padding: 8px 12px; border-radius: 10px;
+      font-size: 12px; color: var(--text);
+    }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--solar); }
+    button {
+      pointer-events: auto;
+      background: rgba(30, 41, 61, 0.92);
+      color: var(--text); border: 1px solid var(--border);
+      border-radius: 8px; padding: 6px 10px; font-size: 12px;
+      cursor: pointer;
+    }
+    button:hover { background: rgba(54, 74, 108, 0.95); border-color: var(--accent); }
+    button.active { background: rgba(99, 179, 237, 0.25); border-color: var(--accent); }
+
+    .menu {
+      position: fixed; top: 58px; right: 12px; width: 300px; max-height: calc(100vh - 74px);
+      overflow-y: auto; z-index: 20;
+      background: var(--panel); border: 1px solid var(--border);
+      border-radius: 12px; padding: 14px;
+      display: flex; flex-direction: column; gap: 12px;
+    }
+    .menu.minimized { display: none; }
+    .sec-title {
+      font-size: 11px; text-transform: uppercase; letter-spacing: .08em;
+      color: var(--muted); margin-bottom: 6px;
+    }
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+    .row { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+    .row label { display: flex; justify-content: space-between; color: var(--muted); }
+    input[type="range"] { width: 100%; accent-color: var(--accent); }
+    .telemetry {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 6px;
+      background: rgba(7, 10, 18, 0.65); border: 1px solid var(--border);
+      border-radius: 8px; padding: 8px; font-size: 11px;
+    }
+    .telemetry span { color: var(--muted); display: block; }
+    .telemetry strong { font-size: 13px; color: var(--text); }
+    .status-msg {
+      font-size: 11px; color: var(--ok); min-height: 16px;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+  </style>
+</head>
+<body>
+  <div id="canvas-wrap"><canvas id="sim"></canvas></div>
+
+  <div class="top-bar">
+    <div class="pill">
+      <span class="dot"></span>
+      <strong>LUNAR SWARM</strong>
+      <span id="hud-state" style="color:var(--muted)">PATRULHA SOLAR</span>
+    </div>
+    <div style="display:flex; gap:6px;">
+      <button id="btn-pause" type="button">Pausar</button>
+      <button id="btn-menu" type="button" class="active" title="Atalho: M">Menu [M]</button>
+    </div>
+  </div>
+
+  <aside class="menu" id="menu">
+    <div>
+      <div class="sec-title">Estados de Missão</div>
+      <div class="grid-2" id="state-buttons"></div>
+    </div>
+
+    <div>
+      <div class="sec-title">Câmara</div>
+      <div class="grid-2">
+        <button type="button" data-cam="orbit" class="active">Órbita</button>
+        <button type="button" data-cam="follow">Seguir Líder</button>
+        <button type="button" data-cam="low">Rasante Solar</button>
+        <button type="button" data-cam="top">Cenital</button>
+      </div>
+    </div>
+
+    <div class="row">
+      <label><span>Unidades (Frota)</span><strong id="val-count">36</strong></label>
+      <input id="rng-count" type="range" min="24" max="64" step="2" value="36" />
+    </div>
+
+    <div class="row">
+      <label><span>Ângulo Solar</span><strong id="val-sun">28°</strong></label>
+      <input id="rng-sun" type="range" min="5" max="75" step="1" value="28" />
+    </div>
+
+    <div class="row">
+      <label><span>Velocidade da Missão</span><strong id="val-speed">1.0x</strong></label>
+      <input id="rng-speed" type="range" min="0.2" max="2.5" step="0.1" value="1.0" />
+    </div>
+
+    <div class="telemetry">
+      <div><span>Energia Solar</span><strong id="tel-solar">94%</strong></div>
+      <div><span>Cobertura</span><strong id="tel-cov">88%</strong></div>
+      <div><span>Pegadas Ativas</span><strong id="tel-tracks">0</strong></div>
+      <div><span>FPS / Modo</span><strong id="tel-mode">60 FPS</strong></div>
+    </div>
+
+    <div class="grid-2">
+      <button id="btn-copy" type="button">Copiar Relatório</button>
+      <button id="btn-export" type="button">Exportar .HTML</button>
+    </div>
+    <div class="status-msg" id="status-msg"></div>
+  </aside>
+
+  <script>
+  (function () {
+    const STATES = [
+      { id: 'patrol', label: 'Patrulha Solar', speed: 1.0, spread: 1.0, light: 0.7 },
+      { id: 'harvest', label: 'Coleta Máxima', speed: 0.45, spread: 1.35, light: 0.35 },
+      { id: 'survey', label: 'Varredura Cratera', speed: 1.25, spread: 0.75, light: 1.0 },
+      { id: 'convoy', label: 'Comboio Linear', speed: 1.4, spread: 0.55, light: 0.85 },
+      { id: 'beacon', label: 'Círculo Farol', speed: 0.85, spread: 1.15, light: 1.0 }
+    ];
+
+    const canvas = document.getElementById('sim');
+    const ctx = canvas.getContext('2d', { alpha: false });
+    const menu = document.getElementById('menu');
+    const statusMsg = document.getElementById('status-msg');
+
+    const state = {
+      mission: STATES[0],
+      paused: false,
+      cam: 'orbit',
+      count: 36,
+      sunDeg: 28,
+      speed: 1.0,
+      time: 0,
+      yaw: 0.65,
+      pitch: 0.52,
+      dist: 420,
+      dragging: false,
+      lastX: 0,
+      lastY: 0,
+      trackHead: 0
+    };
+
+    const MAX_TRACKS = 180;
+    const trackX = new Float32Array(MAX_TRACKS);
+    const trackZ = new Float32Array(MAX_TRACKS);
+    const trackAge = new Float32Array(MAX_TRACKS);
+    let trackCount = 0;
+
+    function pushTrack(x, z) {
+      const i = state.trackHead;
+      trackX[i] = x; trackZ[i] = z; trackAge[i] = 0;
+      state.trackHead = (i + 1) % MAX_TRACKS;
+      if (trackCount < MAX_TRACKS) trackCount++;
+    }
+
+    const stateWrap = document.getElementById('state-buttons');
+    STATES.forEach((s, idx) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = s.label;
+      if (idx === 0) btn.classList.add('active');
+      btn.addEventListener('click', () => {
+        state.mission = s;
+        document.querySelectorAll('#state-buttons button').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        document.getElementById('hud-state').textContent = s.label.toUpperCase();
+      });
+      stateWrap.appendChild(btn);
+    });
+
+    const craters = Array.from({ length: 8 }, (_, i) => ({
+      x: (((Math.sin(i * 12.9898) * 43758.5453) % 1 + 1) % 1 - 0.5) * 360,
+      z: (((Math.sin(i * 78.233) * 43758.5453) % 1 + 1) % 1 - 0.5) * 360,
+      r: 22 + (i % 3) * 12
+    }));
+
+    const stars = Array.from({ length: 90 }, (_, i) => ({
+      x: ((i * 97) % 1000) / 1000,
+      y: ((i * 53) % 620) / 1000,
+      s: (i % 2) + 1
+    }));
+
+    let bots = [];
+    function rebuildBots() {
+      bots = Array.from({ length: state.count }, (_, i) => ({
+        angle: (i / state.count) * Math.PI * 2,
+        radius: 65 + (i % 4) * 34,
+        x: 0, z: 0, heading: 0,
+        phase: i * 0.7,
+        trackTimer: 0
+      }));
+    }
+    rebuildBots();
+
+    function terrainHeight(x, z) {
+      let h = Math.sin(x * 0.012) * Math.cos(z * 0.012) * 6;
+      for (let i = 0; i < craters.length; i++) {
+        const c = craters[i];
+        const dx = x - c.x, dz = z - c.z;
+        const lim = c.r * 1.35;
+        const d2 = dx * dx + dz * dz;
+        if (d2 < lim * lim) {
+          const t = Math.sqrt(d2) / lim;
+          h -= (1 - t * t) * (c.r * 0.2);
+        }
+      }
+      return h;
+    }
+
+    let viewW = 1, viewH = 1;
+    function resize() {
+      viewW = Math.max(1, window.innerWidth);
+      viewH = Math.max(1, window.innerHeight);
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      canvas.width = Math.round(viewW * dpr);
+      canvas.height = Math.round(viewH * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    window.addEventListener('resize', resize);
+    resize();
+
+    const toggleMenu = () => {
+      const min = menu.classList.toggle('minimized');
+      document.getElementById('btn-menu').classList.toggle('active', !min);
+    };
+    document.getElementById('btn-menu').addEventListener('click', toggleMenu);
+    window.addEventListener('keydown', (e) => {
+      if (e.key && e.key.toLowerCase() === 'm') toggleMenu();
+    });
+
+    document.getElementById('btn-pause').addEventListener('click', (e) => {
+      state.paused = !state.paused;
+      e.target.textContent = state.paused ? 'Retomar' : 'Pausar';
+      e.target.classList.toggle('active', state.paused);
+    });
+
+    document.querySelectorAll('[data-cam]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.cam = btn.dataset.cam;
+        document.querySelectorAll('[data-cam]').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        if (state.cam === 'top') state.pitch = 1.38;
+        if (state.cam === 'low') state.pitch = 0.16;
+        if (state.cam === 'orbit') state.pitch = 0.52;
+      });
+    });
+
+    document.getElementById('rng-count').addEventListener('input', (e) => {
+      state.count = Number(e.target.value);
+      document.getElementById('val-count').textContent = state.count;
+      rebuildBots();
+    });
+    document.getElementById('rng-sun').addEventListener('input', (e) => {
+      state.sunDeg = Number(e.target.value);
+      document.getElementById('val-sun').textContent = state.sunDeg + '°';
+    });
+    document.getElementById('rng-speed').addEventListener('input', (e) => {
+      state.speed = Number(e.target.value);
+      document.getElementById('val-speed').textContent = state.speed.toFixed(1) + 'x';
+    });
+
+    canvas.addEventListener('pointerdown', (e) => {
+      state.dragging = true; state.lastX = e.clientX; state.lastY = e.clientY;
+    });
+    window.addEventListener('pointerup', () => { state.dragging = false; });
+    window.addEventListener('pointercancel', () => { state.dragging = false; });
+    window.addEventListener('pointermove', (e) => {
+      if (!state.dragging) return;
+      state.yaw += (e.clientX - state.lastX) * 0.008;
+      state.pitch = Math.max(0.12, Math.min(1.45, state.pitch + (e.clientY - state.lastY) * 0.006));
+      state.lastX = e.clientX; state.lastY = e.clientY;
+    });
+    canvas.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      state.dist = Math.max(220, Math.min(760, state.dist + e.deltaY * 0.25));
+    }, { passive: false });
+
+    function buildReport() {
+      return [
+        'LUNAR SWARM — Relatório de Missão',
+        'Estado: ' + state.mission.label,
+        'Frota: ' + state.count + ' quadrúpedes | Ângulo Solar: ' + state.sunDeg + '° | Velocidade: ' + state.speed.toFixed(1) + 'x',
+        'Energia Solar: ' + document.getElementById('tel-solar').textContent + ' | Cobertura: ' + document.getElementById('tel-cov').textContent,
+        'Pegadas ativas: ' + trackCount
+      ].join('\n');
+    }
+
+    document.getElementById('btn-copy').addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(buildReport());
+        statusMsg.textContent = 'Relatório copiado.';
+      } catch {
+        statusMsg.textContent = 'Falha ao copiar.';
+      }
+    });
+
+    document.getElementById('btn-export').addEventListener('click', () => {
+      const blob = new Blob(['<!DOCTYPE html>\n' + document.documentElement.outerHTML], { type: 'text/html;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'lunar-swarm-solar-3d.html';
+      a.click();
+      URL.revokeObjectURL(url);
+      statusMsg.textContent = 'Exportado: lunar-swarm-solar-3d.html';
+    });
+
+    // Precompute grid points once
+    const GRID_N = 10, SPAN = 340;
+    const gridPts = [];
+    for (let gx = -GRID_N; gx <= GRID_N; gx++) {
+      const line = [];
+      for (let gz = -GRID_N; gz <= GRID_N; gz++) {
+        const x = (gx / GRID_N) * SPAN * 0.5;
+        const z = (gz / GRID_N) * SPAN * 0.5;
+        line.push({ x, y: terrainHeight(x, z), z });
+      }
+      gridPts.push(line);
+    }
+
+    let lastFrame = performance.now();
+    let fpsAccum = 0, fpsFrames = 0, currentFps = 60, hudTimer = 0;
+
+    function loop(now) {
+      const rawDt = (now - lastFrame) / 1000;
+      lastFrame = now;
+      const dt = Math.min(0.05, Math.max(0.001, rawDt));
+
+      fpsAccum += rawDt; fpsFrames++;
+      if (fpsAccum >= 0.5) {
+        currentFps = Math.round(fpsFrames / fpsAccum);
+        fpsAccum = 0; fpsFrames = 0;
+      }
+
+      const m = state.mission;
+      if (!state.paused) {
+        state.time += dt * state.speed;
+        if (state.cam === 'follow' && bots[0]) {
+          const targetYaw = Math.atan2(bots[0].z, bots[0].x) + Math.PI * 0.5;
+          state.yaw += (targetYaw - state.yaw) * Math.min(1, dt * 4);
+        }
+        for (let i = 0; i < bots.length; i++) {
+          const b = bots[i];
+          let tx, tz;
+          if (m.id === 'convoy') {
+            const lane = ((i % 4) - 1.5) * 26;
+            tx = ((i * 22 + state.time * 48 * m.speed) % 340) - 170;
+            tz = lane;
+          } else if (m.id === 'beacon') {
+            const ang = b.angle + state.time * 0.35 * m.speed;
+            const r = 90 + Math.sin(state.time * 1.4 + i) * 18;
+            tx = Math.cos(ang) * r; tz = Math.sin(ang) * r;
+          } else {
+            const ang = b.angle + state.time * 0.25 * m.speed;
+            const r = b.radius * m.spread;
+            tx = Math.cos(ang) * r; tz = Math.sin(ang) * r;
+          }
+          const dx = tx - b.x, dz = tz - b.z;
+          b.heading = Math.atan2(dz, dx);
+          b.x += dx * Math.min(1, dt * 3.2);
+          b.z += dz * Math.min(1, dt * 3.2);
+          b.phase += dt * 9 * m.speed;
+          b.trackTimer += dt * m.speed;
+          if (b.trackTimer > 0.65) {
+            b.trackTimer = 0;
+            pushTrack(b.x, b.z);
+          }
+        }
+        for (let i = 0; i < trackCount; i++) trackAge[i] += dt;
+      }
+
+      const w = viewW, h = viewH;
+      const cosY = Math.cos(state.yaw), sinY = Math.sin(state.yaw);
+      const cosP = Math.cos(state.pitch), sinP = Math.sin(state.pitch);
+      const fov = Math.min(w, h) * 0.82;
+
+      ctx.fillStyle = '#070b14';
+      ctx.fillRect(0, 0, w, h);
+
+      ctx.fillStyle = '#dce8ff';
+      for (let i = 0; i < stars.length; i++) {
+        const s = stars[i];
+        ctx.fillRect(s.x * w, s.y * h * 0.62, s.s, s.s);
+      }
+
+      const sunRad = (state.sunDeg * Math.PI) / 180;
+      const sunX = w * (0.78 - Math.cos(sunRad) * 0.45);
+      const sunY = h * (0.34 - Math.sin(sunRad) * 0.25);
+      ctx.fillStyle = '#fff3c4';
+      ctx.beginPath(); ctx.arc(sunX, sunY, 18, 0, Math.PI * 2); ctx.fill();
+
+      // Grid
+      ctx.strokeStyle = 'rgba(175, 194, 222, 0.14)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (let gx = 0; gx < gridPts.length; gx++) {
+        const line = gridPts[gx];
+        for (let gz = 0; gz < line.length; gz++) {
+          const pt = line[gz];
+          const rx = pt.x * cosY - pt.z * sinY;
+          const rz = pt.x * sinY + pt.z * cosY;
+          const ry = pt.y * cosP - rz * sinP;
+          const depth = pt.y * sinP + rz * cosP + state.dist;
+          const scale = fov / Math.max(80, depth);
+          const sx = w * 0.5 + rx * scale;
+          const sy = h * 0.58 - ry * scale;
+          if (gz === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+        }
+      }
+      ctx.stroke();
+
+      // Footprints
+      ctx.fillStyle = 'rgba(15, 20, 30, 0.45)';
+      for (let i = 0; i < trackCount; i++) {
+        if (trackAge[i] > 14) continue;
+        const x = trackX[i], z = trackZ[i], y = terrainHeight(x, z) + 0.5;
+        const rx = x * cosY - z * sinY;
+        const rz = x * sinY + z * cosY;
+        const ry = y * cosP - rz * sinP;
+        const depth = y * sinP + rz * cosP + state.dist;
+        const scale = fov / Math.max(80, depth);
+        ctx.fillRect(w * 0.5 + rx * scale - 2, h * 0.58 - ry * scale - 1, 4 * scale, 2.2 * scale);
+      }
+
+      // Bots (no per-frame array sort allocation; draw painter-style by depth)
+      const list = bots.map((b) => {
+        const y = terrainHeight(b.x, b.z);
+        const rx = b.x * cosY - b.z * sinY;
+        const rz = b.x * sinY + b.z * cosY;
+        const ry = (y + 6) * cosP - rz * sinP;
+        const depth = (y + 6) * sinP + rz * cosP + state.dist;
+        const scale = fov / Math.max(80, depth);
+        return {
+          b, depth, scale,
+          sx: w * 0.5 + rx * scale,
+          sy: h * 0.58 - ry * scale,
+          gy: h * 0.58 - (y * cosP - rz * sinP) * scale
+        };
+      });
+      list.sort((a, b) => b.depth - a.depth);
+
+      for (let k = 0; k < list.length; k++) {
+        const it = list[k];
+        const s = Math.max(0.35, it.scale * 1.15);
+        const swing = Math.sin(it.b.phase) * 4.5 * s;
+
+        ctx.fillStyle = 'rgba(0,0,0,0.4)';
+        ctx.fillRect(it.sx - 8 * s, it.gy - 2 * s, 16 * s, 4 * s);
+
+        ctx.strokeStyle = '#9fb0c9';
+        ctx.lineWidth = Math.max(1, 1.8 * s);
+        ctx.beginPath();
+        ctx.moveTo(it.sx - 5 * s, it.sy); ctx.lineTo(it.sx - 7 * s + swing, it.gy);
+        ctx.moveTo(it.sx + 5 * s, it.sy); ctx.lineTo(it.sx + 7 * s - swing, it.gy);
+        ctx.stroke();
+
+        ctx.fillStyle = '#cfd9e8';
+        ctx.fillRect(it.sx - 7 * s, it.sy - 3.5 * s, 14 * s, 5.5 * s);
+        ctx.fillStyle = '#2b6cb0';
+        ctx.fillRect(it.sx - 5 * s, it.sy - 6 * s, 10 * s, 2.8 * s);
+      }
+
+      hudTimer += dt;
+      if (hudTimer >= 0.35) {
+        hudTimer = 0;
+        const solarEff = Math.round(Math.min(100, Math.max(18, Math.sin(sunRad) * 105 + (m.id === 'harvest' ? 12 : 0))));
+        const cov = Math.round(Math.min(99, 45 + state.count * 0.85 * m.spread));
+        document.getElementById('tel-solar').textContent = solarEff + '%';
+        document.getElementById('tel-cov').textContent = cov + '%';
+        document.getElementById('tel-tracks').textContent = String(trackCount);
+        document.getElementById('tel-mode').textContent = currentFps + ' FPS';
+      }
+
+      requestAnimationFrame(loop);
+    }
+    requestAnimationFrame(loop);
+  })();
+  </script>
+</body>
+</html>

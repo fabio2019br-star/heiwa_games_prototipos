@@ -1,0 +1,928 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Simulador CASUIR VTOL — Ultraleve</title>
+  <style>
+    /* Estética aeroespacial escura — zero dependências externas */
+    :root {
+      --bg-dark: #070b14;
+      --hud-bg: rgba(10, 16, 28, 0.78);
+      --hud-border: rgba(56, 189, 248, 0.25);
+      --text-main: #e2e8f0;
+      --text-dim: #94a3b8;
+      --cyan: #38bdf8;
+      --amber: #f59e0b;
+      --emerald: #34d399;
+      --rose: #fb7185;
+    }
+
+    * {
+      box-sizing: border-box;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: var(--bg-dark);
+      color: var(--text-main);
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      touch-action: none;
+    }
+
+    #simCanvas {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+    }
+
+    /* HUD superior esquerdo */
+    .hud-panel {
+      position: fixed;
+      top: 12px;
+      left: 12px;
+      width: min(300px, calc(100vw - 24px));
+      background: var(--hud-bg);
+      border: 1px solid var(--hud-border);
+      border-radius: 12px;
+      padding: 12px 14px;
+      z-index: 10;
+      backdrop-filter: blur(6px);
+    }
+
+    .hud-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 10px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 700;
+      font-size: 13px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+
+    .mode-badge {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 3px 8px;
+      border-radius: 6px;
+      border: 1px solid var(--amber);
+      color: #fde68a;
+      background: rgba(245, 158, 11, 0.18);
+    }
+
+    .mode-badge.transition {
+      border-color: var(--cyan);
+      color: #bae6fd;
+      background: rgba(56, 189, 248, 0.18);
+    }
+
+    .mode-badge.cruise {
+      border-color: var(--emerald);
+      color: #a7f3d0;
+      background: rgba(52, 211, 153, 0.18);
+    }
+
+    .hud-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+
+    .metric {
+      background: rgba(15, 23, 42, 0.68);
+      border: 1px solid rgba(148, 163, 184, 0.14);
+      border-radius: 8px;
+      padding: 6px 8px;
+    }
+
+    .metric-label {
+      font-size: 10px;
+      color: var(--text-dim);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+
+    .metric-val {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 13px;
+      font-weight: 700;
+      margin-top: 2px;
+      color: #f8fafc;
+    }
+
+    .bar-row {
+      margin-top: 6px;
+    }
+
+    .bar-meta {
+      display: flex;
+      justify-content: space-between;
+      font-size: 11px;
+      color: var(--text-dim);
+      margin-bottom: 3px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+
+    .bar-track {
+      width: 100%;
+      height: 6px;
+      background: rgba(30, 41, 59, 0.9);
+      border-radius: 999px;
+      overflow: hidden;
+    }
+
+    .bar-fill {
+      height: 100%;
+      border-radius: 999px;
+      transition: width 0.08s linear;
+    }
+
+    /* Dicas de teclado no topo direito */
+    .keys-hint {
+      position: fixed;
+      top: 12px;
+      right: 12px;
+      background: var(--hud-bg);
+      border: 1px solid var(--hud-border);
+      border-radius: 10px;
+      padding: 8px 12px;
+      font-size: 11px;
+      color: var(--text-dim);
+      line-height: 1.5;
+      z-index: 10;
+    }
+
+    .keys-hint kbd {
+      background: rgba(30, 41, 59, 0.95);
+      border: 1px solid rgba(148, 163, 184, 0.3);
+      border-radius: 4px;
+      padding: 1px 5px;
+      color: #e2e8f0;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 10px;
+    }
+
+    /* Controlos táteis no rodapé */
+    .touch-bar {
+      position: fixed;
+      left: 12px;
+      right: 12px;
+      bottom: 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      pointer-events: none;
+      z-index: 10;
+      gap: 10px;
+    }
+
+    .touch-group {
+      display: flex;
+      gap: 8px;
+      pointer-events: auto;
+      flex-wrap: wrap;
+    }
+
+    .tbtn {
+      appearance: none;
+      border: 1px solid rgba(148, 163, 184, 0.32);
+      background: rgba(15, 23, 42, 0.82);
+      color: #f1f5f9;
+      border-radius: 12px;
+      padding: 10px 14px;
+      min-width: 54px;
+      min-height: 46px;
+      font-size: 12px;
+      font-weight: 700;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      cursor: pointer;
+    }
+
+    .tbtn:active, .tbtn.active {
+      border-color: var(--cyan);
+      background: rgba(14, 116, 144, 0.72);
+    }
+
+    .tbtn.amber {
+      border-color: rgba(245, 158, 11, 0.55);
+      color: #fde68a;
+    }
+
+    /* Banner de aviso / erro */
+    .toast {
+      position: fixed;
+      top: 12px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(15, 23, 42, 0.92);
+      border: 1px solid rgba(245, 158, 11, 0.65);
+      color: #fef3c7;
+      padding: 7px 14px;
+      border-radius: 8px;
+      font-size: 12px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      z-index: 20;
+      display: none;
+      white-space: nowrap;
+    }
+
+    @media (max-width: 720px) {
+      .keys-hint {
+        display: none;
+      }
+      .tbtn {
+        padding: 9px 11px;
+        min-width: 48px;
+        min-height: 44px;
+        font-size: 11px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <canvas id="simCanvas"></canvas>
+
+  <!-- Telemetria em português de Portugal -->
+  <aside class="hud-panel" aria-label="Telemetria CASUIR">
+    <div class="hud-header">
+      <div class="brand">
+        <svg width="20" height="20" viewBox="0 0 32 32" fill="#f8fafc" aria-hidden="true">
+          <path d="M12 6h14v5H14l-3 3v4l3 3h12v5H12l-6-6V12l6-6z" />
+        </svg>
+        <span>CASUIR VTOL</span>
+      </div>
+      <span id="hudMode" class="mode-badge">VTOL</span>
+    </div>
+
+    <div class="hud-grid">
+      <div class="metric">
+        <div class="metric-label">Altitude</div>
+        <div id="hudAlt" class="metric-val">0.0 m</div>
+      </div>
+      <div class="metric">
+        <div class="metric-label">Velocidade</div>
+        <div id="hudSpeed" class="metric-val">0 km/h</div>
+      </div>
+      <div class="metric">
+        <div class="metric-label">Trem Aterragem</div>
+        <div id="hudGear" class="metric-val" style="color: #fde68a;">Baixado</div>
+      </div>
+      <div class="metric">
+        <div class="metric-label">Persianas</div>
+        <div id="hudLouvers" class="metric-val" style="color: #7dd3fc;">100%</div>
+      </div>
+    </div>
+
+    <div class="bar-row">
+      <div class="bar-meta">
+        <span>COMBUSTÍVEL</span>
+        <span id="hudFuelTxt">100.0%</span>
+      </div>
+      <div class="bar-track">
+        <div id="hudFuelBar" class="bar-fill" style="width: 100%; background: #34d399;"></div>
+      </div>
+    </div>
+
+    <div class="bar-row">
+      <div class="bar-meta">
+        <span id="hudWingTxt">ASA 0%</span>
+        <span id="hudFanTxt">FANS 100%</span>
+      </div>
+      <div class="bar-track" style="display: flex;">
+        <div id="hudWingBar" class="bar-fill" style="width: 0%; background: #38bdf8;"></div>
+        <div id="hudFanBar" class="bar-fill" style="width: 100%; background: #f59e0b;"></div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Dicas de teclado (desktop) -->
+  <div class="keys-hint">
+    <div><kbd>W</kbd>/<kbd>S</kbd> ou <kbd>↑</kbd>/<kbd>↓</kbd> — Subir / Descer (Lift Fans)</div>
+    <div><kbd>D</kbd>/<kbd>A</kbd> ou <kbd>→</kbd>/<kbd>←</kbd> — Acelerar / Travar (Jato)</div>
+    <div><kbd>T</kbd> — Alternar Modo / Transição &nbsp;·&nbsp; <kbd>R</kbd> — Reiniciar</div>
+  </div>
+
+  <!-- Aviso no topo centro -->
+  <div id="toast" class="toast"></div>
+
+  <!-- Controlos táteis simples -->
+  <div class="touch-bar">
+    <div class="touch-group">
+      <button type="button" class="tbtn" data-hold="up">▲ SUBIR</button>
+      <button type="button" class="tbtn" data-hold="down">▼ DESCER</button>
+    </div>
+    <div class="touch-group">
+      <button type="button" class="tbtn amber" id="btnMode">MODO (T)</button>
+      <button type="button" class="tbtn" id="btnReset">R</button>
+    </div>
+    <div class="touch-group">
+      <button type="button" class="tbtn" data-hold="left">◀ JATO-</button>
+      <button type="button" class="tbtn" data-hold="right">JATO+ ▶</button>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      'use strict';
+
+      // ===================================================================
+      // 1. CONFIGURAÇÃO SEGURA DO CANVAS 2D (SEM WEBGL, DPR <= 1.5)
+      // ===================================================================
+      const canvas = document.getElementById('simCanvas');
+      const ctx = canvas.getContext('2d', { alpha: false });
+
+      let viewW = window.innerWidth;
+      let viewH = window.innerHeight;
+
+      function resizeCanvas() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+        viewW = Math.max(1, window.innerWidth);
+        viewH = Math.max(1, window.innerHeight);
+        canvas.width = Math.floor(viewW * dpr);
+        canvas.height = Math.floor(viewH * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      window.addEventListener('resize', resizeCanvas, { passive: true });
+      resizeCanvas();
+
+      // ===================================================================
+      // 2. REFERÊNCIAS DO HUD E AVISOS
+      // ===================================================================
+      const hudMode = document.getElementById('hudMode');
+      const hudAlt = document.getElementById('hudAlt');
+      const hudSpeed = document.getElementById('hudSpeed');
+      const hudGear = document.getElementById('hudGear');
+      const hudLouvers = document.getElementById('hudLouvers');
+      const hudFuelTxt = document.getElementById('hudFuelTxt');
+      const hudFuelBar = document.getElementById('hudFuelBar');
+      const hudWingTxt = document.getElementById('hudWingTxt');
+      const hudFanTxt = document.getElementById('hudFanTxt');
+      const hudWingBar = document.getElementById('hudWingBar');
+      const hudFanBar = document.getElementById('hudFanBar');
+      const toastEl = document.getElementById('toast');
+
+      let toastTimer = 0;
+      function showToast(msg) {
+        toastEl.textContent = msg;
+        toastEl.style.display = 'block';
+        toastTimer = 2.4;
+      }
+
+      // ===================================================================
+      // 3. ESTADO E FÍSICA SIMPLIFICADA 2D DO CASUIR VTOL
+      // ===================================================================
+      const GRAVITY = 9.81;
+      const MAX_ALT = 150;        // metros
+      const MAX_SPEED_MS = 185;   // ~666 km/h
+      const CRUISE_SPEED_REF = 65; // m/s para sustentação aerodinâmica completa
+      const MAX_DUST = 36;        // pool fixo leve de partículas
+
+      const state = {
+        mode: 'VTOL',        // 'VTOL' | 'TRANSITION' | 'CRUISE'
+        autoTransition: false,
+        alt: 0,              // m
+        vy: 0,               // m/s
+        vx: 0,               // m/s
+        worldX: 0,           // m
+        fanThrottle: 0,      // 0..1.35
+        jetThrottle: 0,      // 0..1.0
+        louverOpen: 1,       // 1 = abertas, 0 = fechadas
+        louverTarget: 1,
+        gearDown: 1,         // 1 = baixado, 0 = recolhido
+        gearTarget: 1,
+        fuel: 100,           // %
+        pitch: 0,            // rad
+        wingLiftPct: 0,
+        fanLiftPct: 100,
+        time: 0,
+        inputs: { up: false, down: false, left: false, right: false }
+      };
+
+      const dustPool = Array.from({ length: MAX_DUST }, () => ({
+        active: false, x: 0, y: 0, vx: 0, vy: 0, life: 0, maxLife: 1, r: 3
+      }));
+
+      function clamp(v, min, max) {
+        return Math.max(min, Math.min(max, v));
+      }
+
+      function resetSim() {
+        state.mode = 'VTOL';
+        state.autoTransition = false;
+        state.alt = 0;
+        state.vy = 0;
+        state.vx = 0;
+        state.worldX = 0;
+        state.fanThrottle = 0;
+        state.jetThrottle = 0;
+        state.louverOpen = 1;
+        state.louverTarget = 1;
+        state.gearDown = 1;
+        state.gearTarget = 1;
+        state.fuel = 100;
+        state.pitch = 0;
+        state.wingLiftPct = 0;
+        state.fanLiftPct = 100;
+        for (const p of dustPool) p.active = false;
+        showToast('CASUIR pronto na plataforma VTOL.');
+        syncHUD();
+      }
+
+      function toggleMode() {
+        if (state.mode === 'VTOL') {
+          state.mode = 'TRANSITION';
+          state.autoTransition = true;
+          if (state.alt < 12) state.fanThrottle = Math.max(state.fanThrottle, 1.08);
+          state.jetThrottle = Math.max(state.jetThrottle, 0.58);
+          showToast('Transição iniciada: a fechar persianas e acelerar jato.');
+        } else if (state.mode === 'TRANSITION') {
+          state.mode = 'CRUISE';
+          state.autoTransition = false;
+          state.louverTarget = 0;
+          state.jetThrottle = Math.max(state.jetThrottle, 0.72);
+          state.fanThrottle = 0;
+          if (state.vx < 68) state.vx = 68;
+          if (state.alt < 20) state.alt = 20;
+          showToast('Modo Cruzeiro: jato traseiro ativo.');
+        } else {
+          state.mode = 'VTOL';
+          state.autoTransition = false;
+          state.louverTarget = 1;
+          state.jetThrottle = 0.08;
+          state.fanThrottle = Math.max(state.fanThrottle, 0.85);
+          showToast('Modo VTOL: persianas abertas para pairar.');
+        }
+      }
+
+      function updatePhysics(dt) {
+        state.time += dt;
+        if (toastTimer > 0) {
+          toastTimer -= dt;
+          if (toastTimer <= 0) toastEl.style.display = 'none';
+        }
+
+        // Controlos manuais de altitude (Lift Fans)
+        if (state.inputs.up) {
+          state.fanThrottle = clamp(state.fanThrottle + 1.0 * dt, 0, 1.35);
+          state.autoTransition = false;
+        } else if (state.inputs.down) {
+          state.fanThrottle = clamp(state.fanThrottle - 1.1 * dt, 0, 1.35);
+          state.autoTransition = false;
+        }
+
+        // Controlos manuais de empuxo horizontal (Jato)
+        if (state.inputs.right) {
+          state.jetThrottle = clamp(state.jetThrottle + 0.85 * dt, 0, 1);
+        } else if (state.inputs.left) {
+          state.jetThrottle = clamp(state.jetThrottle - 0.9 * dt, 0, 1);
+        }
+
+        // Transição automática iniciada pelo botão/tecla T
+        if (state.autoTransition && state.fuel > 0.1) {
+          if (state.alt < 22) {
+            state.fanThrottle = clamp(state.fanThrottle + 0.65 * dt, 0, 1.2);
+          } else {
+            state.fanThrottle = clamp(0.85 - (state.vx / CRUISE_SPEED_REF) * 0.78, 0, 1.15);
+          }
+          state.jetThrottle = clamp(state.jetThrottle + 0.48 * dt, 0, 0.85);
+          state.louverTarget = clamp(1 - (state.vx / CRUISE_SPEED_REF), 0, 1);
+
+          if (state.vx >= 66 && state.alt >= 18) {
+            state.mode = 'CRUISE';
+            state.autoTransition = false;
+            state.louverTarget = 0;
+            state.fanThrottle = 0;
+            showToast('Cruzeiro atingido: sustentação 100% na asa.');
+          }
+        } else if (!state.autoTransition) {
+          // Transição automática suave por velocidade quando pilotado manualmente
+          if (state.vx >= 62 && state.mode !== 'CRUISE') {
+            state.mode = 'CRUISE';
+            state.louverTarget = 0;
+            showToast('Transição automática para Cruzeiro.');
+          } else if (state.vx >= 22 && state.vx < 62 && state.mode === 'VTOL') {
+            state.mode = 'TRANSITION';
+            state.louverTarget = 0.5;
+          } else if (state.vx < 18 && state.mode !== 'VTOL') {
+            state.mode = 'VTOL';
+            state.louverTarget = 1;
+          }
+        }
+
+        // Trem de aterragem automático acima de 15 m
+        state.gearTarget = state.alt > 15 ? 0 : 1;
+
+        // Interpolação suave das persianas e do trem
+        state.louverOpen += (state.louverTarget - state.louverOpen) * Math.min(1, dt * 3.8);
+        state.gearDown += (state.gearTarget - state.gearDown) * Math.min(1, dt * 3.0);
+
+        const hasFuel = state.fuel > 0.05;
+        const effFan = hasFuel ? state.fanThrottle * (0.2 + 0.8 * state.louverOpen) : 0;
+        const effJet = hasFuel ? state.jetThrottle : 0;
+
+        // Arrasto aumenta com persianas abertas e trem baixado
+        const dragFactor = 1.0 + state.louverOpen * 0.65 + state.gearDown * 0.35;
+        const jetAccel = effJet * 27;
+        const dragDecel = (0.00075 * state.vx * state.vx) * dragFactor + (state.alt <= 0.1 ? state.vx * 0.45 : 0);
+
+        state.vx = clamp(state.vx + (jetAccel - dragDecel) * dt, 0, MAX_SPEED_MS);
+        state.worldX += state.vx * dt;
+
+        // Distribuição de sustentação: asa vs ventoinhas
+        const wingRatio = clamp(Math.pow(state.vx / CRUISE_SPEED_REF, 1.4), 0, 1);
+        const wingLift = wingRatio * GRAVITY * (state.alt > 0.2 ? 1.03 : 0.65);
+        const fanLift = effFan * GRAVITY * 1.16;
+
+        const totalLift = Math.max(0.01, wingLift + fanLift);
+        state.wingLiftPct = Math.round((wingLift / totalLift) * 100);
+        state.fanLiftPct = 100 - state.wingLiftPct;
+
+        // Movimento vertical
+        const netAy = (wingLift + fanLift) - GRAVITY;
+        state.vy += netAy * dt;
+        state.vy *= Math.pow(0.68, dt);
+        state.alt += state.vy * dt;
+
+        if (state.alt <= 0) {
+          state.alt = 0;
+          state.vy = 0;
+        } else if (state.alt > MAX_ALT) {
+          state.alt = MAX_ALT;
+          state.vy = Math.min(0, state.vy);
+        }
+
+        // Atitude visual suave
+        const targetPitch = clamp((state.vy * 0.025) - (state.vx / MAX_SPEED_MS) * 0.04, -0.2, 0.24);
+        state.pitch += (targetPitch - state.pitch) * Math.min(1, dt * 6);
+
+        // Consumo de combustível
+        if (hasFuel) {
+          const burn = effFan * 1.35 + effJet * 0.72 * (1 + (dragFactor - 1) * 0.3);
+          state.fuel = clamp(state.fuel - burn * dt, 0, 100);
+        }
+
+        // Partículas leves de poeira (efeito solo)
+        updateDust(dt, effFan);
+      }
+
+      function updateDust(dt, effFan) {
+        const proximity = clamp(1 - state.alt / 28, 0, 1);
+        const strength = proximity * (effFan * 0.95 + (state.vx / 130) * 0.35);
+
+        if (strength > 0.16) {
+          for (let i = 0; i < 2; i++) {
+            const p = dustPool.find((d) => !d.active);
+            if (!p) break;
+            p.active = true;
+            p.life = 0;
+            p.maxLife = 0.5 + Math.random() * 0.45;
+            p.x = (Math.random() - 0.5) * 84;
+            p.y = 2;
+            const dir = p.x >= 0 ? 1 : -1;
+            p.vx = dir * (36 + Math.random() * 75 * strength) - state.vx * 0.75;
+            p.vy = 12 + Math.random() * 32 * strength;
+            p.r = 2.5 + Math.random() * 5 * strength;
+          }
+        }
+
+        for (const p of dustPool) {
+          if (!p.active) continue;
+          p.life += dt;
+          if (p.life >= p.maxLife) {
+            p.active = false;
+            continue;
+          }
+          p.x += p.vx * dt;
+          p.y += p.vy * dt;
+          p.vy -= 16 * dt;
+          if (p.y < 1) { p.y = 1; p.vy = 0; }
+        }
+      }
+
+      // ===================================================================
+      // 4. RENDERIZAÇÃO DA CENA E DA AERONAVE CASUIR
+      // ===================================================================
+      function render() {
+        const w = viewW;
+        const h = viewH;
+        const groundY = h * 0.78;
+        const altScale = Math.max(1.5, (groundY - 90) / MAX_ALT);
+        const craftX = w * 0.44;
+        const craftY = groundY - 26 - state.alt * altScale;
+
+        // Fundo gradiente céu noturno / deserto escuro
+        const sky = ctx.createLinearGradient(0, 0, 0, groundY);
+        sky.addColorStop(0, '#050914');
+        sky.addColorStop(0.6, '#0f2038');
+        sky.addColorStop(1, '#31262c');
+        ctx.fillStyle = sky;
+        ctx.fillRect(0, 0, w, groundY);
+
+        // Linhas sutis de altitude
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.12)';
+        ctx.fillStyle = 'rgba(148, 163, 184, 0.45)';
+        ctx.font = '10px ui-monospace, monospace';
+        ctx.lineWidth = 1;
+        for (let m = 25; m <= 125; m += 25) {
+          const gy = groundY - 26 - m * altScale;
+          if (gy < 24) continue;
+          ctx.beginPath();
+          ctx.moveTo(0, gy);
+          ctx.lineTo(w, gy);
+          ctx.stroke();
+          ctx.fillText(`${m} m`, w - 48, gy - 4);
+        }
+
+        // Dunas distantes
+        ctx.fillStyle = '#241a18';
+        ctx.beginPath();
+        ctx.moveTo(0, groundY);
+        for (let x = 0; x <= w + 48; x += 48) {
+          const sx = x + state.worldX * 0.16;
+          const dh = Math.sin(sx * 0.006) * 14 + Math.cos(sx * 0.012) * 8 + 18;
+          ctx.lineTo(x, groundY - dh);
+        }
+        ctx.lineTo(w, groundY);
+        ctx.closePath();
+        ctx.fill();
+
+        // Solo desértico escuro
+        const ground = ctx.createLinearGradient(0, groundY, 0, h);
+        ground.addColorStop(0, '#5a3622');
+        ground.addColorStop(0.4, '#362016');
+        ground.addColorStop(1, '#140d0a');
+        ctx.fillStyle = ground;
+        ctx.fillRect(0, groundY, w, h - groundY);
+
+        // Marcações de velocidade no solo
+        const gap = 88;
+        const offset = (state.worldX * 2.2) % gap;
+        ctx.fillStyle = 'rgba(255, 226, 196, 0.16)';
+        for (let x = -offset; x < w + gap; x += gap) {
+          ctx.fillRect(x, groundY + 12, 26, 2);
+        }
+
+        // Plataforma VTOL
+        const padX = craftX - state.worldX * 2.2;
+        if (padX > -120 && padX < w + 120) {
+          ctx.fillStyle = '#334155';
+          ctx.fillRect(padX - 58, groundY - 3, 116, 7);
+          ctx.strokeStyle = '#f59e0b';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(padX, groundY + 1, 12, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+
+        // Sombra suave da aeronave no solo
+        const shScale = clamp(1 - state.alt / 150, 0.25, 1);
+        ctx.fillStyle = `rgba(0, 0, 0, ${0.42 * shScale})`;
+        ctx.beginPath();
+        ctx.ellipse(craftX, groundY + 5, 62 * shScale, 5.5 * shScale, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Partículas de poeira
+        for (const p of dustPool) {
+          if (!p.active) continue;
+          const alpha = (1 - p.life / p.maxLife) * 0.42;
+          ctx.fillStyle = `rgba(218, 166, 120, ${alpha})`;
+          ctx.beginPath();
+          ctx.arc(craftX + p.x, groundY + 3 - p.y, p.r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Desenhar aeronave CASUIR
+        drawCasuir(craftX, craftY);
+      }
+
+      function drawCasuir(x, y) {
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(-state.pitch);
+
+        // 1. Trem de aterragem triciclo retrátil
+        if (state.gearDown > 0.04) {
+          const gLen = 20 * state.gearDown;
+          ctx.strokeStyle = '#94a3b8';
+          ctx.lineWidth = 2.4;
+          ctx.beginPath();
+          ctx.moveTo(28, 7);
+          ctx.lineTo(31, 7 + gLen);
+          ctx.moveTo(-18, 8);
+          ctx.lineTo(-20, 8 + gLen);
+          ctx.stroke();
+
+          ctx.fillStyle = '#0f172a';
+          ctx.fillRect(26, 7 + gLen, 10, 4);
+          ctx.fillRect(-25, 8 + gLen, 11, 4);
+        }
+
+        // 2. Chama do motor a jato traseiro proporcional ao empuxo
+        if (state.jetThrottle > 0.05 && state.fuel > 0.05) {
+          const flameLen = (18 + state.jetThrottle * 62) * (0.9 + Math.sin(state.time * 34) * 0.1);
+          const fGrad = ctx.createLinearGradient(-56, 1, -56 - flameLen, 1);
+          fGrad.addColorStop(0, '#fef08a');
+          fGrad.addColorStop(0.45, '#fb923c');
+          fGrad.addColorStop(1, 'rgba(249, 115, 22, 0)');
+          ctx.fillStyle = fGrad;
+          ctx.beginPath();
+          ctx.moveTo(-54, -4);
+          ctx.lineTo(-56 - flameLen, 1);
+          ctx.lineTo(-54, 6);
+          ctx.closePath();
+          ctx.fill();
+        }
+
+        // 3. Fluxo vertical de ar das lift fans
+        const fanPower = state.fanThrottle * state.louverOpen * (state.fuel > 0.05 ? 1 : 0);
+        if (fanPower > 0.08) {
+          const washH = 26 + fanPower * 54;
+          const wGrad = ctx.createLinearGradient(0, 8, 0, 8 + washH);
+          wGrad.addColorStop(0, `rgba(56, 189, 248, ${0.34 * fanPower})`);
+          wGrad.addColorStop(1, 'rgba(56, 189, 248, 0)');
+          ctx.fillStyle = wGrad;
+          ctx.fillRect(-16, 8, 44, washH);
+        }
+
+        // 4. Cauda em V (estabilizador duplo inclinado)
+        ctx.fillStyle = '#e2e8f0';
+        ctx.strokeStyle = '#64748b';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(-30, -4);
+        ctx.lineTo(-51, -29);
+        ctx.lineTo(-42, -29);
+        ctx.lineTo(-20, -5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // 5. Fuselagem inferior escura (blended wing body)
+        ctx.fillStyle = '#1e293b';
+        ctx.beginPath();
+        ctx.moveTo(66, 3);
+        ctx.lineTo(14, 11);
+        ctx.lineTo(-52, 8);
+        ctx.lineTo(-54, -1);
+        ctx.closePath();
+        ctx.fill();
+
+        // 6. Fuselagem superior clara / aeroespacial
+        ctx.fillStyle = '#f1f5f9';
+        ctx.beginPath();
+        ctx.moveTo(66, 3);
+        ctx.lineTo(12, -10);
+        ctx.lineTo(-28, -9);
+        ctx.lineTo(-54, -2);
+        ctx.lineTo(-54, 2);
+        ctx.closePath();
+        ctx.fill();
+
+        // 7. Entrada de ar dorsal do motor a jato
+        ctx.fillStyle = '#0f172a';
+        ctx.beginPath();
+        ctx.moveTo(-4, -9);
+        ctx.lineTo(-12, -16);
+        ctx.lineTo(-24, -15);
+        ctx.lineTo(-28, -9);
+        ctx.closePath();
+        ctx.fill();
+
+        // 8. Persianas superiores animadas das lift fans
+        const slatAngle = state.louverOpen * 0.9;
+        ctx.strokeStyle = state.louverOpen > 0.25 ? '#38bdf8' : '#94a3b8';
+        ctx.lineWidth = 2;
+        for (let i = 0; i < 5; i++) {
+          const sx = 2 + i * 7;
+          ctx.beginPath();
+          ctx.moveTo(sx, -8);
+          ctx.lineTo(sx - Math.sin(slatAngle) * 7, -8 - Math.cos(slatAngle) * 5 * state.louverOpen);
+          ctx.stroke();
+        }
+
+        // Bocal do jato traseiro
+        ctx.fillStyle = '#0f172a';
+        ctx.fillRect(-56, -4, 6, 9);
+
+        ctx.restore();
+      }
+
+      // ===================================================================
+      // 5. ATUALIZAÇÃO DO HUD
+      // ===================================================================
+      function syncHUD() {
+        const modeMap = {
+          VTOL: ['VTOL', 'mode-badge'],
+          TRANSITION: ['TRANSIÇÃO', 'mode-badge transition'],
+          CRUISE: ['CRUZEIRO', 'mode-badge cruise']
+        };
+        const m = modeMap[state.mode] || modeMap.VTOL;
+        hudMode.textContent = m[0];
+        hudMode.className = m[1];
+
+        hudAlt.textContent = `${state.alt.toFixed(1)} m`;
+        hudSpeed.textContent = `${Math.round(state.vx * 3.6)} km/h`;
+
+        const isGearDown = state.gearDown > 0.5;
+        hudGear.textContent = isGearDown ? 'Baixado' : 'Recolhido';
+        hudGear.style.color = isGearDown ? '#fde68a' : '#34d399';
+
+        hudLouvers.textContent = `${Math.round(state.louverOpen * 100)}%`;
+
+        hudFuelTxt.textContent = `${state.fuel.toFixed(1)}%`;
+        hudFuelBar.style.width = `${state.fuel}%`;
+        hudFuelBar.style.background =
+          state.fuel < 20 ? '#fb7185' : state.fuel < 45 ? '#f59e0b' : '#34d399';
+
+        hudWingTxt.textContent = `ASA ${state.wingLiftPct}%`;
+        hudFanTxt.textContent = `FANS ${state.fanLiftPct}%`;
+        hudWingBar.style.width = `${state.wingLiftPct}%`;
+        hudFanBar.style.width = `${state.fanLiftPct}%`;
+      }
+
+      // ===================================================================
+      // 6. CONTROLOS POR TECLADO E TOQUE
+      // ===================================================================
+      window.addEventListener('keydown', (e) => {
+        const k = e.key.toLowerCase();
+        if (k === 'w' || k === 'arrowup') { state.inputs.up = true; e.preventDefault(); }
+        if (k === 's' || k === 'arrowdown') { state.inputs.down = true; e.preventDefault(); }
+        if (k === 'a' || k === 'arrowleft') { state.inputs.left = true; e.preventDefault(); }
+        if (k === 'd' || k === 'arrowright') { state.inputs.right = true; e.preventDefault(); }
+        if (k === 't') { toggleMode(); }
+        if (k === 'r') { resetSim(); }
+      });
+
+      window.addEventListener('keyup', (e) => {
+        const k = e.key.toLowerCase();
+        if (k === 'w' || k === 'arrowup') state.inputs.up = false;
+        if (k === 's' || k === 'arrowdown') state.inputs.down = false;
+        if (k === 'a' || k === 'arrowleft') state.inputs.left = false;
+        if (k === 'd' || k === 'arrowright') state.inputs.right = false;
+      });
+
+      document.querySelectorAll('[data-hold]').forEach((btn) => {
+        const dir = btn.dataset.hold;
+        const set = (on) => {
+          state.inputs[dir] = on;
+          btn.classList.toggle('active', on);
+        };
+        btn.addEventListener('pointerdown', (e) => { e.preventDefault(); set(true); });
+        btn.addEventListener('pointerup', () => set(false));
+        btn.addEventListener('pointerleave', () => set(false));
+        btn.addEventListener('pointercancel', () => set(false));
+      });
+
+      document.getElementById('btnMode').addEventListener('click', toggleMode);
+      document.getElementById('btnReset').addEventListener('click', resetSim);
+
+      // ===================================================================
+      // 7. LOOP PRINCIPAL PROTEGIDO (try/catch + dt <= 0.05)
+      // ===================================================================
+      let lastNow = performance.now();
+      let hudTimer = 0;
+
+      function loop(now) {
+        try {
+          const rawDt = (now - lastNow) / 1000;
+          lastNow = now;
+          const dt = Math.max(0.001, Math.min(0.05, rawDt));
+
+          updatePhysics(dt);
+          render();
+
+          hudTimer += dt;
+          if (hudTimer >= 0.08) {
+            hudTimer = 0;
+            syncHUD();
+          }
+        } catch (err) {
+          showToast('Erro recuperado: ' + (err && err.message ? err.message : 'ciclo de voo'));
+        }
+        requestAnimationFrame(loop);
+      }
+
+      resetSim();
+      requestAnimationFrame(loop);
+    })();
+  </script>
+</body>
+</html>

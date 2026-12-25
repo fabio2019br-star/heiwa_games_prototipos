@@ -1,0 +1,833 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Simulador 3D — Consolidação de Memória de IA por Sono</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+            mono: ['ui-monospace', 'SFMono-Regular', 'Menlo', 'Monaco', 'Consolas', 'monospace']
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #05070c;
+    }
+    .glass-panel {
+      background: rgba(9, 13, 22, 0.84);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+    }
+    .custom-scroll::-webkit-scrollbar {
+      width: 6px;
+    }
+    .custom-scroll::-webkit-scrollbar-thumb {
+      background: rgba(251, 191, 36, 0.35);
+      border-radius: 9999px;
+    }
+  </style>
+</head>
+<body class="text-slate-100 font-sans select-none">
+  <div id="app-root" class="relative w-screen h-screen overflow-hidden">
+    <!-- Viewport Three.js -->
+    <div id="three-stage" class="absolute inset-0 w-full h-full cursor-grab active:cursor-grabbing"></div>
+    <!-- Fallback automático Canvas 2D -->
+    <canvas id="fallback-canvas" class="hidden absolute inset-0 w-full h-full cursor-grab active:cursor-grabbing"></canvas>
+
+    <!-- Barra superior compacta (sempre visível e recolhida com o menu) -->
+    <header class="absolute top-3 left-3 right-3 z-30 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+      <div class="pointer-events-auto glass-panel border border-amber-400/35 rounded-2xl px-3.5 py-2 flex items-center gap-3 shadow-2xl">
+        <div class="w-8 h-8 rounded-xl bg-gradient-to-br from-amber-300 via-amber-500 to-orange-600 text-slate-950 font-black text-xs flex items-center justify-center shrink-0">
+          SLP
+        </div>
+        <div class="min-w-0">
+          <div class="text-xs sm:text-sm font-bold tracking-tight truncate">
+            Sleep-Time AI Consolidation 3D
+          </div>
+          <div id="engine-badge" class="text-[10px] font-mono text-amber-300 truncate">
+            Three.js WebGL • Arraste: órbita • Scroll: zoom
+          </div>
+        </div>
+      </div>
+
+      <div class="pointer-events-auto flex flex-wrap items-center gap-1.5">
+        <!-- Faixa compacta quando o menu está minimizado -->
+        <div id="mini-status" class="hidden xl:flex glass-panel border border-slate-700/80 rounded-xl px-3 py-1.5 items-center gap-3 text-[11px] font-mono shadow-xl">
+          <span>Fase: <strong id="mini-stage" class="text-amber-300">1. ACORDADO</strong></span>
+          <span>Normal: <strong id="mini-norm" class="text-slate-300">33%</strong></span>
+          <span>Sono: <strong id="mini-sleep" class="text-emerald-300">49%</strong></span>
+          <span>Sem sonhos: <strong id="mini-nosleep" class="text-sky-300">36%</strong></span>
+        </div>
+
+        <button id="btn-audio" type="button" class="glass-panel border border-slate-700 hover:border-amber-400/60 text-amber-200 px-3 py-2 rounded-xl text-xs font-semibold shadow-xl transition">
+          Áudio: ON
+        </button>
+
+        <button id="btn-auto" type="button" class="glass-panel border border-emerald-400/60 hover:border-emerald-300 text-emerald-200 px-3 py-2 rounded-xl text-xs font-bold shadow-xl transition">
+          Ciclo Auto: ON
+        </button>
+
+        <button id="btn-toggle-menu" type="button" aria-expanded="true" class="glass-panel border border-amber-400/75 hover:border-amber-300 text-amber-100 px-3.5 py-2 rounded-xl text-xs font-bold shadow-xl transition flex items-center gap-1.5">
+          <span id="menu-icon">−</span>
+          <span id="menu-label">Minimizar menu</span>
+          <span class="hidden sm:inline text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-900 text-slate-300">M</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- HUD inferior esquerdo -->
+    <div class="absolute bottom-3 left-3 z-20 glass-panel border border-slate-700/70 rounded-2xl px-3.5 py-2.5 shadow-xl pointer-events-none">
+      <div class="grid grid-cols-4 gap-3 sm:gap-4 font-mono text-center">
+        <div>
+          <div class="text-[9px] uppercase text-slate-400">Etapa</div>
+          <div id="hud-stage" class="text-xs sm:text-sm font-bold text-amber-300">1. ACORDADO</div>
+        </div>
+        <div>
+          <div class="text-[9px] uppercase text-slate-400">Treino Normal</div>
+          <div id="hud-norm" class="text-xs sm:text-sm font-bold text-slate-200">33%</div>
+        </div>
+        <div>
+          <div class="text-[9px] uppercase text-slate-400">Com Sono</div>
+          <div id="hud-sleep" class="text-xs sm:text-sm font-bold text-emerald-300">49%</div>
+        </div>
+        <div>
+          <div class="text-[9px] uppercase text-slate-400">Sem Sonhos</div>
+          <div id="hud-nosleep" class="text-xs sm:text-sm font-bold text-sky-300">36%</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Menu lateral minimizável -->
+    <aside id="side-menu" class="absolute top-16 right-3 bottom-3 z-20 w-[calc(100vw-1.5rem)] sm:w-96 glass-panel border border-amber-400/30 rounded-2xl shadow-2xl flex flex-col overflow-hidden">
+      <div class="px-4 py-3 border-b border-slate-800 flex items-center justify-between gap-2 shrink-0">
+        <div>
+          <h1 class="text-xs font-bold uppercase tracking-wider text-amber-300">Consolidação Sleep-Time</h1>
+          <p class="text-[11px] text-slate-400">Memória curta • Pesos • Sonhos Nixie</p>
+        </div>
+        <button id="btn-reset" type="button" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 border border-slate-600 transition">
+          Reiniciar
+        </button>
+      </div>
+
+      <div class="p-4 overflow-y-auto custom-scroll space-y-4 flex-1">
+        <!-- Presets de câmara -->
+        <div class="space-y-1.5">
+          <h2 class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Câmara</h2>
+          <div class="flex flex-wrap gap-1.5">
+            <button type="button" data-cam="overview" class="cam-btn px-2.5 py-1.5 rounded-lg border border-amber-400 bg-amber-500/20 text-amber-200 text-xs font-semibold">Visão Geral</button>
+            <button type="button" data-cam="flip" class="cam-btn px-2.5 py-1.5 rounded-lg border border-slate-700 bg-slate-900/70 text-slate-300 text-xs font-semibold">Painel Flip</button>
+            <button type="button" data-cam="drums" class="cam-btn px-2.5 py-1.5 rounded-lg border border-slate-700 bg-slate-900/70 text-slate-300 text-xs font-semibold">Tambores</button>
+            <button type="button" data-cam="tubes" class="cam-btn px-2.5 py-1.5 rounded-lg border border-slate-700 bg-slate-900/70 text-slate-300 text-xs font-semibold">Tubos Sonho</button>
+            <button type="button" data-cam="gauges" class="cam-btn px-2.5 py-1.5 rounded-lg border border-slate-700 bg-slate-900/70 text-slate-300 text-xs font-semibold">Mostradores</button>
+          </div>
+        </div>
+
+        <!-- Controlos manuais das 6 etapas -->
+        <div class="space-y-1.5">
+          <h2 class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Etapas da consolidação</h2>
+          <div class="grid grid-cols-2 gap-1.5" id="stage-buttons">
+            <button type="button" data-stage="0" class="stage-btn px-2.5 py-2 rounded-xl border border-amber-400 bg-amber-500/20 text-amber-200 text-xs font-semibold text-left">1. Acordado (Chat)</button>
+            <button type="button" data-stage="1" class="stage-btn px-2.5 py-2 rounded-xl border border-slate-700 bg-slate-900/70 text-slate-300 text-xs font-semibold text-left">2. Desbloquear Bloco</button>
+            <button type="button" data-stage="2" class="stage-btn px-2.5 py-2 rounded-xl border border-slate-700 bg-slate-900/70 text-slate-300 text-xs font-semibold text-left">3. Auto-Quiz</button>
+            <button type="button" data-stage="3" class="stage-btn px-2.5 py-2 rounded-xl border border-slate-700 bg-slate-900/70 text-slate-300 text-xs font-semibold text-left">4. Limpar Curta</button>
+            <button type="button" data-stage="4" class="stage-btn px-2.5 py-2 rounded-xl border border-slate-700 bg-slate-900/70 text-slate-300 text-xs font-semibold text-left">5. Sonhos &amp; Seleção</button>
+            <button type="button" data-stage="5" class="stage-btn px-2.5 py-2 rounded-xl border border-slate-700 bg-slate-900/70 text-slate-300 text-xs font-semibold text-left">6. Avaliação</button>
+          </div>
+        </div>
+
+        <!-- Presets de injeção de tópico/idioma -->
+        <div class="space-y-1.5">
+          <h2 class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Injetar tópico / idioma</h2>
+          <div class="grid grid-cols-3 gap-1.5">
+            <button type="button" data-topic="lumen" class="topic-btn px-2 py-1.5 rounded-lg border border-amber-400/60 bg-amber-500/15 text-amber-200 text-[11px] font-semibold">App Lumen ($12/mês)</button>
+            <button type="button" data-topic="langs" class="topic-btn px-2 py-1.5 rounded-lg border border-slate-700 bg-slate-900/70 text-slate-300 text-[11px] font-semibold">Idioma A + B</button>
+            <button type="button" data-topic="papers" class="topic-btn px-2 py-1.5 rounded-lg border border-slate-700 bg-slate-900/70 text-slate-300 text-[11px] font-semibold">Artigos Científicos</button>
+          </div>
+        </div>
+
+        <!-- Sliders -->
+        <div class="space-y-2.5">
+          <div>
+            <div class="flex justify-between text-xs mb-1">
+              <label for="slider-forget" class="text-slate-300">Taxa de esquecimento catastrófico</label>
+              <span id="val-forget" class="font-mono text-rose-300">55%</span>
+            </div>
+            <input id="slider-forget" type="range" min="10" max="90" value="55" class="w-full accent-rose-400 cursor-pointer" />
+          </div>
+
+          <div>
+            <div class="flex justify-between text-xs mb-1">
+              <label for="slider-cap" class="text-slate-300">Capacidade do bloco fresco</label>
+              <span id="val-cap" class="font-mono text-amber-300">18%</span>
+            </div>
+            <input id="slider-cap" type="range" min="5" max="45" value="18" class="w-full accent-amber-400 cursor-pointer" />
+          </div>
+
+          <div>
+            <div class="flex justify-between text-xs mb-1">
+              <label for="slider-dreams" class="text-slate-300">Nº de sonhos por noite</label>
+              <span id="val-dreams" class="font-mono text-emerald-300">6</span>
+            </div>
+            <input id="slider-dreams" type="range" min="1" max="12" value="6" class="w-full accent-emerald-400 cursor-pointer" />
+          </div>
+        </div>
+
+        <!-- Gráfico comparador ao vivo (Normal vs Sono vs Sem Sonhos) -->
+        <div class="rounded-xl bg-slate-950/90 border border-slate-800 p-2.5 space-y-1.5">
+          <div class="flex items-center justify-between text-[10px] font-mono">
+            <span class="text-slate-400">RETENÇÃO &amp; PONTUAÇÃO</span>
+            <div class="flex gap-2">
+              <span class="text-slate-400">■ Norm</span>
+              <span class="text-emerald-400">■ Sono</span>
+              <span class="text-sky-400">■ -Sonhos</span>
+            </div>
+          </div>
+          <canvas id="chart-canvas" width="330" height="86" class="w-full h-20 rounded-lg bg-slate-950 border border-slate-800/80 block"></canvas>
+        </div>
+
+        <!-- Log de eventos da consolidação -->
+        <div class="rounded-xl bg-slate-950/90 border border-slate-800 p-2.5 space-y-1">
+          <div class="text-[10px] font-mono uppercase text-slate-400">Log de consolidação</div>
+          <div id="event-log" class="text-[11px] font-mono text-amber-200/90 space-y-0.5 max-h-24 overflow-y-auto custom-scroll"></div>
+        </div>
+
+        <!-- Exportação e resumo -->
+        <div class="grid grid-cols-2 gap-2">
+          <button id="btn-copy-summary" type="button" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs font-semibold transition">
+            Copiar resumo
+          </button>
+          <button id="btn-export-html" type="button" class="px-3 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-bold transition">
+            Baixar .html
+          </button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Toast não-bloqueante -->
+    <div id="toast" class="fixed bottom-20 right-4 z-40 hidden max-w-xs px-4 py-2.5 rounded-xl glass-panel border border-amber-400/60 text-amber-200 text-xs font-medium shadow-2xl">
+      <span id="toast-msg"></span>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      // =====================================================================
+      // Web Audio API (cliques mecânicos suaves de flip-board e pulso de sonho)
+      // =====================================================================
+      const AudioEngine = (() => {
+        let ctx = null;
+        let enabled = true;
+        function ensure() {
+          if (!enabled) return null;
+          if (!ctx) {
+            const AC = window.AudioContext || window.webkitAudioContext;
+            if (AC) ctx = new AC();
+          }
+          if (ctx && ctx.state === 'suspended') ctx.resume().catch(() => {});
+          return ctx;
+        }
+        return {
+          toggle() { enabled = !enabled; return enabled; },
+          isEnabled() { return enabled; },
+          flipClick() {
+            const ac = ensure(); if (!ac) return;
+            const now = ac.currentTime;
+            const osc = ac.createOscillator();
+            const g = ac.createGain();
+            osc.type = 'triangle';
+            osc.frequency.setValueAtTime(620 + Math.random() * 180, now);
+            osc.frequency.exponentialRampToValueAtTime(140, now + 0.035);
+            g.gain.setValueAtTime(0.025, now);
+            g.gain.exponentialRampToValueAtTime(0.0005, now + 0.04);
+            osc.connect(g); g.connect(ac.destination);
+            osc.start(now); osc.stop(now + 0.045);
+          },
+          dreamPulse() {
+            const ac = ensure(); if (!ac) return;
+            const now = ac.currentTime;
+            const osc = ac.createOscillator();
+            const g = ac.createGain();
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(240, now);
+            osc.frequency.exponentialRampToValueAtTime(360, now + 0.22);
+            g.gain.setValueAtTime(0.03, now);
+            g.gain.exponentialRampToValueAtTime(0.0005, now + 0.26);
+            osc.connect(g); g.connect(ac.destination);
+            osc.start(now); osc.stop(now + 0.28);
+          }
+        };
+      })();
+
+      // =====================================================================
+      // Presets de tópicos/idiomas e estado centralizado
+      // =====================================================================
+      const TOPICS = {
+        lumen: {
+          label: 'App Lumen ($12/mês)',
+          lines: ['LUMEN', 'MAY 3', '$12/MO', 'SLEEP OK'],
+          scores: { normal: 33, sleep: 49, noDream: 36 }
+        },
+        langs: {
+          label: 'Idioma A + Idioma B',
+          lines: ['AN BO WAR', 'TERUS AN', 'CHR-F 94%', 'DUAL LANG'],
+          scores: { normal: 31, sleep: 54, noDream: 39 }
+        },
+        papers: {
+          label: 'Artigos Científicos',
+          lines: ['ARXIV 26', 'SQUAD QA', 'DELTA +16', 'SYNTH OK'],
+          scores: { normal: 34, sleep: 48, noDream: 37 }
+        }
+      };
+
+      const STAGES = [
+        '1. ACORDADO',
+        '2. DESBLOQUEAR',
+        '3. AUTO-QUIZ',
+        '4. LIMPAR CURTA',
+        '5. SONHOS & SEL.',
+        '6. AVALIAÇÃO'
+      ];
+
+      const CAM_PRESETS = {
+        overview: { pos: [0, 2.2, 13.5], target: [0, 1.4, 0] },
+        flip:     { pos: [0, 3.6, 7.6],  target: [0, 3.4, 0] },
+        drums:    { pos: [-3.4, 0.4, 8.2], target: [-1.4, -0.4, 0] },
+        tubes:    { pos: [3.2, -0.5, 6.8], target: [2.2, -1.3, 0.6] },
+        gauges:   { pos: [3.8, 2.5, 6.4],  target: [2.6, 2.2, 0.4] }
+      };
+
+      const state = {
+        autoCycle: true,
+        stage: 0,
+        stageTimer: 0,
+        stageDuration: 5.5,
+        topicKey: 'lumen',
+        forgetRate: 55,
+        freshCapacity: 18,
+        dreamsPerNight: 6,
+        camPreset: 'overview',
+        menuMinimized: false,
+        scores: { normal: 33, sleep: 49, noDream: 36 },
+        history: {
+          normal: [62, 54, 45, 39, 35, 33],
+          sleep:  [62, 59, 56, 53, 51, 49],
+          noDream:[62, 55, 48, 42, 38, 36]
+        },
+        logs: [],
+        yaw: 0,
+        pitch: 0.14,
+        dist: 13.5,
+        target: [0, 1.4, 0],
+        dragging: false,
+        lastX: 0,
+        lastY: 0,
+        lastFrame: performance.now(),
+        dreamPhase: 0
+      };
+
+      function pushLog(msg) {
+        const ts = new Date().toLocaleTimeString('pt-PT', { hour12: false }).slice(0, 8);
+        state.logs.unshift(`[${ts}] ${msg}`);
+        if (state.logs.length > 14) state.logs.pop();
+        document.getElementById('event-log').innerHTML = state.logs.map(l => `<div>${l}</div>`).join('');
+      }
+
+      function showToast(msg) {
+        const t = document.getElementById('toast');
+        document.getElementById('toast-msg').textContent = msg;
+        t.classList.remove('hidden');
+        clearTimeout(showToast._t);
+        showToast._t = setTimeout(() => t.classList.add('hidden'), 2400);
+      }
+
+      function recalcScores() {
+        const base = TOPICS[state.topicKey].scores;
+        const forgetFactor = (state.forgetRate - 55) * 0.18;
+        const capBonus = (state.freshCapacity - 18) * 0.25;
+        const dreamBonus = (state.dreamsPerNight - 6) * 1.1;
+
+        state.scores.normal = Math.max(12, Math.min(75, Math.round(base.normal - forgetFactor)));
+        state.scores.noDream = Math.max(18, Math.min(82, Math.round(base.noDream - forgetFactor * 0.5 + capBonus)));
+        state.scores.sleep = Math.max(25, Math.min(95, Math.round(base.sleep - forgetFactor * 0.25 + capBonus * 0.7 + dreamBonus)));
+      }
+
+      function setStage(idx, manual = false) {
+        state.stage = ((idx % STAGES.length) + STAGES.length) % STAGES.length;
+        state.stageTimer = 0;
+        AudioEngine.flipClick();
+        if (state.stage === 4) AudioEngine.dreamPulse();
+
+        const messages = [
+          `Contexto ativo na memória curta (${TOPICS[state.topicKey].label}).`,
+          `Bloco fresco (${state.freshCapacity}%) desbloqueado; pesos antigos congelados.`,
+          'Auto-questionário a consolidar respostas no bloco fresco.',
+          'Memória de curto prazo limpa para o próximo ciclo.',
+          `Fase de sonhos: ${state.dreamsPerNight} exemplos sintéticos filtrados por pontuação.`,
+          `Avaliação: Sono ${state.scores.sleep}% vs. Normal ${state.scores.normal}% (Sem sonhos ${state.scores.noDream}%).`
+        ];
+        pushLog(`${manual ? '[Manual] ' : ''}${messages[state.stage]}`);
+        updateHudAndUI();
+      }
+
+      function updateHudAndUI() {
+        const sName = STAGES[state.stage];
+        document.getElementById('hud-stage').textContent = sName;
+        document.getElementById('mini-stage').textContent = sName;
+        document.getElementById('hud-norm').textContent = `${state.scores.normal}%`;
+        document.getElementById('mini-norm').textContent = `${state.scores.normal}%`;
+        document.getElementById('hud-sleep').textContent = `${state.scores.sleep}%`;
+        document.getElementById('mini-sleep').textContent = `${state.scores.sleep}%`;
+        document.getElementById('hud-nosleep').textContent = `${state.scores.noDream}%`;
+        document.getElementById('mini-nosleep').textContent = `${state.scores.noDream}%`;
+
+        document.getElementById('val-forget').textContent = `${state.forgetRate}%`;
+        document.getElementById('val-cap').textContent = `${state.freshCapacity}%`;
+        document.getElementById('val-dreams').textContent = String(state.dreamsPerNight);
+
+        document.querySelectorAll('.stage-btn').forEach(b => {
+          const active = Number(b.dataset.stage) === state.stage;
+          b.className = active
+            ? 'stage-btn px-2.5 py-2 rounded-xl border border-amber-400 bg-amber-500/20 text-amber-200 text-xs font-semibold text-left'
+            : 'stage-btn px-2.5 py-2 rounded-xl border border-slate-700 bg-slate-900/70 text-slate-300 text-xs font-semibold text-left';
+        });
+
+        document.querySelectorAll('.cam-btn').forEach(b => {
+          b.className = b.dataset.cam === state.camPreset
+            ? 'cam-btn px-2.5 py-1.5 rounded-lg border border-amber-400 bg-amber-500/20 text-amber-200 text-xs font-semibold'
+            : 'cam-btn px-2.5 py-1.5 rounded-lg border border-slate-700 bg-slate-900/70 text-slate-300 text-xs font-semibold';
+        });
+
+        document.querySelectorAll('.topic-btn').forEach(b => {
+          b.className = b.dataset.topic === state.topicKey
+            ? 'topic-btn px-2 py-1.5 rounded-lg border border-amber-400/60 bg-amber-500/15 text-amber-200 text-[11px] font-semibold'
+            : 'topic-btn px-2 py-1.5 rounded-lg border border-slate-700 bg-slate-900/70 text-slate-300 text-[11px] font-semibold';
+        });
+
+        const autoBtn = document.getElementById('btn-auto');
+        autoBtn.textContent = state.autoCycle ? 'Ciclo Auto: ON' : 'Ciclo Auto: OFF';
+        autoBtn.className = state.autoCycle
+          ? 'glass-panel border border-emerald-400/60 hover:border-emerald-300 text-emerald-200 px-3 py-2 rounded-xl text-xs font-bold shadow-xl transition'
+          : 'glass-panel border border-slate-600 text-slate-300 px-3 py-2 rounded-xl text-xs font-semibold shadow-xl transition';
+
+        drawFlipTexture();
+        drawChart();
+      }
+
+      // =====================================================================
+      // Textura dinâmica do painel superior flip-board
+      // =====================================================================
+      let flipCanvas, flipTexture;
+      function drawFlipTexture() {
+        if (!flipCanvas) {
+          flipCanvas = document.createElement('canvas');
+          flipCanvas.width = 1024;
+          flipCanvas.height = 384;
+        }
+        const g = flipCanvas.getContext('2d');
+        g.fillStyle = '#0c0f16';
+        g.fillRect(0, 0, flipCanvas.width, flipCanvas.height);
+
+        // Grelha de células flip-board
+        const cols = 16, rows = 4;
+        const cw = flipCanvas.width / cols;
+        const ch = flipCanvas.height / rows;
+        g.strokeStyle = 'rgba(255,255,255,0.06)';
+        for (let r = 0; r < rows; r++) {
+          for (let c = 0; c < cols; c++) {
+            g.fillStyle = (r === 3 && state.stage === 3) ? '#090b10' : '#141923';
+            g.fillRect(c * cw + 3, r * ch + 3, cw - 6, ch - 6);
+            g.strokeRect(c * cw + 3, r * ch + 3, cw - 6, ch - 6);
+          }
+        }
+
+        const topic = TOPICS[state.topicKey];
+        const lines = state.stage === 3
+          ? ['SHORT-TERM', 'WIPED CLEAN', 'SLEEP READY', '']
+          : topic.lines;
+
+        g.fillStyle = state.stage === 4 ? '#34d399' : '#fbbf24';
+        g.font = '900 58px ui-monospace, Menlo, Consolas, monospace';
+        g.textAlign = 'left';
+        g.textBaseline = 'middle';
+        lines.forEach((line, i) => {
+          if (!line) return;
+          g.fillText(line.slice(0, 14), 28, ch * (i + 0.52));
+        });
+
+        if (flipTexture) flipTexture.needsUpdate = true;
+      }
+
+      // =====================================================================
+      // Gráfico comparador ao vivo (Canvas)
+      // =====================================================================
+      function drawChart() {
+        const cc = document.getElementById('chart-canvas');
+        const cctx = cc.getContext('2d');
+        const w = cc.width, h = cc.height;
+        cctx.fillStyle = '#050811';
+        cctx.fillRect(0, 0, w, h);
+
+        const series = [
+          { key: 'sleep', color: '#34d399', val: state.scores.sleep },
+          { key: 'noDream', color: '#38bdf8', val: state.scores.noDream },
+          { key: 'normal', color: '#94a3b8', val: state.scores.normal }
+        ];
+
+        series.forEach((s, idx) => {
+          const pts = [...state.history[s.key].slice(0, -1), s.val];
+          cctx.strokeStyle = s.color;
+          cctx.lineWidth = idx === 0 ? 2.4 : 1.7;
+          cctx.beginPath();
+          pts.forEach((v, i) => {
+            const x = (i / (pts.length - 1)) * (w - 16) + 8;
+            const y = h - 10 - (v / 100) * (h - 22);
+            if (i === 0) cctx.moveTo(x, y); else cctx.lineTo(x, y);
+          });
+          cctx.stroke();
+        });
+      }
+
+      // =====================================================================
+      // Cena Three.js + Fallback Canvas 2D
+      // =====================================================================
+      let useThree = false;
+      let scene, camera, renderer, pointLight, drums = [], nixieTubes = [], gaugeNeedles = [], readerArm;
+
+      function initThree() {
+        if (!window.THREE) return false;
+        const stage = document.getElementById('three-stage');
+        try {
+          renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+          renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+          renderer.setSize(stage.clientWidth || window.innerWidth, stage.clientHeight || window.innerHeight);
+          stage.appendChild(renderer.domElement);
+
+          scene = new THREE.Scene();
+          scene.background = new THREE.Color(0x060911);
+          scene.fog = new THREE.FogExp2(0x060911, 0.025);
+
+          camera = new THREE.PerspectiveCamera(45, (stage.clientWidth || 1) / (stage.clientHeight || 1), 0.1, 120);
+
+          const ambient = new THREE.AmbientLight(0x94a3b8, 0.85);
+          scene.add(ambient);
+          pointLight = new THREE.PointLight(0xfbbf24, 1.8, 34);
+          pointLight.position.set(2, 6, 8);
+          scene.add(pointLight);
+
+          // Chassis retro-industrial principal
+          const frameMat = new THREE.MeshStandardMaterial({ color: 0x111622, metalness: 0.7, roughness: 0.35 });
+          const chassis = new THREE.Mesh(new THREE.BoxGeometry(8.6, 7.6, 1.4), frameMat);
+          chassis.position.set(0, 1.2, -0.8);
+          scene.add(chassis);
+
+          // Painel superior flip-board
+          drawFlipTexture();
+          flipTexture = new THREE.CanvasTexture(flipCanvas);
+          const flipBoard = new THREE.Mesh(
+            new THREE.PlaneGeometry(7.6, 2.75),
+            new THREE.MeshBasicMaterial({ map: flipTexture })
+          );
+          flipBoard.position.set(0, 3.45, -0.05);
+          scene.add(flipBoard);
+
+          // Bastidores de tambores/cilindros de pesos (memória de longo prazo)
+          drums = [];
+          const frozenMat = new THREE.MeshStandardMaterial({ color: 0x64748b, metalness: 0.8, roughness: 0.3 });
+          const freshMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, emissive: 0xd97706, emissiveIntensity: 0.45, metalness: 0.65, roughness: 0.25 });
+
+          for (let r = 0; r < 4; r++) {
+            for (let c = 0; c < 6; c++) {
+              const isFresh = (r === 1 && c >= 3);
+              const cyl = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.26, 0.26, 1.05, 16),
+                isFresh ? freshMat : frozenMat
+              );
+              cyl.rotation.z = Math.PI / 2;
+              cyl.position.set(-3.1 + c * 1.24, 1.15 - r * 0.78, 0.05);
+              scene.add(cyl);
+              drums.push({ mesh: cyl, isFresh });
+            }
+          }
+
+          // Haste/braço de leitura móvel
+          readerArm = new THREE.Mesh(
+            new THREE.BoxGeometry(0.22, 3.4, 0.22),
+            new THREE.MeshStandardMaterial({ color: 0xfbbf24, metalness: 0.85, roughness: 0.2 })
+          );
+          readerArm.position.set(0, 0.1, 0.48);
+          scene.add(readerArm);
+
+          // Bancada de tubos Nixie / vácuo para a fase de sonhos
+          nixieTubes = [];
+          for (let i = 0; i < 4; i++) {
+            const glass = new THREE.Mesh(
+              new THREE.CylinderGeometry(0.32, 0.32, 1.45, 16),
+              new THREE.MeshStandardMaterial({ color: 0xfef3c7, emissive: 0xf59e0b, emissiveIntensity: 0.35, transparent: true, opacity: 0.72 })
+            );
+            glass.position.set(1.2 + i * 0.85, -1.65, 1.15);
+            scene.add(glass);
+            nixieTubes.push(glass);
+          }
+
+          // Mostradores analógicos de pontuação
+          gaugeNeedles = [];
+          const gaugeColors = [0x94a3b8, 0x34d399, 0x38bdf8];
+          gaugeColors.forEach((col, i) => {
+            const dial = new THREE.Mesh(
+              new THREE.CylinderGeometry(0.45, 0.45, 0.12, 24),
+              new THREE.MeshStandardMaterial({ color: 0xf8fafc })
+            );
+            dial.rotation.x = Math.PI / 2;
+            dial.position.set(1.8 + i * 1.1, 2.15, 0.12);
+            scene.add(dial);
+
+            const needle = new THREE.Mesh(
+              new THREE.BoxGeometry(0.05, 0.36, 0.06),
+              new THREE.MeshBasicMaterial({ color: col })
+            );
+            needle.position.set(1.8 + i * 1.1, 2.15, 0.22);
+            scene.add(needle);
+            gaugeNeedles.push(needle);
+          });
+
+          useThree = true;
+          return true;
+        } catch (err) {
+          return false;
+        }
+      }
+
+      function renderThree() {
+        // Iluminação dinâmica conforme a etapa
+        const stageColors = [0xfbbf24, 0xf59e0b, 0x38bdf8, 0x64748b, 0x34d399, 0xa78bfa];
+        pointLight.color.setHex(stageColors[state.stage] || 0xfbbf24);
+        pointLight.intensity = state.stage === 3 ? 0.9 : 1.9;
+
+        // Rotação dos tambores de pesos
+        drums.forEach((d, idx) => {
+          const speed = d.isFresh ? (state.stage === 1 || state.stage === 2 ? 0.08 : 0.015) : 0.004;
+          d.mesh.rotation.x += speed;
+          if (d.isFresh) {
+            d.mesh.material.emissiveIntensity = state.stage === 1 || state.stage === 2 ? 0.95 : 0.35;
+          }
+        });
+
+        // Braço de leitura
+        readerArm.position.x = Math.sin(state.dreamPhase * 0.9) * 3.1;
+
+        // Tubos Nixie na fase de sonhos
+        nixieTubes.forEach((t, i) => {
+          const activeDream = state.stage === 4;
+          const pulse = 0.5 + 0.5 * Math.sin(state.dreamPhase * 3.2 + i * 1.3);
+          t.material.emissiveIntensity = activeDream ? (0.4 + pulse * 0.9) : 0.12;
+          t.scale.y = activeDream ? (0.94 + pulse * 0.12) : 1;
+        });
+
+        // Ponteiros dos mostradores
+        const vals = [state.scores.normal, state.scores.sleep, state.scores.noDream];
+        gaugeNeedles.forEach((n, i) => {
+          const angle = 1.1 - (vals[i] / 100) * 2.2;
+          n.rotation.z = angle;
+        });
+
+        // Câmara orbital + preset suave
+        const preset = CAM_PRESETS[state.camPreset] || CAM_PRESETS.overview;
+        const cx = preset.target[0] + Math.sin(state.yaw) * Math.cos(state.pitch) * state.dist;
+        const cy = preset.target[1] + Math.sin(state.pitch) * state.dist;
+        const cz = preset.target[2] + Math.cos(state.yaw) * Math.cos(state.pitch) * state.dist;
+        camera.position.lerp(new THREE.Vector3(cx, cy, cz), 0.12);
+        camera.lookAt(preset.target[0], preset.target[1], preset.target[2]);
+        renderer.render(scene, camera);
+      }
+
+      function renderFallback2D() {
+        const fc = document.getElementById('fallback-canvas');
+        fc.classList.remove('hidden');
+        const ctx = fc.getContext('2d');
+        const w = fc.width = window.innerWidth;
+        const h = fc.height = window.innerHeight;
+        ctx.fillStyle = '#060911';
+        ctx.fillRect(0, 0, w, h);
+
+        ctx.fillStyle = '#111622';
+        ctx.fillRect(w * 0.15, h * 0.16, w * 0.7, h * 0.68);
+        ctx.drawImage(flipCanvas, w * 0.2, h * 0.2, w * 0.6, h * 0.24);
+
+        const bars = [
+          { label: 'Normal', v: state.scores.normal, c: '#94a3b8' },
+          { label: 'Sono', v: state.scores.sleep, c: '#34d399' },
+          { label: 'Sem sonhos', v: state.scores.noDream, c: '#38bdf8' }
+        ];
+        bars.forEach((b, i) => {
+          const y = h * 0.54 + i * 48;
+          ctx.fillStyle = '#1e293b';
+          ctx.fillRect(w * 0.22, y, w * 0.56, 22);
+          ctx.fillStyle = b.c;
+          ctx.fillRect(w * 0.22, y, (w * 0.56) * (b.v / 100), 22);
+          ctx.fillStyle = '#f8fafc';
+          ctx.font = '14px monospace';
+          ctx.fillText(`${b.label}: ${b.v}%`, w * 0.22, y - 6);
+        });
+      }
+
+      // =====================================================================
+      // Eventos, menu minimizável (M), resumo e exportação
+      // =====================================================================
+      function setMenuMinimized(min) {
+        state.menuMinimized = min;
+        document.getElementById('side-menu').classList.toggle('hidden', min);
+        document.getElementById('mini-status').classList.toggle('hidden', !min);
+        document.getElementById('btn-toggle-menu').setAttribute('aria-expanded', String(!min));
+        document.getElementById('menu-icon').textContent = min ? '+' : '−';
+        document.getElementById('menu-label').textContent = min ? 'Expandir menu' : 'Minimizar menu';
+      }
+
+      document.getElementById('btn-toggle-menu').addEventListener('click', () => setMenuMinimized(!state.menuMinimized));
+      window.addEventListener('keydown', e => {
+        if (e.key && e.key.toLowerCase() === 'm' && !['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) {
+          setMenuMinimized(!state.menuMinimized);
+        }
+      });
+
+      document.getElementById('btn-audio').addEventListener('click', e => {
+        const on = AudioEngine.toggle();
+        e.currentTarget.textContent = on ? 'Áudio: ON' : 'Áudio: OFF';
+        showToast(on ? 'Áudio sintético ativado.' : 'Áudio sintético silenciado.');
+      });
+
+      document.getElementById('btn-auto').addEventListener('click', () => {
+        state.autoCycle = !state.autoCycle;
+        updateHudAndUI();
+      });
+
+      document.getElementById('btn-reset').addEventListener('click', () => {
+        state.stage = 0; state.stageTimer = 0; state.topicKey = 'lumen';
+        state.forgetRate = 55; state.freshCapacity = 18; state.dreamsPerNight = 6;
+        document.getElementById('slider-forget').value = '55';
+        document.getElementById('slider-cap').value = '18';
+        document.getElementById('slider-dreams').value = '6';
+        recalcScores();
+        pushLog('Simulação reiniciada.');
+        updateHudAndUI();
+      });
+
+      document.querySelectorAll('.stage-btn').forEach(b => b.addEventListener('click', () => {
+        state.autoCycle = false;
+        setStage(Number(b.dataset.stage), true);
+      }));
+
+      document.querySelectorAll('.cam-btn').forEach(b => b.addEventListener('click', () => {
+        state.camPreset = b.dataset.cam;
+        state.dist = CAM_PRESETS[state.camPreset].pos[2];
+        state.yaw = 0; state.pitch = 0.14;
+        updateHudAndUI();
+      }));
+
+      document.querySelectorAll('.topic-btn').forEach(b => b.addEventListener('click', () => {
+        state.topicKey = b.dataset.topic;
+        recalcScores();
+        pushLog(`Tópico injetado: ${TOPICS[state.topicKey].label}.`);
+        updateHudAndUI();
+      }));
+
+      document.getElementById('slider-forget').addEventListener('input', e => { state.forgetRate = Number(e.target.value); recalcScores(); updateHudAndUI(); });
+      document.getElementById('slider-cap').addEventListener('input', e => { state.freshCapacity = Number(e.target.value); recalcScores(); updateHudAndUI(); });
+      document.getElementById('slider-dreams').addEventListener('input', e => { state.dreamsPerNight = Number(e.target.value); recalcScores(); updateHudAndUI(); });
+
+      const root = document.getElementById('app-root');
+      root.addEventListener('pointerdown', e => {
+        if (e.target.closest('aside, header, button, input')) return;
+        state.dragging = true; state.lastX = e.clientX; state.lastY = e.clientY;
+      });
+      window.addEventListener('pointerup', () => { state.dragging = false; });
+      window.addEventListener('pointermove', e => {
+        if (!state.dragging) return;
+        state.yaw -= (e.clientX - state.lastX) * 0.006;
+        state.pitch = Math.max(-0.35, Math.min(0.85, state.pitch + (e.clientY - state.lastY) * 0.006));
+        state.lastX = e.clientX; state.lastY = e.clientY;
+      });
+      root.addEventListener('wheel', e => {
+        e.preventDefault();
+        state.dist = Math.max(5.2, Math.min(22, state.dist + e.deltaY * 0.008));
+      }, { passive: false });
+
+      document.getElementById('btn-copy-summary').addEventListener('click', () => {
+        const text = [
+          'Resumo Técnico — Consolidação de Memória de IA por Sono (Sleep-Time)',
+          `Etapa: ${STAGES[state.stage]} | Tópico: ${TOPICS[state.topicKey].label}`,
+          `Esquecimento catastrófico: ${state.forgetRate}% | Bloco fresco: ${state.freshCapacity}% | Sonhos/noite: ${state.dreamsPerNight}`,
+          `Pontuações: Treino Normal ${state.scores.normal}% | Com Sono ${state.scores.sleep}% | Sem Sonhos ${state.scores.noDream}%`
+        ].join('\n');
+        const ta = document.createElement('textarea');
+        ta.value = text; ta.style.position = 'fixed'; ta.style.left = '-9999px';
+        document.body.appendChild(ta); ta.select();
+        try { document.execCommand('copy'); showToast('Resumo técnico copiado.'); } catch (_) { showToast('Falha ao copiar.'); }
+        ta.remove();
+      });
+
+      document.getElementById('btn-export-html').addEventListener('click', () => {
+        try {
+          const html = '<!DOCTYPE html>\n' + document.documentElement.outerHTML;
+          const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = 'simulador-ai-sleep-consolidation-3d.html';
+          document.body.appendChild(a); a.click(); a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+          showToast('Ficheiro .html standalone transferido.');
+        } catch (_) { showToast('Erro ao exportar .html.'); }
+      });
+
+      window.addEventListener('resize', () => {
+        const stage = document.getElementById('three-stage');
+        if (useThree && renderer && camera) {
+          const w = stage.clientWidth || window.innerWidth;
+          const h = stage.clientHeight || window.innerHeight;
+          camera.aspect = w / h; camera.updateProjectionMatrix();
+          renderer.setSize(w, h);
+        }
+      });
+
+      function loop(now) {
+        const dt = Math.min(0.05, (now - state.lastFrame) / 1000);
+        state.lastFrame = now;
+        state.dreamPhase += dt;
+
+        if (state.autoCycle) {
+          state.stageTimer += dt;
+          if (state.stageTimer >= state.stageDuration) {
+            setStage(state.stage + 1, false);
+          }
+        }
+
+        if (useThree) renderThree();
+        else renderFallback2D();
+        requestAnimationFrame(loop);
+      }
+
+      if (!initThree()) {
+        document.getElementById('engine-badge').textContent = 'Fallback Canvas 2D • WebGL indisponível';
+      }
+      recalcScores();
+      pushLog('Simulador iniciado em 1. ACORDADO (Memória curta ativa).');
+      updateHudAndUI();
+      requestAnimationFrame(loop);
+    })();
+  </script>
+</body>
+</html>

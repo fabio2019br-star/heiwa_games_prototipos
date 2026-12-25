@@ -1,0 +1,816 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Realtime Depth to Pointcloud — Simulador HUD</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      color-scheme: dark;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #07080d;
+      color: #e6e8f2;
+      font-family: "Inter", system-ui, -apple-system, sans-serif;
+    }
+    .font-mono-hud {
+      font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+    #canvas-wrap {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
+    #scene-canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+    }
+    #hud-overlay {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 10;
+    }
+    .hud-panel {
+      pointer-events: auto;
+      background: rgba(11, 13, 22, 0.72);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid rgba(255, 255, 255, 0.11);
+      box-shadow: 0 12px 36px rgba(0, 0, 0, 0.55);
+    }
+    .bbox-tag {
+      position: absolute;
+      transform: translate(-50%, -100%);
+      pointer-events: none;
+      white-space: nowrap;
+      font-family: "JetBrains Mono", monospace;
+      font-size: 10px;
+      line-height: 1.15;
+      padding: 2px 5px;
+      border-radius: 4px;
+      background: rgba(255, 48, 128, 0.22);
+      border: 1px solid rgba(255, 92, 162, 0.85);
+      color: #ffd6e7;
+      text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+    }
+    .bbox-frame {
+      position: absolute;
+      pointer-events: none;
+      border: 1px solid rgba(255, 72, 148, 0.78);
+      border-radius: 3px;
+      box-shadow: inset 0 0 12px rgba(255, 48, 128, 0.18);
+    }
+    input[type="range"] {
+      accent-color: #ff3b8d;
+    }
+    .custom-scroll::-webkit-scrollbar {
+      width: 6px;
+    }
+    .custom-scroll::-webkit-scrollbar-thumb {
+      background: rgba(255, 255, 255, 0.18);
+      border-radius: 9999px;
+    }
+  </style>
+</head>
+<body>
+  <div id="canvas-wrap">
+    <canvas id="scene-canvas"></canvas>
+  </div>
+
+  <!-- Camada de caixas 3D projetadas em tela -->
+  <div id="bbox-layer" class="fixed inset-0 pointer-events-none z-[5] overflow-hidden"></div>
+
+  <!-- HUD de Telemetria e Controles -->
+  <div id="hud-overlay" class="p-3 sm:p-4 flex flex-col justify-between">
+    <!-- Topo -->
+    <div class="flex flex-wrap items-start justify-between gap-3">
+      <div class="hud-panel rounded-xl px-3.5 py-2.5 max-w-md">
+        <div class="flex items-center gap-2">
+          <span class="inline-block w-2 h-2 rounded-full bg-pink-500 shadow-[0_0_10px_#ff3b8d]"></span>
+          <span class="font-mono-hud text-[11px] uppercase tracking-widest text-pink-300">
+            Realtime Depth → Pointcloud
+          </span>
+        </div>
+        <h1 class="text-sm sm:text-base font-semibold text-white mt-0.5">
+          Simulador Espacial HUD • Corredor &amp; Cruzamento
+        </h1>
+        <p id="source-status" class="font-mono-hud text-[11px] text-slate-300/90 mt-1">
+          Fonte: Procedural Urbano (Fallback)
+        </p>
+      </div>
+
+      <div class="hud-panel rounded-xl px-3.5 py-2.5 font-mono-hud text-[11px] text-slate-200 flex items-center gap-4">
+        <div>
+          <div class="text-[9px] uppercase text-slate-400">FPS</div>
+          <div id="hud-fps" class="text-emerald-300 font-semibold">60</div>
+        </div>
+        <div>
+          <div class="text-[9px] uppercase text-slate-400">Pontos</div>
+          <div id="hud-points" class="text-white font-semibold">0</div>
+        </div>
+        <div>
+          <div class="text-[9px] uppercase text-slate-400">Alvos</div>
+          <div id="hud-targets" class="text-pink-300 font-semibold">0</div>
+        </div>
+        <div class="hidden sm:block">
+          <div class="text-[9px] uppercase text-slate-400">Posição</div>
+          <div id="hud-pos" class="text-cyan-300 font-semibold">0.0, 0.0, 0.0</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Base: Controles + Mini-preview de mídia local -->
+    <div class="flex flex-col lg:flex-row lg:items-end justify-between gap-3">
+      <!-- Painel de Controles -->
+      <div class="hud-panel rounded-2xl p-3.5 sm:p-4 w-full lg:max-w-xl custom-scroll max-h-[54vh] overflow-y-auto">
+        <div class="flex flex-wrap items-center gap-2 mb-3">
+          <button id="btn-play" type="button" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-pink-600 hover:bg-pink-500 text-white transition cursor-pointer">
+            Pausar
+          </button>
+          <button id="btn-cam" type="button" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-white/10 hover:bg-white/20 text-white border border-white/15 transition cursor-pointer">
+            Câmera: Follow Frustum
+          </button>
+          <button id="btn-reset-trail" type="button" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-white/10 hover:bg-white/20 text-slate-200 border border-white/15 transition cursor-pointer">
+            Limpar Trilha
+          </button>
+          <label class="px-3 py-1.5 rounded-lg text-xs font-medium bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-200 border border-cyan-400/40 transition cursor-pointer">
+            Carregar Vídeo / Depth
+            <input id="media-input" type="file" accept="video/*,image/*" class="hidden" />
+          </label>
+          <button id="btn-fallback" type="button" class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-white/5 hover:bg-white/15 text-slate-300 border border-white/10 transition cursor-pointer">
+            Procedural
+          </button>
+        </div>
+
+        <!-- Modos de Visualização -->
+        <div class="grid grid-cols-3 gap-1.5 mb-3">
+          <button data-mode="full" type="button" class="mode-btn px-2.5 py-1.5 rounded-lg text-[11px] font-mono-hud bg-pink-500/25 border border-pink-400/70 text-pink-100 cursor-pointer">
+            Pointcloud + Frustum
+          </button>
+          <button data-mode="cloud" type="button" class="mode-btn px-2.5 py-1.5 rounded-lg text-[11px] font-mono-hud bg-white/5 border border-white/10 text-slate-300 hover:bg-white/10 cursor-pointer">
+            Apenas Nuvem
+          </button>
+          <button data-mode="wire" type="button" class="mode-btn px-2.5 py-1.5 rounded-lg text-[11px] font-mono-hud bg-white/5 border border-white/10 text-slate-300 hover:bg-white/10 cursor-pointer">
+            Wireframe / Grid
+          </button>
+        </div>
+
+        <!-- Sliders -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+          <div class="bg-black/25 rounded-xl p-2.5 border border-white/5">
+            <div class="flex justify-between font-mono-hud text-[11px] mb-1">
+              <span class="text-slate-300">Densidade de Pontos</span>
+              <span id="val-density" class="text-pink-300">100%</span>
+            </div>
+            <input id="slider-density" type="range" min="15" max="100" step="5" value="100" class="w-full" />
+          </div>
+
+          <div class="bg-black/25 rounded-xl p-2.5 border border-white/5">
+            <div class="flex justify-between font-mono-hud text-[11px] mb-1">
+              <span class="text-slate-300">Velocidade do Percurso</span>
+              <span id="val-speed" class="text-cyan-300">1.0x</span>
+            </div>
+            <input id="slider-speed" type="range" min="0" max="3" step="0.1" value="1.0" class="w-full" />
+          </div>
+        </div>
+
+        <div id="msg-box" class="hidden mt-2.5 rounded-lg px-3 py-2 text-[11px] font-mono-hud bg-amber-500/15 border border-amber-400/40 text-amber-200"></div>
+      </div>
+
+      <!-- Miniatura da fonte de entrada (vídeo/imagem ou mapa de profundidade simulado) -->
+      <div class="hud-panel rounded-2xl p-2.5 w-full sm:w-64 self-start lg:self-end">
+        <div class="flex items-center justify-between font-mono-hud text-[10px] text-slate-300 mb-1.5">
+          <span>ENTRADA / DEPTH MAP</span>
+          <span id="input-badge" class="text-pink-300">SYNTH</span>
+        </div>
+        <div class="relative rounded-lg overflow-hidden bg-black aspect-video border border-white/10">
+          <video id="source-video" class="hidden w-full h-full object-cover" loop muted playsinline crossorigin="anonymous"></video>
+          <canvas id="depth-preview" class="w-full h-full block"></canvas>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Three.js + OrbitControls via CDN -->
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+
+  <script type="module">
+    import * as THREE from "three";
+    import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+
+    // --- Elementos DOM ---
+    const canvas = document.getElementById("scene-canvas");
+    const bboxLayer = document.getElementById("bbox-layer");
+    const sourceStatus = document.getElementById("source-status");
+    const inputBadge = document.getElementById("input-badge");
+    const msgBox = document.getElementById("msg-box");
+    const sourceVideo = document.getElementById("source-video");
+    const depthPreview = document.getElementById("depth-preview");
+    const previewCtx = depthPreview.getContext("2d", { willReadFrequently: true });
+
+    const hudFps = document.getElementById("hud-fps");
+    const hudPoints = document.getElementById("hud-points");
+    const hudTargets = document.getElementById("hud-targets");
+    const hudPos = document.getElementById("hud-pos");
+
+    const btnPlay = document.getElementById("btn-play");
+    const btnCam = document.getElementById("btn-cam");
+    const btnResetTrail = document.getElementById("btn-reset-trail");
+    const btnFallback = document.getElementById("btn-fallback");
+    const mediaInput = document.getElementById("media-input");
+    const sliderDensity = document.getElementById("slider-density");
+    const sliderSpeed = document.getElementById("slider-speed");
+    const valDensity = document.getElementById("val-density");
+    const valSpeed = document.getElementById("val-speed");
+    const modeButtons = Array.from(document.querySelectorAll(".mode-btn"));
+
+    function showMessage(text) {
+      msgBox.textContent = text;
+      msgBox.classList.remove("hidden");
+      clearTimeout(showMessage._t);
+      showMessage._t = setTimeout(() => msgBox.classList.add("hidden"), 4500);
+    }
+
+    // --- Cena Three.js ---
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight, false);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.15;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x06070c);
+    scene.fog = new THREE.FogExp2(0x06070c, 0.016);
+
+    const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.1, 220);
+    camera.position.set(-14, 10, 14);
+
+    const controls = new OrbitControls(camera, canvas);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.06;
+    controls.maxDistance = 90;
+
+    // Luzes
+    scene.add(new THREE.AmbientLight(0x8892b0, 0.7));
+    const dirLight = new THREE.DirectionalLight(0xffb6d9, 1.1);
+    dirLight.position.set(12, 24, 10);
+    scene.add(dirLight);
+
+    // Grid de referência (modo Wireframe / Grid)
+    const gridHelper = new THREE.GridHelper(140, 70, 0xff3b8d, 0x1c2238);
+    gridHelper.position.y = -0.02;
+    gridHelper.material.opacity = 0.28;
+    gridHelper.material.transparent = true;
+    scene.add(gridHelper);
+
+    // --- Cenário Urbano / Corredor Procedural (Nuvem de Pontos Base) ---
+    const BASE_COUNT = 34000;
+    const basePositions = new Float32Array(BASE_COUNT * 3);
+    const baseColors = new Float32Array(BASE_COUNT * 3);
+
+    function pseudoRandom(seed) {
+      let s = seed % 2147483647;
+      if (s <= 0) s += 2147483646;
+      return () => (s = (s * 16807) % 2147483647) / 2147483647;
+    }
+    const rand = pseudoRandom(202606);
+
+    function colorByHeightAndDepth(y, z) {
+      const hNorm = THREE.MathUtils.clamp((y + 1) / 11, 0, 1);
+      const dNorm = THREE.MathUtils.clamp((z + 65) / 120, 0, 1);
+      const c = new THREE.Color();
+      // Paleta inspirada em pointcloud noturno com realce magenta/ciano/âmbar
+      c.setHSL(0.88 - hNorm * 0.34 + dNorm * 0.12, 0.72, 0.28 + hNorm * 0.42);
+      return c;
+    }
+
+    let idx = 0;
+    function pushPoint(x, y, z, color) {
+      if (idx >= BASE_COUNT) return;
+      basePositions[idx * 3] = x;
+      basePositions[idx * 3 + 1] = y;
+      basePositions[idx * 3 + 2] = z;
+      baseColors[idx * 3] = color.r;
+      baseColors[idx * 3 + 1] = color.g;
+      baseColors[idx * 3 + 2] = color.b;
+      idx++;
+    }
+
+    // Rua / túnel com curvas suaves + prédios + árvores + arco de passagem
+    for (let i = 0; i < BASE_COUNT; i++) {
+      const t = rand();
+      const z = -65 + t * 120;
+      const roadCenterX = Math.sin(z * 0.055) * 7.5 + Math.cos(z * 0.022) * 3.0;
+      const roadHalfWidth = 5.6 + Math.sin(z * 0.09) * 1.1;
+
+      const bucket = rand();
+      let x, y;
+      if (bucket < 0.34) {
+        // Chão / calçada
+        x = roadCenterX + (rand() - 0.5) * roadHalfWidth * 2.4;
+        y = (rand() - 0.5) * 0.25;
+      } else if (bucket < 0.74) {
+        // Fachadas e muros laterais
+        const side = rand() < 0.5 ? -1 : 1;
+        const depthJitter = rand() * 3.2;
+        x = roadCenterX + side * (roadHalfWidth + depthJitter);
+        y = rand() * 10.5;
+      } else if (bucket < 0.9) {
+        // Arco de túnel em trecho intermediário
+        const angle = rand() * Math.PI;
+        const radius = roadHalfWidth + 0.6;
+        x = roadCenterX + Math.cos(angle) * radius;
+        y = Math.sin(angle) * (radius * 0.88);
+      } else {
+        // Vegetação / copas dispersas
+        const side = rand() < 0.5 ? -1 : 1;
+        x = roadCenterX + side * (roadHalfWidth * 0.7 + rand() * 2.6);
+        y = 2.6 + rand() * 5.2;
+      }
+
+      const col = colorByHeightAndDepth(y, z);
+      pushPoint(x, y, z, col);
+    }
+
+    const cloudGeo = new THREE.BufferGeometry();
+    cloudGeo.setAttribute("position", new THREE.BufferAttribute(basePositions, 3));
+    cloudGeo.setAttribute("color", new THREE.BufferAttribute(baseColors, 3));
+    cloudGeo.setDrawRange(0, BASE_COUNT);
+
+    const cloudMat = new THREE.PointsMaterial({
+      size: 0.22,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.92,
+      sizeAttenuation: true,
+      depthWrite: false,
+    });
+    const pointCloud = new THREE.Points(cloudGeo, cloudMat);
+    scene.add(pointCloud);
+
+    // Camada extra de pontos dinâmicos (quando vídeo/imagem de profundidade é carregado)
+    const DYN_COLS = 128;
+    const DYN_ROWS = 72;
+    const DYN_COUNT = DYN_COLS * DYN_ROWS;
+    const dynPositions = new Float32Array(DYN_COUNT * 3);
+    const dynColors = new Float32Array(DYN_COUNT * 3);
+    const dynGeo = new THREE.BufferGeometry();
+    dynGeo.setAttribute("position", new THREE.BufferAttribute(dynPositions, 3));
+    dynGeo.setAttribute("color", new THREE.BufferAttribute(dynColors, 3));
+    const dynMat = new THREE.PointsMaterial({
+      size: 0.16,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.95,
+      sizeAttenuation: true,
+    });
+    const dynCloud = new THREE.Points(dynGeo, dynMat);
+    dynCloud.visible = false;
+    scene.add(dynCloud);
+
+    // --- Frustum (caixa/pirâmide de visão em destaque) ---
+    const frustumGroup = new THREE.Group();
+    scene.add(frustumGroup);
+
+    const frustumGeo = new THREE.BoxGeometry(1, 1, 1);
+    const frustumEdges = new THREE.EdgesGeometry(frustumGeo);
+    const frustumLineMat = new THREE.LineBasicMaterial({ color: 0xff4da6, transparent: true, opacity: 0.95 });
+    const frustumBox = new THREE.LineSegments(frustumEdges, frustumLineMat);
+    frustumGroup.add(frustumBox);
+
+    // Pirâmide de visão a partir da origem da câmera local
+    const fovRad = THREE.MathUtils.degToRad(58);
+    const aspect = 16 / 10;
+    const farDist = 11.5;
+    const halfH = Math.tan(fovRad / 2) * farDist;
+    const halfW = halfH * aspect;
+
+    const pyramidPts = [
+      // Raios da origem até os 4 cantos distantes
+      0, 0, 0,  halfW,  halfH, -farDist,
+      0, 0, 0, -halfW,  halfH, -farDist,
+      0, 0, 0, -halfW, -halfH, -farDist,
+      0, 0, 0,  halfW, -halfH, -farDist,
+      // Retângulo distante
+       halfW,  halfH, -farDist, -halfW,  halfH, -farDist,
+      -halfW,  halfH, -farDist, -halfW, -halfH, -farDist,
+      -halfW, -halfH, -farDist,  halfW, -halfH, -farDist,
+       halfW, -halfH, -farDist,  halfW,  halfH, -farDist,
+    ];
+    const pyramidGeo = new THREE.BufferGeometry();
+    pyramidGeo.setAttribute("position", new THREE.Float32BufferAttribute(pyramidPts, 3));
+    const pyramidLines = new THREE.LineSegments(
+      pyramidGeo,
+      new THREE.LineBasicMaterial({ color: 0xff2e88, transparent: true, opacity: 0.72 })
+    );
+    frustumGroup.add(pyramidLines);
+
+    // Volume translúcido interno do frustum
+    const volumeGeo = new THREE.ConeGeometry(Math.hypot(halfW, halfH) * 0.78, farDist, 4, 1, true);
+    volumeGeo.rotateX(-Math.PI / 2);
+    volumeGeo.rotateY(Math.PI / 4);
+    volumeGeo.translate(0, 0, -farDist / 2);
+    const volumeMat = new THREE.MeshBasicMaterial({
+      color: 0xff2e88,
+      transparent: true,
+      opacity: 0.14,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const volumeMesh = new THREE.Mesh(volumeGeo, volumeMat);
+    frustumGroup.add(volumeMesh);
+
+    // --- Trajetória / Trilha da Câmera ---
+    const MAX_TRAIL = 900;
+    const trailPositions = new Float32Array(MAX_TRAIL * 3);
+    const trailGeo = new THREE.BufferGeometry();
+    trailGeo.setAttribute("position", new THREE.BufferAttribute(trailPositions, 3));
+    trailGeo.setDrawRange(0, 0);
+    const trailLine = new THREE.Line(
+      trailGeo,
+      new THREE.LineBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.9 })
+    );
+    scene.add(trailLine);
+    let trailCount = 0;
+
+    function pushTrailPoint(vec) {
+      if (trailCount < MAX_TRAIL) {
+        trailPositions[trailCount * 3] = vec.x;
+        trailPositions[trailCount * 3 + 1] = vec.y;
+        trailPositions[trailCount * 3 + 2] = vec.z;
+        trailCount++;
+      } else {
+        trailPositions.copyWithin(0, 3);
+        trailPositions[(MAX_TRAIL - 1) * 3] = vec.x;
+        trailPositions[(MAX_TRAIL - 1) * 3 + 1] = vec.y;
+        trailPositions[(MAX_TRAIL - 1) * 3 + 2] = vec.z;
+      }
+      trailGeo.attributes.position.needsUpdate = true;
+      trailGeo.setDrawRange(0, trailCount);
+    }
+
+    // --- Alvos / Caixas Delimitadoras 3D com IDs e Distâncias ---
+    const targets = [
+      { id: "TRK 202", z: -48, offsetX: -1.8, y: 1.3, size: [1.5, 2.5, 1.3] },
+      { id: "TRK 245", z: -30, offsetX:  1.4, y: 1.3, size: [1.6, 2.6, 1.4] },
+      { id: "TRK 318", z: -12, offsetX: -1.2, y: 1.3, size: [1.4, 2.4, 1.2] },
+      { id: "TRK 399", z:   6, offsetX:  1.9, y: 1.3, size: [1.8, 2.7, 1.6] },
+      { id: "TRK 472", z:  22, offsetX: -0.9, y: 1.3, size: [1.5, 2.5, 1.3] },
+      { id: "TRK 553", z:  38, offsetX:  1.2, y: 1.3, size: [1.7, 2.6, 1.5] },
+    ];
+
+    const targetMeshes = targets.map((t, i) => {
+      const boxGeo = new THREE.BoxGeometry(t.size[0], t.size[1], t.size[2]);
+      const edges = new THREE.EdgesGeometry(boxGeo);
+      const line = new THREE.LineSegments(
+        edges,
+        new THREE.LineBasicMaterial({ color: 0xff5ca2, transparent: true, opacity: 0.9 })
+      );
+      scene.add(line);
+
+      const frameEl = document.createElement("div");
+      frameEl.className = "bbox-frame";
+      const tagEl = document.createElement("div");
+      tagEl.className = "bbox-tag";
+      tagEl.textContent = `${t.id} • 0.0m`;
+      bboxLayer.appendChild(frameEl);
+      bboxLayer.appendChild(tagEl);
+
+      return { ...t, phase: i * 1.3, line, frameEl, tagEl, worldPos: new THREE.Vector3() };
+    });
+
+    // --- Estado da Simulação ---
+    let isPlaying = true;
+    let followFrustum = true;
+    let viewMode = "full"; // "full" | "cloud" | "wire"
+    let speed = 1.0;
+    let densityPct = 100;
+    let simTime = 0;
+    let mediaMode = "synth"; // "synth" | "image" | "video"
+    let loadedImage = null;
+
+    const previewCanvasOff = document.createElement("canvas");
+    previewCanvasOff.width = DYN_COLS;
+    previewCanvasOff.height = DYN_ROWS;
+    const offCtx = previewCanvasOff.getContext("2d", { willReadFrequently: true });
+
+    function getPathPosition(t) {
+      const z = -56 + ((t * 4.2) % 106);
+      const roadCenterX = Math.sin(z * 0.055) * 7.5 + Math.cos(z * 0.022) * 3.0;
+      const x = roadCenterX + Math.sin(t * 0.7) * 1.2;
+      const y = 2.05 + Math.sin(t * 1.4) * 0.14;
+      return new THREE.Vector3(x, y, z);
+    }
+
+    function applyViewMode() {
+      const showFrustum = viewMode === "full";
+      const showTargets = viewMode === "full";
+      const showCloud = viewMode !== "wire";
+
+      frustumGroup.visible = showFrustum;
+      gridHelper.visible = viewMode === "wire" || viewMode === "full";
+      gridHelper.material.opacity = viewMode === "wire" ? 0.65 : 0.22;
+
+      pointCloud.visible = showCloud && mediaMode === "synth";
+      dynCloud.visible = showCloud && mediaMode !== "synth";
+
+      targetMeshes.forEach((tm) => {
+        tm.line.visible = showTargets;
+        tm.frameEl.style.display = showTargets ? "block" : "none";
+        tm.tagEl.style.display = showTargets ? "block" : "none";
+      });
+    }
+
+    function applyDensity() {
+      const ratio = densityPct / 100;
+      const drawCount = Math.max(500, Math.floor(BASE_COUNT * ratio));
+      cloudGeo.setDrawRange(0, drawCount);
+      hudPoints.textContent = (mediaMode === "synth" ? drawCount : DYN_COUNT).toLocaleString("pt-BR");
+    }
+
+    function updateDepthFromSource(frustumPos, frustumQuat) {
+      depthPreview.width = 256;
+      depthPreview.height = 144;
+
+      if (mediaMode === "video" && sourceVideo.readyState >= 2) {
+        previewCtx.drawImage(sourceVideo, 0, 0, depthPreview.width, depthPreview.height);
+        offCtx.drawImage(sourceVideo, 0, 0, DYN_COLS, DYN_ROWS);
+      } else if (mediaMode === "image" && loadedImage) {
+        previewCtx.drawImage(loadedImage, 0, 0, depthPreview.width, depthPreview.height);
+        offCtx.drawImage(loadedImage, 0, 0, DYN_COLS, DYN_ROWS);
+      } else {
+        // Mapa de profundidade sintético (estilo HUD)
+        const grad = previewCtx.createRadialGradient(128, 72, 8, 128, 72, 145);
+        grad.addColorStop(0, "#ff3b8d");
+        grad.addColorStop(0.45, "#6d28d9");
+        grad.addColorStop(0.8, "#0ea5e9");
+        grad.addColorStop(1, "#07080d");
+        previewCtx.fillStyle = grad;
+        previewCtx.fillRect(0, 0, depthPreview.width, depthPreview.height);
+
+        previewCtx.strokeStyle = "rgba(255,255,255,0.28)";
+        previewCtx.strokeRect(24, 18, 208, 108);
+        return;
+      }
+
+      const imgData = offCtx.getImageData(0, 0, DYN_COLS, DYN_ROWS).data;
+      const step = Math.max(1, Math.round(100 / densityPct));
+      let pIdx = 0;
+
+      for (let r = 0; r < DYN_ROWS; r += step) {
+        for (let c = 0; c < DYN_COLS; c += step) {
+          const i = (r * DYN_COLS + c) * 4;
+          const cr = imgData[i] / 255;
+          const cg = imgData[i + 1] / 255;
+          const cb = imgData[i + 2] / 255;
+          const luma = 0.299 * cr + 0.587 * cg + 0.114 * cb;
+
+          // Estimativa heurística de profundidade a partir da luminância
+          const depth = 2.0 + (1.0 - luma) * 18.0;
+          const nx = (c / DYN_COLS - 0.5) * 2.0;
+          const ny = (0.5 - r / DYN_ROWS) * 1.2;
+
+          const localPt = new THREE.Vector3(nx * depth * 0.72, ny * depth * 0.72, -depth);
+          localPt.applyQuaternion(frustumQuat).add(frustumPos);
+
+          dynPositions[pIdx * 3] = localPt.x;
+          dynPositions[pIdx * 3 + 1] = localPt.y;
+          dynPositions[pIdx * 3 + 2] = localPt.z;
+
+          dynColors[pIdx * 3] = THREE.MathUtils.lerp(cr, 1.0, 0.25);
+          dynColors[pIdx * 3 + 1] = THREE.MathUtils.lerp(cg, 0.25, 0.2);
+          dynColors[pIdx * 3 + 2] = THREE.MathUtils.lerp(cb, 0.65, 0.35);
+          pIdx++;
+        }
+      }
+      dynGeo.setDrawRange(0, pIdx);
+      dynGeo.attributes.position.needsUpdate = true;
+      dynGeo.attributes.color.needsUpdate = true;
+      hudPoints.textContent = pIdx.toLocaleString("pt-BR");
+    }
+
+    // --- Eventos de Interface ---
+    btnPlay.addEventListener("click", () => {
+      isPlaying = !isPlaying;
+      btnPlay.textContent = isPlaying ? "Pausar" : "Retomar";
+      if (mediaMode === "video") {
+        if (isPlaying) sourceVideo.play().catch(() => {});
+        else sourceVideo.pause();
+      }
+    });
+
+    btnCam.addEventListener("click", () => {
+      followFrustum = !followFrustum;
+      btnCam.textContent = followFrustum ? "Câmera: Follow Frustum" : "Câmera: Vista Livre";
+    });
+
+    btnResetTrail.addEventListener("click", () => {
+      trailCount = 0;
+      trailGeo.setDrawRange(0, 0);
+    });
+
+    btnFallback.addEventListener("click", () => {
+      mediaMode = "synth";
+      sourceVideo.pause();
+      sourceVideo.classList.add("hidden");
+      depthPreview.classList.remove("hidden");
+      sourceStatus.textContent = "Fonte: Procedural Urbano (Fallback)";
+      inputBadge.textContent = "SYNTH";
+      applyViewMode();
+      applyDensity();
+    });
+
+    modeButtons.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        viewMode = btn.dataset.mode;
+        modeButtons.forEach((b) => {
+          const active = b.dataset.mode === viewMode;
+          b.className = active
+            ? "mode-btn px-2.5 py-1.5 rounded-lg text-[11px] font-mono-hud bg-pink-500/25 border border-pink-400/70 text-pink-100 cursor-pointer"
+            : "mode-btn px-2.5 py-1.5 rounded-lg text-[11px] font-mono-hud bg-white/5 border border-white/10 text-slate-300 hover:bg-white/10 cursor-pointer";
+        });
+        applyViewMode();
+      });
+    });
+
+    sliderDensity.addEventListener("input", () => {
+      densityPct = Number(sliderDensity.value);
+      valDensity.textContent = `${densityPct}%`;
+      applyDensity();
+    });
+
+    sliderSpeed.addEventListener("input", () => {
+      speed = Number(sliderSpeed.value);
+      valSpeed.textContent = `${speed.toFixed(1)}x`;
+    });
+
+    mediaInput.addEventListener("change", (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      const url = URL.createObjectURL(file);
+
+      if (file.type.startsWith("video/")) {
+        mediaMode = "video";
+        loadedImage = null;
+        sourceVideo.src = url;
+        sourceVideo.classList.remove("hidden");
+        depthPreview.classList.add("hidden");
+        sourceVideo.play().catch(() => showMessage("Não foi possível iniciar o vídeo automaticamente."));
+        sourceStatus.textContent = `Fonte: Vídeo (${file.name})`;
+        inputBadge.textContent = "VIDEO";
+      } else if (file.type.startsWith("image/")) {
+        mediaMode = "image";
+        sourceVideo.pause();
+        sourceVideo.classList.add("hidden");
+        depthPreview.classList.remove("hidden");
+        const img = new Image();
+        img.onload = () => {
+          loadedImage = img;
+          sourceStatus.textContent = `Fonte: Imagem/Depth (${file.name})`;
+          inputBadge.textContent = "IMG";
+        };
+        img.onerror = () => showMessage("Falha ao carregar a imagem selecionada.");
+        img.src = url;
+      } else {
+        showMessage("Formato não suportado. Envie um vídeo ou imagem.");
+      }
+      applyViewMode();
+    });
+
+    // --- Redimensionamento ---
+    window.addEventListener("resize", () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight, false);
+    });
+
+    // --- Loop Principal ---
+    let lastTime = performance.now();
+    let fpsAccum = 0;
+    let fpsFrames = 0;
+    const projVec = new THREE.Vector3();
+
+    function animate(now) {
+      requestAnimationFrame(animate);
+      const dt = Math.min((now - lastTime) / 1000, 0.05);
+      lastTime = now;
+
+      if (isPlaying) {
+        simTime += dt * speed;
+      }
+
+      // Posição e orientação do frustum ao longo do percurso
+      const pos = getPathPosition(simTime);
+      const ahead = getPathPosition(simTime + 0.35);
+      frustumGroup.position.copy(pos);
+      frustumGroup.lookAt(ahead);
+
+      // Escala sutil da caixa de destaque do frustum
+      const pulse = 1 + Math.sin(simTime * 3.0) * 0.03;
+      frustumBox.scale.set(6.4 * pulse, 4.2 * pulse, 8.8);
+      frustumBox.position.set(0, 0, -5.2);
+
+      if (isPlaying && speed > 0) {
+        pushTrailPoint(pos);
+      }
+
+      // Atualiza caixas delimitadoras 3D e distâncias
+      let visibleTargets = 0;
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+
+      targetMeshes.forEach((tm) => {
+        const roadX = Math.sin(tm.z * 0.055) * 7.5 + Math.cos(tm.z * 0.022) * 3.0;
+        const x = roadX + tm.offsetX + Math.sin(simTime * 0.9 + tm.phase) * 0.9;
+        const y = tm.y + Math.abs(Math.sin(simTime * 2.2 + tm.phase)) * 0.12;
+        tm.worldPos.set(x, y, tm.z);
+        tm.line.position.copy(tm.worldPos);
+
+        const dist = pos.distanceTo(tm.worldPos);
+        const inRange = dist < 24 && viewMode === "full";
+        tm.line.visible = inRange;
+
+        if (!inRange) {
+          tm.frameEl.style.display = "none";
+          tm.tagEl.style.display = "none";
+          return;
+        }
+
+        visibleTargets++;
+        projVec.copy(tm.worldPos).project(camera);
+        if (projVec.z > 1) {
+          tm.frameEl.style.display = "none";
+          tm.tagEl.style.display = "none";
+          return;
+        }
+
+        const sx = (projVec.x * 0.5 + 0.5) * w;
+        const sy = (-projVec.y * 0.5 + 0.5) * h;
+        const boxPx = THREE.MathUtils.clamp(220 / Math.max(dist, 1.5), 24, 180);
+
+        tm.frameEl.style.display = "block";
+        tm.frameEl.style.left = `${sx - boxPx * 0.45}px`;
+        tm.frameEl.style.top = `${sy - boxPx * 0.65}px`;
+        tm.frameEl.style.width = `${boxPx * 0.9}px`;
+        tm.frameEl.style.height = `${boxPx * 1.2}px`;
+
+        tm.tagEl.style.display = "block";
+        tm.tagEl.style.left = `${sx}px`;
+        tm.tagEl.style.top = `${sy - boxPx * 0.68}px`;
+        tm.tagEl.textContent = `${tm.id} • ${dist.toFixed(1)}m`;
+      });
+
+      hudTargets.textContent = String(visibleTargets);
+      hudPos.textContent = `${pos.x.toFixed(1)}, ${pos.y.toFixed(1)}, ${pos.z.toFixed(1)}`;
+
+      // Câmera
+      if (followFrustum) {
+        const backOffset = new THREE.Vector3(0, 2.4, 7.2).applyQuaternion(frustumGroup.quaternion);
+        const desiredCamPos = pos.clone().add(backOffset);
+        camera.position.lerp(desiredCamPos, 0.08);
+        controls.target.lerp(ahead, 0.12);
+      }
+      controls.update();
+
+      // Atualiza fonte de profundidade / nuvem dinâmica
+      updateDepthFromSource(pos, frustumGroup.quaternion);
+
+      renderer.render(scene, camera);
+
+      // FPS
+      fpsAccum += dt;
+      fpsFrames++;
+      if (fpsAccum >= 0.4) {
+        hudFps.textContent = String(Math.round(fpsFrames / fpsAccum));
+        fpsAccum = 0;
+        fpsFrames = 0;
+      }
+    }
+
+    applyViewMode();
+    applyDensity();
+    requestAnimationFrame(animate);
+  </script>
+</body>
+</html>
