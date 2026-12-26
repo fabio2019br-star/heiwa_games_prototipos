@@ -1,0 +1,794 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Simulador Tático 3D — Exercício Florestal (UGV & UAV)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=JetBrains+Mono:wght@500;700;800&display=swap');
+
+    :root {
+      --panel-bg: rgba(12, 18, 15, 0.84);
+      --panel-border: rgba(132, 169, 114, 0.36);
+      --olive: #84a972;
+      --olive-bright: #b7e49e;
+      --amber: #f59e0b;
+      --danger: #f43f5e;
+      --cyan: #38bdf8;
+    }
+
+    * {
+      box-sizing: border-box;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #1c2420;
+      color: #e6efe8;
+      font-family: 'Inter', system-ui, sans-serif;
+    }
+
+    .mono { font-family: 'JetBrains Mono', monospace; }
+
+    #canvas-container {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      touch-action: none;
+    }
+
+    .hud-glass {
+      background: var(--panel-bg);
+      border: 1px solid var(--panel-border);
+      backdrop-filter: blur(10px);
+      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45);
+    }
+
+    .btn-t {
+      border: 1px solid rgba(132, 169, 114, 0.38);
+      background: rgba(24, 34, 28, 0.86);
+      color: #e6efe8;
+      border-radius: 9px;
+      padding: 6px 10px;
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: transform 0.08s ease, background 0.15s ease, border-color 0.15s ease;
+      white-space: nowrap;
+    }
+    .btn-t:hover {
+      background: rgba(58, 78, 60, 0.72);
+      border-color: var(--olive-bright);
+    }
+    .btn-t:active { transform: scale(0.96); }
+    .btn-t.active {
+      background: rgba(132, 169, 114, 0.28);
+      border-color: var(--olive-bright);
+      color: #dcfce7;
+    }
+    .btn-t.warn {
+      background: rgba(245, 158, 11, 0.24);
+      border-color: var(--amber);
+      color: #fde68a;
+    }
+    .btn-t.danger {
+      background: rgba(244, 63, 94, 0.25);
+      border-color: var(--danger);
+      color: #fecdd3;
+    }
+
+    /* Moldura do Modo Consola Operador (Tablet Tático) */
+    #tablet-overlay {
+      pointer-events: none;
+      position: fixed;
+      inset: 0;
+      z-index: 12;
+      opacity: 0;
+      transition: opacity 0.25s ease;
+      border: 14px solid rgba(10, 14, 12, 0.88);
+      border-radius: 26px;
+      box-shadow: inset 0 0 0 2px rgba(132, 169, 114, 0.45), inset 0 0 60px rgba(0, 0, 0, 0.55);
+    }
+    #tablet-overlay.active { opacity: 1; }
+
+    /* Joystick Virtual */
+    #joy-base {
+      position: fixed;
+      left: 18px;
+      bottom: 18px;
+      width: 118px;
+      height: 118px;
+      border-radius: 50%;
+      background: rgba(14, 21, 17, 0.75);
+      border: 2px solid rgba(132, 169, 114, 0.55);
+      z-index: 22;
+      touch-action: none;
+    }
+    #joy-knob {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: 46px;
+      height: 46px;
+      margin: -23px 0 0 -23px;
+      border-radius: 50%;
+      background: radial-gradient(circle at 35% 35%, #d9f99d, #4d7c0f 75%);
+      border: 2px solid #ecfccb;
+      pointer-events: none;
+      transform: translate(0px, 0px);
+    }
+
+    .drawer-collapsed {
+      transform: translateX(calc(100% + 18px));
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+  <div id="canvas-container"></div>
+  <div id="tablet-overlay"></div>
+
+  <!-- Barra Superior -->
+  <header class="fixed top-3 left-3 right-3 z-20 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+    <div class="hud-glass rounded-xl px-3.5 py-2 flex items-center gap-3 pointer-events-auto">
+      <span class="w-2.5 h-2.5 rounded-full bg-lime-400 animate-pulse"></span>
+      <div>
+        <div class="text-xs sm:text-sm font-extrabold tracking-wide text-white">
+          EXERCÍCIO FLORESTAL · UGV &amp; UAV
+        </div>
+        <div id="hud-unit-label" class="mono text-[10px] text-lime-300 uppercase">
+          UNIDADE ATIVA: UGV LAGARTAS
+        </div>
+      </div>
+    </div>
+
+    <div class="hud-glass rounded-xl px-3 py-1.5 flex flex-wrap items-center gap-2 pointer-events-auto">
+      <div class="mono text-[11px] mr-1">
+        <span class="text-slate-400">VEL:</span> <strong id="hud-speed" class="text-lime-300">0.0 km/h</strong>
+        <span class="text-slate-400 ml-2">ALT UAV:</span> <strong id="hud-uav-alt" class="text-sky-300">24 m</strong>
+      </div>
+      <button id="btn-toggle-panel" class="btn-t active">Painel</button>
+    </div>
+  </header>
+
+  <!-- Joystick Virtual (Esquerda Inferior) -->
+  <div id="joy-base" title="Controlo tátil UGV">
+    <div id="joy-knob"></div>
+  </div>
+
+  <!-- Painel Lateral Recolhível -->
+  <aside id="side-panel" class="fixed top-20 right-3 z-20 w-76 max-w-[calc(100vw-24px)] hud-glass rounded-2xl p-3.5 flex flex-col gap-3 transition-transform duration-200">
+    <div class="flex items-center justify-between border-b border-lime-400/25 pb-2">
+      <span class="mono text-[11px] font-extrabold text-lime-300 tracking-wider">CONSOLA TÁTICA</span>
+      <span id="hud-env-status" class="mono text-[10px] text-slate-300">NEVOEIRO: ON</span>
+    </div>
+
+    <!-- Seleção de Unidade Ativa -->
+    <div>
+      <div class="mono text-[10px] text-slate-400 mb-1">UNIDADE ATIVA</div>
+      <div class="grid grid-cols-2 gap-1.5">
+        <button data-unit="ugv-track" class="unit-btn btn-t active">UGV Lagartas</button>
+        <button data-unit="ugv-4x4" class="unit-btn btn-t">UGV 4×4</button>
+      </div>
+    </div>
+
+    <!-- Câmaras -->
+    <div>
+      <div class="mono text-[10px] text-slate-400 mb-1">CÂMARAS / VISTAS</div>
+      <div class="grid grid-cols-2 gap-1.5">
+        <button data-cam="drone" class="cam-btn btn-t">Aérea / Drone</button>
+        <button data-cam="ugv-track" class="cam-btn btn-t active">UGV Lagartas</button>
+        <button data-cam="ugv-4x4" class="cam-btn btn-t">UGV 4×4</button>
+        <button data-cam="uav" class="cam-btn btn-t">Drone UAV</button>
+        <button data-cam="console" class="cam-btn btn-t col-span-2">Consola Operador (Tablet)</button>
+      </div>
+    </div>
+
+    <!-- UAVs & Ambiente -->
+    <div class="grid grid-cols-2 gap-1.5">
+      <button id="btn-uav-mode" class="btn-t active">UAV: Órbita</button>
+      <button id="btn-fog" class="btn-t active">Nevoeiro: ON</button>
+      <button id="btn-rain" class="btn-t">Chuva: OFF</button>
+      <button id="btn-reset" class="btn-t">Reposicionar</button>
+    </div>
+
+    <!-- Efeitos Táticos -->
+    <div class="grid grid-cols-3 gap-1.5">
+      <button id="btn-smoke" class="btn-t">Fumo</button>
+      <button id="btn-flare" class="btn-t warn">Sinalizador</button>
+      <button id="btn-launch" class="btn-t danger">Lançar</button>
+    </div>
+
+    <!-- Telemetria e Ajuda -->
+    <div class="rounded-xl bg-black/45 border border-lime-400/20 p-2.5 mono text-[10px] space-y-1 text-slate-300">
+      <div class="flex justify-between"><span>COORD:</span><strong id="hud-coords" class="text-lime-200">0.0, 0.0</strong></div>
+      <div class="flex justify-between"><span>VTOL UAV:</span><strong id="hud-vtol" class="text-sky-300">PATRULHA</strong></div>
+      <div class="text-slate-400 pt-1 border-t border-white/10">
+        WASD / Setas: Conduzir · Rato: 360° · 1-5: Câmaras
+      </div>
+    </div>
+  </aside>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+    // -----------------------------
+    // 1. Cena, Câmara e Renderizador
+    // -----------------------------
+    const container = document.getElementById('canvas-container');
+    const scene = new THREE.Scene();
+    const fogColor = new THREE.Color(0x6e7d74);
+    scene.background = fogColor.clone();
+    scene.fog = new THREE.FogExp2(0x6e7d74, 0.011);
+
+    const camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.2, 320);
+    camera.position.set(10, 7, 13);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.6));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.04;
+    container.appendChild(renderer.domElement);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.06;
+    controls.maxPolarAngle = Math.PI * 0.49;
+    controls.minDistance = 2.5;
+    controls.maxDistance = 95;
+
+    // Iluminação nublada de floresta
+    const hemiLight = new THREE.HemisphereLight(0xb8c8be, 0x3b3528, 1.05);
+    scene.add(hemiLight);
+    const dirLight = new THREE.DirectionalLight(0xdce5dc, 1.25);
+    dirLight.position.set(35, 52, 24);
+    dirLight.castShadow = true;
+    dirLight.shadow.mapSize.set(1024, 1024);
+    const sd = 45;
+    dirLight.shadow.camera.left = -sd;
+    dirLight.shadow.camera.right = sd;
+    dirLight.shadow.camera.top = sd;
+    dirLight.shadow.camera.bottom = -sd;
+    scene.add(dirLight);
+
+    // -----------------------------
+    // 2. Terreno Florestal (Musgo + Trilhos de Areia)
+    // -----------------------------
+    function terrainHeight(x, z) {
+      const trackDist = Math.abs(x - Math.sin(z * 0.05) * 9);
+      const flat = THREE.MathUtils.smoothstep(trackDist, 3.2, 11);
+      const h =
+        Math.sin(x * 0.07) * Math.cos(z * 0.07) * 1.45 +
+        Math.cos(x * 0.14 + z * 0.11) * 0.45;
+      return h * flat;
+    }
+
+    const terrainGeo = new THREE.PlaneGeometry(240, 240, 96, 96);
+    terrainGeo.rotateX(-Math.PI / 2);
+    const pos = terrainGeo.attributes.position;
+    const cols = new Float32Array(pos.count * 3);
+    const cTmp = new THREE.Color();
+
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const z = pos.getZ(i);
+      pos.setY(i, terrainHeight(x, z));
+
+      const trackDist = Math.abs(x - Math.sin(z * 0.05) * 9);
+      if (trackDist < 3.4) {
+        cTmp.setHex(0x8c775a); // Trilho arenoso
+      } else if (trackDist < 6.2) {
+        cTmp.setHex(0x665c45); // Terra/agulhas de pinheiro
+      } else {
+        cTmp.setHex(0x49593b); // Musgo florestal
+      }
+      cols[i * 3] = cTmp.r;
+      cols[i * 3 + 1] = cTmp.g;
+      cols[i * 3 + 2] = cTmp.b;
+    }
+    terrainGeo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+    terrainGeo.computeVertexNormals();
+
+    const terrain = new THREE.Mesh(
+      terrainGeo,
+      new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.94, metalness: 0.03 })
+    );
+    terrain.receiveShadow = true;
+    scene.add(terrain);
+
+    // Pinheiros da floresta (InstancedMesh para alto desempenho)
+    const trunkGeo = new THREE.CylinderGeometry(0.24, 0.38, 6.5, 7);
+    trunkGeo.translate(0, 3.25, 0);
+    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x4b382a, roughness: 0.95 });
+
+    const crownGeo = new THREE.ConeGeometry(2.4, 7.5, 7);
+    crownGeo.translate(0, 8.8, 0);
+    const crownMat = new THREE.MeshStandardMaterial({ color: 0x2b432c, roughness: 0.92 });
+
+    const treeCount = 150;
+    const trunksInst = new THREE.InstancedMesh(trunkGeo, trunkMat, treeCount);
+    const crownsInst = new THREE.InstancedMesh(crownGeo, crownMat, treeCount);
+    trunksInst.castShadow = true;
+    crownsInst.castShadow = true;
+
+    const dummy = new THREE.Object3D();
+    let placed = 0;
+    for (let attempt = 0; attempt < 500 && placed < treeCount; attempt++) {
+      const tx = (Math.random() - 0.5) * 170;
+      const tz = (Math.random() - 0.5) * 170;
+      const trackCenter = Math.sin(tz * 0.05) * 9;
+      if (Math.abs(tx - trackCenter) < 6.5) continue;
+      if (Math.hypot(tx, tz) < 12) continue;
+
+      const s = 0.75 + Math.random() * 0.85;
+      dummy.position.set(tx, terrainHeight(tx, tz), tz);
+      dummy.rotation.y = Math.random() * Math.PI * 2;
+      dummy.scale.set(s, s * (0.9 + Math.random() * 0.4), s);
+      dummy.updateMatrix();
+      trunksInst.setMatrixAt(placed, dummy.matrix);
+      crownsInst.setMatrixAt(placed, dummy.matrix);
+      placed++;
+    }
+    scene.add(trunksInst, crownsInst);
+
+    // -----------------------------
+    // 3. UGV Lagartas (Verde-Oliva)
+    // -----------------------------
+    const oliveMat = new THREE.MeshStandardMaterial({ color: 0x3d4d32, roughness: 0.72, metalness: 0.22 });
+    const darkMetalMat = new THREE.MeshStandardMaterial({ color: 0x1b201d, roughness: 0.78, metalness: 0.45 });
+    const sensorMat = new THREE.MeshStandardMaterial({ color: 0x111518, roughness: 0.3, metalness: 0.7 });
+
+    const ugvTrack = new THREE.Group();
+    scene.add(ugvTrack);
+
+    const trackBody = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.72, 2.7), oliveMat);
+    trackBody.position.y = 0.82;
+    trackBody.castShadow = true;
+    ugvTrack.add(trackBody);
+
+    // Lagartas laterais
+    [-1.02, 1.02].forEach((lx) => {
+      const belt = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.65, 2.95), darkMetalMat);
+      belt.position.set(lx, 0.42, 0);
+      belt.castShadow = true;
+      ugvTrack.add(belt);
+    });
+
+    // Torreta de sensores EO/IR
+    const turret = new THREE.Group();
+    turret.position.set(0, 1.38, 0.45);
+    const turretHead = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.36, 0.48, 12), sensorMat);
+    turretHead.castShadow = true;
+    const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.15, 12), new THREE.MeshBasicMaterial({ color: 0x38bdf8 }));
+    lens.rotation.x = Math.PI / 2;
+    lens.position.set(0, 0.04, 0.34);
+    turret.add(turretHead, lens);
+    ugvTrack.add(turret);
+
+    // Mastro e rack traseiro de carga
+    const mastTrack = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 1.65, 8), darkMetalMat);
+    mastTrack.position.set(-0.55, 1.95, -0.65);
+    const antenna = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.9, 6), sensorMat);
+    antenna.position.set(-0.55, 3.15, -0.65);
+    const rackL = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.88, 0.62), oliveMat);
+    rackL.position.set(-0.62, 1.48, -1.35);
+    const rackR = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.88, 0.62), oliveMat);
+    rackR.position.set(0.62, 1.48, -1.35);
+    ugvTrack.add(mastTrack, antenna, rackL, rackR);
+
+    // -----------------------------
+    // 4. UGV 4×4 com Estrutura de Lançamento Traseira
+    // -----------------------------
+    const ugv4x4 = new THREE.Group();
+    ugv4x4.position.set(5.5, 0, -5.5);
+    scene.add(ugv4x4);
+
+    const chassis4x4 = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.68, 3.1), oliveMat);
+    chassis4x4.position.y = 0.96;
+    chassis4x4.castShadow = true;
+    ugv4x4.add(chassis4x4);
+
+    const wheels4x4 = [];
+    const wGeo = new THREE.CylinderGeometry(0.52, 0.52, 0.44, 16);
+    wGeo.rotateZ(Math.PI / 2);
+    [[1.08, 1.15], [-1.08, 1.15], [1.08, -1.15], [-1.08, -1.15]].forEach(([wx, wz]) => {
+      const w = new THREE.Mesh(wGeo, darkMetalMat);
+      w.position.set(wx, 0.52, wz);
+      w.castShadow = true;
+      ugv4x4.add(w);
+      wheels4x4.push(w);
+    });
+
+    // Mastro sensor com tripé
+    const mast4x4 = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 2.35, 8), darkMetalMat);
+    mast4x4.position.set(0, 2.25, 0.35);
+    const cam4x4 = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.34, 0.42), sensorMat);
+    cam4x4.position.set(0, 3.45, 0.35);
+    ugv4x4.add(mast4x4, cam4x4);
+
+    // Estrutura traseira de lançamento
+    const launcherFrame = new THREE.Group();
+    launcherFrame.position.set(0, 1.45, -1.15);
+    const postL = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.55, 0.14), oliveMat);
+    postL.position.set(-0.68, 0.75, 0);
+    const postR = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.55, 0.14), oliveMat);
+    postR.position.set(0.68, 0.75, 0);
+    const crossTop = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.14, 0.14), oliveMat);
+    crossTop.position.set(0, 1.52, 0);
+    const canister = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 1.45, 10), darkMetalMat);
+    canister.rotation.x = Math.PI / 2;
+    canister.position.set(0, 0.95, -0.15);
+    launcherFrame.add(postL, postR, crossTop, canister);
+    ugv4x4.add(launcherFrame);
+
+    // -----------------------------
+    // 5. UAV Quadricóptero & VTOL Asa Fixa
+    // -----------------------------
+    const quadUav = new THREE.Group();
+    scene.add(quadUav);
+    const quadBody = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.32, 1.15), sensorMat);
+    quadUav.add(quadBody);
+    const rotors = [];
+    [[0.85, 0.85], [-0.85, 0.85], [0.85, -0.85], [-0.85, -0.85]].forEach(([rx, rz]) => {
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.08, 1.25), darkMetalMat);
+      arm.position.set(rx * 0.5, 0, rz * 0.5);
+      arm.rotation.y = Math.atan2(rx, rz);
+      const blade = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.03, 0.11), new THREE.MeshBasicMaterial({ color: 0xe2e8f0 }));
+      blade.position.set(rx, 0.18, rz);
+      quadUav.add(arm, blade);
+      rotors.push(blade);
+    });
+
+    const vtolUav = new THREE.Group();
+    scene.add(vtolUav);
+    const fuselage = new THREE.Mesh(new THREE.ConeGeometry(0.42, 3.2, 8), new THREE.MeshStandardMaterial({ color: 0xd8dee4, roughness: 0.45 }));
+    fuselage.rotation.x = Math.PI / 2;
+    const wing = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.12, 0.95), new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.5 }));
+    wing.position.set(0, 0.06, 0.25);
+    const tail = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.1, 0.55), new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.6 }));
+    tail.position.set(0, 0.25, -1.35);
+    vtolUav.add(fuselage, wing, tail);
+
+    // -----------------------------
+    // 6. Chuva e Efeitos Táticos (Fumo / Sinalizador / Lançamento)
+    // -----------------------------
+    const rainCount = 650;
+    const rainPos = new Float32Array(rainCount * 3);
+    for (let i = 0; i < rainCount; i++) {
+      rainPos[i * 3] = (Math.random() - 0.5) * 90;
+      rainPos[i * 3 + 1] = Math.random() * 35;
+      rainPos[i * 3 + 2] = (Math.random() - 0.5) * 90;
+    }
+    const rainGeo = new THREE.BufferGeometry();
+    rainGeo.setAttribute('position', new THREE.BufferAttribute(rainPos, 3));
+    const rainPoints = new THREE.Points(rainGeo, new THREE.PointsMaterial({ color: 0xcbd5e1, size: 0.16, transparent: true, opacity: 0.55 }));
+    rainPoints.visible = false;
+    scene.add(rainPoints);
+
+    const effects = [];
+    function spawnSmokeBurst(origin) {
+      for (let i = 0; i < 16; i++) {
+        const m = new THREE.Mesh(
+          new THREE.SphereGeometry(0.45 + Math.random() * 0.4, 8, 8),
+          new THREE.MeshBasicMaterial({ color: 0xd6d3d1, transparent: true, opacity: 0.65 })
+        );
+        m.position.copy(origin).add(new THREE.Vector3((Math.random() - 0.5) * 1.4, 0.4, (Math.random() - 0.5) * 1.4));
+        scene.add(m);
+        effects.push({
+          type: 'smoke',
+          mesh: m,
+          vel: new THREE.Vector3((Math.random() - 0.5) * 1.6, 2.2 + Math.random() * 1.8, (Math.random() - 0.5) * 1.6),
+          life: 0,
+          maxLife: 3.4
+        });
+      }
+    }
+
+    function spawnFlare(origin) {
+      const m = new THREE.Mesh(new THREE.SphereGeometry(0.24, 10, 10), new THREE.MeshBasicMaterial({ color: 0xff5a1f }));
+      m.position.copy(origin).add(new THREE.Vector3(0, 1.2, 0));
+      const light = new THREE.PointLight(0xff5a1f, 18, 26);
+      m.add(light);
+      scene.add(m);
+      effects.push({
+        type: 'flare',
+        mesh: m,
+        vel: new THREE.Vector3((Math.random() - 0.5) * 2.5, 11.5, (Math.random() - 0.5) * 2.5),
+        life: 0,
+        maxLife: 4.5
+      });
+    }
+
+    function spawnLaunch(origin, yaw) {
+      const rocket = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 1.8, 8), new THREE.MeshBasicMaterial({ color: 0xfef08a }));
+      rocket.rotation.x = Math.PI / 2;
+      rocket.position.copy(origin).add(new THREE.Vector3(0, 2.1, 0));
+      rocket.rotation.y = yaw;
+      scene.add(rocket);
+      effects.push({
+        type: 'rocket',
+        mesh: rocket,
+        vel: new THREE.Vector3(Math.sin(yaw) * 28, 8.5, Math.cos(yaw) * 28),
+        life: 0,
+        maxLife: 2.2
+      });
+    }
+
+    // -----------------------------
+    // 7. Estado, Controlos & Câmaras
+    // -----------------------------
+    const state = {
+      activeUnit: 'ugv-track',
+      camMode: 'ugv-track',
+      uavOrbit: true,
+      fogOn: true,
+      rainOn: false,
+      time: 0,
+      units: {
+        'ugv-track': { x: 0, z: 0, yaw: 0, speed: 0 },
+        'ugv-4x4': { x: 5.5, z: -5.5, yaw: 0.4, speed: 0 }
+      },
+      keys: new Set(),
+      joy: { x: 0, y: 0, active: false, pointerId: null }
+    };
+
+    const $ = (id) => document.getElementById(id);
+
+    function setActiveUnit(unitId) {
+      state.activeUnit = unitId;
+      document.querySelectorAll('.unit-btn').forEach((b) => b.classList.toggle('active', b.dataset.unit === unitId));
+      $('hud-unit-label').textContent = `UNIDADE ATIVA: ${unitId === 'ugv-track' ? 'UGV LAGARTAS' : 'UGV 4×4'}`;
+    }
+
+    function setCameraMode(mode) {
+      state.camMode = mode;
+      document.querySelectorAll('.cam-btn').forEach((b) => b.classList.toggle('active', b.dataset.cam === mode));
+      $('tablet-overlay').classList.toggle('active', mode === 'console');
+    }
+
+    document.querySelectorAll('.unit-btn').forEach((b) => b.addEventListener('click', () => setActiveUnit(b.dataset.unit)));
+    document.querySelectorAll('.cam-btn').forEach((b) => b.addEventListener('click', () => setCameraMode(b.dataset.cam)));
+
+    $('btn-toggle-panel').addEventListener('click', () => $('side-panel').classList.toggle('drawer-collapsed'));
+    $('btn-uav-mode').addEventListener('click', (e) => {
+      state.uavOrbit = !state.uavOrbit;
+      e.currentTarget.textContent = state.uavOrbit ? 'UAV: Órbita' : 'UAV: Pairar';
+      e.currentTarget.classList.toggle('active', state.uavOrbit);
+      $('hud-vtol').textContent = state.uavOrbit ? 'PATRULHA' : 'HOVER';
+    });
+    $('btn-fog').addEventListener('click', (e) => {
+      state.fogOn = !state.fogOn;
+      scene.fog = state.fogOn ? new THREE.FogExp2(0x6e7d74, 0.011) : null;
+      e.currentTarget.textContent = `Nevoeiro: ${state.fogOn ? 'ON' : 'OFF'}`;
+      e.currentTarget.classList.toggle('active', state.fogOn);
+      $('hud-env-status').textContent = `NEVOEIRO: ${state.fogOn ? 'ON' : 'OFF'}`;
+    });
+    $('btn-rain').addEventListener('click', (e) => {
+      state.rainOn = !state.rainOn;
+      rainPoints.visible = state.rainOn;
+      e.currentTarget.textContent = `Chuva: ${state.rainOn ? 'ON' : 'OFF'}`;
+      e.currentTarget.classList.toggle('active', state.rainOn);
+    });
+    $('btn-reset').addEventListener('click', () => {
+      state.units['ugv-track'] = { x: 0, z: 0, yaw: 0, speed: 0 };
+      state.units['ugv-4x4'] = { x: 5.5, z: -5.5, yaw: 0.4, speed: 0 };
+    });
+
+    function getActiveGroupAndState() {
+      return {
+        group: state.activeUnit === 'ugv-track' ? ugvTrack : ugv4x4,
+        st: state.units[state.activeUnit]
+      };
+    }
+
+    $('btn-smoke').addEventListener('click', () => {
+      const { group } = getActiveGroupAndState();
+      spawnSmokeBurst(group.position);
+    });
+    $('btn-flare').addEventListener('click', () => {
+      const { group } = getActiveGroupAndState();
+      spawnFlare(group.position);
+    });
+    $('btn-launch').addEventListener('click', () => {
+      const { group, st } = getActiveGroupAndState();
+      spawnLaunch(group.position, st.yaw);
+    });
+
+    // Joystick tátil
+    const joyBase = $('joy-base');
+    const joyKnob = $('joy-knob');
+    function updateJoy(dx, dy) {
+      const maxR = 36;
+      const dist = Math.hypot(dx, dy);
+      if (dist > maxR) { dx = (dx / dist) * maxR; dy = (dy / dist) * maxR; }
+      joyKnob.style.transform = `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px)`;
+      state.joy.x = dx / maxR;
+      state.joy.y = dy / maxR;
+    }
+    joyBase.addEventListener('pointerdown', (e) => {
+      state.joy.active = true;
+      state.joy.pointerId = e.pointerId;
+      try { joyBase.setPointerCapture(e.pointerId); } catch (_) {}
+      const r = joyBase.getBoundingClientRect();
+      updateJoy(e.clientX - (r.left + r.width / 2), e.clientY - (r.top + r.height / 2));
+    });
+    joyBase.addEventListener('pointermove', (e) => {
+      if (!state.joy.active || e.pointerId !== state.joy.pointerId) return;
+      const r = joyBase.getBoundingClientRect();
+      updateJoy(e.clientX - (r.left + r.width / 2), e.clientY - (r.top + r.height / 2));
+    });
+    const resetJoy = () => { state.joy.active = false; state.joy.pointerId = null; updateJoy(0, 0); };
+    joyBase.addEventListener('pointerup', resetJoy);
+    joyBase.addEventListener('pointercancel', resetJoy);
+    joyBase.addEventListener('lostpointercapture', resetJoy);
+
+    // Teclado
+    window.addEventListener('keydown', (e) => {
+      state.keys.add(e.code);
+      if (e.code === 'Digit1') setCameraMode('drone');
+      if (e.code === 'Digit2') setCameraMode('ugv-track');
+      if (e.code === 'Digit3') setCameraMode('ugv-4x4');
+      if (e.code === 'Digit4') setCameraMode('uav');
+      if (e.code === 'Digit5') setCameraMode('console');
+    });
+    window.addEventListener('keyup', (e) => state.keys.delete(e.code));
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    // -----------------------------
+    // 8. Loop Principal
+    // -----------------------------
+    let lastTime = performance.now();
+    const camTargetPos = new THREE.Vector3();
+    const camTargetLook = new THREE.Vector3();
+
+    function animate(now) {
+      requestAnimationFrame(animate);
+      const dt = Math.min(Math.max((now - lastTime) / 1000, 0.001), 0.05);
+      lastTime = now;
+      state.time += dt;
+
+      // Condução da unidade ativa
+      let throttle = 0;
+      let steer = 0;
+      if (state.keys.has('KeyW') || state.keys.has('ArrowUp')) throttle += 1;
+      if (state.keys.has('KeyS') || state.keys.has('ArrowDown')) throttle -= 1;
+      if (state.keys.has('KeyA') || state.keys.has('ArrowLeft')) steer += 1;
+      if (state.keys.has('KeyD') || state.keys.has('ArrowRight')) steer -= 1;
+      if (state.joy.active) {
+        throttle = -state.joy.y;
+        steer = -state.joy.x;
+      }
+
+      const activeSt = state.units[state.activeUnit];
+      activeSt.speed = THREE.MathUtils.lerp(activeSt.speed, throttle * 8.5, dt * 3.5);
+      activeSt.yaw += steer * THREE.MathUtils.clamp(activeSt.speed / 4, -1, 1) * dt * 2.2;
+      activeSt.x = THREE.MathUtils.clamp(activeSt.x + Math.sin(activeSt.yaw) * activeSt.speed * dt, -75, 75);
+      activeSt.z = THREE.MathUtils.clamp(activeSt.z + Math.cos(activeSt.yaw) * activeSt.speed * dt, -75, 75);
+
+      // Posicionar UGVs no terreno
+      const tSt = state.units['ugv-track'];
+      ugvTrack.position.set(tSt.x, terrainHeight(tSt.x, tSt.z), tSt.z);
+      ugvTrack.rotation.y = tSt.yaw;
+      turret.rotation.y = Math.sin(state.time * 0.9) * 0.55;
+
+      const fSt = state.units['ugv-4x4'];
+      ugv4x4.position.set(fSt.x, terrainHeight(fSt.x, fSt.z), fSt.z);
+      ugv4x4.rotation.y = fSt.yaw;
+      wheels4x4.forEach((w) => { w.rotation.x += (fSt.speed * dt) / 0.52; });
+
+      // Quadricóptero UAV
+      const orbitR = state.uavOrbit ? 14 : 3.5;
+      const orbitSpeed = state.uavOrbit ? 0.35 : 0.1;
+      quadUav.position.set(
+        tSt.x + Math.cos(state.time * orbitSpeed) * orbitR,
+        14.5 + Math.sin(state.time * 1.8) * 0.8,
+        tSt.z + Math.sin(state.time * orbitSpeed) * orbitR
+      );
+      quadUav.lookAt(tSt.x, 1.2, tSt.z);
+      rotors.forEach((r) => { r.rotation.y += dt * 38; });
+
+      // VTOL Asa Fixa
+      const vAngle = state.time * 0.22;
+      const vRadius = 38;
+      vtolUav.position.set(Math.cos(vAngle) * vRadius, 24 + Math.sin(state.time * 0.9) * 1.5, Math.sin(vAngle) * vRadius);
+      vtolUav.rotation.y = -vAngle;
+      vtolUav.rotation.z = -0.22;
+
+      // Chuva
+      if (state.rainOn) {
+        const rp = rainGeo.attributes.position;
+        for (let i = 0; i < rainCount; i++) {
+          let y = rp.getY(i) - 26 * dt;
+          if (y < 0) y = 32;
+          rp.setY(i, y);
+        }
+        rp.needsUpdate = true;
+        rainPoints.position.set(tSt.x, 0, tSt.z);
+      }
+
+      // Efeitos
+      for (let i = effects.length - 1; i >= 0; i--) {
+        const ef = effects[i];
+        ef.life += dt;
+        if (ef.life >= ef.maxLife) {
+          scene.remove(ef.mesh);
+          effects.splice(i, 1);
+          continue;
+        }
+        ef.mesh.position.addScaledVector(ef.vel, dt);
+        if (ef.type === 'smoke') {
+          ef.mesh.scale.addScalar(dt * 1.15);
+          ef.mesh.material.opacity = Math.max(0, 0.65 * (1 - ef.life / ef.maxLife));
+        } else if (ef.type === 'flare') {
+          ef.vel.y -= 3.2 * dt;
+        }
+      }
+
+      // Câmaras
+      if (state.camMode === 'drone') {
+        camTargetPos.set(tSt.x, 38, tSt.z + 10);
+        camTargetLook.set(tSt.x, 0, tSt.z);
+        camera.position.lerp(camTargetPos, Math.min(1, dt * 4));
+        controls.target.lerp(camTargetLook, Math.min(1, dt * 5));
+      } else if (state.camMode === 'ugv-track') {
+        camTargetPos.set(tSt.x - Math.sin(tSt.yaw) * 7.5, terrainHeight(tSt.x, tSt.z) + 4.2, tSt.z - Math.cos(tSt.yaw) * 7.5);
+        camTargetLook.set(tSt.x + Math.sin(tSt.yaw) * 4, terrainHeight(tSt.x, tSt.z) + 1.4, tSt.z + Math.cos(tSt.yaw) * 4);
+        camera.position.lerp(camTargetPos, Math.min(1, dt * 5));
+        controls.target.lerp(camTargetLook, Math.min(1, dt * 6));
+      } else if (state.camMode === 'ugv-4x4') {
+        camTargetPos.set(fSt.x - Math.sin(fSt.yaw) * 7.5, terrainHeight(fSt.x, fSt.z) + 4.2, fSt.z - Math.cos(fSt.yaw) * 7.5);
+        camTargetLook.set(fSt.x + Math.sin(fSt.yaw) * 4, terrainHeight(fSt.x, fSt.z) + 1.4, fSt.z + Math.cos(fSt.yaw) * 4);
+        camera.position.lerp(camTargetPos, Math.min(1, dt * 5));
+        controls.target.lerp(camTargetLook, Math.min(1, dt * 6));
+      } else if (state.camMode === 'uav') {
+        camTargetPos.copy(quadUav.position).add(new THREE.Vector3(0, 1.4, -2.5));
+        camTargetLook.set(tSt.x, 1.2, tSt.z);
+        camera.position.lerp(camTargetPos, Math.min(1, dt * 6));
+        controls.target.lerp(camTargetLook, Math.min(1, dt * 6));
+      } else if (state.camMode === 'console') {
+        camTargetPos.set(tSt.x + 5.2, terrainHeight(tSt.x, tSt.z) + 3.2, tSt.z + 5.2);
+        camTargetLook.set(tSt.x, terrainHeight(tSt.x, tSt.z) + 1.2, tSt.z);
+        camera.position.lerp(camTargetPos, Math.min(1, dt * 4));
+        controls.target.lerp(camTargetLook, Math.min(1, dt * 5));
+      }
+
+      controls.update();
+
+      // HUD
+      $('hud-speed').textContent = `${(Math.abs(activeSt.speed) * 3.6).toFixed(1)} km/h`;
+      $('hud-uav-alt').textContent = `${Math.max(1, Math.round(quadUav.position.y))} m`;
+      $('hud-coords').textContent = `${activeSt.x.toFixed(1)}, ${activeSt.z.toFixed(1)}`;
+
+      renderer.render(scene, camera);
+    }
+
+    requestAnimationFrame(animate);
+  </script>
+</body>
+</html>

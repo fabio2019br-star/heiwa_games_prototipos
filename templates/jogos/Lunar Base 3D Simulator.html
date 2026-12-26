@@ -1,0 +1,1106 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>LUNAR BASE // Living Systems 3D</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts: JetBrains Mono & Inter for telemetry aesthetic -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+    <!-- Three.js & OrbitControls -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+
+    <style>
+        * { box-sizing: border-box; }
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #020305;
+            font-family: 'Inter', sans-serif;
+            color: #e2e8f0;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        .font-mono-tech {
+            font-family: 'JetBrains Mono', monospace;
+        }
+        #canvas-container {
+            position: fixed;
+            inset: 0;
+            width: 100vw;
+            height: 100vh;
+            z-index: 1;
+        }
+        /* Subtle CRT/camera vignette */
+        .cam-vignette {
+            position: fixed;
+            inset: 0;
+            pointer-events: none;
+            z-index: 2;
+            background: radial-gradient(circle at 50% 50%, transparent 55%, rgba(0, 0, 0, 0.55) 100%);
+        }
+        /* Crosshair / viewfinder corners */
+        .viewfinder-corner {
+            position: fixed;
+            width: 20px;
+            height: 20px;
+            border-color: rgba(255, 255, 255, 0.25);
+            pointer-events: none;
+            z-index: 3;
+        }
+        .glass-panel {
+            background: rgba(8, 12, 18, 0.62);
+            backdrop-filter: blur(10px);
+            -webkit-backdrop-filter: blur(10px);
+            border: 1px solid rgba(255, 255, 255, 0.12);
+        }
+        .hud-btn {
+            transition: all 0.15s ease;
+        }
+        .hud-btn:hover {
+            background: rgba(255, 255, 255, 0.14);
+            border-color: rgba(255, 255, 255, 0.35);
+        }
+        .hud-btn.active {
+            background: rgba(234, 179, 8, 0.22);
+            border-color: rgba(250, 204, 21, 0.85);
+            color: #fef08a;
+        }
+        @keyframes pulseRec {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.25; }
+        }
+        .rec-dot {
+            animation: pulseRec 1.8s infinite;
+        }
+        /* Custom scrollbar for small screens */
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    </style>
+</head>
+<body>
+
+    <!-- 3D Viewport -->
+    <div id="canvas-container"></div>
+    <div class="cam-vignette"></div>
+
+    <!-- Viewfinder Corners -->
+    <div class="viewfinder-corner top-3 left-3 border-t-2 border-l-2"></div>
+    <div class="viewfinder-corner top-3 right-3 border-t-2 border-r-2"></div>
+    <div class="viewfinder-corner bottom-3 left-3 border-b-2 border-l-2"></div>
+    <div class="viewfinder-corner bottom-3 right-3 border-b-2 border-r-2"></div>
+
+    <!-- TOP-LEFT: Minimalist Mission Logo -->
+    <header class="fixed top-5 left-5 z-10 pointer-events-none flex flex-col gap-1">
+        <div class="flex items-center gap-2.5">
+            <div class="w-2.5 h-2.5 rounded-full bg-red-500 rec-dot shadow-[0_0_8px_#ef4444]"></div>
+            <span class="font-mono-tech text-[10px] tracking-[0.28em] text-slate-300 uppercase">ESA / POLSA // FEED AO VIVO</span>
+        </div>
+        <h1 class="text-xl sm:text-2xl font-extrabold tracking-[0.22em] text-white leading-none drop-shadow">
+            LUNAR BASE
+        </h1>
+        <p class="font-mono-tech text-[11px] sm:text-xs tracking-[0.32em] text-amber-300/90 uppercase">
+            LIVING SYSTEMS
+        </p>
+    </header>
+
+    <!-- TOP-RIGHT: Collapsible Control Panel -->
+    <aside class="fixed top-5 right-5 z-20 flex flex-col items-end gap-2 max-w-[90vw]">
+        <button onclick="togglePanel()" class="glass-panel hud-btn px-3 py-1.5 rounded-lg text-[11px] font-mono-tech tracking-wider text-slate-200 flex items-center gap-2">
+            <span>CONTROLE</span>
+            <span id="panelToggleIcon">▼</span>
+        </button>
+
+        <div id="controlPanel" class="glass-panel rounded-xl p-3 flex flex-col gap-3 w-[250px] sm:w-[270px] shadow-2xl">
+            <!-- Câmeras -->
+            <div>
+                <div class="font-mono-tech text-[10px] text-slate-400 tracking-widest uppercase mb-1.5">Câmeras</div>
+                <div class="grid grid-cols-2 gap-1.5">
+                    <button onclick="setCameraMode('free')" id="cam-free" class="hud-btn active text-[11px] font-mono-tech py-1.5 px-2 rounded border border-white/10 text-left truncate">Livre (Órbita)</button>
+                    <button onclick="setCameraMode('base')" id="cam-base" class="hud-btn text-[11px] font-mono-tech py-1.5 px-2 rounded border border-white/10 text-left truncate">CAM 01 Base</button>
+                    <button onclick="setCameraMode('follow')" id="cam-follow" class="hud-btn text-[11px] font-mono-tech py-1.5 px-2 rounded border border-white/10 text-left truncate">CAM 02 Seguir</button>
+                    <button onclick="setCameraMode('printer')" id="cam-printer" class="hud-btn text-[11px] font-mono-tech py-1.5 px-2 rounded border border-white/10 text-left truncate">CAM 03 Impressora</button>
+                    <button onclick="setCameraMode('solar')" id="cam-solar" class="hud-btn col-span-2 text-[11px] font-mono-tech py-1.5 px-2 rounded border border-white/10 text-left truncate">CAM 04 Painéis Solares</button>
+                </div>
+            </div>
+
+            <!-- Velocidade da Simulação -->
+            <div>
+                <div class="font-mono-tech text-[10px] text-slate-400 tracking-widest uppercase mb-1.5">Velocidade</div>
+                <div class="grid grid-cols-4 gap-1">
+                    <button onclick="setSpeed(0)" id="spd-0" class="hud-btn text-[11px] font-mono-tech py-1 rounded border border-white/10">Pausar</button>
+                    <button onclick="setSpeed(1)" id="spd-1" class="hud-btn active text-[11px] font-mono-tech py-1 rounded border border-white/10">1x</button>
+                    <button onclick="setSpeed(2)" id="spd-2" class="hud-btn text-[11px] font-mono-tech py-1 rounded border border-white/10">2x</button>
+                    <button onclick="setSpeed(4)" id="spd-4" class="hud-btn text-[11px] font-mono-tech py-1 rounded border border-white/10">4x</button>
+                </div>
+            </div>
+
+            <!-- Ações da Frota -->
+            <div class="flex flex-col gap-1.5 pt-1 border-t border-white/10">
+                <button onclick="spawnExtraRobot()" class="hud-btn w-full text-[11px] font-mono-tech py-1.5 px-2.5 rounded border border-amber-400/40 text-amber-200 bg-amber-500/10 flex items-center justify-between">
+                    <span>+ Novo Robô</span>
+                    <span class="text-[10px] opacity-80">BIP</span>
+                </button>
+                <button onclick="forceSolarChargeAll()" class="hud-btn w-full text-[11px] font-mono-tech py-1.5 px-2.5 rounded border border-sky-400/40 text-sky-200 bg-sky-500/10 flex items-center justify-between">
+                    <span>Recarregar Frota (Solar)</span>
+                    <span>⚡</span>
+                </button>
+                <button onclick="resetBase()" class="hud-btn w-full text-[11px] font-mono-tech py-1.5 px-2.5 rounded border border-rose-400/30 text-rose-200 bg-rose-500/10 flex items-center justify-between">
+                    <span>Reiniciar Base</span>
+                    <span>↺</span>
+                </button>
+            </div>
+        </div>
+    </aside>
+
+    <!-- BOTTOM-LEFT: Active Camera & Selected Robot Telemetry -->
+    <footer class="fixed bottom-5 left-5 z-10 pointer-events-auto flex flex-col gap-1.5">
+        <div class="flex items-center gap-2">
+            <span id="hudCamLabel" class="font-mono-tech text-xs font-bold tracking-widest text-white bg-white/10 px-2 py-0.5 rounded border border-white/20">CAM 01</span>
+            <button onclick="cycleSelectedRobot()" title="Trocar robô monitorado" class="font-mono-tech text-xs font-bold tracking-widest text-amber-300 hover:text-amber-200 bg-amber-500/15 px-2 py-0.5 rounded border border-amber-400/40 transition">
+                <span id="hudRobotId">BIP 07</span> ▸
+            </button>
+        </div>
+        <div class="glass-panel rounded-lg px-3 py-2 flex items-center gap-3 min-w-[215px]">
+            <div class="flex flex-col">
+                <span class="font-mono-tech text-[9px] text-slate-400 uppercase tracking-widest">Status Operacional</span>
+                <span id="hudRobotState" class="font-mono-tech text-xs font-bold text-cyan-300">CONSTRUINDO</span>
+            </div>
+            <div class="h-6 w-px bg-white/15"></div>
+            <div class="flex flex-col flex-1">
+                <div class="flex justify-between font-mono-tech text-[9px] text-slate-400 mb-0.5">
+                    <span>BATERIA</span>
+                    <span id="hudRobotBat" class="text-white">88%</span>
+                </div>
+                <div class="w-full h-1.5 bg-white/15 rounded-full overflow-hidden">
+                    <div id="hudRobotBatBar" class="h-full bg-cyan-400 rounded-full transition-all duration-300" style="width: 88%"></div>
+                </div>
+            </div>
+        </div>
+    </footer>
+
+    <!-- BOTTOM-RIGHT: Lunar Standard Time & Live Metrics -->
+    <footer class="fixed bottom-5 right-5 z-10 pointer-events-none flex flex-col items-end gap-1.5 text-right">
+        <div class="font-mono-tech text-[10px] tracking-[0.22em] text-slate-400 uppercase">
+            LUNAR STANDARD TIME
+        </div>
+        <div id="hudLunarTime" class="font-mono-tech text-sm sm:text-base font-bold tracking-widest text-white drop-shadow">
+            72-03-08 ▾ 14:32:01
+        </div>
+        <div class="glass-panel rounded-lg px-3 py-1.5 flex items-center gap-3 sm:gap-4 mt-0.5">
+            <div class="flex flex-col items-end">
+                <span class="font-mono-tech text-[9px] text-slate-400 uppercase">Blocos</span>
+                <span id="metricBlocks" class="font-mono-tech text-xs sm:text-sm font-bold text-white">0 / 28</span>
+            </div>
+            <div class="h-6 w-px bg-white/15"></div>
+            <div class="flex flex-col items-end">
+                <span class="font-mono-tech text-[9px] text-slate-400 uppercase">Frota</span>
+                <span id="metricFleet" class="font-mono-tech text-xs sm:text-sm font-bold text-amber-300">5</span>
+            </div>
+            <div class="h-6 w-px bg-white/15"></div>
+            <div class="flex flex-col items-end">
+                <span class="font-mono-tech text-[9px] text-slate-400 uppercase">Energia</span>
+                <span id="metricEnergy" class="font-mono-tech text-xs sm:text-sm font-bold text-cyan-300">92%</span>
+            </div>
+        </div>
+    </footer>
+
+    <script>
+        // ============================================================
+        // 1. GLOBAL STATE & CONFIGURATION
+        // ============================================================
+        let scene, camera, renderer, controls;
+        let simSpeed = 1;
+        let cameraMode = 'free'; // 'free', 'base', 'follow', 'printer', 'solar'
+        let clock = new THREE.Clock();
+        let lunarSeconds = 14 * 3600 + 32 * 60 + 1;
+
+        const robots = [];
+        let selectedRobotIndex = 1; // Defaults to BIP 07
+        let nextRobotNum = 16;
+
+        // Fabrication Gantry & Stockpile
+        let printerHeadGroup;
+        let printProgress = 0;
+        let pickupPadBlocks = [];
+        const PICKUP_POS = new THREE.Vector3(-12.5, 0.55, -2.5);
+
+        // Foundation Base Grid (interlocking sintered regolith I-beams)
+        let baseSlots = [];
+        let placedBlocksGroup = new THREE.Group();
+        let ghostSlotsGroup = new THREE.Group();
+
+        // Solar Charging Pad Positions (aligned facing the low sun)
+        const SOLAR_SPOTS = [];
+        for (let i = 0; i < 8; i++) {
+            SOLAR_SPOTS.push(new THREE.Vector3(11.5 + (i % 4) * 3.1, 0, -5.5 + Math.floor(i / 4) * 4.5));
+        }
+
+        // Procedural Regolith Texture
+        function createRegolithTexture(contrast = 1) {
+            const canvas = document.createElement('canvas');
+            canvas.width = 512;
+            canvas.height = 512;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#6c7075';
+            ctx.fillRect(0, 0, 512, 512);
+
+            for (let i = 0; i < 18000; i++) {
+                const x = Math.random() * 512;
+                const y = Math.random() * 512;
+                const r = Math.random() * 2.2 + 0.4;
+                const shade = Math.floor(75 + (Math.random() * 85 - 30) * contrast);
+                ctx.fillStyle = `rgb(${shade},${shade},${shade + 2})`;
+                ctx.fillRect(x, y, r, r);
+            }
+            const tex = new THREE.CanvasTexture(canvas);
+            tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+            tex.repeat.set(16, 16);
+            return tex;
+        }
+
+        // Procedural Solar Panel Cell Texture
+        function createSolarTexture() {
+            const canvas = document.createElement('canvas');
+            canvas.width = 256;
+            canvas.height = 512;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#0f2547';
+            ctx.fillRect(0, 0, 256, 512);
+
+            const cols = 4, rows = 10;
+            const cw = 256 / cols, ch = 512 / rows;
+            for (let c = 0; c < cols; c++) {
+                for (let r = 0; r < rows; r++) {
+                    const grad = ctx.createLinearGradient(c * cw, r * ch, (c + 1) * cw, (r + 1) * ch);
+                    grad.addColorStop(0, '#1d4ed8');
+                    grad.addColorStop(0.5, '#1e3a8a');
+                    grad.addColorStop(1, '#2563eb');
+                    ctx.fillStyle = grad;
+                    ctx.fillRect(c * cw + 3, r * ch + 3, cw - 6, ch - 6);
+                }
+            }
+            ctx.strokeStyle = '#93c5fd';
+            ctx.lineWidth = 1.5;
+            for (let c = 0; c <= cols; c++) {
+                ctx.beginPath(); ctx.moveTo(c * cw, 0); ctx.lineTo(c * cw, 512); ctx.stroke();
+            }
+            for (let r = 0; r <= rows; r++) {
+                ctx.beginPath(); ctx.moveTo(0, r * ch); ctx.lineTo(256, r * ch); ctx.stroke();
+            }
+            return new THREE.CanvasTexture(canvas);
+        }
+
+        // Procedural "ESA POLSA" Decal Texture for Gantry
+        function createESALabelTexture() {
+            const canvas = document.createElement('canvas');
+            canvas.width = 512;
+            canvas.height = 180;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#f1f5f9';
+            ctx.fillRect(0, 0, 512, 180);
+
+            // Blue ring "esa" emblem
+            ctx.strokeStyle = '#003247';
+            ctx.lineWidth = 8;
+            ctx.beginPath();
+            ctx.arc(85, 90, 32, 0, Math.PI * 2);
+            ctx.stroke();
+
+            ctx.fillStyle = '#003247';
+            ctx.font = 'bold 48px Inter, sans-serif';
+            ctx.fillText('esa', 130, 108);
+
+            // Vertical divider
+            ctx.fillStyle = '#94a3b8';
+            ctx.fillRect(245, 50, 3, 80);
+
+            // POLSA
+            ctx.fillStyle = '#0f172a';
+            ctx.font = 'bold 44px JetBrains Mono, monospace';
+            ctx.fillText('POLSA', 275, 106);
+
+            ctx.fillStyle = '#475569';
+            ctx.font = '600 18px JetBrains Mono, monospace';
+            ctx.fillText('LIVING SYSTEMS // BIP-NET', 85, 152);
+
+            return new THREE.CanvasTexture(canvas);
+        }
+
+        // ============================================================
+        // 2. THREE.JS SCENE SETUP
+        // ============================================================
+        function initScene() {
+            const container = document.getElementById('canvas-container');
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x010204);
+            scene.fog = new THREE.FogExp2(0x04060a, 0.0085);
+
+            camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.2, 400);
+            camera.position.set(16, 11, 24);
+
+            renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            renderer.shadowMap.enabled = true;
+            renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+            renderer.toneMapping = THREE.ACESFilmicToneMapping;
+            renderer.toneMappingExposure = 1.08;
+            container.appendChild(renderer.domElement);
+
+            controls = new THREE.OrbitControls(camera, renderer.domElement);
+            controls.enableDamping = true;
+            controls.dampingFactor = 0.06;
+            controls.maxPolarAngle = Math.PI / 2 - 0.04;
+            controls.minDistance = 4;
+            controls.maxDistance = 68;
+            controls.target.set(0, 1.8, 0);
+
+            // Dramatic high-contrast lunar sunlight
+            const ambient = new THREE.AmbientLight(0x94a3b8, 0.16);
+            scene.add(ambient);
+
+            const sun = new THREE.DirectionalLight(0xffffff, 2.35);
+            sun.position.set(-28, 19, 18);
+            sun.castShadow = true;
+            sun.shadow.mapSize.set(2048, 2048);
+            sun.shadow.camera.near = 2;
+            sun.shadow.camera.far = 90;
+            const d = 28;
+            sun.shadow.camera.left = -d;
+            sun.shadow.camera.right = d;
+            sun.shadow.camera.top = d;
+            sun.shadow.camera.bottom = -d;
+            sun.shadow.bias = -0.0005;
+            scene.add(sun);
+
+            // Subtle blue Earthshine rim light
+            const earthShine = new THREE.DirectionalLight(0x38bdf8, 0.28);
+            earthShine.position.set(22, 12, -25);
+            scene.add(earthShine);
+
+            buildStarsAndEarth();
+            buildLunarTerrain();
+            buildFabricationGantry();
+            buildBaseFoundation();
+            buildSolarStationDecor();
+
+            scene.add(placedBlocksGroup);
+            scene.add(ghostSlotsGroup);
+
+            // Initial autonomous fleet (BIP 06, BIP 07, BIP 11, BIP 12, BIP 15)
+            const initialIDs = ['BIP 06', 'BIP 07', 'BIP 11', 'BIP 12', 'BIP 15'];
+            initialIDs.forEach((id, idx) => {
+                const robot = createBipedalRobot(id, idx);
+                robots.push(robot);
+                scene.add(robot.group);
+            });
+
+            // Pre-stock a couple of I-beams on the pickup pad
+            for (let i = 0; i < 2; i++) spawnPickupBlock();
+
+            window.addEventListener('resize', onWindowResize);
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        // ============================================================
+        // 3. SPACE SKY, STARS & CRESCENT EARTH
+        // ============================================================
+        function buildStarsAndEarth() {
+            const starGeo = new THREE.BufferGeometry();
+            const count = 1600;
+            const pos = new Float32Array(count * 3);
+            for (let i = 0; i < count; i++) {
+                const r = 140 + Math.random() * 120;
+                const theta = Math.random() * Math.PI * 2;
+                const phi = Math.acos(Math.random() * 0.92); // keep mostly above horizon
+                pos[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+                pos[i * 3 + 1] = r * Math.cos(phi);
+                pos[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
+            }
+            starGeo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+            const starMat = new THREE.PointsMaterial({ color: 0xffffff, size: 0.45, sizeAttenuation: true });
+            scene.add(new THREE.Points(starGeo, starMat));
+
+            // Crescent Earth on the horizon
+            const earthCanvas = document.createElement('canvas');
+            earthCanvas.width = 512; earthCanvas.height = 512;
+            const ctx = earthCanvas.getContext('2d');
+            ctx.fillStyle = '#030712';
+            ctx.fillRect(0, 0, 512, 512);
+
+            // Illuminated crescent arc
+            const grad = ctx.createRadialGradient(256, 256, 175, 256, 256, 210);
+            grad.addColorStop(0, '#38bdf8');
+            grad.addColorStop(0.5, '#0284c7');
+            grad.addColorStop(1, '#030712');
+            ctx.fillStyle = grad;
+            ctx.beginPath();
+            ctx.arc(256, 256, 200, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Dark night-side mask shifted to create crisp crescent
+            ctx.fillStyle = '#010204';
+            ctx.beginPath();
+            ctx.arc(292, 238, 192, 0, Math.PI * 2);
+            ctx.fill();
+
+            const earthTex = new THREE.CanvasTexture(earthCanvas);
+            const earthSprite = new THREE.Sprite(
+                new THREE.SpriteMaterial({ map: earthTex, transparent: true, fog: false })
+            );
+            earthSprite.position.set(-48, 28, -95);
+            earthSprite.scale.set(22, 22, 1);
+            scene.add(earthSprite);
+        }
+
+        // ============================================================
+        // 4. HIGH-CONTRAST LUNAR TERRAIN, CRATERS & ROCKS
+        // ============================================================
+        function buildLunarTerrain() {
+            const regolithTex = createRegolithTexture(1.1);
+            const geo = new THREE.PlaneGeometry(160, 160, 96, 96);
+            geo.rotateX(-Math.PI / 2);
+
+            const pos = geo.attributes.position;
+            for (let i = 0; i < pos.count; i++) {
+                const x = pos.getX(i);
+                const z = pos.getZ(i);
+                const dist = Math.hypot(x, z);
+
+                // Keep central construction site flat
+                if (dist < 22) {
+                    pos.setY(i, (Math.sin(x * 0.3) * Math.cos(z * 0.3)) * 0.04);
+                } else {
+                    const ridgeFactor = Math.min(1, (dist - 22) / 38);
+                    let h = (Math.sin(x * 0.12) * Math.cos(z * 0.1) * 2.2 + Math.sin(x * 0.05 + z * 0.07) * 5.0) * ridgeFactor;
+                    // Distant mountain ring
+                    if (dist > 45) {
+                        h += Math.pow((dist - 45) / 14, 1.8) * (1.2 + Math.sin(x * 0.25) * 0.5);
+                    }
+                    pos.setY(i, Math.max(-0.5, h));
+                }
+            }
+            geo.computeVertexNormals();
+
+            const mat = new THREE.MeshStandardMaterial({
+                map: regolithTex,
+                color: 0x9ca3af,
+                roughness: 0.96,
+                metalness: 0.04
+            });
+            const ground = new THREE.Mesh(geo, mat);
+            ground.receiveShadow = true;
+            scene.add(ground);
+
+            // Scattered craters around the perimeter
+            const craterCoords = [
+                [-20, -16, 4.2], [22, -18, 5.5], [-26, 12, 3.8],
+                [18, 16, 3.2], [2, -22, 6.0], [-14, 19, 2.8]
+            ];
+            craterCoords.forEach(([cx, cz, r]) => {
+                const rim = new THREE.Mesh(
+                    new THREE.TorusGeometry(r, r * 0.18, 10, 28),
+                    new THREE.MeshStandardMaterial({ color: 0x71717a, roughness: 0.95 })
+                );
+                rim.rotation.x = Math.PI / 2;
+                rim.position.set(cx, 0.15, cz);
+                rim.receiveShadow = true;
+                rim.castShadow = true;
+                scene.add(rim);
+            });
+
+            // Scattered lunar rocks
+            const rockMat = new THREE.MeshStandardMaterial({ color: 0x737373, roughness: 0.92 });
+            for (let i = 0; i < 65; i++) {
+                const angle = Math.random() * Math.PI * 2;
+                const dist = 10 + Math.random() * 28;
+                const rx = Math.cos(angle) * dist;
+                const rz = Math.sin(angle) * dist;
+                // Avoid blocking printer or solar grid directly
+                if (rx > -16 && rx < -9 && Math.abs(rz) < 6) continue;
+                const size = 0.15 + Math.random() * 0.52;
+                const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(size, 0), rockMat);
+                rock.position.set(rx, size * 0.35, rz);
+                rock.scale.set(1.2, 0.65, 1.0);
+                rock.rotation.set(Math.random(), Math.random(), Math.random());
+                rock.castShadow = true;
+                rock.receiveShadow = true;
+                scene.add(rock);
+            }
+        }
+
+        // ============================================================
+        // 5. INDUSTRIAL WHITE FABRICATION GANTRY (ESA / POLSA)
+        // ============================================================
+        function buildFabricationGantry() {
+            const gantry = new THREE.Group();
+            gantry.position.set(-12.5, 0, -2.5);
+
+            const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.35, metalness: 0.1 });
+            const darkMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.5, metalness: 0.4 });
+            const esaMat = new THREE.MeshStandardMaterial({ map: createESALabelTexture(), roughness: 0.4 });
+
+            // Base pad
+            const pad = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.35, 7.2), whiteMat);
+            pad.position.y = 0.175;
+            pad.receiveShadow = true;
+            pad.castShadow = true;
+            gantry.add(pad);
+
+            // Side tower (main vertical column with ESA POLSA decal)
+            const tower = new THREE.Mesh(new THREE.BoxGeometry(2.6, 8.8, 3.2), whiteMat);
+            tower.position.set(-2.2, 4.4, 0);
+            tower.castShadow = true;
+            tower.receiveShadow = true;
+            gantry.add(tower);
+
+            const decal = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 0.9), esaMat);
+            decal.position.set(-2.2, 6.2, 1.62);
+            gantry.add(decal);
+
+            // Top cantilever beam
+            const topBeam = new THREE.Mesh(new THREE.BoxGeometry(5.6, 1.0, 2.8), whiteMat);
+            topBeam.position.set(0.2, 8.3, 0);
+            topBeam.castShadow = true;
+            gantry.add(topBeam);
+
+            // Animated corrugated bellow / extrusion head
+            printerHeadGroup = new THREE.Group();
+            printerHeadGroup.position.set(1.2, 4.8, 0);
+
+            const bellowMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.45 });
+            for (let i = 0; i < 8; i++) {
+                const seg = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.32, 1.5), bellowMat);
+                seg.position.y = 2.6 - i * 0.38;
+                seg.rotation.y = (i % 2) * 0.08;
+                seg.castShadow = true;
+                printerHeadGroup.add(seg);
+            }
+
+            const nozzle = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.55, 1.8), darkMat);
+            nozzle.position.y = -0.5;
+            nozzle.castShadow = true;
+            printerHeadGroup.add(nozzle);
+
+            // Cyan status strip on extrusion head
+            const strip = new THREE.Mesh(
+                new THREE.BoxGeometry(1.1, 0.12, 1.84),
+                new THREE.MeshBasicMaterial({ color: 0x38bdf8 })
+            );
+            strip.position.y = -0.5;
+            printerHeadGroup.add(strip);
+
+            gantry.add(printerHeadGroup);
+            scene.add(gantry);
+        }
+
+        // Sintered Regolith I-Beam geometry builder
+        function createIBeamMesh(isGhost = false) {
+            const g = new THREE.Group();
+            const mat = isGhost
+                ? new THREE.MeshBasicMaterial({ color: 0x38bdf8, wireframe: true, transparent: true, opacity: 0.25 })
+                : new THREE.MeshStandardMaterial({ color: 0x9ca3af, roughness: 0.9, metalness: 0.05 });
+
+            // Top & bottom flanges
+            const top = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.22, 0.72), mat);
+            top.position.y = 0.28;
+            const bot = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.22, 0.72), mat);
+            bot.position.y = -0.28;
+            // Central web
+            const web = new THREE.Mesh(new THREE.BoxGeometry(2.55, 0.38, 0.34), mat);
+
+            if (!isGhost) {
+                [top, bot, web].forEach(m => { m.castShadow = true; m.receiveShadow = true; });
+            }
+            g.add(top, bot, web);
+            return g;
+        }
+
+        function spawnPickupBlock() {
+            if (pickupPadBlocks.length >= 4) return;
+            const b = createIBeamMesh(false);
+            b.position.set(
+                PICKUP_POS.x + 1.2,
+                0.7 + pickupPadBlocks.length * 0.78,
+                PICKUP_POS.z
+            );
+            scene.add(b);
+            pickupPadBlocks.push(b);
+        }
+
+        // ============================================================
+        // 6. LUNAR BASE FOUNDATION GRID (Interlocking Walls)
+        // ============================================================
+        function buildBaseFoundation() {
+            baseSlots = [];
+            while (placedBlocksGroup.children.length > 0) placedBlocksGroup.remove(placedBlocksGroup.children[0]);
+            while (ghostSlotsGroup.children.length > 0) ghostSlotsGroup.remove(ghostSlotsGroup.children[0]);
+
+            // Subtle concrete pad beneath the base
+            const padGeo = new THREE.BoxGeometry(10.5, 0.14, 8.5);
+            const padMat = new THREE.MeshStandardMaterial({ color: 0x52525b, roughness: 0.95 });
+            const basePad = new THREE.Mesh(padGeo, padMat);
+            basePad.position.set(0, 0.07, 0);
+            basePad.receiveShadow = true;
+            placedBlocksGroup.add(basePad);
+
+            // Create 4 layers of interlocking rectangular wall segments
+            const layers = 4;
+            for (let layer = 0; layer < layers; layer++) {
+                const y = 0.52 + layer * 0.78;
+                // Back wall (3 beams)
+                [-2.7, 0, 2.7].forEach(x => addSlot(x, y, -2.8, 0));
+                // Front wall (2 beams leaving entrance gap)
+                [-2.7, 2.7].forEach(x => addSlot(x, y, 2.8, 0));
+                // Left & Right side walls (1 beam each)
+                addSlot(-4.0, y, 0, Math.PI / 2);
+                addSlot(4.0, y, 0, Math.PI / 2);
+            }
+        }
+
+        function addSlot(x, y, z, rotY) {
+            const ghost = createIBeamMesh(true);
+            ghost.position.set(x, y, z);
+            ghost.rotation.y = rotY;
+            ghostSlotsGroup.add(ghost);
+
+            baseSlots.push({
+                pos: new THREE.Vector3(x, y, z),
+                rotY,
+                status: 'empty', // 'empty', 'reserved', 'placed'
+                ghost,
+                mesh: null
+            });
+        }
+
+        // Solar charging zone markings
+        function buildSolarStationDecor() {
+            const pad = new THREE.Mesh(
+                new THREE.BoxGeometry(13.5, 0.12, 9.5),
+                new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.85 })
+            );
+            pad.position.set(16.1, 0.06, -3.2);
+            pad.receiveShadow = true;
+            scene.add(pad);
+
+            const lineMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+            const border = new THREE.Mesh(new THREE.BoxGeometry(13.6, 0.05, 0.16), lineMat);
+            border.position.set(16.1, 0.13, 1.5);
+            scene.add(border);
+        }
+
+        // ============================================================
+        // 7. AUTONOMOUS BIPEDAL ROBOTS (BIP 06, 07, 11, 12, 15...)
+        // ============================================================
+        const sharedSolarTex = createSolarTexture();
+
+        function createBipedalRobot(id, index) {
+            const group = new THREE.Group();
+            const startX = -4 + (index % 3) * 4;
+            const startZ = 7.5 + Math.floor(index / 3) * 3.5;
+            group.position.set(startX, 0, startZ);
+
+            // Pivot body to allow tilting upright for solar charging
+            const bodyPivot = new THREE.Group();
+            bodyPivot.position.y = 2.0;
+            group.add(bodyPivot);
+
+            const yellowMat = new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.32, metalness: 0.15 });
+            const darkMat = new THREE.MeshStandardMaterial({ color: 0x27272a, roughness: 0.5, metalness: 0.35 });
+            const jointMat = new THREE.MeshStandardMaterial({ color: 0x3f3f46, roughness: 0.4, metalness: 0.5 });
+
+            // Rectangular yellow chassis
+            const chassis = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.48, 2.75), yellowMat);
+            chassis.castShadow = true;
+            chassis.receiveShadow = true;
+            bodyPivot.add(chassis);
+
+            // Glowing cyan/white status light strips on front & sides
+            const statusLightMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+            const stripFront = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.1, 0.06), statusLightMat);
+            stripFront.position.set(0, 0, 1.38);
+            const stripLeft = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.08, 1.1), statusLightMat);
+            stripLeft.position.set(-0.76, 0, 0);
+            const stripRight = stripLeft.clone();
+            stripRight.position.set(0.76, 0, 0);
+            bodyPivot.add(stripFront, stripLeft, stripRight);
+
+            // Blue Solar Panel mounted on underside/back (exposed when tilting upright)
+            const solarPanel = new THREE.Mesh(
+                new THREE.BoxGeometry(1.36, 0.06, 2.55),
+                new THREE.MeshStandardMaterial({ map: sharedSolarTex, roughness: 0.25, metalness: 0.4 })
+            );
+            solarPanel.position.set(0, -0.26, 0);
+            bodyPivot.add(solarPanel);
+
+            // Carried beam slot underneath chassis
+            const carryBeam = createIBeamMesh(false);
+            carryBeam.scale.set(0.78, 0.78, 0.78);
+            carryBeam.position.set(0, -0.62, 0);
+            carryBeam.visible = false;
+            bodyPivot.add(carryBeam);
+
+            // Articulated Bipedal Legs (left & right hip -> thigh -> knee -> shin -> pointed lunar foot)
+            const legs = [];
+            [-0.86, 0.86].forEach(sideX => {
+                const hip = new THREE.Group();
+                hip.position.set(sideX, 0, 0);
+
+                const hipDisc = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.26, 18), jointMat);
+                hipDisc.rotation.z = Math.PI / 2;
+                hipDisc.castShadow = true;
+                hip.add(hipDisc);
+
+                const thigh = new THREE.Mesh(new THREE.BoxGeometry(0.24, 1.15, 0.28), darkMat);
+                thigh.position.set(0, -0.58, 0);
+                thigh.castShadow = true;
+                hip.add(thigh);
+
+                const knee = new THREE.Group();
+                knee.position.set(0, -1.12, 0);
+                const kneeJoint = new THREE.Mesh(new THREE.SphereGeometry(0.18, 12, 12), jointMat);
+                knee.add(kneeJoint);
+
+                const shin = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.05, 0.22), darkMat);
+                shin.position.set(0, -0.52, 0);
+                shin.castShadow = true;
+                knee.add(shin);
+
+                // Pointed lunar foot spike
+                const foot = new THREE.Mesh(new THREE.ConeGeometry(0.13, 0.45, 10), jointMat);
+                foot.rotation.x = Math.PI;
+                foot.position.set(0, -1.2, 0);
+                foot.castShadow = true;
+                knee.add(foot);
+
+                hip.add(knee);
+                bodyPivot.add(hip);
+                legs.push({ hip, knee });
+            });
+
+            return {
+                id,
+                group,
+                bodyPivot,
+                legs,
+                statusLightMat,
+                carryBeam,
+                state: 'IDLE', // IDLE, TO_PICKUP, TO_BASE, PLACING, TO_SOLAR, CHARGING
+                battery: 72 + Math.random() * 26,
+                targetPos: new THREE.Vector3(),
+                targetSlot: null,
+                solarSpot: SOLAR_SPOTS[index % SOLAR_SPOTS.length],
+                walkPhase: Math.random() * Math.PI * 2,
+                speed: 3.1 + Math.random() * 0.4,
+                actionTimer: 0
+            };
+        }
+
+        // ============================================================
+        // 8. ROBOT AUTONOMY & AI STATE MACHINE
+        // ============================================================
+        function updateRobots(dt) {
+            const moveDt = dt * simSpeed;
+            if (moveDt <= 0) return;
+
+            robots.forEach(r => {
+                // Smooth tilt angle (upright = vertical solar stance)
+                const isCharging = r.state === 'CHARGING';
+                const targetTilt = isCharging ? -Math.PI * 0.46 : 0;
+                r.bodyPivot.rotation.x += (targetTilt - r.bodyPivot.rotation.x) * Math.min(1, moveDt * 3.5);
+                r.bodyPivot.position.y += ((isCharging ? 2.15 : 2.0) - r.bodyPivot.position.y) * Math.min(1, moveDt * 4);
+
+                // Status light colors
+                if (isCharging) r.statusLightMat.color.setHex(0xfacc15); // amber charging
+                else if (r.state === 'TO_SOLAR') r.statusLightMat.color.setHex(0xf97316); // low bat orange
+                else if (r.carryBeam.visible) r.statusLightMat.color.setHex(0x22d3ee); // bright cyan carrying
+                else r.statusLightMat.color.setHex(0xe0f2fe); // crisp white
+
+                if (r.state === 'CHARGING') {
+                    r.battery = Math.min(100, r.battery + moveDt * 12);
+                    // Relax legs straight while charging
+                    r.legs.forEach(l => {
+                        l.hip.rotation.x *= 0.85;
+                        l.knee.rotation.x *= 0.85;
+                    });
+                    if (r.battery >= 98) {
+                        r.state = 'IDLE';
+                    }
+                    return;
+                }
+
+                // Battery drain while active
+                r.battery = Math.max(0, r.battery - moveDt * 1.15);
+
+                // Send to solar station if battery low
+                if (r.battery < 22 && r.state !== 'TO_SOLAR' && !r.carryBeam.visible) {
+                    if (r.targetSlot) {
+                        r.targetSlot.status = 'empty';
+                        r.targetSlot = null;
+                    }
+                    r.state = 'TO_SOLAR';
+                    r.targetPos.copy(r.solarSpot);
+                }
+
+                if (r.state === 'IDLE') {
+                    const nextSlot = baseSlots.find(s => s.status === 'empty');
+                    if (nextSlot && pickupPadBlocks.length > 0) {
+                        nextSlot.status = 'reserved';
+                        r.targetSlot = nextSlot;
+                        r.state = 'TO_PICKUP';
+                        r.targetPos.set(PICKUP_POS.x + 2.4, 0, PICKUP_POS.z);
+                    } else if (!nextSlot) {
+                        // Base complete: head to solar pad to recharge/standby
+                        r.state = 'TO_SOLAR';
+                        r.targetPos.copy(r.solarSpot);
+                    }
+                }
+
+                // Movement toward targetPos
+                const dx = r.targetPos.x - r.group.position.x;
+                const dz = r.targetPos.z - r.group.position.z;
+                const dist = Math.hypot(dx, dz);
+
+                if (dist > 0.35) {
+                    const step = Math.min(dist, r.speed * moveDt);
+                    r.group.position.x += (dx / dist) * step;
+                    r.group.position.z += (dz / dist) * step;
+
+                    // Smooth heading turn
+                    const targetYaw = Math.atan2(dx, dz);
+                    let diff = targetYaw - r.group.rotation.y;
+                    while (diff > Math.PI) diff -= Math.PI * 2;
+                    while (diff < -Math.PI) diff += Math.PI * 2;
+                    r.group.rotation.y += diff * Math.min(1, moveDt * 6);
+
+                    // Articulated bipedal walking gait
+                    r.walkPhase += moveDt * 7.5;
+                    const swing = Math.sin(r.walkPhase) * 0.42;
+                    r.legs[0].hip.rotation.x = swing;
+                    r.legs[0].knee.rotation.x = Math.max(0, -Math.cos(r.walkPhase) * 0.45);
+                    r.legs[1].hip.rotation.x = -swing;
+                    r.legs[1].knee.rotation.x = Math.max(0, Math.cos(r.walkPhase) * 0.45);
+                    r.bodyPivot.position.y = 2.0 + Math.abs(Math.sin(r.walkPhase)) * 0.08;
+                } else {
+                    // Arrived at destination
+                    r.legs.forEach(l => { l.hip.rotation.x *= 0.8; l.knee.rotation.x *= 0.8; });
+
+                    if (r.state === 'TO_PICKUP') {
+                        if (pickupPadBlocks.length > 0) {
+                            const blk = pickupPadBlocks.pop();
+                            scene.remove(blk);
+                            r.carryBeam.visible = true;
+                            r.state = 'TO_BASE';
+                            r.targetPos.set(r.targetSlot.pos.x, 0, r.targetSlot.pos.z + 1.8);
+                        }
+                    } else if (r.state === 'TO_BASE') {
+                        r.state = 'PLACING';
+                        r.actionTimer = 0.8;
+                    } else if (r.state === 'PLACING') {
+                        r.actionTimer -= moveDt;
+                        if (r.actionTimer <= 0 && r.targetSlot) {
+                            r.carryBeam.visible = false;
+                            const slot = r.targetSlot;
+                            slot.status = 'placed';
+                            slot.ghost.visible = false;
+                            const placed = createIBeamMesh(false);
+                            placed.position.copy(slot.pos);
+                            placed.rotation.y = slot.rotY;
+                            placedBlocksGroup.add(placed);
+                            slot.mesh = placed;
+                            r.targetSlot = null;
+                            r.state = 'IDLE';
+                        }
+                    } else if (r.state === 'TO_SOLAR') {
+                        r.group.rotation.y = -0.35; // face sun
+                        r.state = 'CHARGING';
+                    }
+                }
+            });
+        }
+
+        // ============================================================
+        // 9. CAMERA PRESETS & CONTROLS
+        // ============================================================
+        function setCameraMode(mode) {
+            cameraMode = mode;
+            ['free', 'base', 'follow', 'printer', 'solar'].forEach(m => {
+                const btn = document.getElementById('cam-' + m);
+                if (btn) btn.classList.toggle('active', m === mode);
+            });
+            const labels = {
+                free: 'CAM LIVRE',
+                base: 'CAM 01',
+                follow: 'CAM 02',
+                printer: 'CAM 03',
+                solar: 'CAM 04'
+            };
+            document.getElementById('hudCamLabel').textContent = labels[mode] || 'CAM 01';
+        }
+
+        function updateCameraPreset(dt) {
+            if (cameraMode === 'free') return;
+
+            let desiredPos = camera.position.clone();
+            let desiredTarget = controls.target.clone();
+
+            if (cameraMode === 'base') {
+                desiredPos.set(11, 7.5, 13.5);
+                desiredTarget.set(0, 1.5, 0);
+            } else if (cameraMode === 'printer') {
+                desiredPos.set(-6.5, 5.2, 5.8);
+                desiredTarget.set(-12.5, 3.2, -2.5);
+            } else if (cameraMode === 'solar') {
+                desiredPos.set(22, 5.5, 7.5);
+                desiredTarget.set(15.5, 2.0, -3.5);
+            } else if (cameraMode === 'follow' && robots[selectedRobotIndex]) {
+                const r = robots[selectedRobotIndex];
+                const offset = new THREE.Vector3(4.5, 3.2, 6.0);
+                desiredPos.copy(r.group.position).add(offset);
+                desiredTarget.copy(r.group.position).add(new THREE.Vector3(0, 1.8, 0));
+            }
+
+            camera.position.lerp(desiredPos, Math.min(1, dt * 3.5));
+            controls.target.lerp(desiredTarget, Math.min(1, dt * 4.5));
+        }
+
+        function setSpeed(s) {
+            simSpeed = s;
+            [0, 1, 2, 4].forEach(val => {
+                document.getElementById('spd-' + val).classList.toggle('active', val === s);
+            });
+        }
+
+        function togglePanel() {
+            const p = document.getElementById('controlPanel');
+            const icon = document.getElementById('panelToggleIcon');
+            p.classList.toggle('hidden');
+            icon.textContent = p.classList.contains('hidden') ? '◄' : '▼';
+        }
+
+        function cycleSelectedRobot() {
+            selectedRobotIndex = (selectedRobotIndex + 1) % robots.length;
+            updateHUD();
+        }
+
+        function spawnExtraRobot() {
+            if (robots.length >= 10) return;
+            const id = 'BIP ' + (nextRobotNum++);
+            const r = createBipedalRobot(id, robots.length);
+            robots.push(r);
+            scene.add(r.group);
+            selectedRobotIndex = robots.length - 1;
+            updateHUD();
+        }
+
+        function forceSolarChargeAll() {
+            robots.forEach(r => {
+                if (r.targetSlot) {
+                    r.targetSlot.status = 'empty';
+                    r.targetSlot = null;
+                }
+                r.carryBeam.visible = false;
+                r.state = 'TO_SOLAR';
+                r.targetPos.copy(r.solarSpot);
+            });
+        }
+
+        function resetBase() {
+            pickupPadBlocks.forEach(b => scene.remove(b));
+            pickupPadBlocks = [];
+            robots.forEach(r => {
+                r.carryBeam.visible = false;
+                r.targetSlot = null;
+                r.state = 'IDLE';
+            });
+            buildBaseFoundation();
+            for (let i = 0; i < 2; i++) spawnPickupBlock();
+            updateHUD();
+        }
+
+        // ============================================================
+        // 10. HUD TELEMETRY UPDATE
+        // ============================================================
+        function updateHUD() {
+            const placed = baseSlots.filter(s => s.status === 'placed').length;
+            document.getElementById('metricBlocks').textContent = `${placed} / ${baseSlots.length}`;
+            document.getElementById('metricFleet').textContent = robots.length;
+
+            const avgBat = Math.round(robots.reduce((sum, r) => sum + r.battery, 0) / Math.max(1, robots.length));
+            document.getElementById('metricEnergy').textContent = `${avgBat}%`;
+
+            const sel = robots[selectedRobotIndex];
+            if (sel) {
+                document.getElementById('hudRobotId').textContent = sel.id;
+                const stateNames = {
+                    IDLE: 'AGUARDANDO',
+                    TO_PICKUP: 'INDO P/ IMPRESSORA',
+                    TO_BASE: 'TRANSPORTANDO VIGA',
+                    PLACING: 'POSICIONANDO',
+                    TO_SOLAR: 'INDO RECARREGAR',
+                    CHARGING: 'MODO SOLAR ⚡'
+                };
+                document.getElementById('hudRobotState').textContent = stateNames[sel.state] || sel.state;
+                const b = Math.round(sel.battery);
+                document.getElementById('hudRobotBat').textContent = `${b}%`;
+                document.getElementById('hudRobotBatBar').style.width = `${b}%`;
+                document.getElementById('hudRobotBatBar').className =
+                    'h-full rounded-full transition-all duration-300 ' +
+                    (b < 25 ? 'bg-rose-500' : sel.state === 'CHARGING' ? 'bg-amber-400' : 'bg-cyan-400');
+            }
+
+            // Format Lunar Standard Time
+            const hrs = Math.floor(lunarSeconds / 3600) % 24;
+            const mins = Math.floor((lunarSeconds % 3600) / 60);
+            const secs = Math.floor(lunarSeconds % 60);
+            const pad = n => String(n).padStart(2, '0');
+            document.getElementById('hudLunarTime').textContent = `72-03-08 ▾ ${pad(hrs)}:${pad(mins)}:${pad(secs)}`;
+        }
+
+        // ============================================================
+        // 11. MAIN ANIMATION LOOP
+        // ============================================================
+        function animate() {
+            requestAnimationFrame(animate);
+            const dt = Math.min(clock.getDelta(), 0.05);
+
+            // Advance Lunar Standard Time
+            lunarSeconds += dt * simSpeed;
+
+            // Animate white 3D printer extrusion head
+            if (simSpeed > 0 && pickupPadBlocks.length < 4) {
+                printProgress += dt * simSpeed * 0.25;
+                printerHeadGroup.position.y = 4.2 + Math.sin(printProgress * Math.PI * 2) * 1.4;
+                printerHeadGroup.position.x = 1.2 + Math.cos(printProgress * Math.PI * 4) * 0.45;
+                if (printProgress >= 1) {
+                    printProgress = 0;
+                    spawnPickupBlock();
+                }
+            }
+
+            updateRobots(dt);
+            updateCameraPreset(dt);
+            controls.update();
+            updateHUD();
+
+            renderer.render(scene, camera);
+        }
+
+        window.onload = function() {
+            initScene();
+            animate();
+        };
+    </script>
+</body>
+</html>

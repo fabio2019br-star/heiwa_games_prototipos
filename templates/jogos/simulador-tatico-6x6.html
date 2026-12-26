@@ -1,0 +1,789 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Simulador Tático 6×6 — Terreno Vulcânico</title>
+  <style>
+    :root {
+      --hud-bg: rgba(10, 14, 12, 0.72);
+      --hud-border: rgba(154, 184, 112, 0.45);
+      --accent: #a7c957;
+      --accent-bright: #d4f078;
+      --danger: #e76f51;
+      --text: #eef4e6;
+      --muted: #9aa896;
+    }
+
+    * {
+      box-sizing: border-box;
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: none;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #141918;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      color: var(--text);
+    }
+
+    #canvas-container {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+    }
+
+    /* HUD Superior */
+    .hud-top {
+      position: fixed;
+      top: 12px;
+      left: 12px;
+      right: 12px;
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      pointer-events: none;
+      z-index: 10;
+      gap: 10px;
+    }
+
+    .panel {
+      background: var(--hud-bg);
+      border: 1px solid var(--hud-border);
+      backdrop-filter: blur(6px);
+      border-radius: 10px;
+      padding: 10px 14px;
+      pointer-events: auto;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+    }
+
+    .title-badge {
+      font-size: 13px;
+      letter-spacing: 0.08em;
+      color: var(--accent-bright);
+      font-weight: 700;
+      margin-bottom: 4px;
+    }
+
+    .telemetry {
+      display: flex;
+      gap: 14px;
+      font-size: 12px;
+      color: var(--text);
+      flex-wrap: wrap;
+    }
+
+    .telemetry span strong {
+      color: var(--accent);
+    }
+
+    .top-actions {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+    }
+
+    button.hud-btn {
+      background: rgba(20, 28, 22, 0.85);
+      color: var(--text);
+      border: 1px solid var(--hud-border);
+      border-radius: 8px;
+      padding: 8px 11px;
+      font-size: 11px;
+      font-family: inherit;
+      letter-spacing: 0.06em;
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s, transform 0.08s;
+    }
+
+    button.hud-btn:hover {
+      background: rgba(45, 58, 42, 0.9);
+      border-color: var(--accent-bright);
+    }
+
+    button.hud-btn:active,
+    button.hud-btn.active {
+      background: var(--accent);
+      color: #0d120c;
+      font-weight: 700;
+      transform: scale(0.96);
+    }
+
+    /* Joystick Virtual */
+    #joystick-zone {
+      position: fixed;
+      left: 20px;
+      bottom: 22px;
+      width: 136px;
+      height: 136px;
+      z-index: 20;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    #joystick-zone.hidden {
+      display: none;
+    }
+
+    #joystick-base {
+      position: relative;
+      width: 128px;
+      height: 128px;
+      border-radius: 50%;
+      background: radial-gradient(circle, rgba(20, 28, 22, 0.45) 0%, rgba(10, 14, 12, 0.82) 100%);
+      border: 2px solid rgba(167, 201, 87, 0.55);
+      box-shadow: inset 0 0 18px rgba(0, 0, 0, 0.6), 0 6px 20px rgba(0, 0, 0, 0.4);
+      touch-action: none;
+    }
+
+    #joystick-base::before,
+    #joystick-base::after {
+      content: "";
+      position: absolute;
+      background: rgba(167, 201, 87, 0.22);
+      pointer-events: none;
+    }
+
+    #joystick-base::before {
+      left: 50%;
+      top: 12px;
+      bottom: 12px;
+      width: 1px;
+      transform: translateX(-50%);
+    }
+
+    #joystick-base::after {
+      top: 50%;
+      left: 12px;
+      right: 12px;
+      height: 1px;
+      transform: translateY(-50%);
+    }
+
+    #joystick-knob {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: 52px;
+      height: 52px;
+      margin-left: -26px;
+      margin-top: -26px;
+      border-radius: 50%;
+      background: radial-gradient(circle at 35% 35%, #d4f078 0%, #6d8c37 65%, #374a1c 100%);
+      border: 2px solid #eaf7be;
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.65);
+      pointer-events: none;
+      transform: translate(0px, 0px);
+      will-change: transform;
+    }
+
+    /* Botões táteis direita */
+    .controls-right {
+      position: fixed;
+      right: 20px;
+      bottom: 22px;
+      display: grid;
+      grid-template-columns: repeat(2, 86px);
+      gap: 10px;
+      z-index: 20;
+    }
+
+    .touch-btn {
+      height: 52px;
+      border-radius: 10px;
+      border: 1px solid var(--hud-border);
+      background: rgba(14, 20, 16, 0.8);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      cursor: pointer;
+      backdrop-filter: blur(5px);
+      box-shadow: 0 6px 16px rgba(0, 0, 0, 0.35);
+    }
+
+    .touch-btn.active {
+      background: var(--accent);
+      color: #0e140d;
+      border-color: var(--accent-bright);
+    }
+
+    .touch-btn.brake.active {
+      background: var(--danger);
+      color: #fff;
+      border-color: #ff9c82;
+    }
+
+    .hint-bar {
+      position: fixed;
+      bottom: 10px;
+      left: 50%;
+      transform: translateX(-50%);
+      font-size: 11px;
+      color: var(--muted);
+      background: rgba(10, 14, 12, 0.6);
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid rgba(154, 184, 112, 0.25);
+      pointer-events: none;
+      white-space: nowrap;
+      z-index: 9;
+    }
+
+    @media (max-width: 680px) {
+      .hint-bar { display: none; }
+      .telemetry { gap: 8px; font-size: 11px; }
+    }
+  </style>
+</head>
+<body>
+  <div id="canvas-container"></div>
+
+  <div class="hud-top">
+    <div class="panel">
+      <div class="title-badge">SIMULADOR TÁTICO 6×6 · TERRENO VULCÂNICO</div>
+      <div class="telemetry">
+        <span>VEL: <strong id="hud-speed">0</strong> km/h</span>
+        <span>PITCH: <strong id="hud-pitch">0.0°</strong></span>
+        <span>ROLL: <strong id="hud-roll">0.0°</strong></span>
+        <span>CÂMARA: <strong id="hud-cam">EXTERIOR</strong></span>
+        <span>CMD: <strong id="hud-gamepad">LIVRE</strong></span>
+      </div>
+    </div>
+
+    <div class="panel top-actions">
+      <button class="hud-btn" id="btn-toggle-joy">JOYSTICK</button>
+      <button class="hud-btn" id="btn-toggle-rain">CHUVA: ON</button>
+      <button class="hud-btn" id="btn-reset">REINICIAR</button>
+    </div>
+  </div>
+
+  <div id="joystick-zone">
+    <div id="joystick-base">
+      <div id="joystick-knob"></div>
+    </div>
+  </div>
+
+  <div class="controls-right">
+    <button class="touch-btn brake" id="btn-brake">TRAVÃO</button>
+    <button class="touch-btn" id="btn-boost">TURBO</button>
+    <button class="touch-btn active" id="btn-lights">FARÓIS</button>
+    <button class="touch-btn" id="btn-cam">CÂMARA</button>
+  </div>
+
+  <div class="hint-bar">WASD / Setas · Espaço = Travão · Shift = Turbo · L = Faróis · C = Câmara · Gamepad suportado</div>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"
+      }
+    }
+  </script>
+
+  <script type="module">
+    import * as THREE from 'three';
+
+    // -----------------------------
+    // Cena, Câmara e Renderizador
+    // -----------------------------
+    const container = document.getElementById('canvas-container');
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x1e2524);
+    scene.fog = new THREE.FogExp2(0x212928, 0.0085);
+
+    const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.2, 500);
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.08;
+    container.appendChild(renderer.domElement);
+
+    // Luz ambiente e direcional (céu nublado vulcânico)
+    const hemiLight = new THREE.HemisphereLight(0x8fa3a0, 0x262925, 0.9);
+    scene.add(hemiLight);
+
+    const dirLight = new THREE.DirectionalLight(0xc8d9d6, 1.25);
+    dirLight.position.set(45, 75, 30);
+    dirLight.castShadow = true;
+    dirLight.shadow.mapSize.set(1024, 1024);
+    dirLight.shadow.camera.near = 10;
+    dirLight.shadow.camera.far = 200;
+    const d = 60;
+    dirLight.shadow.camera.left = -d;
+    dirLight.shadow.camera.right = d;
+    dirLight.shadow.camera.top = d;
+    dirLight.shadow.camera.bottom = -d;
+    scene.add(dirLight);
+
+    // -----------------------------
+    // Terreno Vulcânico
+    // -----------------------------
+    function terrainHeight(x, z) {
+      const roadCenter = Math.sin(z * 0.032) * 14;
+      const distFromRoad = Math.abs(x - roadCenter);
+      const roadFlatten = THREE.MathUtils.smoothstep(distFromRoad, 4.5, 16);
+
+      const base =
+        Math.sin(x * 0.045) * Math.cos(z * 0.045) * 4.2 +
+        Math.sin(x * 0.11 + z * 0.08) * 1.1 +
+        Math.cos(x * 0.02 - z * 0.03) * 6.0;
+
+      const gentleRoad = Math.sin(z * 0.05) * 0.9;
+      return gentleRoad + base * roadFlatten;
+    }
+
+    const terrainSize = 360;
+    const terrainSegs = 120;
+    const terrainGeo = new THREE.PlaneGeometry(terrainSize, terrainSize, terrainSegs, terrainSegs);
+    terrainGeo.rotateX(-Math.PI / 2);
+
+    const pos = terrainGeo.attributes.position;
+    const colors = new Float32Array(pos.count * 3);
+    const tmpColor = new THREE.Color();
+
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const z = pos.getZ(i);
+      const y = terrainHeight(x, z);
+      pos.setY(i, y);
+
+      const roadCenter = Math.sin(z * 0.032) * 14;
+      const dist = Math.abs(x - roadCenter);
+
+      if (dist < 4.5) {
+        tmpColor.setHex(0x232624); // Estrada molhada escura
+      } else if (dist < 7.5) {
+        tmpColor.setHex(0x3a352c); // Lama lateral
+      } else if (y > 4.5) {
+        tmpColor.setHex(0x2d3130); // Rocha basáltica alta
+      } else {
+        tmpColor.setHex(0x313d29); // Musgo islandês
+      }
+
+      colors[i * 3] = tmpColor.r;
+      colors[i * 3 + 1] = tmpColor.g;
+      colors[i * 3 + 2] = tmpColor.b;
+    }
+
+    terrainGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    terrainGeo.computeVertexNormals();
+
+    const terrainMat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.72,
+      metalness: 0.12
+    });
+    const terrain = new THREE.Mesh(terrainGeo, terrainMat);
+    terrain.receiveShadow = true;
+    scene.add(terrain);
+
+    // Rochas vulcânicas decorativas
+    const rockGeo = new THREE.DodecahedronGeometry(1, 0);
+    const rockMat = new THREE.MeshStandardMaterial({ color: 0x26292a, roughness: 0.9, metalness: 0.05 });
+    for (let i = 0; i < 65; i++) {
+      const x = (Math.random() - 0.5) * 240;
+      const z = (Math.random() - 0.5) * 240;
+      const roadCenter = Math.sin(z * 0.032) * 14;
+      if (Math.abs(x - roadCenter) < 9) continue;
+      const rock = new THREE.Mesh(rockGeo, rockMat);
+      const s = 1.2 + Math.random() * 3.8;
+      rock.scale.set(s * 1.2, s * (0.6 + Math.random() * 0.5), s);
+      rock.position.set(x, terrainHeight(x, z) + s * 0.25, z);
+      rock.rotation.set(Math.random() * Math.PI, Math.random() * Math.PI, Math.random() * Math.PI);
+      rock.castShadow = true;
+      rock.receiveShadow = true;
+      scene.add(rock);
+    }
+
+    // -----------------------------
+    // Blindado 6x6
+    // -----------------------------
+    const vehicle = new THREE.Group();
+    scene.add(vehicle);
+
+    const armorMat = new THREE.MeshStandardMaterial({ color: 0x4b573b, roughness: 0.65, metalness: 0.25 });
+    const glassMat = new THREE.MeshStandardMaterial({
+      color: 0x142228,
+      roughness: 0.15,
+      metalness: 0.85,
+      transparent: true,
+      opacity: 0.85
+    });
+
+    const chassis = new THREE.Mesh(new THREE.BoxGeometry(2.5, 1.15, 5.4), armorMat);
+    chassis.position.y = 1.25;
+    chassis.castShadow = true;
+    vehicle.add(chassis);
+
+    const cabin = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.9, 2.7), armorMat);
+    cabin.position.set(0, 2.15, 0.45);
+    cabin.castShadow = true;
+    vehicle.add(cabin);
+
+    const windshield = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.55, 0.15), glassMat);
+    windshield.position.set(0, 2.2, 1.82);
+    windshield.rotation.x = -0.2;
+    vehicle.add(windshield);
+
+    const turret = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.78, 0.45, 8), armorMat);
+    turret.position.set(0, 2.78, -0.2);
+    turret.castShadow = true;
+    vehicle.add(turret);
+
+    // 6 Rodas
+    const wheels = [];
+    const wheelGeo = new THREE.CylinderGeometry(0.62, 0.62, 0.5, 18);
+    wheelGeo.rotateZ(Math.PI / 2);
+    const wheelMat = new THREE.MeshStandardMaterial({ color: 0x171817, roughness: 0.92, metalness: 0.1 });
+
+    const axleZ = [1.85, 0.0, -1.85];
+    axleZ.forEach((zPos, axleIdx) => {
+      [-1.38, 1.38].forEach((xPos) => {
+        const pivot = new THREE.Group();
+        pivot.position.set(xPos, 0.62, zPos);
+        const mesh = new THREE.Mesh(wheelGeo, wheelMat);
+        mesh.castShadow = true;
+        pivot.add(mesh);
+        vehicle.add(pivot);
+        wheels.push({ pivot, mesh, steerable: axleIdx === 0 });
+      });
+    });
+
+    // Faróis LED
+    const headlightMat = new THREE.MeshBasicMaterial({ color: 0xf4ffd1 });
+    [-0.85, 0.85].forEach((xPos) => {
+      const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.16, 0.12), headlightMat);
+      lamp.position.set(xPos, 1.45, 2.72);
+      vehicle.add(lamp);
+    });
+
+    const spotLeft = new THREE.SpotLight(0xeef8d2, 22, 65, Math.PI / 5, 0.45, 1.2);
+    spotLeft.position.set(-0.85, 1.45, 2.8);
+    spotLeft.target.position.set(-0.85, 0.2, 18);
+    vehicle.add(spotLeft, spotLeft.target);
+
+    const spotRight = new THREE.SpotLight(0xeef8d2, 22, 65, Math.PI / 5, 0.45, 1.2);
+    spotRight.position.set(0.85, 1.45, 2.8);
+    spotRight.target.position.set(0.85, 0.2, 18);
+    vehicle.add(spotRight, spotRight.target);
+
+    // -----------------------------
+    // Chuva leve e otimizada
+    // -----------------------------
+    const rainCount = 480;
+    const rainPositions = new Float32Array(rainCount * 3);
+    for (let i = 0; i < rainCount; i++) {
+      rainPositions[i * 3] = (Math.random() - 0.5) * 70;
+      rainPositions[i * 3 + 1] = Math.random() * 28;
+      rainPositions[i * 3 + 2] = (Math.random() - 0.5) * 70;
+    }
+    const rainGeo = new THREE.BufferGeometry();
+    rainGeo.setAttribute('position', new THREE.BufferAttribute(rainPositions, 3));
+    const rainMat = new THREE.PointsMaterial({
+      color: 0xb7c9cc,
+      size: 0.14,
+      transparent: true,
+      opacity: 0.55
+    });
+    const rainPoints = new THREE.Points(rainGeo, rainMat);
+    scene.add(rainPoints);
+
+    // -----------------------------
+    // Estado e Controlos
+    // -----------------------------
+    const state = {
+      x: 0,
+      z: 0,
+      heading: 0,
+      speed: 0,
+      steer: 0,
+      lightsOn: true,
+      rainOn: true,
+      camMode: 0,
+      camNames: ['EXTERIOR', 'COCKPIT', 'AÉREA', 'FRONTAL']
+    };
+
+    const keys = new Set();
+    let touchBrake = false;
+    let touchBoost = false;
+
+    window.addEventListener('keydown', (e) => {
+      keys.add(e.code);
+      if (e.code === 'KeyL') toggleLights();
+      if (e.code === 'KeyC') cycleCamera();
+      if (e.code === 'KeyR') resetVehicle();
+    });
+    window.addEventListener('keyup', (e) => keys.delete(e.code));
+
+    // Joystick Virtual com captura segura
+    const joyZone = document.getElementById('joystick-zone');
+    const joyBase = document.getElementById('joystick-base');
+    const joyKnob = document.getElementById('joystick-knob');
+    const joyState = { active: false, pointerId: null, x: 0, y: 0 };
+    const maxRadius = 40;
+
+    function updateKnob(dx, dy) {
+      const dist = Math.hypot(dx, dy);
+      if (dist > maxRadius) {
+        dx = (dx / dist) * maxRadius;
+        dy = (dy / dist) * maxRadius;
+      }
+      joyKnob.style.transform = `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px)`;
+      const nx = dx / maxRadius;
+      const ny = dy / maxRadius;
+      joyState.x = Math.abs(nx) < 0.08 ? 0 : nx;
+      joyState.y = Math.abs(ny) < 0.08 ? 0 : ny;
+    }
+
+    function releaseJoystick() {
+      joyState.active = false;
+      joyState.pointerId = null;
+      updateKnob(0, 0);
+    }
+
+    function handleJoyPointerMove(e) {
+      if (!joyState.active || e.pointerId !== joyState.pointerId) return;
+      const rect = joyBase.getBoundingClientRect();
+      const cx = rect.left + rect.width / 2;
+      const cy = rect.top + rect.height / 2;
+      updateKnob(e.clientX - cx, e.clientY - cy);
+    }
+
+    joyBase.addEventListener('pointerdown', (e) => {
+      joyState.active = true;
+      joyState.pointerId = e.pointerId;
+      try { joyBase.setPointerCapture(e.pointerId); } catch (_) {}
+      handleJoyPointerMove(e);
+    });
+    joyBase.addEventListener('pointermove', handleJoyPointerMove);
+    joyBase.addEventListener('pointerup', (e) => {
+      if (e.pointerId === joyState.pointerId) releaseJoystick();
+    });
+    joyBase.addEventListener('pointercancel', releaseJoystick);
+    joyBase.addEventListener('lostpointercapture', releaseJoystick);
+
+    // Botões HUD
+    const hudSpeed = document.getElementById('hud-speed');
+    const hudPitch = document.getElementById('hud-pitch');
+    const hudRoll = document.getElementById('hud-roll');
+    const hudCam = document.getElementById('hud-cam');
+    const hudGamepad = document.getElementById('hud-gamepad');
+    const btnLights = document.getElementById('btn-lights');
+    const btnRain = document.getElementById('btn-toggle-rain');
+    const btnCam = document.getElementById('btn-cam');
+    const btnJoy = document.getElementById('btn-toggle-joy');
+    const btnReset = document.getElementById('btn-reset');
+    const btnBrake = document.getElementById('btn-brake');
+    const btnBoost = document.getElementById('btn-boost');
+
+    function toggleLights() {
+      state.lightsOn = !state.lightsOn;
+      spotLeft.visible = state.lightsOn;
+      spotRight.visible = state.lightsOn;
+      headlightMat.color.setHex(state.lightsOn ? 0xf4ffd1 : 0x33382e);
+      btnLights.classList.toggle('active', state.lightsOn);
+    }
+
+    function cycleCamera() {
+      state.camMode = (state.camMode + 1) % state.camNames.length;
+      hudCam.textContent = state.camNames[state.camMode];
+    }
+
+    function resetVehicle() {
+      state.x = 0;
+      state.z = 0;
+      state.heading = 0;
+      state.speed = 0;
+      state.steer = 0;
+    }
+
+    btnLights.addEventListener('click', toggleLights);
+    btnCam.addEventListener('click', cycleCamera);
+    btnReset.addEventListener('click', resetVehicle);
+    btnRain.addEventListener('click', () => {
+      state.rainOn = !state.rainOn;
+      rainPoints.visible = state.rainOn;
+      btnRain.textContent = `CHUVA: ${state.rainOn ? 'ON' : 'OFF'}`;
+    });
+    btnJoy.addEventListener('click', () => joyZone.classList.toggle('hidden'));
+
+    function bindHoldButton(btn, onChange) {
+      btn.addEventListener('pointerdown', (e) => {
+        try { btn.setPointerCapture(e.pointerId); } catch (_) {}
+        btn.classList.add('active');
+        onChange(true);
+      });
+      const stop = () => {
+        btn.classList.remove('active');
+        onChange(false);
+      };
+      btn.addEventListener('pointerup', stop);
+      btn.addEventListener('pointercancel', stop);
+      btn.addEventListener('lostpointercapture', stop);
+    }
+
+    bindHoldButton(btnBrake, (v) => { touchBrake = v; });
+    bindHoldButton(btnBoost, (v) => { touchBoost = v; });
+
+    // Web Gamepad API com proteção contra NaN
+    function readGamepad() {
+      const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+      const pad = pads && pads[0];
+      if (!pad || !pad.connected) {
+        hudGamepad.textContent = 'LIVRE';
+        return { throttle: 0, steer: 0, brake: false, boost: false };
+      }
+      hudGamepad.textContent = 'GAMEPAD';
+      const ax0 = Number.isFinite(pad.axes[0]) ? pad.axes[0] : 0;
+      const ax1 = Number.isFinite(pad.axes[1]) ? pad.axes[1] : 0;
+      const steer = Math.abs(ax0) < 0.12 ? 0 : ax0;
+      const throttle = Math.abs(ax1) < 0.12 ? 0 : -ax1;
+      const brake = Boolean(pad.buttons[0]?.pressed || pad.buttons[6]?.pressed);
+      const boost = Boolean(pad.buttons[1]?.pressed || pad.buttons[7]?.pressed);
+      return { throttle, steer, brake, boost };
+    }
+
+    // Resize
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    // -----------------------------
+    // Loop Principal com clamp de dt
+    // -----------------------------
+    let lastTime = performance.now();
+    const camPosTarget = new THREE.Vector3();
+    const camLookTarget = new THREE.Vector3();
+
+    function animate(now) {
+      requestAnimationFrame(animate);
+      const dt = Math.min(Math.max((now - lastTime) / 1000, 0.001), 0.05);
+      lastTime = now;
+
+      const gp = readGamepad();
+
+      let throttle = 0;
+      let steerInput = 0;
+
+      if (keys.has('KeyW') || keys.has('ArrowUp')) throttle += 1;
+      if (keys.has('KeyS') || keys.has('ArrowDown')) throttle -= 1;
+      if (keys.has('KeyA') || keys.has('ArrowLeft')) steerInput += 1;
+      if (keys.has('KeyD') || keys.has('ArrowRight')) steerInput -= 1;
+
+      if (joyState.active) {
+        throttle = -joyState.y;
+        steerInput = -joyState.x;
+      } else if (Math.abs(gp.throttle) > 0 || Math.abs(gp.steer) > 0) {
+        throttle = gp.throttle;
+        steerInput = -gp.steer;
+      }
+
+      const braking = keys.has('Space') || touchBrake || gp.brake;
+      const boosting = keys.has('ShiftLeft') || keys.has('ShiftRight') || touchBoost || gp.boost;
+
+      const maxSpeed = boosting ? 28 : 19;
+      const accel = boosting ? 18 : 11;
+
+      if (braking) {
+        state.speed *= Math.max(0, 1 - dt * 5.5);
+      } else if (Math.abs(throttle) > 0.01) {
+        state.speed += throttle * accel * dt;
+      } else {
+        state.speed *= Math.max(0, 1 - dt * 1.9);
+      }
+
+      state.speed = THREE.MathUtils.clamp(state.speed, -9, maxSpeed);
+
+      const targetSteer = steerInput * 0.52;
+      state.steer = THREE.MathUtils.lerp(state.steer, targetSteer, dt * 8);
+
+      const turnFactor = THREE.MathUtils.clamp(state.speed / 10, -1, 1);
+      state.heading += state.steer * turnFactor * dt * 2.1;
+
+      const sinH = Math.sin(state.heading);
+      const cosH = Math.cos(state.heading);
+      state.x += sinH * state.speed * dt;
+      state.z += cosH * state.speed * dt;
+
+      // Limites seguros do mapa
+      const limit = 165;
+      state.x = THREE.MathUtils.clamp(state.x, -limit, limit);
+      state.z = THREE.MathUtils.clamp(state.z, -limit, limit);
+
+      // Altura, pitch e roll conforme o terreno
+      const hCenter = terrainHeight(state.x, state.z);
+      const hFront = terrainHeight(state.x + sinH * 2.2, state.z + cosH * 2.2);
+      const hBack = terrainHeight(state.x - sinH * 2.2, state.z - cosH * 2.2);
+      const hRight = terrainHeight(state.x + cosH * 1.4, state.z - sinH * 1.4);
+      const hLeft = terrainHeight(state.x - cosH * 1.4, state.z + sinH * 1.4);
+
+      const pitch = Math.atan2(hBack - hFront, 4.4);
+      const roll = Math.atan2(hRight - hLeft, 2.8);
+
+      vehicle.position.set(state.x, hCenter, state.z);
+      vehicle.rotation.set(pitch, state.heading, roll, 'YXZ');
+
+      // Animação das 6 rodas
+      wheels.forEach((w) => {
+        w.mesh.rotation.x += (state.speed * dt) / 0.62;
+        if (w.steerable) w.pivot.rotation.y = state.steer;
+      });
+
+      // Atualiza chuva ao redor do veículo
+      if (state.rainOn) {
+        const rp = rainGeo.attributes.position;
+        for (let i = 0; i < rainCount; i++) {
+          let y = rp.getY(i) - 24 * dt;
+          if (y < 0) y = 26;
+          rp.setY(i, y);
+        }
+        rp.needsUpdate = true;
+        rainPoints.position.set(state.x, hCenter, state.z);
+      }
+
+      // Câmaras
+      if (state.camMode === 0) {
+        camPosTarget.set(state.x - sinH * 10.5, hCenter + 5.0, state.z - cosH * 10.5);
+        camLookTarget.set(state.x + sinH * 3, hCenter + 1.8, state.z + cosH * 3);
+      } else if (state.camMode === 1) {
+        camPosTarget.set(state.x + sinH * 0.9, hCenter + 2.35, state.z + cosH * 0.9);
+        camLookTarget.set(state.x + sinH * 16, hCenter + 2.0, state.z + cosH * 16);
+      } else if (state.camMode === 2) {
+        camPosTarget.set(state.x - sinH * 4, hCenter + 24, state.z - cosH * 4);
+        camLookTarget.set(state.x, hCenter, state.z);
+      } else {
+        camPosTarget.set(state.x + sinH * 6.5, hCenter + 2.2, state.z + cosH * 6.5);
+        camLookTarget.set(state.x, hCenter + 1.6, state.z);
+      }
+
+      camera.position.lerp(camPosTarget, Math.min(1, dt * 7));
+      camera.lookAt(camLookTarget);
+
+      // HUD
+      hudSpeed.textContent = Math.round(Math.abs(state.speed) * 3.6);
+      hudPitch.textContent = `${THREE.MathUtils.radToDeg(pitch).toFixed(1)}°`;
+      hudRoll.textContent = `${THREE.MathUtils.radToDeg(roll).toFixed(1)}°`;
+
+      renderer.render(scene, camera);
+    }
+
+    requestAnimationFrame(animate);
+  </script>
+</body>
+</html>

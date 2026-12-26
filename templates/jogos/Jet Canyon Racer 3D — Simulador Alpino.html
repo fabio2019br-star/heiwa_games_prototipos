@@ -1,0 +1,619 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Jet Canyon Racer 3D — Simulador Alpino</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@500;700;800;900&family=JetBrains+Mono:wght@500;700;800&display=swap');
+
+    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #0b1626;
+      color: #eef6ff;
+      font-family: 'Inter', system-ui, sans-serif;
+    }
+    .mono { font-family: 'JetBrains Mono', monospace; }
+
+    #canvas-wrap {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      touch-action: none;
+    }
+
+    .glass {
+      background: rgba(9, 19, 34, 0.76);
+      border: 1px solid rgba(125, 211, 252, 0.34);
+      backdrop-filter: blur(10px);
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+    }
+
+    .btn-hud {
+      border: 1px solid rgba(125, 211, 252, 0.35);
+      background: rgba(15, 32, 56, 0.85);
+      color: #e0f2fe;
+      border-radius: 8px;
+      padding: 6px 10px;
+      font-size: 11px;
+      font-weight: 800;
+      cursor: pointer;
+      transition: transform 0.08s ease, background 0.14s ease, border-color 0.14s ease;
+      white-space: nowrap;
+    }
+    .btn-hud:hover { background: rgba(24, 62, 102, 0.9); border-color: #38bdf8; }
+    .btn-hud:active { transform: scale(0.96); }
+    .btn-hud.active { background: rgba(56, 189, 248, 0.28); border-color: #7dd3fc; color: #f0f9ff; }
+    .btn-hud.warn { background: rgba(251, 146, 60, 0.25); border-color: #fb923c; color: #fed7aa; }
+
+    #hud-panel.collapsed .panel-body { display: none; }
+    body.hud-minimized #hud-panel,
+    body.hud-minimized #hud-center-strip { display: none !important; }
+    #btn-restore-hud { display: none; }
+    body.hud-minimized #btn-restore-hud { display: inline-flex; }
+
+    /* Retícula central tipo avião */
+    #flight-reticle {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 12;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .reticle-ring {
+      width: 66px;
+      height: 66px;
+      border-radius: 50%;
+      border: 1.5px solid rgba(186, 230, 253, 0.55);
+      position: relative;
+    }
+    .reticle-ring::before, .reticle-ring::after {
+      content: '';
+      position: absolute;
+      background: rgba(186, 230, 253, 0.7);
+    }
+    .reticle-ring::before { width: 12px; height: 2px; left: -18px; top: 31px; }
+    .reticle-ring::after { width: 12px; height: 2px; right: -18px; top: 31px; }
+
+    /* Joystick tátil */
+    #joy-pad {
+      position: fixed;
+      left: 16px;
+      bottom: 16px;
+      width: 112px;
+      height: 112px;
+      border-radius: 50%;
+      background: rgba(9, 19, 34, 0.72);
+      border: 2px solid rgba(56, 189, 248, 0.5);
+      z-index: 24;
+      touch-action: none;
+    }
+    #joy-knob {
+      position: absolute;
+      left: 50%; top: 50%;
+      width: 42px; height: 42px;
+      margin: -21px 0 0 -21px;
+      border-radius: 50%;
+      background: radial-gradient(circle at 35% 35%, #e0f2fe, #0284c7 80%);
+      border: 2px solid #f0f9ff;
+      pointer-events: none;
+      transform: translate(0, 0);
+    }
+  </style>
+</head>
+<body>
+  <div id="canvas-wrap"></div>
+
+  <!-- Retícula de voo -->
+  <div id="flight-reticle"><div class="reticle-ring"></div></div>
+
+  <!-- Barra Superior -->
+  <header class="fixed top-3 left-3 right-3 z-30 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+    <div class="glass rounded-xl px-3.5 py-2 flex items-center gap-3 pointer-events-auto">
+      <span class="w-2.5 h-2.5 rounded-full bg-sky-400 animate-pulse"></span>
+      <div>
+        <div class="text-xs sm:text-sm font-black tracking-wider text-white">JET CANYON RACER 3D</div>
+        <div id="hud-sector" class="mono text-[10px] text-sky-300 uppercase">SETOR: VALE ALPINO NEVADO</div>
+      </div>
+    </div>
+
+    <div class="glass rounded-xl px-3 py-1.5 flex items-center gap-2 mono text-xs pointer-events-auto">
+      <span class="text-emerald-300 font-bold" id="hud-lap">LAP 1</span>
+      <span class="text-white font-extrabold" id="hud-clock">00:00.000</span>
+      <span class="text-amber-300 font-bold" id="hud-pos">POS 1/5</span>
+      <button id="btn-cam" class="btn-hud active">CÂM: PERSEGUIÇÃO</button>
+      <button id="btn-reset" class="btn-hud">Reiniciar (R)</button>
+      <button id="btn-min-hud" class="btn-hud warn" title="Atalho: M">Minimizar HUD</button>
+      <button id="btn-restore-hud" class="btn-hud active">Abrir HUD</button>
+    </div>
+  </header>
+
+  <!-- Fita Compacta de Instrumentos (Velocidade / Altitude / Alvo) -->
+  <div id="hud-center-strip" class="fixed bottom-4 left-1/2 -translate-x-1/2 z-20 glass rounded-xl px-4 py-2 flex items-center gap-5 mono text-xs pointer-events-none">
+    <div>
+      <span class="text-slate-400 text-[10px]">VEL</span>
+      <div id="hud-spd" class="text-sm font-extrabold text-emerald-300">785 kt</div>
+      <div id="hud-kmh" class="text-[10px] text-slate-400">1454 km/h</div>
+    </div>
+    <div class="h-8 w-px bg-white/15"></div>
+    <div>
+      <span class="text-slate-400 text-[10px]">ALT</span>
+      <div id="hud-alt" class="text-sm font-extrabold text-sky-300">420 m</div>
+      <div id="hud-mode" class="text-[10px] text-amber-300">CRUZEIRO</div>
+    </div>
+    <div class="h-8 w-px bg-white/15"></div>
+    <div>
+      <span class="text-slate-400 text-[10px]">PORTÃO</span>
+      <div id="hud-gate" class="text-sm font-extrabold text-rose-300">G01 · 0 m</div>
+      <div id="hud-boost" class="text-[10px] text-cyan-300">PÓS-COMB: OFF</div>
+    </div>
+  </div>
+
+  <!-- Painel Lateral Recolhível (— / +) -->
+  <aside id="hud-panel" class="fixed top-20 right-3 z-20 w-68 max-w-[calc(100vw-24px)] glass rounded-2xl overflow-hidden">
+    <div class="flex items-center justify-between px-3.5 py-2 border-b border-sky-400/25 bg-white/5">
+      <span class="mono text-[11px] font-extrabold text-sky-300 tracking-wider">TELEMETRIA &amp; CONTROLOS</span>
+      <button id="btn-collapse-panel" class="btn-hud !py-0.5 !px-2" title="Recolher/Expandir">—</button>
+    </div>
+    <div class="panel-body p-3 space-y-2.5 mono text-[11px]">
+      <div class="grid grid-cols-2 gap-1.5">
+        <div class="rounded-lg bg-slate-950/65 p-2 border border-white/10">
+          <div class="text-[9px] text-slate-400">MELHOR VOLTA</div>
+          <div id="hud-best" class="font-extrabold text-emerald-300">--:--.---</div>
+        </div>
+        <div class="rounded-lg bg-slate-950/65 p-2 border border-white/10">
+          <div class="text-[9px] text-slate-400">G-FORCE</div>
+          <div id="hud-g" class="font-extrabold text-amber-300">1.0 G</div>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-2 gap-1.5">
+        <button id="btn-ab" class="btn-hud active">Pós-Comb (Shift)</button>
+        <button id="btn-brake" class="btn-hud">Aerotravão (Espaço)</button>
+      </div>
+
+      <div class="text-[10px] text-slate-300 leading-relaxed border-t border-white/10 pt-2">
+        <strong>WASD / Setas:</strong> Arfagem, Rolamento e Guinada<br />
+        <strong>C:</strong> Câmara · <strong>R:</strong> Reiniciar · <strong>M:</strong> Minimizar HUD
+      </div>
+    </div>
+  </aside>
+
+  <!-- Joystick Tátil -->
+  <div id="joy-pad" title="Controlo tátil"><div id="joy-knob"></div></div>
+
+  <!-- Aviso de Falha / Fallback -->
+  <div id="error-banner" class="hidden fixed inset-0 z-50 bg-slate-950/95 flex items-center justify-center p-6 text-center">
+    <div class="glass rounded-2xl p-6 max-w-md space-y-3">
+      <div class="text-lg font-extrabold text-rose-400">Falha ao inicializar WebGL / Three.js</div>
+      <p id="error-msg" class="text-xs text-slate-300 mono"></p>
+    </div>
+  </div>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"
+      }
+    }
+  </script>
+
+  <script type="module">
+    import * as THREE from 'three';
+
+    const showFatal = (err) => {
+      const el = document.getElementById('error-banner');
+      document.getElementById('error-msg').textContent = String(err && err.message ? err.message : err);
+      el.classList.remove('hidden');
+    };
+
+    try {
+      // 1. Cena, Câmara e Renderizador
+      const wrap = document.getElementById('canvas-wrap');
+      const scene = new THREE.Scene();
+      scene.background = new THREE.Color(0x9bc4e8);
+      scene.fog = new THREE.FogExp2(0xb8d7f0, 0.00145);
+
+      const camera = new THREE.PerspectiveCamera(68, window.innerWidth / window.innerHeight, 0.3, 1800);
+      const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.6));
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.12;
+      wrap.appendChild(renderer.domElement);
+
+      scene.add(new THREE.HemisphereLight(0xeef7ff, 0x3b5875, 1.15));
+      const sun = new THREE.DirectionalLight(0xfff4e0, 2.0);
+      sun.position.set(180, 240, -160);
+      scene.add(sun);
+
+      // 2. Circuito Fechado em Spline 3D (Vale Nevado, Lago de Gelo, Túnel e Desfiladeiro Azul)
+      const loopPts = [
+        new THREE.Vector3(0, 26, 0),
+        new THREE.Vector3(75, 34, -150),
+        new THREE.Vector3(145, 14, -320),     // Lago / pista de gelo
+        new THREE.Vector3(110, 12, -520),     // Entrada túnel de gelo
+        new THREE.Vector3(0, 12, -680),       // Centro túnel de gelo
+        new THREE.Vector3(-135, 18, -560),    // Desfiladeiro estreito de gelo azul
+        new THREE.Vector3(-185, 48, -320),    // Encosta alpina
+        new THREE.Vector3(-105, 38, -135)
+      ];
+      const trackCurve = new THREE.CatmullRomCurve3(loopPts, true, 'catmullrom', 0.5);
+
+      // Terreno alpino nevado + pista de gelo refletora
+      const terrainGeo = new THREE.PlaneGeometry(1500, 1500, 110, 110);
+      terrainGeo.rotateX(-Math.PI / 2);
+      const tPos = terrainGeo.attributes.position;
+      const tCols = new Float32Array(tPos.count * 3);
+      const cSnow = new THREE.Color(0xeaf4fc);
+      const cRock = new THREE.Color(0x5b6c7d);
+      const cIce = new THREE.Color(0x7dd3fc);
+      const tmpC = new THREE.Color();
+
+      for (let i = 0; i < tPos.count; i++) {
+        const x = tPos.getX(i);
+        const z = tPos.getZ(i) - 340;
+        tPos.setZ(i, z);
+
+        // Distância mínima à curva do circuito
+        let minD = 999;
+        for (let k = 0; k < 32; k++) {
+          const p = trackCurve.getPointAt(k / 32);
+          const d = Math.hypot(x - p.x, z - p.z);
+          if (d < minD) minD = d;
+        }
+
+        const lakeDist = Math.hypot(x - 145, z + 320);
+        let y = 0;
+        if (lakeDist < 72) {
+          y = 2;
+          tmpC.copy(cIce);
+        } else {
+          const ridge = Math.max(0, (minD - 36) * 0.92) + Math.abs(Math.sin(x * 0.012) * Math.cos(z * 0.012)) * 95;
+          y = -12 + ridge;
+          tmpC.lerpColors(cSnow, cRock, THREE.MathUtils.clamp((y - 25) / 140, 0, 0.85));
+        }
+        tPos.setY(i, y);
+        tCols[i * 3] = tmpC.r; tCols[i * 3 + 1] = tmpC.g; tCols[i * 3 + 2] = tmpC.b;
+      }
+      terrainGeo.setAttribute('color', new THREE.BufferAttribute(tCols, 3));
+      terrainGeo.computeVertexNormals();
+      scene.add(new THREE.Mesh(terrainGeo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.78, metalness: 0.12 })));
+
+      // Lago/pista de gelo refletor
+      const iceLake = new THREE.Mesh(
+        new THREE.CircleGeometry(72, 48),
+        new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.08, metalness: 0.88, transparent: true, opacity: 0.82 })
+      );
+      iceLake.rotation.x = -Math.PI / 2;
+      iceLake.position.set(145, 3.2, -320);
+      scene.add(iceLake);
+
+      // Pinheiros nas encostas (InstancedMesh)
+      const pineGeo = new THREE.ConeGeometry(4.2, 14, 6);
+      pineGeo.translate(0, 7, 0);
+      const pines = new THREE.InstancedMesh(pineGeo, new THREE.MeshStandardMaterial({ color: 0x1e3b32, roughness: 0.9 }), 220);
+      const pDummy = new THREE.Object3D();
+      let pIdx = 0;
+      for (let i = 0; i < 420 && pIdx < 220; i++) {
+        const px = (Math.random() - 0.5) * 760;
+        const pz = (Math.random() - 0.5) * 760 - 280;
+        if (Math.hypot(px - 145, pz + 320) < 82) continue;
+        pDummy.position.set(px, 6 + Math.random() * 28, pz);
+        const s = 0.7 + Math.random() * 1.1;
+        pDummy.scale.set(s, s * (0.9 + Math.random() * 0.5), s);
+        pDummy.updateMatrix();
+        pines.setMatrixAt(pIdx++, pDummy.matrix);
+      }
+      scene.add(pines);
+
+      // Túnel curvo de gelo com luzes de pista
+      const tunnelSegs = 28;
+      const tunnelMat = new THREE.MeshPhysicalMaterial({
+        color: 0x7dd3fc,
+        roughness: 0.14,
+        metalness: 0.1,
+        transparent: true,
+        opacity: 0.34,
+        side: THREE.DoubleSide
+      });
+      for (let i = 0; i < tunnelSegs; i++) {
+        const u = 0.42 + (i / tunnelSegs) * 0.24;
+        const pt = trackCurve.getPointAt(u);
+        const tan = trackCurve.getTangentAt(u).normalize();
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(23, 1.4, 8, 24), tunnelMat);
+        ring.position.copy(pt);
+        ring.lookAt(pt.clone().add(tan));
+        scene.add(ring);
+
+        const lightBar = new THREE.Mesh(
+          new THREE.BoxGeometry(3.2, 0.7, 0.7),
+          new THREE.MeshBasicMaterial({ color: i % 4 === 0 ? 0xf43f5e : 0xf8fafc })
+        );
+        lightBar.position.copy(pt).add(new THREE.Vector3(0, 21.5, 0));
+        scene.add(lightBar);
+      }
+
+      // Portões e pilares de corrida (vermelhos / rosa / quadrados)
+      const gateCount = 14;
+      const gateCenters = [];
+      for (let i = 0; i < gateCount; i++) {
+        const u = i / gateCount;
+        const pt = trackCurve.getPointAt(u);
+        const tan = trackCurve.getTangentAt(u).normalize();
+        gateCenters.push({ u, pt });
+
+        const g = new THREE.Group();
+        const color = i % 2 === 0 ? 0xf43f5e : 0xf472b6;
+        const frameMat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.78 });
+        const size = 24;
+        const border = new THREE.Mesh(new THREE.BoxGeometry(size, 0.8, 0.8), frameMat);
+        const top = border.clone(); top.position.y = size * 0.5;
+        const bot = border.clone(); bot.position.y = -size * 0.5;
+        const sideL = new THREE.Mesh(new THREE.BoxGeometry(0.8, size, 0.8), frameMat); sideL.position.x = -size * 0.5;
+        const sideR = sideL.clone(); sideR.position.x = size * 0.5;
+        g.add(top, bot, sideL, sideR);
+        g.position.copy(pt);
+        g.lookAt(pt.clone().add(tan));
+        scene.add(g);
+      }
+
+      // 3. Construtor de Caça Bimotor em Flecha
+      function createJet(camoColors, flameColor) {
+        const root = new THREE.Group();
+        const hullMat = new THREE.MeshStandardMaterial({ color: camoColors[0], roughness: 0.45, metalness: 0.5 });
+        const wingMat = new THREE.MeshStandardMaterial({ color: camoColors[1], roughness: 0.48, metalness: 0.42 });
+
+        const body = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.15, 11.5), hullMat);
+        const nose = new THREE.Mesh(new THREE.ConeGeometry(1.2, 4.6, 4), hullMat);
+        nose.rotation.x = -Math.PI / 2; nose.rotation.y = Math.PI / 4; nose.position.z = -7.8;
+        const wing = new THREE.Mesh(new THREE.BoxGeometry(12.2, 0.24, 4.5), wingMat);
+        wing.position.z = 0.8;
+        const finL = new THREE.Mesh(new THREE.BoxGeometry(0.2, 2.5, 2.4), wingMat);
+        finL.position.set(-1.5, 1.1, 3.8); finL.rotation.z = 0.35;
+        const finR = finL.clone(); finR.position.x = 1.5; finR.rotation.z = -0.35;
+        root.add(body, nose, wing, finL, finR);
+
+        // Pós-combustão dupla
+        const abMat = new THREE.MeshBasicMaterial({ color: flameColor, transparent: true, opacity: 0.92 });
+        const abL = new THREE.Mesh(new THREE.ConeGeometry(0.5, 5.2, 10), abMat);
+        abL.rotation.x = Math.PI / 2; abL.position.set(-0.7, -0.05, 8.2);
+        const abR = abL.clone(); abR.position.x = 0.7;
+        root.add(abL, abR);
+
+        // Trilhos de condensação
+        const trailMax = 44;
+        const trailPos = new Float32Array(trailMax * 3);
+        const trailGeo = new THREE.BufferGeometry();
+        trailGeo.setAttribute('position', new THREE.BufferAttribute(trailPos, 3));
+        const trailLine = new THREE.Line(trailGeo, new THREE.LineBasicMaterial({ color: 0xf8fafc, transparent: true, opacity: 0.65 }));
+        scene.add(trailLine);
+
+        return { root, abL, abR, trailPos, trailGeo, trailLine, trailIdx: 0 };
+      }
+
+      const playerJet = createJet([0x8b7e66, 0x3f5441], 0xff8c24);
+      scene.add(playerJet.root);
+
+      const rivalConfigs = [
+        { u: 0.04, lane: -7, speed: 0.056, colors: [0xd97706, 0x1e293b], flame: 0x38bdf8 },
+        { u: 0.09, lane: 7,  speed: 0.059, colors: [0xe11d48, 0xf8fafc], flame: 0xff6b35 },
+        { u: 0.14, lane: -3, speed: 0.053, colors: [0x0284c7, 0x0f172a], flame: 0x7dd3fc },
+        { u: 0.18, lane: 4,  speed: 0.057, colors: [0xeab308, 0x334155], flame: 0xfb923c }
+      ];
+      const rivals = rivalConfigs.map((cfg) => ({
+        ...cfg,
+        jet: createJet(cfg.colors, cfg.flame),
+        pos: new THREE.Vector3(),
+        phase: Math.random() * Math.PI * 2
+      }));
+      rivals.forEach((r) => scene.add(r.jet.root));
+
+      // 4. Estado, Controlos e HUD
+      const state = {
+        u: 0.0,
+        speed: 0.058,
+        offsetX: 0,
+        offsetY: 0,
+        pitch: 0,
+        roll: 0,
+        yaw: 0,
+        afterburner: true,
+        airbrake: false,
+        camMode: 0, // 0: Perseguição, 1: Cockpit/FPV, 2: Panorâmica
+        lap: 1,
+        lapTime: 0,
+        bestLap: null,
+        nextGate: 1,
+        keys: new Set(),
+        joy: { x: 0, y: 0, active: false, pid: null }
+      };
+
+      const $ = (id) => document.getElementById(id);
+      const camNames = ['CÂM: PERSEGUIÇÃO', 'CÂM: COCKPIT/FPV', 'CÂM: PANORÂMICA'];
+
+      function resetRace() {
+        state.u = 0; state.offsetX = 0; state.offsetY = 0;
+        state.pitch = 0; state.roll = 0; state.lap = 1; state.lapTime = 0; state.nextGate = 1;
+        playerJet.trailPos.fill(0);
+      }
+
+      $('btn-cam').addEventListener('click', () => {
+        state.camMode = (state.camMode + 1) % camNames.length;
+        $('btn-cam').textContent = camNames[state.camMode];
+      });
+      $('btn-reset').addEventListener('click', resetRace);
+      $('btn-collapse-panel').addEventListener('click', () => {
+        const panel = $('hud-panel');
+        panel.classList.toggle('collapsed');
+        $('btn-collapse-panel').textContent = panel.classList.contains('collapsed') ? '+' : '—';
+      });
+      const toggleHudMin = () => document.body.classList.toggle('hud-minimized');
+      $('btn-min-hud').addEventListener('click', toggleHudMin);
+      $('btn-restore-hud').addEventListener('click', toggleHudMin);
+      $('btn-ab').addEventListener('click', () => { state.afterburner = !state.afterburner; $('btn-ab').classList.toggle('active', state.afterburner); });
+      $('btn-brake').addEventListener('click', () => { state.airbrake = !state.airbrake; $('btn-brake').classList.toggle('active', state.airbrake); });
+
+      window.addEventListener('keydown', (e) => {
+        state.keys.add(e.code);
+        if (e.code === 'KeyM') toggleHudMin();
+        if (e.code === 'KeyR') resetRace();
+        if (e.code === 'KeyC') { state.camMode = (state.camMode + 1) % camNames.length; $('btn-cam').textContent = camNames[state.camMode]; }
+      });
+      window.addEventListener('keyup', (e) => state.keys.delete(e.code));
+
+      // Joystick tátil
+      const joyPad = $('joy-pad'), joyKnob = $('joy-knob');
+      const updateJoy = (dx, dy) => {
+        const r = 34, d = Math.hypot(dx, dy);
+        if (d > r) { dx = dx / d * r; dy = dy / d * r; }
+        joyKnob.style.transform = `translate(${dx.toFixed(1)}px,${dy.toFixed(1)}px)`;
+        state.joy.x = dx / r; state.joy.y = dy / r;
+      };
+      joyPad.addEventListener('pointerdown', (e) => {
+        state.joy.active = true; state.joy.pid = e.pointerId;
+        try { joyPad.setPointerCapture(e.pointerId); } catch (_) {}
+        const rect = joyPad.getBoundingClientRect();
+        updateJoy(e.clientX - (rect.left + rect.width / 2), e.clientY - (rect.top + rect.height / 2));
+      });
+      joyPad.addEventListener('pointermove', (e) => {
+        if (!state.joy.active || e.pointerId !== state.joy.pid) return;
+        const rect = joyPad.getBoundingClientRect();
+        updateJoy(e.clientX - (rect.left + rect.width / 2), e.clientY - (rect.top + rect.height / 2));
+      });
+      const stopJoy = () => { state.joy.active = false; state.joy.pid = null; updateJoy(0, 0); };
+      joyPad.addEventListener('pointerup', stopJoy);
+      joyPad.addEventListener('pointercancel', stopJoy);
+      joyPad.addEventListener('lostpointercapture', stopJoy);
+
+      window.addEventListener('resize', () => {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+      });
+
+      function pushTrail(jetObj, pos) {
+        const i = jetObj.trailIdx * 3;
+        jetObj.trailPos[i] = pos.x; jetObj.trailPos[i + 1] = pos.y; jetObj.trailPos[i + 2] = pos.z;
+        jetObj.trailIdx = (jetObj.trailIdx + 1) % 44;
+        jetObj.trailGeo.attributes.position.needsUpdate = true;
+      }
+
+      // 5. Loop Principal (dt <= 0.05s)
+      let lastTime = performance.now();
+      const upVec = new THREE.Vector3(0, 1, 0);
+
+      function animate(now) {
+        requestAnimationFrame(animate);
+        const dt = Math.min(Math.max((now - lastTime) / 1000, 0.001), 0.05);
+        lastTime = now;
+
+        const abKey = state.keys.has('ShiftLeft') || state.keys.has('ShiftRight');
+        const brkKey = state.keys.has('Space');
+        const abActive = state.afterburner || abKey;
+        const brkActive = state.airbrake || brkKey;
+
+        const pitchIn = ((state.keys.has('KeyS') || state.keys.has('ArrowDown')) ? 1 : 0) - ((state.keys.has('KeyW') || state.keys.has('ArrowUp')) ? 1 : 0) + state.joy.y;
+        const rollIn  = ((state.keys.has('KeyA') || state.keys.has('ArrowLeft')) ? 1 : 0) - ((state.keys.has('KeyD') || state.keys.has('ArrowRight')) ? 1 : 0) - state.joy.x;
+
+        const targetSpd = brkActive ? 0.036 : (abActive ? 0.074 : 0.056);
+        state.speed = THREE.MathUtils.lerp(state.speed, targetSpd, dt * 3.0);
+
+        state.offsetX = THREE.MathUtils.clamp(state.offsetX - rollIn * dt * 16, -11, 11);
+        state.offsetY = THREE.MathUtils.clamp(state.offsetY - pitchIn * dt * 14, -8, 9);
+        state.roll = THREE.MathUtils.lerp(state.roll, rollIn * 0.95, dt * 6);
+        state.pitch = THREE.MathUtils.lerp(state.pitch, -pitchIn * 0.45, dt * 6);
+
+        const prevU = state.u;
+        state.u = (state.u + state.speed * dt) % 1;
+        state.lapTime += dt;
+
+        if (state.u < prevU) {
+          if (state.bestLap === null || state.lapTime < state.bestLap) state.bestLap = state.lapTime;
+          state.lap += 1;
+          state.lapTime = 0;
+        }
+
+        const centerPt = trackCurve.getPointAt(state.u);
+        const tangent = trackCurve.getTangentAt(state.u).normalize();
+        const right = new THREE.Vector3().crossVectors(tangent, upVec).normalize();
+        const playerPos = centerPt.clone().addScaledVector(right, state.offsetX).add(new THREE.Vector3(0, state.offsetY, 0));
+
+        playerJet.root.position.copy(playerPos);
+        playerJet.root.lookAt(playerPos.clone().add(tangent));
+        playerJet.root.rotateZ(state.roll);
+        playerJet.root.rotateX(state.pitch);
+
+        const flameScale = (abActive ? 1.45 : 0.55) + Math.sin(now * 0.06) * 0.15;
+        playerJet.abL.scale.set(1, flameScale, 1);
+        playerJet.abR.scale.set(1, flameScale, 1);
+        pushTrail(playerJet, playerPos);
+
+        // Rivais IA
+        let rank = 1;
+        rivals.forEach((r) => {
+          r.u = (r.u + (r.speed + Math.sin(now * 0.001 + r.phase) * 0.005) * dt) % 1;
+          if (r.u > state.u) rank += 1;
+          const rCenter = trackCurve.getPointAt(r.u);
+          const rTan = trackCurve.getTangentAt(r.u).normalize();
+          const rRight = new THREE.Vector3().crossVectors(rTan, upVec).normalize();
+          r.pos.copy(rCenter).addScaledVector(rRight, r.lane + Math.sin(now * 0.0015 + r.phase) * 3.5);
+          r.jet.root.position.copy(r.pos);
+          r.jet.root.lookAt(r.pos.clone().add(rTan));
+          r.jet.root.rotateZ(Math.sin(now * 0.002 + r.phase) * 0.35);
+          pushTrail(r.jet, r.pos);
+        });
+
+        // Câmaras
+        if (state.camMode === 0) {
+          const camPos = playerPos.clone().addScaledVector(tangent, -19).add(new THREE.Vector3(0, 5.8, 0));
+          camera.position.lerp(camPos, dt * 8);
+          camera.lookAt(playerPos.clone().addScaledVector(tangent, 22));
+        } else if (state.camMode === 1) {
+          const camPos = playerPos.clone().addScaledVector(tangent, 4.2).add(new THREE.Vector3(0, 1.3, 0));
+          camera.position.copy(camPos);
+          camera.lookAt(playerPos.clone().addScaledVector(tangent, 45));
+        } else {
+          const camPos = playerPos.clone().addScaledVector(right, 34).add(new THREE.Vector3(0, 22, 0));
+          camera.position.lerp(camPos, dt * 4);
+          camera.lookAt(playerPos);
+        }
+
+        // Setor atual & próximo portão
+        const sector = state.u > 0.42 && state.u < 0.66 ? 'TÚNEL / DESFILADEIRO DE GELO' : (state.u > 0.25 && state.u < 0.42 ? 'PISTA DE GELO REFLETORA' : 'VALE ALPINO NEVADO');
+        const gIdx = Math.floor(state.u * gateCount) % gateCount;
+        const gDist = Math.round(gateCenters[(gIdx + 1) % gateCount].pt.distanceTo(playerPos));
+
+        $('hud-sector').textContent = `SETOR: ${sector}`;
+        $('hud-lap').textContent = `LAP ${state.lap}`;
+        $('hud-clock').textContent = `${String(Math.floor(state.lapTime / 60)).padStart(2, '0')}:${(state.lapTime % 60).toFixed(3).padStart(6, '0')}`;
+        $('hud-pos').textContent = `POS ${rank}/5`;
+        const knots = Math.round(state.speed * 11800);
+        $('hud-spd').textContent = `${knots} kt`;
+        $('hud-kmh').textContent = `${Math.round(knots * 1.852)} km/h`;
+        $('hud-alt').textContent = `${Math.max(5, Math.round(playerPos.y * 12))} m`;
+        $('hud-mode').textContent = brkActive ? 'TRAVÃO' : (abActive ? 'PÓS-COMB' : 'CRUZEIRO');
+        $('hud-gate').textContent = `G${String(gIdx + 1).padStart(2, '0')} · ${gDist} m`;
+        $('hud-boost').textContent = `PÓS-COMB: ${abActive ? 'ON' : 'OFF'}`;
+        $('hud-g').textContent = `${(1 + Math.abs(rollIn) * 3.4 + Math.abs(pitchIn) * 1.8).toFixed(1)} G`;
+        if (state.bestLap !== null) $('hud-best').textContent = `${state.bestLap.toFixed(3)} s`;
+
+        renderer.render(scene, camera);
+      }
+
+      requestAnimationFrame(animate);
+    } catch (err) {
+      showFatal(err);
+    }
+  </script>
+</body>
+</html>

@@ -1,0 +1,562 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>Perfil Mágico de Natal 3D</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    width: 100%; height: 100%; overflow: hidden;
+    background: radial-gradient(circle at 50% 25%, #162238 0%, #090e18 65%, #04060b 100%);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    color: #fff; user-select: none; touch-action: none;
+  }
+  #scene { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  #hud-top {
+    position: fixed; top: 14px; left: 14px; right: 14px;
+    display: flex; justify-content: space-between; align-items: center;
+    pointer-events: none; z-index: 10;
+  }
+  .badge {
+    background: rgba(12, 18, 30, 0.72); border: 1px solid rgba(255,255,255,0.14);
+    backdrop-filter: blur(10px); padding: 7px 12px; border-radius: 999px;
+    font-size: 12px; letter-spacing: 0.2px; color: #e8eef8;
+  }
+  #controls {
+    position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%);
+    display: flex; flex-wrap: wrap; justify-content: center; gap: 7px;
+    max-width: min(96vw, 820px); padding: 9px 11px; border-radius: 18px;
+    background: rgba(10, 15, 26, 0.78); border: 1px solid rgba(255,255,255,0.14);
+    backdrop-filter: blur(12px); z-index: 10;
+  }
+  button {
+    appearance: none; border: 1px solid rgba(255,255,255,0.16);
+    background: rgba(255,255,255,0.08); color: #f3f6fc;
+    padding: 7px 11px; border-radius: 11px; font-size: 12px; font-weight: 600;
+    cursor: pointer; transition: transform .12s ease, background .15s ease, border-color .15s ease;
+  }
+  button:hover { background: rgba(255,255,255,0.16); }
+  button:active { transform: scale(0.96); }
+  button.active {
+    background: linear-gradient(135deg, #e03a4b, #b91c2c);
+    border-color: rgba(255, 214, 102, 0.65); color: #fff;
+  }
+  #fallback {
+    display: none; position: fixed; inset: 0; align-items: center; justify-content: center;
+    padding: 24px; text-align: center; background: #0a0f1a; z-index: 30;
+  }
+  #fallback.show { display: flex; }
+  .card {
+    max-width: 420px; padding: 24px; border-radius: 18px;
+    background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.14);
+  }
+</style>
+</head>
+<body>
+  <canvas id="scene"></canvas>
+
+  <div id="hud-top">
+    <div class="badge">🎄 Perfil Mágico de Natal 3D</div>
+    <div class="badge" id="status-badge">Arraste para girar • Toque na tela para limpar o vidro</div>
+  </div>
+
+  <div id="controls">
+    <button id="btn-lights" class="active">Luzinhas</button>
+    <button id="btn-drawer">Gaveta 3D</button>
+    <button id="btn-snow" class="active">Nevasca</button>
+    <button id="btn-frost">Embaçar</button>
+    <button id="btn-heart">Coração</button>
+    <button id="btn-auto">Auto-Reproduzir</button>
+    <button id="btn-cam-front" class="active">Frente</button>
+    <button id="btn-cam-34">3/4</button>
+    <button id="btn-cam-reset">Reset</button>
+    <button id="btn-audio">Som: OFF</button>
+  </div>
+
+  <div id="fallback">
+    <div class="card">
+      <h3>WebGL indisponível</h3>
+      <p style="margin-top:8px;opacity:.85;font-size:14px;">
+        Não foi possível inicializar o contexto 3D neste navegador. Tente abrir em outro navegador ou ativar aceleração por hardware.
+      </p>
+    </div>
+  </div>
+
+<script>
+(function () {
+  const canvas = document.getElementById('scene');
+  const fallback = document.getElementById('fallback');
+  const statusBadge = document.getElementById('status-badge');
+
+  let gl = null;
+  try {
+    gl = canvas.getContext('webgl2', { antialias: true, alpha: true }) ||
+         canvas.getContext('webgl', { antialias: true, alpha: true });
+  } catch (e) {}
+
+  if (!gl) {
+    fallback.classList.add('show');
+    return;
+  }
+
+  function loadThree(cb) {
+    if (window.THREE) return cb();
+    const urls = [
+      'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js',
+      'https://unpkg.com/three@0.160.0/build/three.min.js'
+    ];
+    let i = 0;
+    function next() {
+      if (i >= urls.length) { fallback.classList.add('show'); return; }
+      const s = document.createElement('script');
+      s.src = urls[i++];
+      s.onload = () => window.THREE ? cb() : next();
+      s.onerror = next;
+      document.head.appendChild(s);
+    }
+    next();
+  }
+
+  loadThree(function () {
+    const THREE = window.THREE;
+
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+    const scene = new THREE.Scene();
+    scene.fog = new THREE.FogExp2(0x090e18, 0.035);
+
+    const camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.1, 100);
+    const camTarget = new THREE.Vector3(0, 0, 0);
+    let camYaw = 0, camPitch = 0.06, camDist = 7.4;
+    let goalYaw = 0, goalPitch = 0.06, goalDist = 7.4;
+
+    const amb = new THREE.AmbientLight(0xdce8ff, 1.15);
+    scene.add(amb);
+    const keyLight = new THREE.DirectionalLight(0xfff1d6, 1.9);
+    keyLight.position.set(4, 6, 7);
+    scene.add(keyLight);
+    const rimLight = new THREE.DirectionalLight(0x66a3ff, 0.9);
+    rimLight.position.set(-5, -2, -4);
+    scene.add(rimLight);
+
+    const phoneGroup = new THREE.Group();
+    scene.add(phoneGroup);
+
+    const bodyGeo = new THREE.BoxGeometry(2.65, 5.45, 0.34);
+    const bodyMat = new THREE.MeshStandardMaterial({ color: 0x1a202c, metalness: 0.75, roughness: 0.28 });
+    const bodyMesh = new THREE.Mesh(bodyGeo, bodyMat);
+    phoneGroup.add(bodyMesh);
+
+    const bezelGeo = new THREE.BoxGeometry(2.5, 5.28, 0.36);
+    const bezelMat = new THREE.MeshStandardMaterial({ color: 0x0b0f17, metalness: 0.4, roughness: 0.4 });
+    phoneGroup.add(new THREE.Mesh(bezelGeo, bezelMat));
+
+    const profileCanvas = document.createElement('canvas');
+    profileCanvas.width = 512;
+    profileCanvas.height = 1024;
+    const pCtx = profileCanvas.getContext('2d');
+    const profileTex = new THREE.CanvasTexture(profileCanvas);
+    profileTex.colorSpace = THREE.SRGBColorSpace;
+
+    let drawerOpen = false;
+    let lightsOn = true;
+    let snowOn = true;
+    let frostOn = false;
+    let autoPlay = false;
+    let audioOn = false;
+    let audioCtx = null;
+
+    function drawProfile() {
+      const w = profileCanvas.width, h = profileCanvas.height;
+      const grad = pCtx.createLinearGradient(0, 0, 0, h);
+      grad.addColorStop(0, '#18243b');
+      grad.addColorStop(0.45, '#101827');
+      grad.addColorStop(1, '#090d16');
+      pCtx.fillStyle = grad;
+      pCtx.fillRect(0, 0, w, h);
+
+      pCtx.fillStyle = '#c81e32';
+      pCtx.fillRect(0, 0, w, 195);
+
+      pCtx.beginPath();
+      pCtx.arc(w / 2, 205, 74, 0, Math.PI * 2);
+      pCtx.fillStyle = '#ffd166';
+      pCtx.fill();
+      pCtx.beginPath();
+      pCtx.arc(w / 2, 205, 66, 0, Math.PI * 2);
+      pCtx.fillStyle = '#2b3a55';
+      pCtx.fill();
+
+      pCtx.fillStyle = '#ffffff';
+      pCtx.font = 'bold 30px sans-serif';
+      pCtx.textAlign = 'center';
+      pCtx.fillText('Natal Mágico 3D', w / 2, 322);
+      pCtx.fillStyle = '#a8b8d0';
+      pCtx.font = '20px sans-serif';
+      pCtx.fillText('@perfil.natal • 1.248 seguidores', w / 2, 356);
+
+      const btnY = 398, btnW = 210, btnH = 56, gap = 22;
+      const leftX = w / 2 - btnW - gap / 2;
+      const rightX = w / 2 + gap / 2;
+
+      pCtx.fillStyle = '#e03a4b';
+      pCtx.beginPath();
+      pCtx.roundRect(leftX, btnY, btnW, btnH, 14);
+      pCtx.fill();
+      pCtx.fillStyle = '#fff';
+      pCtx.font = 'bold 22px sans-serif';
+      pCtx.fillText('Seguir', leftX + btnW / 2, btnY + 36);
+
+      pCtx.fillStyle = drawerOpen ? '#22c55e' : 'rgba(255,255,255,0.16)';
+      pCtx.beginPath();
+      pCtx.roundRect(rightX, btnY, btnW, btnH, 14);
+      pCtx.fill();
+      pCtx.fillStyle = '#fff';
+      pCtx.fillText(drawerOpen ? 'Mensagem ✓' : 'Mensagem', rightX + btnW / 2, btnY + 36);
+
+      const colors = ['#1d3557', '#457b9d', '#a8201a', '#2a9d8f', '#e9c46a', '#6d597a'];
+      const pad = 28, cols = 3, cellW = (w - pad * (cols + 1)) / cols, cellH = 148;
+      for (let i = 0; i < 6; i++) {
+        const r = Math.floor(i / cols), c = i % cols;
+        const x = pad + c * (cellW + pad);
+        const y = 495 + r * (cellH + 18);
+        pCtx.fillStyle = colors[i];
+        pCtx.beginPath();
+        pCtx.roundRect(x, y, cellW, cellH, 16);
+        pCtx.fill();
+        pCtx.fillStyle = 'rgba(255,255,255,0.85)';
+        pCtx.font = '44px sans-serif';
+        pCtx.fillText(['🎄','❄️','⭐','🎁','🔔','✨'][i], x + cellW / 2, y + 92);
+      }
+
+      pCtx.fillStyle = '#ffd166';
+      pCtx.font = 'bold 24px sans-serif';
+      pCtx.fillText('Boas Festas • Edição 3D', w / 2, 920);
+      profileTex.needsUpdate = true;
+    }
+    drawProfile();
+
+    const screenMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(2.38, 5.04),
+      new THREE.MeshBasicMaterial({ map: profileTex })
+    );
+    screenMesh.position.set(0, 0, 0.186);
+    phoneGroup.add(screenMesh);
+
+    const drawerGroup = new THREE.Group();
+    drawerGroup.position.set(0, -0.55, 0.25);
+    phoneGroup.add(drawerGroup);
+
+    const drawerPanel = new THREE.Mesh(
+      new THREE.BoxGeometry(2.18, 1.55, 0.08),
+      new THREE.MeshStandardMaterial({ color: 0x162436, roughness: 0.45, metalness: 0.2 })
+    );
+    drawerGroup.add(drawerPanel);
+
+    const treeGroup = new THREE.Group();
+    treeGroup.position.set(0, -0.15, 0.12);
+    drawerGroup.add(treeGroup);
+
+    const tierColors = [0x15803d, 0x16a34a, 0x22c55e];
+    for (let i = 0; i < 3; i++) {
+      const cone = new THREE.Mesh(
+        new THREE.ConeGeometry(0.58 - i * 0.14, 0.56, 12),
+        new THREE.MeshStandardMaterial({ color: tierColors[i], roughness: 0.6 })
+      );
+      cone.position.y = -0.18 + i * 0.30;
+      treeGroup.add(cone);
+    }
+    const star = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.13, 0),
+      new THREE.MeshBasicMaterial({ color: 0xffd166 })
+    );
+    star.position.y = 0.66;
+    treeGroup.add(star);
+
+    const bulbs = [];
+    const bulbColors = [0xff4d6d, 0xffd166, 0x4cc9f0, 0x80ed99, 0xff9f1c];
+    const bulbGeo = new THREE.SphereGeometry(0.068, 10, 10);
+    const perimeterPts = [];
+    const halfW = 1.36, halfH = 2.76;
+    for (let i = 0; i < 28; i++) {
+      const t = i / 28;
+      const perim = (halfW * 2 + halfH * 2) * 2;
+      let d = t * perim, x = 0, y = 0;
+      if (d < halfW * 2) { x = -halfW + d; y = halfH; }
+      else if (d < halfW * 2 + halfH * 2) { x = halfW; y = halfH - (d - halfW * 2); }
+      else if (d < halfW * 4 + halfH * 2) { x = halfW - (d - (halfW * 2 + halfH * 2)); y = -halfH; }
+      else { x = -halfW; y = -halfH + (d - (halfW * 4 + halfH * 2)); }
+      perimeterPts.push([x, y]);
+    }
+    perimeterPts.forEach(([x, y], idx) => {
+      const col = bulbColors[idx % bulbColors.length];
+      const mat = new THREE.MeshBasicMaterial({ color: col });
+      const m = new THREE.Mesh(bulbGeo, mat);
+      m.position.set(x, y, 0.22);
+      phoneGroup.add(m);
+      bulbs.push({ mesh: m, baseColor: col, phase: idx * 0.45 });
+    });
+
+    const frostCanvas = document.createElement('canvas');
+    frostCanvas.width = 256;
+    frostCanvas.height = 512;
+    const fCtx = frostCanvas.getContext('2d');
+    const frostTex = new THREE.CanvasTexture(frostCanvas);
+    frostTex.colorSpace = THREE.SRGBColorSpace;
+
+    function fillFrost() {
+      fCtx.globalCompositeOperation = 'source-over';
+      fCtx.fillStyle = 'rgba(218, 236, 255, 0.78)';
+      fCtx.fillRect(0, 0, frostCanvas.width, frostCanvas.height);
+    }
+    fillFrost();
+
+    const frostMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(2.38, 5.04),
+      new THREE.MeshBasicMaterial({ map: frostTex, transparent: true, opacity: 0 })
+    );
+    frostMesh.position.set(0, 0, 0.205);
+    phoneGroup.add(frostMesh);
+
+    const snowCount = 260;
+    const snowPos = new Float32Array(snowCount * 3);
+    const snowSpeed = new Float32Array(snowCount);
+    for (let i = 0; i < snowCount; i++) {
+      snowPos[i * 3] = (Math.random() - 0.5) * 11;
+      snowPos[i * 3 + 1] = (Math.random() - 0.5) * 9;
+      snowPos[i * 3 + 2] = (Math.random() - 0.5) * 7 + 0.8;
+      snowSpeed[i] = 0.55 + Math.random() * 1.1;
+    }
+    const snowGeo = new THREE.BufferGeometry();
+    snowGeo.setAttribute('position', new THREE.BufferAttribute(snowPos, 3));
+    const snowPoints = new THREE.Points(
+      snowGeo,
+      new THREE.PointsMaterial({ color: 0xffffff, size: 0.09, transparent: true, opacity: 0.85 })
+    );
+    scene.add(snowPoints);
+
+    function playChime(freq = 660) {
+      if (!audioOn) return;
+      try {
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const o = audioCtx.createOscillator();
+        const g = audioCtx.createGain();
+        o.type = 'sine';
+        o.frequency.value = freq;
+        g.gain.setValueAtTime(0.06, audioCtx.currentTime);
+        g.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + 0.35);
+        o.connect(g); g.connect(audioCtx.destination);
+        o.start(); o.stop(audioCtx.currentTime + 0.36);
+      } catch (e) {}
+    }
+
+    function wipeAtUV(u, v, radius = 34) {
+      const x = u * frostCanvas.width;
+      const y = (1 - v) * frostCanvas.height;
+      fCtx.save();
+      fCtx.globalCompositeOperation = 'destination-out';
+      const g = fCtx.createRadialGradient(x, y, 2, x, y, radius);
+      g.addColorStop(0, 'rgba(0,0,0,1)');
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      fCtx.fillStyle = g;
+      fCtx.beginPath();
+      fCtx.arc(x, y, radius, 0, Math.PI * 2);
+      fCtx.fill();
+      fCtx.restore();
+      frostTex.needsUpdate = true;
+    }
+
+    let heartAnim = 0;
+    function triggerHeartWipe() {
+      frostOn = true;
+      btnFrost.classList.add('active');
+      fillFrost();
+      frostTex.needsUpdate = true;
+      heartAnim = 0.001;
+      playChime(784);
+      statusBadge.textContent = 'Desenhando coração no vidro...';
+    }
+
+    const raycaster = new THREE.Raycaster();
+    const pointer = new THREE.Vector2();
+    let dragging = false, wiping = false, lastX = 0, lastY = 0;
+
+    function setPointer(e) {
+      const rect = canvas.getBoundingClientRect();
+      pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+    }
+
+    canvas.addEventListener('pointerdown', (e) => {
+      setPointer(e);
+      raycaster.setFromCamera(pointer, camera);
+      const hits = raycaster.intersectObject(frostOn ? frostMesh : screenMesh, false);
+      if (frostOn && hits.length && hits[0].uv) {
+        wiping = true;
+        wipeAtUV(hits[0].uv.x, hits[0].uv.y, 38);
+        return;
+      }
+      dragging = true;
+      lastX = e.clientX;
+      lastY = e.clientY;
+    });
+
+    window.addEventListener('pointermove', (e) => {
+      if (wiping) {
+        setPointer(e);
+        raycaster.setFromCamera(pointer, camera);
+        const hits = raycaster.intersectObject(frostMesh, false);
+        if (hits.length && hits[0].uv) wipeAtUV(hits[0].uv.x, hits[0].uv.y, 38);
+        return;
+      }
+      if (!dragging) return;
+      const dx = e.clientX - lastX;
+      const dy = e.clientY - lastY;
+      lastX = e.clientX; lastY = e.clientY;
+      goalYaw += dx * 0.008;
+      goalPitch = Math.max(-0.55, Math.min(0.55, goalPitch + dy * 0.006));
+    });
+
+    window.addEventListener('pointerup', () => { dragging = false; wiping = false; });
+
+    canvas.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      goalDist = Math.max(4.4, Math.min(12.5, goalDist + e.deltaY * 0.004));
+    }, { passive: false });
+
+    const btnLights = document.getElementById('btn-lights');
+    const btnDrawer = document.getElementById('btn-drawer');
+    const btnSnow = document.getElementById('btn-snow');
+    const btnFrost = document.getElementById('btn-frost');
+    const btnHeart = document.getElementById('btn-heart');
+    const btnAuto = document.getElementById('btn-auto');
+    const btnFront = document.getElementById('btn-cam-front');
+    const btn34 = document.getElementById('btn-cam-34');
+    const btnReset = document.getElementById('btn-cam-reset');
+    const btnAudio = document.getElementById('btn-audio');
+
+    btnLights.onclick = () => { lightsOn = !lightsOn; btnLights.classList.toggle('active', lightsOn); playChime(523); };
+    btnDrawer.onclick = () => { drawerOpen = !drawerOpen; btnDrawer.classList.toggle('active', drawerOpen); drawProfile(); playChime(659); };
+    btnSnow.onclick = () => { snowOn = !snowOn; btnSnow.classList.toggle('active', snowOn); snowPoints.visible = snowOn; };
+    btnFrost.onclick = () => {
+      frostOn = !frostOn;
+      btnFrost.classList.toggle('active', frostOn);
+      if (frostOn) { fillFrost(); frostTex.needsUpdate = true; }
+      statusBadge.textContent = frostOn ? 'Vidro embaçado: arraste para limpar' : 'Arraste para girar • Toque na tela para limpar o vidro';
+    };
+    btnHeart.onclick = triggerHeartWipe;
+    btnAuto.onclick = () => { autoPlay = !autoPlay; btnAuto.classList.toggle('active', autoPlay); };
+    btnFront.onclick = () => { goalYaw = 0; goalPitch = 0.06; goalDist = 7.4; btnFront.classList.add('active'); btn34.classList.remove('active'); };
+    btn34.onclick = () => { goalYaw = 0.58; goalPitch = 0.16; goalDist = 8.0; btn34.classList.add('active'); btnFront.classList.remove('active'); };
+    btnReset.onclick = () => { goalYaw = 0; goalPitch = 0.06; goalDist = 7.4; frostOn = false; btnFrost.classList.remove('active'); drawerOpen = false; btnDrawer.classList.remove('active'); drawProfile(); };
+    btnAudio.onclick = () => { audioOn = !audioOn; btnAudio.textContent = audioOn ? 'Som: ON' : 'Som: OFF'; if (audioOn) playChime(880); };
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    let lastTime = performance.now();
+    let elapsed = 0;
+    let autoTimer = 0;
+    let autoStep = 0;
+
+    function animate(now) {
+      requestAnimationFrame(animate);
+      try {
+        const dt = Math.min((now - lastTime) / 1000, 0.05);
+        lastTime = now;
+        elapsed += dt;
+
+        if (autoPlay) {
+          autoTimer += dt;
+          if (autoTimer > 3.2) {
+            autoTimer = 0;
+            autoStep = (autoStep + 1) % 4;
+            if (autoStep === 0) { lightsOn = true; drawerOpen = false; frostOn = false; goalYaw = 0; }
+            if (autoStep === 1) { drawerOpen = true; goalYaw = 0.42; playChime(659); }
+            if (autoStep === 2) { triggerHeartWipe(); goalYaw = 0; }
+            if (autoStep === 3) { frostOn = false; drawerOpen = false; goalYaw = -0.35; }
+            btnLights.classList.toggle('active', lightsOn);
+            btnDrawer.classList.toggle('active', drawerOpen);
+            btnFrost.classList.toggle('active', frostOn);
+            drawProfile();
+          }
+        }
+
+        camYaw += (goalYaw - camYaw) * 0.08;
+        camPitch += (goalPitch - camPitch) * 0.08;
+        camDist += (goalDist - camDist) * 0.08;
+
+        camera.position.set(
+          Math.sin(camYaw) * Math.cos(camPitch) * camDist,
+          Math.sin(camPitch) * camDist,
+          Math.cos(camYaw) * Math.cos(camPitch) * camDist
+        );
+        camera.lookAt(camTarget);
+
+        const targetDrawerY = drawerOpen ? -1.42 : -0.55;
+        const targetDrawerZ = drawerOpen ? 0.52 : 0.25;
+        drawerGroup.position.y += (targetDrawerY - drawerGroup.position.y) * 0.1;
+        drawerGroup.position.z += (targetDrawerZ - drawerGroup.position.z) * 0.1;
+        star.rotation.y += dt * 1.8;
+
+        for (let i = 0; i < bulbs.length; i++) {
+          const b = bulbs[i];
+          if (!lightsOn) {
+            b.mesh.material.color.setHex(0x2a2f3a);
+          } else {
+            const pulse = 0.55 + 0.45 * Math.sin(elapsed * 3.4 + b.phase);
+            b.mesh.material.color.setHex(b.baseColor).multiplyScalar(pulse);
+          }
+        }
+
+        const targetFrostOp = frostOn ? 0.92 : 0;
+        frostMesh.material.opacity += (targetFrostOp - frostMesh.material.opacity) * 0.12;
+        frostMesh.visible = frostMesh.material.opacity > 0.01;
+
+        if (heartAnim > 0) {
+          heartAnim += dt * 1.1;
+          const t = Math.min(heartAnim, 1);
+          const steps = Math.floor(t * 90);
+          for (let s = 0; s <= steps; s++) {
+            const a = (s / 90) * Math.PI * 2;
+            const hx = 16 * Math.pow(Math.sin(a), 3);
+            const hy = 13 * Math.cos(a) - 5 * Math.cos(2 * a) - 2 * Math.cos(3 * a) - Math.cos(4 * a);
+            const u = 0.5 + hx * 0.022;
+            const v = 0.54 + hy * 0.022;
+            wipeAtUV(u, v, 26);
+          }
+          if (t >= 1) heartAnim = 0;
+        }
+
+        if (snowOn) {
+          const arr = snowGeo.attributes.position.array;
+          for (let i = 0; i < snowCount; i++) {
+            arr[i * 3 + 1] -= snowSpeed[i] * dt;
+            arr[i * 3] += Math.sin(elapsed + i) * 0.16 * dt;
+            if (arr[i * 3 + 1] < -4.5) {
+              arr[i * 3 + 1] = 4.5;
+              arr[i * 3] = (Math.random() - 0.5) * 11;
+            }
+          }
+          snowGeo.attributes.position.needsUpdate = true;
+        }
+
+        renderer.render(scene, camera);
+      } catch (err) {
+        console.error(err);
+      }
+    }
+
+    requestAnimationFrame(animate);
+  });
+})();
+</script>
+</body>
+</html>

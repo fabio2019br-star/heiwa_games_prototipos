@@ -1,0 +1,765 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Simulador C-UAS &amp; Voo UAV 3D</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      width: 100%; height: 100%; overflow: hidden;
+      background: #9db4c8;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      color: #f8fafc;
+      user-select: none;
+      touch-action: none;
+    }
+    #scene { position: fixed; inset: 0; width: 100%; height: 100%; display: block; z-index: 1; }
+
+    /* HUD Ótico (modo Visão Ótica) */
+    #hud-optic {
+      position: fixed; inset: 0; pointer-events: none; z-index: 10;
+      display: none;
+    }
+    #hud-optic.active { display: block; }
+    .optic-grid {
+      position: absolute; inset: 0;
+      background:
+        linear-gradient(to right, transparent calc(50% - 0.5px), rgba(74, 222, 128, 0.55) calc(50% - 0.5px), rgba(74, 222, 128, 0.55) calc(50% + 0.5px), transparent calc(50% + 0.5px)),
+        linear-gradient(to bottom, transparent calc(50% - 0.5px), rgba(74, 222, 128, 0.25) calc(50% - 0.5px), rgba(74, 222, 128, 0.25) calc(50% + 0.5px), transparent calc(50% + 0.5px));
+    }
+    .optic-reticle {
+      position: absolute; left: 50%; top: 50%; width: 76px; height: 76px;
+      transform: translate(-50%, -50%);
+      border: 1.5px solid rgba(74, 222, 128, 0.85);
+      border-radius: 50%;
+      box-shadow: 0 0 12px rgba(74, 222, 128, 0.35);
+    }
+    .optic-reticle::before, .optic-reticle::after {
+      content: ""; position: absolute; background: rgba(74, 222, 128, 0.9);
+    }
+    .optic-reticle::before { left: -18px; right: -18px; top: 50%; height: 1.5px; transform: translateY(-50%); }
+    .optic-reticle::after { top: -18px; bottom: -18px; left: 50%; width: 1.5px; transform: translateX(-50%); }
+    #optic-box {
+      position: fixed; left: 50%; top: 50%; width: 96px; height: 96px;
+      transform: translate(-50%, -50%);
+      border: 2px solid #4ade80;
+      box-shadow: 0 0 14px rgba(74, 222, 128, 0.45);
+      pointer-events: none;
+    }
+    #optic-box::before {
+      content: "ALVO UAV"; position: absolute; top: -20px; left: 0;
+      font-size: 10px; font-weight: 700; letter-spacing: 0.8px; color: #4ade80;
+      text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85);
+    }
+    .optic-top {
+      position: fixed; top: 58px; left: 50%; transform: translateX(-50%);
+      display: flex; gap: 18px; align-items: center;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 13px; font-weight: 700; color: #4ade80;
+      text-shadow: 0 1px 5px rgba(0, 0, 0, 0.9);
+    }
+    .optic-compass {
+      position: fixed; left: 50%; bottom: 88px; transform: translateX(-50%);
+      width: 320px; max-width: 86vw; border-top: 1.5px solid rgba(74, 222, 128, 0.75);
+      padding-top: 4px; display: flex; justify-content: space-between;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px; color: #4ade80; text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
+    }
+
+    /* Cabeçalho superior */
+    #hud-top {
+      position: fixed; top: 12px; left: 12px; right: 12px;
+      display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px;
+      pointer-events: none; z-index: 20;
+    }
+    .pill {
+      background: rgba(15, 23, 42, 0.74);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      padding: 6px 12px; border-radius: 999px;
+      font-size: 12px; font-weight: 600; color: #f1f5f9;
+      box-shadow: 0 8px 22px rgba(0, 0, 0, 0.22);
+    }
+    .pill strong { color: #38bdf8; }
+
+    /* Barra inferior de controlos */
+    #dock {
+      position: fixed; left: 50%; bottom: 12px; transform: translateX(-50%);
+      display: flex; flex-wrap: nowrap; align-items: center; gap: 5px;
+      max-width: 96vw; overflow-x: auto; scrollbar-width: none;
+      padding: 7px 9px; border-radius: 18px;
+      background: rgba(15, 23, 42, 0.84);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      z-index: 25;
+      box-shadow: 0 14px 34px rgba(0, 0, 0, 0.35);
+    }
+    #dock::-webkit-scrollbar { display: none; }
+    button, select {
+      appearance: none;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      background: rgba(255, 255, 255, 0.08);
+      color: #f8fafc;
+      padding: 7px 10px; border-radius: 11px;
+      font-size: 11.5px; font-weight: 600;
+      white-space: nowrap; cursor: pointer;
+      transition: transform 0.1s ease, background 0.15s ease, border-color 0.15s ease;
+    }
+    button:hover, select:hover { background: rgba(255, 255, 255, 0.16); }
+    button:active { transform: scale(0.95); }
+    button.active {
+      background: linear-gradient(135deg, #0284c7, #0369a1);
+      border-color: rgba(125, 211, 252, 0.8);
+    }
+    button.laser-on {
+      background: linear-gradient(135deg, #dc2626, #991b1b);
+      border-color: rgba(254, 202, 202, 0.85);
+      box-shadow: 0 0 14px rgba(239, 68, 68, 0.45);
+    }
+    select option { background: #0f172a; color: #f8fafc; }
+    .sep { width: 1px; height: 22px; background: rgba(255, 255, 255, 0.15); flex: 0 0 auto; }
+
+    /* Fallback WebGL/CDN */
+    #fallback {
+      display: none; position: fixed; inset: 0; z-index: 50;
+      align-items: center; justify-content: center; padding: 24px;
+      background: #0f172a; text-align: center;
+    }
+    #fallback.show { display: flex; }
+    .fallback-card {
+      max-width: 440px; padding: 24px; border-radius: 18px;
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.15);
+    }
+  </style>
+</head>
+<body>
+  <canvas id="scene"></canvas>
+
+  <!-- HUD da Visão Ótica -->
+  <div id="hud-optic">
+    <div class="optic-grid"></div>
+    <div class="optic-reticle"></div>
+    <div id="optic-box"></div>
+    <div class="optic-top">
+      <span id="hud-az">AZ 000°</span>
+      <span id="hud-timer">00:00</span>
+      <span id="hud-dist">DIST 000m</span>
+    </div>
+    <div class="optic-compass">
+      <span>270 W</span><span>315 NW</span><span>000 N</span><span>045 NE</span><span>090 E</span>
+    </div>
+  </div>
+
+  <!-- Cabeçalho -->
+  <div id="hud-top">
+    <div class="pill">
+      <strong>C-UAS</strong> • Simulador C-UAS &amp; Voo UAV 3D
+    </div>
+    <div class="pill" id="telemetry-pill">
+      ALT 48m • VEL 142 kt • RASTREIO: ATIVO
+    </div>
+  </div>
+
+  <!-- Barra inferior de controlos -->
+  <div id="dock">
+    <select id="cam-select" title="Modo de câmara">
+      <option value="field">Câmara: Aérea/Campo</option>
+      <option value="optic">Câmara: Visão Ótica HUD</option>
+      <option value="laser">Câmara: Torre Laser</option>
+      <option value="orbit">Câmara: Órbita Livre</option>
+    </select>
+    <div class="sep"></div>
+    <button id="btn-laser">Laser Não-Letal: OFF</button>
+    <button id="btn-dive">Simular Mergulho/Passagem</button>
+    <button id="btn-track" class="active">Auto-Rastreio: ON</button>
+    <div class="sep"></div>
+    <select id="speed-select" title="Velocidade da simulação">
+      <option value="0.5">Vel: 0.5x</option>
+      <option value="1" selected>Vel: 1.0x</option>
+      <option value="1.6">Vel: 1.6x</option>
+      <option value="2.2">Vel: 2.2x</option>
+    </select>
+    <button id="btn-audio">Som: OFF</button>
+  </div>
+
+  <!-- Fallback -->
+  <div id="fallback">
+    <div class="fallback-card">
+      <h2 style="font-size:18px; margin-bottom:8px;">Simulação 3D indisponível</h2>
+      <p style="font-size:14px; opacity:0.85; line-height:1.5;">
+        Não foi possível iniciar o WebGL ou carregar o Three.js. Verifique a aceleração por hardware ou tente outro navegador.
+      </p>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const canvas = document.getElementById('scene');
+      const fallback = document.getElementById('fallback');
+      const hudOptic = document.getElementById('hud-optic');
+      const opticBox = document.getElementById('optic-box');
+      const telemetryPill = document.getElementById('telemetry-pill');
+      const hudAz = document.getElementById('hud-az');
+      const hudTimer = document.getElementById('hud-timer');
+      const hudDist = document.getElementById('hud-dist');
+
+      // Verificação segura de WebGL
+      let gl = null;
+      try {
+        gl = canvas.getContext('webgl2', { antialias: true }) || canvas.getContext('webgl', { antialias: true });
+      } catch (e) {}
+      if (!gl) {
+        fallback.classList.add('show');
+        return;
+      }
+
+      // Carregamento de Three.js com fallback de CDN
+      function loadThree(onReady) {
+        if (window.THREE) return onReady();
+        const urls = [
+          'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js',
+          'https://unpkg.com/three@0.160.0/build/three.min.js'
+        ];
+        let i = 0;
+        const next = () => {
+          if (i >= urls.length) {
+            fallback.classList.add('show');
+            return;
+          }
+          const s = document.createElement('script');
+          s.src = urls[i++];
+          s.onload = () => (window.THREE ? onReady() : next());
+          s.onerror = next;
+          document.head.appendChild(s);
+        };
+        next();
+      }
+
+      loadThree(function () {
+        const THREE = window.THREE;
+
+        // =====================================================================
+        // 1. RENDERER, CENA, ILUMINAÇÃO E AERÓDROMO
+        // =====================================================================
+        const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x9fb8cc);
+        scene.fog = new THREE.FogExp2(0x9fb8cc, 0.0042);
+
+        const camera = new THREE.PerspectiveCamera(48, window.innerWidth / window.innerHeight, 0.2, 420);
+
+        scene.add(new THREE.AmbientLight(0xe2edf8, 1.05));
+        const sun = new THREE.DirectionalLight(0xfffbeb, 1.9);
+        sun.position.set(45, 72, 38);
+        sun.castShadow = true;
+        sun.shadow.mapSize.set(1024, 1024);
+        const sBound = 95;
+        sun.shadow.camera.left = -sBound;
+        sun.shadow.camera.right = sBound;
+        sun.shadow.camera.top = sBound;
+        sun.shadow.camera.bottom = -sBound;
+        sun.shadow.camera.far = 260;
+        scene.add(sun);
+
+        // Relva e pista do aeródromo
+        const grass = new THREE.Mesh(
+          new THREE.PlaneGeometry(520, 520),
+          new THREE.MeshStandardMaterial({ color: 0x566b47, roughness: 0.96, metalness: 0.02 })
+        );
+        grass.rotation.x = -Math.PI / 2;
+        grass.receiveShadow = true;
+        scene.add(grass);
+
+        const runway = new THREE.Mesh(
+          new THREE.PlaneGeometry(24, 240),
+          new THREE.MeshStandardMaterial({ color: 0x4b525c, roughness: 0.88 })
+        );
+        runway.rotation.x = -Math.PI / 2;
+        runway.position.set(0, 0.04, -22);
+        runway.receiveShadow = true;
+        scene.add(runway);
+
+        // Marcações centrais da pista
+        const stripeMat = new THREE.MeshBasicMaterial({ color: 0xe2e8f0 });
+        for (let z = -125; z <= 80; z += 18) {
+          const stripe = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 7.5), stripeMat);
+          stripe.rotation.x = -Math.PI / 2;
+          stripe.position.set(0, 0.06, z);
+          scene.add(stripe);
+        }
+
+        // Horizonte urbano e silhuetas decorativas de cúpulas ao fundo
+        const horizonGroup = new THREE.Group();
+        horizonGroup.position.set(0, 0, -148);
+        scene.add(horizonGroup);
+
+        const bldgMat = new THREE.MeshStandardMaterial({ color: 0x7c8b99, roughness: 0.9 });
+        for (let i = -14; i <= 14; i++) {
+          const w = 8 + Math.abs(i % 3) * 4;
+          const h = 10 + ((Math.abs(i * 7) % 5) * 4.5);
+          const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, 8), bldgMat);
+          b.position.set(i * 12.5, h * 0.5, 0);
+          horizonGroup.add(b);
+        }
+
+        // Cúpulas decorativas estilizadas (sem referências políticas sensíveis)
+        const domeGroup = new THREE.Group();
+        domeGroup.position.set(42, 0, -12);
+        horizonGroup.add(domeGroup);
+
+        const domeBase = new THREE.Mesh(new THREE.CylinderGeometry(8.5, 9.5, 16, 16), bldgMat);
+        domeBase.position.y = 8;
+        domeGroup.add(domeBase);
+
+        const domePalette = [0x3b82f6, 0xd97706, 0x059669, 0xdc2626];
+        const domeOffsets = [
+          [0, 16, 0, 5.4, 1.35],
+          [-8.5, 11, 2.5, 3.2, 1.2],
+          [8.5, 11, 2.5, 3.2, 1.2],
+          [0, 11, -7.5, 3.3, 1.25]
+        ];
+        domeOffsets.forEach(([x, y, z, r, sy], idx) => {
+          const bulb = new THREE.Mesh(
+            new THREE.SphereGeometry(r, 18, 14),
+            new THREE.MeshStandardMaterial({ color: domePalette[idx % domePalette.length], roughness: 0.55 })
+          );
+          bulb.scale.set(1, sy, 1);
+          bulb.position.set(x, y + r * 0.7, z);
+          domeGroup.add(bulb);
+        });
+
+        // =====================================================================
+        // 2. AERONAVE UAV DE ASA ALTA (CAUDA EM V DUPLO + 2 HÉLICES)
+        // =====================================================================
+        const uavRoot = new THREE.Group();
+        scene.add(uavRoot);
+
+        const whiteAirframe = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.35, metalness: 0.1 });
+        const redTrim = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.45 });
+        const darkPropMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.6 });
+
+        // Fuselagem
+        const fuselage = new THREE.Mesh(new THREE.CapsuleGeometry(0.45, 5.4, 10, 16), whiteAirframe);
+        fuselage.rotation.x = Math.PI / 2;
+        fuselage.castShadow = true;
+        uavRoot.add(fuselage);
+
+        // Asa alta com pontas vermelhas
+        const wing = new THREE.Mesh(new THREE.BoxGeometry(16.5, 0.2, 1.45), whiteAirframe);
+        wing.position.set(0, 0.38, 0.3);
+        wing.castShadow = true;
+        uavRoot.add(wing);
+
+        const tipGeo = new THREE.BoxGeometry(1.15, 0.24, 1.48);
+        const tipL = new THREE.Mesh(tipGeo, redTrim); tipL.position.set(-8.65, 0.38, 0.3);
+        const tipR = new THREE.Mesh(tipGeo, redTrim); tipR.position.set(8.65, 0.38, 0.3);
+        uavRoot.add(tipL, tipR);
+
+        // Cauda em V duplo/invertido
+        const tailGeo = new THREE.BoxGeometry(0.14, 2.2, 0.85);
+        const tailL = new THREE.Mesh(tailGeo, whiteAirframe);
+        tailL.position.set(-1.35, 0.88, -2.55);
+        tailL.rotation.z = 0.58;
+        const tailR = new THREE.Mesh(tailGeo, whiteAirframe);
+        tailR.position.set(1.35, 0.88, -2.55);
+        tailR.rotation.z = -0.58;
+        const tailTipL = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.42, 0.88), redTrim);
+        tailTipL.position.set(-1.92, 1.75, -2.55);
+        tailTipL.rotation.z = 0.58;
+        const tailTipR = tailTipL.clone();
+        tailTipR.position.x = 1.92;
+        tailTipR.rotation.z = -0.58;
+        uavRoot.add(tailL, tailR, tailTipL, tailTipR);
+
+        // Dois motores nas asas + hélices giratórias
+        const props = [];
+        [-3.4, 3.4].forEach((x) => {
+          const nacelle = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.22, 1.35, 12), whiteAirframe);
+          nacelle.rotation.x = Math.PI / 2;
+          nacelle.position.set(x, 0.22, 0.65);
+          uavRoot.add(nacelle);
+
+          const hub = new THREE.Group();
+          hub.position.set(x, 0.22, 1.38);
+          const blade1 = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.08, 0.04), darkPropMat);
+          const blade2 = blade1.clone();
+          blade2.rotation.z = Math.PI / 2;
+          hub.add(blade1, blade2);
+          uavRoot.add(hub);
+          props.push(hub);
+        });
+
+        // =====================================================================
+        // 3. SISTEMAS TERRESTRES INTERATIVOS
+        // =====================================================================
+        // 3A. Sistema Ótico / Painéis Solares
+        const opticBase = new THREE.Group();
+        opticBase.position.set(-15, 0, 26);
+        scene.add(opticBase);
+
+        const blackMetal = new THREE.MeshStandardMaterial({ color: 0x181c24, roughness: 0.45, metalness: 0.72 });
+        const steelMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.35, metalness: 0.8 });
+        const solarMat = new THREE.MeshStandardMaterial({ color: 0x0f2942, roughness: 0.25, metalness: 0.65 });
+
+        const basePedestal = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.7, 4.4), blackMetal);
+        basePedestal.position.y = 0.35;
+        basePedestal.castShadow = true;
+        opticBase.add(basePedestal);
+
+        const opticTurret = new THREE.Group();
+        opticTurret.position.y = 3.2;
+        opticBase.add(opticTurret);
+
+        // Painel octogonal perfurado em espiral
+        const octGeo = new THREE.CylinderGeometry(2.05, 2.05, 0.26, 8);
+        octGeo.rotateX(Math.PI / 2);
+        const octPanel = new THREE.Mesh(octGeo, steelMat);
+        octPanel.castShadow = true;
+        opticTurret.add(octPanel);
+
+        // Perfurações em espiral (instanced para FPS estável)
+        const holeCount = 64;
+        const holeMesh = new THREE.InstancedMesh(
+          new THREE.CylinderGeometry(0.055, 0.055, 0.3, 8).rotateX(Math.PI / 2),
+          blackMetal,
+          holeCount
+        );
+        const dummy = new THREE.Object3D();
+        for (let i = 0; i < holeCount; i++) {
+          const frac = i / holeCount;
+          const ang = frac * Math.PI * 10;
+          const rad = 0.24 + frac * 1.52;
+          dummy.position.set(Math.cos(ang) * rad, Math.sin(ang) * rad, 0);
+          dummy.updateMatrix();
+          holeMesh.setMatrixAt(i, dummy.matrix);
+        }
+        opticTurret.add(holeMesh);
+
+        // Braços articulados e painéis solares laterais
+        [-1, 1].forEach((side) => {
+          const arm = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.24, 0.24), blackMetal);
+          arm.position.set(side * 2.55, -0.1, -0.2);
+          arm.rotation.z = side * -0.28;
+          opticTurret.add(arm);
+
+          const panel = new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.55, 0.12), solarMat);
+          panel.position.set(side * 3.55, 0.35, -0.45);
+          panel.rotation.y = side * -0.42;
+          opticTurret.add(panel);
+        });
+
+        // Sensores duplos no topo
+        [-0.45, 0.45].forEach((x) => {
+          const camPod = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.3, 0.9, 14).rotateX(Math.PI / 2), blackMetal);
+          camPod.position.set(x, 2.38, 0.25);
+          opticTurret.add(camPod);
+        });
+
+        // 3B. Torre Móvel de Rastreio a Laser (chassis bege com rodas)
+        const laserMobile = new THREE.Group();
+        laserMobile.position.set(16, 0, 28);
+        scene.add(laserMobile);
+
+        const tanChassisMat = new THREE.MeshStandardMaterial({ color: 0xb7a682, roughness: 0.68, metalness: 0.18 });
+        const warnYellowMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.4 });
+        const lensMat = new THREE.MeshStandardMaterial({ color: 0x090d16, roughness: 0.1, metalness: 0.9 });
+
+        const chassis = new THREE.Mesh(new THREE.BoxGeometry(3.6, 2.2, 4.6), tanChassisMat);
+        chassis.position.y = 1.65;
+        chassis.castShadow = true;
+        laserMobile.add(chassis);
+
+        // 4 rodas industriais
+        [[-1.65, -1.6], [1.65, -1.6], [-1.65, 1.6], [1.65, 1.6]].forEach(([x, z]) => {
+          const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 0.36, 14).rotateZ(Math.PI / 2), darkPropMat);
+          wheel.position.set(x, 0.45, z);
+          laserMobile.add(wheel);
+        });
+
+        const laserHead = new THREE.Group();
+        laserHead.position.set(0, 3.55, 0);
+        laserMobile.add(laserHead);
+
+        const headBox = new THREE.Mesh(new THREE.BoxGeometry(2.5, 2.0, 2.4), tanChassisMat);
+        headBox.castShadow = true;
+        laserHead.add(headBox);
+
+        const mainLens = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.68, 0.25, 20).rotateX(Math.PI / 2), lensMat);
+        mainLens.position.set(-0.42, 0.25, 1.18);
+        laserHead.add(mainLens);
+
+        const warnSign = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.56, 3), warnYellowMat);
+        warnSign.position.set(0.76, 0.52, 1.22);
+        laserHead.add(warnSign);
+
+        // Feixe laser vermelho não-letal
+        const laserBeamMat = new THREE.MeshBasicMaterial({
+          color: 0xff2a3c,
+          transparent: true,
+          opacity: 0.72,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false
+        });
+        const laserBeam = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.14, 1, 10).rotateX(Math.PI / 2), laserBeamMat);
+        laserBeam.visible = false;
+        scene.add(laserBeam);
+
+        // =====================================================================
+        // 4. ÁUDIO SINTETIZADO (WEB AUDIO API)
+        // =====================================================================
+        let audioOn = false;
+        let audioCtx = null;
+        let propOsc = null, propGain = null;
+
+        function ensureAudio() {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          if (!AC) return null;
+          if (!audioCtx) {
+            audioCtx = new AC();
+            propOsc = audioCtx.createOscillator();
+            propOsc.type = 'sawtooth';
+            propOsc.frequency.value = 125;
+            const lp = audioCtx.createBiquadFilter();
+            lp.type = 'lowpass';
+            lp.frequency.value = 340;
+            propGain = audioCtx.createGain();
+            propGain.gain.value = 0.0001;
+            propOsc.connect(lp);
+            lp.connect(propGain);
+            propGain.connect(audioCtx.destination);
+            propOsc.start();
+          }
+          if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+          return audioCtx;
+        }
+
+        function playLaserPulse() {
+          if (!audioOn) return;
+          const ctx = ensureAudio();
+          if (!ctx) return;
+          const o = ctx.createOscillator();
+          const g = ctx.createGain();
+          o.type = 'triangle';
+          const now = ctx.currentTime;
+          o.frequency.setValueAtTime(920, now);
+          o.frequency.exponentialRampToValueAtTime(320, now + 0.14);
+          g.gain.setValueAtTime(0.08, now);
+          g.gain.exponentialRampToValueAtTime(0.0001, now + 0.16);
+          o.connect(g); g.connect(ctx.destination);
+          o.start(now); o.stop(now + 0.17);
+        }
+
+        // =====================================================================
+        // 5. CONTROLES, CÂMERAS E ÓRBITA LIVRE
+        // =====================================================================
+        const state = {
+          camMode: 'field', // 'field' | 'optic' | 'laser' | 'orbit'
+          laserOn: false,
+          autoTrack: true,
+          simSpeed: 1.0,
+          diveTimer: 0,
+          missionTime: 0,
+          orbitYaw: 0.65,
+          orbitPitch: 0.28,
+          orbitDist: 78
+        };
+
+        const camSelect = document.getElementById('cam-select');
+        const speedSelect = document.getElementById('speed-select');
+        const btnLaser = document.getElementById('btn-laser');
+        const btnDive = document.getElementById('btn-dive');
+        const btnTrack = document.getElementById('btn-track');
+        const btnAudio = document.getElementById('btn-audio');
+
+        camSelect.onchange = () => {
+          state.camMode = camSelect.value;
+          hudOptic.classList.toggle('active', state.camMode === 'optic');
+        };
+        speedSelect.onchange = () => {
+          state.simSpeed = parseFloat(speedSelect.value) || 1.0;
+        };
+        btnLaser.onclick = () => {
+          state.laserOn = !state.laserOn;
+          laserBeam.visible = state.laserOn;
+          btnLaser.classList.toggle('laser-on', state.laserOn);
+          btnLaser.textContent = state.laserOn ? 'Laser Não-Letal: ON' : 'Laser Não-Letal: OFF';
+          if (state.laserOn) playLaserPulse();
+        };
+        btnDive.onclick = () => {
+          state.diveTimer = 4.2;
+          playLaserPulse();
+        };
+        btnTrack.onclick = () => {
+          state.autoTrack = !state.autoTrack;
+          btnTrack.classList.toggle('active', state.autoTrack);
+          btnTrack.textContent = state.autoTrack ? 'Auto-Rastreio: ON' : 'Auto-Rastreio: OFF';
+        };
+        btnAudio.onclick = () => {
+          audioOn = !audioOn;
+          ensureAudio();
+          btnAudio.classList.toggle('active', audioOn);
+          btnAudio.textContent = audioOn ? 'Som: ON' : 'Som: OFF';
+        };
+
+        // Órbita livre por rato/toque
+        let dragging = false, lastX = 0, lastY = 0;
+        canvas.addEventListener('pointerdown', (e) => {
+          dragging = true;
+          lastX = e.clientX;
+          lastY = e.clientY;
+        });
+        window.addEventListener('pointermove', (e) => {
+          if (!dragging) return;
+          const dx = e.clientX - lastX;
+          const dy = e.clientY - lastY;
+          lastX = e.clientX;
+          lastY = e.clientY;
+          state.orbitYaw -= dx * 0.006;
+          state.orbitPitch = Math.max(0.06, Math.min(1.25, state.orbitPitch + dy * 0.005));
+        });
+        window.addEventListener('pointerup', () => { dragging = false; });
+        canvas.addEventListener('wheel', (e) => {
+          e.preventDefault();
+          state.orbitDist = Math.max(18, Math.min(180, state.orbitDist + e.deltaY * 0.05));
+        }, { passive: false });
+
+        window.addEventListener('resize', () => {
+          camera.aspect = window.innerWidth / window.innerHeight;
+          camera.updateProjectionMatrix();
+          renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        // =====================================================================
+        // 6. LOOP DE SIMULAÇÃO (60 FPS)
+        // =====================================================================
+        let last = performance.now();
+        const uavPos = new THREE.Vector3();
+        const prevPos = new THREE.Vector3();
+        const dirVec = new THREE.Vector3();
+        const beamStart = new THREE.Vector3();
+        const beamDir = new THREE.Vector3();
+        const upVec = new THREE.Vector3(0, 0, 1);
+
+        function animate(now) {
+          requestAnimationFrame(animate);
+          try {
+            const dt = Math.min((now - last) / 1000, 0.05) * state.simSpeed;
+            last = now;
+            state.missionTime += dt;
+
+            prevPos.copy(uavPos);
+
+            // Trajetória oval + mergulho/passagem baixa sobre a pista
+            const t = state.missionTime * 0.42;
+            const radiusX = 56;
+            const radiusZ = 78;
+            let alt = 34 + Math.sin(t * 2.0) * 9.5;
+            if (state.diveTimer > 0) {
+              state.diveTimer = Math.max(0, state.diveTimer - dt);
+              const dEnv = Math.sin((state.diveTimer / 4.2) * Math.PI);
+              alt = Math.max(5.2, alt - dEnv * 26);
+            }
+            uavPos.set(Math.sin(t) * radiusX, alt, Math.cos(t) * radiusZ - 18);
+
+            uavRoot.position.copy(uavPos);
+            dirVec.subVectors(uavPos, prevPos);
+            if (dirVec.lengthSq() > 0.0001) {
+              const lookTarget = uavPos.clone().add(dirVec);
+              uavRoot.lookAt(lookTarget);
+              const bank = Math.cos(t) * -0.45;
+              uavRoot.rotateZ(bank);
+            }
+
+            // Hélices
+            for (let i = 0; i < props.length; i++) {
+              props[i].rotation.z += dt * 36;
+            }
+
+            // Rastreio dos sistemas terrestres
+            if (state.autoTrack) {
+              opticTurret.lookAt(uavPos);
+              laserHead.lookAt(uavPos);
+            }
+
+            // Feixe laser vermelho não-letal
+            if (state.laserOn) {
+              laserHead.getWorldPosition(beamStart);
+              beamStart.y += 0.25;
+              beamDir.subVectors(uavPos, beamStart);
+              const dist = beamDir.length();
+              laserBeam.position.copy(beamStart).addScaledVector(beamDir, 0.5);
+              laserBeam.scale.set(1, 1, dist);
+              laserBeam.quaternion.setFromUnitVectors(upVec, beamDir.normalize());
+              laserBeamMat.opacity = 0.55 + 0.25 * Math.sin(state.missionTime * 28);
+            }
+
+            // Áudio sintetizado
+            if (audioOn && propGain && propOsc) {
+              const diveBoost = state.diveTimer > 0 ? 48 : 0;
+              propOsc.frequency.setTargetAtTime(118 + diveBoost + Math.sin(t * 2) * 14, audioCtx.currentTime, 0.08);
+              propGain.gain.setTargetAtTime(0.045, audioCtx.currentTime, 0.12);
+            } else if (propGain) {
+              propGain.gain.setTargetAtTime(0.0001, audioCtx.currentTime, 0.1);
+            }
+
+            // Modos de câmara
+            if (state.camMode === 'field') {
+              camera.position.lerp(new THREE.Vector3(0, 22, 86), 0.06);
+              camera.lookAt(0, 14, -14);
+            } else if (state.camMode === 'optic') {
+              opticTurret.getWorldPosition(beamStart);
+              camera.position.set(beamStart.x, beamStart.y + 2.38, beamStart.z + 0.8);
+              camera.lookAt(uavPos);
+            } else if (state.camMode === 'laser') {
+              laserHead.getWorldPosition(beamStart);
+              camera.position.set(beamStart.x, beamStart.y + 1.4, beamStart.z + 1.5);
+              camera.lookAt(uavPos);
+            } else {
+              camera.position.set(
+                Math.sin(state.orbitYaw) * Math.cos(state.orbitPitch) * state.orbitDist,
+                Math.max(4, Math.sin(state.orbitPitch) * state.orbitDist),
+                Math.cos(state.orbitYaw) * Math.cos(state.orbitPitch) * state.orbitDist
+              );
+              camera.lookAt(0, 12, -10);
+            }
+
+            // Telemetria e caixa de rastreio HUD
+            const distM = Math.round(laserMobile.position.distanceTo(uavPos));
+            const speedKt = Math.round(135 + (state.diveTimer > 0 ? 55 : 0) * state.simSpeed);
+            telemetryPill.textContent = `ALT ${Math.round(uavPos.y)}m • VEL ${speedKt} kt • LASER ${state.laserOn ? 'ON' : 'OFF'}`;
+
+            if (state.camMode === 'optic') {
+              const proj = uavPos.clone().project(camera);
+              const sx = (proj.x * 0.5 + 0.5) * window.innerWidth;
+              const sy = (-proj.y * 0.5 + 0.5) * window.innerHeight;
+              opticBox.style.left = `${Math.max(60, Math.min(window.innerWidth - 60, sx))}px`;
+              opticBox.style.top = `${Math.max(90, Math.min(window.innerHeight - 120, sy))}px`;
+              const az = ((Math.round(state.missionTime * 18) % 360) + 360) % 360;
+              const sec = Math.floor(state.missionTime);
+              hudAz.textContent = `AZ ${String(az).padStart(3, '0')}°`;
+              hudTimer.textContent = `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
+              hudDist.textContent = `DIST ${distM}m`;
+            }
+
+            renderer.render(scene, camera);
+          } catch (err) {
+            console.error(err);
+          }
+        }
+
+        requestAnimationFrame(animate);
+      });
+    })();
+  </script>
+</body>
+</html>

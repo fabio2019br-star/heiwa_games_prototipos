@@ -1,0 +1,534 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>RAI • Simulador 3D de Equilíbrio (Detalhado)</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    width: 100%; height: 100%; overflow: hidden;
+    background: radial-gradient(circle at 50% 20%, #1d2638 0%, #0d131f 65%, #060910 100%);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    color: #eef3fb; user-select: none; touch-action: none;
+  }
+  #scene { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  #hud-top {
+    position: fixed; top: 12px; left: 12px; right: 12px;
+    display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px;
+    pointer-events: none; z-index: 10;
+  }
+  .pill {
+    background: rgba(11, 17, 29, 0.78); border: 1px solid rgba(255,255,255,0.14);
+    backdrop-filter: blur(10px); padding: 6px 12px; border-radius: 999px;
+    font-size: 12px; font-weight: 600;
+  }
+  #telemetry {
+    position: fixed; top: 54px; left: 12px;
+    background: rgba(11, 17, 29, 0.72); border: 1px solid rgba(255,255,255,0.12);
+    backdrop-filter: blur(10px); padding: 10px 12px; border-radius: 14px;
+    font-size: 11px; line-height: 1.55; pointer-events: none; z-index: 10;
+    min-width: 185px;
+  }
+  #joy-wrap {
+    position: fixed; left: 16px; bottom: 84px; width: 116px; height: 116px;
+    border-radius: 50%; background: rgba(15, 23, 38, 0.65);
+    border: 1px solid rgba(255,255,255,0.18); backdrop-filter: blur(8px);
+    z-index: 12; touch-action: none;
+  }
+  #joy-knob {
+    position: absolute; left: 50%; top: 50%; width: 44px; height: 44px;
+    margin-left: -22px; margin-top: -22px; border-radius: 50%;
+    background: radial-gradient(circle at 35% 35%, #a855f7, #6d28d9);
+    border: 2px solid rgba(255,255,255,0.45); box-shadow: 0 6px 18px rgba(0,0,0,0.45);
+  }
+  #controls {
+    position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%);
+    display: flex; flex-wrap: wrap; justify-content: center; gap: 6px;
+    max-width: min(96vw, 940px); padding: 8px 10px; border-radius: 18px;
+    background: rgba(10, 15, 26, 0.82); border: 1px solid rgba(255,255,255,0.14);
+    backdrop-filter: blur(12px); z-index: 10;
+  }
+  button {
+    appearance: none; border: 1px solid rgba(255,255,255,0.16);
+    background: rgba(255,255,255,0.08); color: #f3f6fc;
+    padding: 7px 11px; border-radius: 11px; font-size: 12px; font-weight: 600;
+    cursor: pointer; transition: transform .1s ease, background .15s ease;
+  }
+  button:hover { background: rgba(255,255,255,0.16); }
+  button:active { transform: scale(0.96); }
+  button.active {
+    background: linear-gradient(135deg, #7c3aed, #22c55e);
+    border-color: rgba(255,255,255,0.45); color: #fff;
+  }
+  #fallback {
+    display: none; position: fixed; inset: 0; align-items: center; justify-content: center;
+    padding: 24px; text-align: center; background: #0a0f1a; z-index: 30;
+  }
+  #fallback.show { display: flex; }
+</style>
+</head>
+<body>
+  <canvas id="scene"></canvas>
+
+  <div id="hud-top">
+    <div class="pill">🤖 RAI • Simulador 3D de Equilíbrio (v2 Detalhado)</div>
+    <div class="pill" id="state-pill">Estado: 2 RODAS • Clique no tambor para empurrar</div>
+  </div>
+
+  <div id="telemetry">
+    <div><b>Modo:</b> <span id="t-mode">2 Rodas</span></div>
+    <div><b>Inclinação:</b> <span id="t-pitch">0.0°</span></div>
+    <div><b>Rolamento:</b> <span id="t-roll">0.0°</span></div>
+    <div><b>Altura Corpo:</b> <span id="t-height">1.35 m</span></div>
+    <div><b>Torque E/D:</b> <span id="t-torque">0 / 0 Nm</span></div>
+  </div>
+
+  <div id="joy-wrap"><div id="joy-knob"></div></div>
+
+  <div id="controls">
+    <button id="btn-mode-2w" class="active">2 Rodas</button>
+    <button id="btn-mode-1w">1 Roda (Stunt)</button>
+    <button id="btn-mode-lie">Deitar / Levantar</button>
+    <button id="btn-push-l">Empurrão ←</button>
+    <button id="btn-push-r">Empurrão →</button>
+    <button id="btn-seq">Sequência Demo</button>
+    <button id="btn-cam">Câmera: Seguir</button>
+    <button id="btn-audio">Som: OFF</button>
+  </div>
+
+  <div id="fallback">
+    <div style="max-width:420px;padding:24px;border-radius:16px;background:rgba(255,255,255,0.06);">
+      <h3>WebGL indisponível</h3>
+      <p style="margin-top:8px;opacity:.85;font-size:14px;">Ative a aceleração por hardware ou abra em um navegador com suporte a WebGL.</p>
+    </div>
+  </div>
+
+<script>
+(function () {
+  const canvas = document.getElementById('scene');
+  const fallback = document.getElementById('fallback');
+  let gl = null;
+  try { gl = canvas.getContext('webgl2') || canvas.getContext('webgl'); } catch (e) {}
+  if (!gl) { fallback.classList.add('show'); return; }
+
+  function loadThree(cb) {
+    if (window.THREE) return cb();
+    const urls = [
+      'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js',
+      'https://unpkg.com/three@0.160.0/build/three.min.js'
+    ];
+    let i = 0;
+    (function next() {
+      if (i >= urls.length) { fallback.classList.add('show'); return; }
+      const s = document.createElement('script');
+      s.src = urls[i++];
+      s.onload = () => window.THREE ? cb() : next();
+      s.onerror = next;
+      document.head.appendChild(s);
+    })();
+  }
+
+  loadThree(function () {
+    const THREE = window.THREE;
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+    const scene = new THREE.Scene();
+    scene.fog = new THREE.FogExp2(0x0d131f, 0.032);
+
+    const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 120);
+    scene.add(new THREE.AmbientLight(0xdbe7ff, 0.95));
+
+    const dirLight = new THREE.DirectionalLight(0xfff5e4, 2.0);
+    dirLight.position.set(7, 12, 8);
+    dirLight.castShadow = true;
+    dirLight.shadow.mapSize.set(1024, 1024);
+    scene.add(dirLight);
+
+    const rimLight = new THREE.DirectionalLight(0x7c3aed, 0.9);
+    rimLight.position.set(-8, 4, -6);
+    scene.add(rimLight);
+
+    // Piso de laboratório com grade e marcadores
+    const floorCanvas = document.createElement('canvas');
+    floorCanvas.width = 512; floorCanvas.height = 512;
+    const fCtx = floorCanvas.getContext('2d');
+    fCtx.fillStyle = '#1b2230';
+    fCtx.fillRect(0, 0, 512, 512);
+    fCtx.strokeStyle = 'rgba(255,255,255,0.09)';
+    fCtx.lineWidth = 2;
+    for (let i = 0; i <= 512; i += 64) {
+      fCtx.beginPath(); fCtx.moveTo(i, 0); fCtx.lineTo(i, 512); fCtx.stroke();
+      fCtx.beginPath(); fCtx.moveTo(0, i); fCtx.lineTo(512, i); fCtx.stroke();
+    }
+    const floorTex = new THREE.CanvasTexture(floorCanvas);
+    floorTex.wrapS = floorTex.wrapT = THREE.RepeatWrapping;
+    floorTex.repeat.set(14, 14);
+    floorTex.colorSpace = THREE.SRGBColorSpace;
+
+    const floor = new THREE.Mesh(
+      new THREE.PlaneGeometry(46, 46),
+      new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.75, metalness: 0.15 })
+    );
+    floor.rotation.x = -Math.PI / 2;
+    floor.receiveShadow = true;
+    scene.add(floor);
+
+    // Textura botânica tropical para tampas laterais do tambor RAI
+    function makeSideCapTexture() {
+      const c = document.createElement('canvas');
+      c.width = 512; c.height = 512;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#12151c';
+      ctx.fillRect(0, 0, 512, 512);
+
+      const leafColors = ['#6d28d9', '#9333ea', '#15803d', '#22c55e', '#3b0764'];
+      for (let i = 0; i < 28; i++) {
+        const ang = (i / 28) * Math.PI * 2;
+        const r = 110 + (i % 3) * 42;
+        ctx.save();
+        ctx.translate(256 + Math.cos(ang) * r * 0.45, 256 + Math.sin(ang) * r * 0.45);
+        ctx.rotate(ang);
+        ctx.fillStyle = leafColors[i % leafColors.length];
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 68, 22, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+      ctx.fillStyle = 'rgba(10,12,18,0.72)';
+      ctx.beginPath(); ctx.arc(256, 256, 118, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 92px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('rai', 256, 264);
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      return tex;
+    }
+    const capTex = makeSideCapTexture();
+
+    // Robô RAI
+    const raiRoot = new THREE.Group();
+    scene.add(raiRoot);
+
+    const torsoGroup = new THREE.Group();
+    raiRoot.add(torsoGroup);
+
+    const drumGeo = new THREE.CylinderGeometry(0.68, 0.68, 0.92, 32);
+    drumGeo.rotateZ(Math.PI / 2);
+    const drumMesh = new THREE.Mesh(
+      drumGeo,
+      new THREE.MeshStandardMaterial({ color: 0x161920, roughness: 0.55, metalness: 0.35 })
+    );
+    drumMesh.castShadow = true;
+    torsoGroup.add(drumMesh);
+
+    // Banda de rodagem segmentada no tambor
+    for (let i = 0; i < 18; i++) {
+      const a = (i / 18) * Math.PI * 2;
+      const rib = new THREE.Mesh(
+        new THREE.BoxGeometry(0.86, 0.06, 0.11),
+        new THREE.MeshStandardMaterial({ color: 0x2a2f3a, roughness: 0.8 })
+      );
+      rib.position.set(0, Math.cos(a) * 0.69, Math.sin(a) * 0.69);
+      rib.rotation.x = -a;
+      torsoGroup.add(rib);
+    }
+
+    // Tampas laterais com logo 'rai' e folhagem
+    const capGeo = new THREE.CircleGeometry(0.68, 32);
+    const capMat = new THREE.MeshBasicMaterial({ map: capTex });
+    const capL = new THREE.Mesh(capGeo, capMat);
+    capL.position.set(-0.465, 0, 0); capL.rotation.y = -Math.PI / 2;
+    const capR = new THREE.Mesh(capGeo, capMat);
+    capR.position.set(0.465, 0, 0); capR.rotation.y = Math.PI / 2;
+    torsoGroup.add(capL, capR);
+
+    // Pernas articuladas (esquerda e direita)
+    const legWhite = new THREE.MeshStandardMaterial({ color: 0xeef2f7, roughness: 0.35, metalness: 0.15 });
+    const jointPurple = new THREE.MeshStandardMaterial({ color: 0x7c3aed, roughness: 0.4, metalness: 0.3 });
+    const cableGreen = new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.5 });
+
+    function buildLeg(side) {
+      const hip = new THREE.Group();
+      hip.position.set(side * 0.52, -0.05, 0);
+
+      const hipJoint = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.16, 16).rotateZ(Math.PI / 2), jointPurple);
+      hip.add(hipJoint);
+
+      const upper = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.54, 0.16), legWhite);
+      upper.position.set(0, -0.27, 0); upper.castShadow = true;
+      hip.add(upper);
+
+      const knee = new THREE.Group();
+      knee.position.set(0, -0.54, 0);
+      hip.add(knee);
+
+      const kneeJoint = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.17, 14).rotateZ(Math.PI / 2), jointPurple);
+      knee.add(kneeJoint);
+
+      const lower = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.46, 0.14), legWhite);
+      lower.position.set(0, -0.23, 0); lower.castShadow = true;
+      knee.add(lower);
+
+      // Cabo verde exposto conectando anca à canela
+      const curve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(side * 0.08, 0.04, -0.06),
+        new THREE.Vector3(side * 0.18, -0.32, -0.14),
+        new THREE.Vector3(side * 0.07, -0.78, -0.06)
+      ]);
+      const cable = new THREE.Mesh(new THREE.TubeGeometry(curve, 14, 0.022, 8, false), cableGreen);
+      hip.add(cable);
+
+      // Roda estreita com aro claro
+      const wheelGroup = new THREE.Group();
+      wheelGroup.position.set(0, -0.48, 0);
+      knee.add(wheelGroup);
+
+      const tire = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.32, 0.32, 0.12, 24).rotateZ(Math.PI / 2),
+        new THREE.MeshStandardMaterial({ color: 0x1e242e, roughness: 0.85 })
+      );
+      tire.castShadow = true;
+      const rim = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.18, 0.18, 0.135, 18).rotateZ(Math.PI / 2),
+        legWhite
+      );
+      wheelGroup.add(tire, rim);
+
+      return { hip, knee, wheelGroup };
+    }
+
+    const legL = buildLeg(-1);
+    const legR = buildLeg(1);
+    torsoGroup.add(legL.hip, legR.hip);
+
+    // Física e estados
+    let mode = '2w'; // '2w' | '1w' | 'lie'
+    let lyingProgress = 0; // 0 = em pé, 1 = deitado
+    let oneWheelProgress = 0;
+    let posX = 0, posZ = 0, yaw = 0;
+    let velX = 0, velZ = 0, yawRate = 0;
+    let pitch = 0, pitchVel = 0;
+    let roll = 0, rollVel = 0;
+    let pushX = 0, pushZ = 0;
+    let camMode = 0; // 0 = seguir, 1 = lateral, 2 = livre
+    let demoActive = false, demoTimer = 0;
+    let audioOn = false, audioCtx = null;
+
+    function beep(freq = 440, dur = 0.08) {
+      if (!audioOn) return;
+      try {
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const o = audioCtx.createOscillator();
+        const g = audioCtx.createGain();
+        o.frequency.value = freq;
+        g.gain.setValueAtTime(0.04, audioCtx.currentTime);
+        g.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + dur);
+        o.connect(g); g.connect(audioCtx.destination);
+        o.start(); o.stop(audioCtx.currentTime + dur + 0.01);
+      } catch (e) {}
+    }
+
+    function applyPush(dx, dz) {
+      pushX += dx; pushZ += dz;
+      beep(240, 0.12);
+    }
+
+    // Controles de teclado
+    const keys = {};
+    window.addEventListener('keydown', (e) => { keys[e.code] = true; });
+    window.addEventListener('keyup', (e) => { keys[e.code] = false; });
+
+    // Joystick virtual
+    const joyWrap = document.getElementById('joy-wrap');
+    const joyKnob = document.getElementById('joy-knob');
+    let joyActive = false, joyX = 0, joyY = 0;
+    function updateJoy(clientX, clientY) {
+      const r = joyWrap.getBoundingClientRect();
+      const maxR = r.width * 0.36;
+      let dx = clientX - (r.left + r.width / 2);
+      let dy = clientY - (r.top + r.height / 2);
+      const len = Math.hypot(dx, dy);
+      if (len > maxR) { dx = dx / len * maxR; dy = dy / len * maxR; }
+      joyKnob.style.transform = `translate(${dx}px, ${dy}px)`;
+      joyX = dx / maxR;
+      joyY = dy / maxR;
+    }
+    joyWrap.addEventListener('pointerdown', (e) => { e.stopPropagation(); joyActive = true; updateJoy(e.clientX, e.clientY); });
+    window.addEventListener('pointermove', (e) => { if (joyActive) updateJoy(e.clientX, e.clientY); });
+    window.addEventListener('pointerup', () => {
+      if (joyActive) { joyActive = false; joyX = 0; joyY = 0; joyKnob.style.transform = 'translate(0,0)'; }
+    });
+
+    // Clique no tambor para empurrar
+    const raycaster = new THREE.Raycaster();
+    const pointer = new THREE.Vector2();
+    let orbYaw = 0.55, orbPitch = 0.26, orbDist = 5.4, draggingCam = false, lastX = 0, lastY = 0;
+    canvas.addEventListener('pointerdown', (e) => {
+      const rect = canvas.getBoundingClientRect();
+      pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+      raycaster.setFromCamera(pointer, camera);
+      if (raycaster.intersectObject(drumMesh, false).length) {
+        applyPush(6.5, 0);
+        return;
+      }
+      draggingCam = true; lastX = e.clientX; lastY = e.clientY;
+    });
+    window.addEventListener('pointermove', (e) => {
+      if (!draggingCam) return;
+      orbYaw += (e.clientX - lastX) * 0.008;
+      orbPitch = Math.max(0.08, Math.min(1.1, orbPitch + (e.clientY - lastY) * 0.006));
+      lastX = e.clientX; lastY = e.clientY;
+    });
+    window.addEventListener('pointerup', () => { draggingCam = false; });
+
+    // Botões HUD
+    const b2w = document.getElementById('btn-mode-2w');
+    const b1w = document.getElementById('btn-mode-1w');
+    const bLie = document.getElementById('btn-mode-lie');
+    const bSeq = document.getElementById('btn-seq');
+    const bCam = document.getElementById('btn-cam');
+    const bAud = document.getElementById('btn-audio');
+
+    function setMode(m) {
+      mode = m;
+      b2w.classList.toggle('active', m === '2w');
+      b1w.classList.toggle('active', m === '1w');
+      bLie.classList.toggle('active', m === 'lie');
+      beep(m === '1w' ? 660 : 520, 0.09);
+    }
+    b2w.onclick = () => setMode('2w');
+    b1w.onclick = () => setMode('1w');
+    bLie.onclick = () => setMode('lie');
+    document.getElementById('btn-push-l').onclick = () => applyPush(-7.5, 0);
+    document.getElementById('btn-push-r').onclick = () => applyPush(7.5, 0);
+    bSeq.onclick = () => { demoActive = !demoActive; demoTimer = 0; bSeq.classList.toggle('active', demoActive); };
+    bCam.onclick = () => {
+      camMode = (camMode + 1) % 3;
+      bCam.textContent = 'Câmera: ' + ['Seguir', 'Lateral', 'Livre'][camMode];
+    };
+    bAud.onclick = () => { audioOn = !audioOn; bAud.textContent = audioOn ? 'Som: ON' : 'Som: OFF'; beep(780, 0.08); };
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    const tMode = document.getElementById('t-mode');
+    const tPitch = document.getElementById('t-pitch');
+    const tRoll = document.getElementById('t-roll');
+    const tHeight = document.getElementById('t-height');
+    const tTorque = document.getElementById('t-torque');
+    const statePill = document.getElementById('state-pill');
+
+    let last = performance.now();
+    function loop(now) {
+      requestAnimationFrame(loop);
+      const dt = Math.min((now - last) / 1000, 0.04);
+      last = now;
+
+      if (demoActive) {
+        demoTimer += dt;
+        if (demoTimer < 2.2) setMode('lie');
+        else if (demoTimer < 4.0) setMode('2w');
+        else if (demoTimer < 8.5) setMode('1w');
+        else if (demoTimer < 10.5) { setMode('2w'); if (Math.abs(pushX) < 0.1) applyPush(6.2, 0); }
+        else demoTimer = 0;
+      }
+
+      let thr = -joyY;
+      let turn = -joyX;
+      if (keys['KeyW'] || keys['ArrowUp']) thr += 1;
+      if (keys['KeyS'] || keys['ArrowDown']) thr -= 1;
+      if (keys['KeyA'] || keys['ArrowLeft']) turn += 1;
+      if (keys['KeyD'] || keys['ArrowRight']) turn -= 1;
+
+      const targetLie = mode === 'lie' ? 1 : 0;
+      const target1W = mode === '1w' ? 1 : 0;
+      lyingProgress += (targetLie - lyingProgress) * 0.08;
+      oneWheelProgress += (target1W - oneWheelProgress) * 0.09;
+
+      const canMove = lyingProgress < 0.35;
+      const maxSpeed = oneWheelProgress > 0.5 ? 2.4 : 4.2;
+      const fwdX = Math.sin(yaw), fwdZ = Math.cos(yaw);
+
+      if (canMove) {
+        velX += fwdX * thr * maxSpeed * dt * 3.2;
+        velZ += fwdZ * thr * maxSpeed * dt * 3.2;
+        yawRate += turn * 2.8 * dt * 5.0;
+      }
+
+      velX += pushX * dt; velZ += pushZ * dt;
+      pushX *= Math.pow(0.06, dt); pushZ *= Math.pow(0.06, dt);
+
+      velX *= Math.pow(0.28, dt); velZ *= Math.pow(0.28, dt);
+      yawRate *= Math.pow(0.18, dt);
+
+      posX += velX * dt; posZ += velZ * dt;
+      yaw += yawRate * dt;
+
+      // Controlador PD de equilíbrio
+      const targetPitch = canMove ? (-thr * 0.14 - (velX * fwdX + velZ * fwdZ) * 0.03) : 0;
+      const targetRoll = oneWheelProgress * 0.08;
+      pitchVel += ((targetPitch - pitch) * 42 - pitchVel * 7.2) * dt;
+      rollVel += ((targetRoll - roll) * 38 - rollVel * 6.8) * dt;
+      pitch += pitchVel * dt; roll += rollVel * dt;
+
+      const bodyHeight = 1.32 - lyingProgress * 0.62 + oneWheelProgress * 0.16;
+      raiRoot.position.set(posX, bodyHeight, posZ);
+      raiRoot.rotation.set(pitch, yaw, roll + lyingProgress * 1.15);
+
+      // Cinemática das pernas
+      legL.hip.rotation.z = lyingProgress * 0.48;
+      legR.hip.rotation.z = -lyingProgress * 0.48;
+      legL.knee.rotation.x = lyingProgress * 0.45;
+      legR.knee.rotation.x = lyingProgress * 0.45 + oneWheelProgress * 1.35;
+
+      const wheelSpin = (velX * fwdX + velZ * fwdZ) * dt * 2.8;
+      legL.wheelGroup.rotation.x += wheelSpin;
+      legR.wheelGroup.rotation.x += wheelSpin * (1 - oneWheelProgress * 0.7);
+
+      // Câmera
+      if (camMode === 0) {
+        const cx = posX - Math.sin(yaw + 0.45) * 4.6;
+        const cz = posZ - Math.cos(yaw + 0.45) * 4.6;
+        camera.position.lerp(new THREE.Vector3(cx, bodyHeight + 1.2, cz), 0.08);
+      } else if (camMode === 1) {
+        camera.position.lerp(new THREE.Vector3(posX + 4.8, bodyHeight + 0.8, posZ + 0.6), 0.08);
+      } else {
+        camera.position.set(
+          posX + Math.sin(orbYaw) * Math.cos(orbPitch) * orbDist,
+          bodyHeight + Math.sin(orbPitch) * orbDist,
+          posZ + Math.cos(orbYaw) * Math.cos(orbPitch) * orbDist
+        );
+      }
+      camera.lookAt(posX, bodyHeight - 0.12, posZ);
+
+      // Telemetria
+      const modeLabel = mode === 'lie' ? 'Deitado' : (mode === '1w' ? '1 Roda (Stunt)' : '2 Rodas');
+      tMode.textContent = modeLabel;
+      tPitch.textContent = (pitch * 57.3).toFixed(1) + '°';
+      tRoll.textContent = (roll * 57.3).toFixed(1) + '°';
+      tHeight.textContent = bodyHeight.toFixed(2) + ' m';
+      const tL = ((thr - turn * 0.6) * 28).toFixed(0);
+      const tR = ((thr + turn * 0.6) * 28).toFixed(0);
+      tTorque.textContent = `${tL} / ${tR} Nm`;
+      statePill.textContent = `Estado: ${modeLabel.toUpperCase()} • Clique no tambor para empurrar`;
+
+      renderer.render(scene, camera);
+    }
+    requestAnimationFrame(loop);
+  });
+})();
+</script>
+</body>
+</html>

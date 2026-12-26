@@ -1,0 +1,762 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Simulador de Regata 3D — IA vs Campeão Olímpico</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800;900&family=JetBrains+Mono:wght@500;700;800&display=swap');
+
+    :root {
+      --panel-bg: rgba(5, 16, 34, 0.82);
+      --panel-border: rgba(56, 189, 248, 0.34);
+      --cyan: #22d3ee;
+      --gold: #f59e0b;
+      --danger: #fb7185;
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #030b18;
+      color: #e2f1ff;
+      font-family: 'Inter', system-ui, sans-serif;
+    }
+
+    .mono { font-family: 'JetBrains Mono', monospace; }
+
+    #canvas-container {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      touch-action: none;
+    }
+
+    .hud-glass {
+      background: var(--panel-bg);
+      border: 1px solid var(--panel-border);
+      backdrop-filter: blur(12px);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.48);
+    }
+
+    .btn-t {
+      border: 1px solid rgba(125, 211, 252, 0.35);
+      background: rgba(9, 30, 58, 0.84);
+      color: #e0f2fe;
+      border-radius: 9px;
+      padding: 6px 10px;
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: transform 0.08s ease, background 0.15s ease, border-color 0.15s ease;
+      white-space: nowrap;
+    }
+    .btn-t:hover {
+      background: rgba(14, 116, 144, 0.45);
+      border-color: var(--cyan);
+    }
+    .btn-t:active { transform: scale(0.96); }
+    .btn-t.active-cyan {
+      background: rgba(34, 211, 238, 0.24);
+      border-color: var(--cyan);
+      color: #a5f3fc;
+    }
+    .btn-t.active-gold {
+      background: rgba(245, 158, 11, 0.25);
+      border-color: var(--gold);
+      color: #fde68a;
+    }
+    .btn-t.active-danger {
+      background: rgba(244, 63, 94, 0.28);
+      border-color: var(--danger);
+      color: #fecdd3;
+    }
+
+    .drawer-collapsed {
+      transform: translateX(calc(100% + 18px));
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+  <div id="canvas-container"></div>
+
+  <!-- Barra Superior Compacta -->
+  <header class="fixed top-3 left-3 right-3 z-20 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+    <div class="hud-glass rounded-xl px-3.5 py-2 flex items-center gap-3 pointer-events-auto">
+      <span class="w-2.5 h-2.5 rounded-full bg-cyan-400 animate-pulse"></span>
+      <div>
+        <div class="text-xs sm:text-sm font-extrabold tracking-wide text-white">
+          REGATA 3D · IA vs CAMPEÃO
+        </div>
+        <div id="hud-course" class="mono text-[10px] text-cyan-300 uppercase">
+          PERCURSO: RETA CLÁSSICA
+        </div>
+      </div>
+    </div>
+
+    <div class="hud-glass rounded-xl px-3 py-1.5 flex flex-wrap items-center gap-3 mono text-xs pointer-events-auto">
+      <div><span class="text-amber-300 font-bold">CAMPEÃO:</span> <strong id="hud-pts-champ" class="text-white">0</strong></div>
+      <div><span class="text-cyan-300 font-bold">IA:</span> <strong id="hud-pts-ai" class="text-white">0</strong></div>
+      <div><span class="text-sky-300 font-bold">ENXAME:</span> <strong id="hud-swarm" class="text-white">1</strong></div>
+      <span id="hud-leader" class="px-2 py-0.5 rounded-md bg-amber-500/20 border border-amber-400/50 text-amber-200 font-bold text-[10px]">
+        CAMPEÃO NA FRENTE
+      </span>
+      <button id="btn-toggle-hud" class="btn-t active-cyan">HUD</button>
+    </div>
+  </header>
+
+  <!-- Alerta Anti-Truque Discreto -->
+  <div id="exploit-banner" class="hidden fixed top-20 left-1/2 -translate-x-1/2 z-20 hud-glass rounded-full px-4 py-1.5 border-rose-400/70 text-rose-200 mono text-xs font-bold pointer-events-none">
+    ⚠ TRUQUE "VIRAR NO FIM" DETETADO — A IA TENTOU INVERTER ANTES DA META
+  </div>
+
+  <!-- Toast de Evento -->
+  <div id="toast" class="fixed bottom-4 left-1/2 -translate-x-1/2 z-20 hud-glass rounded-full px-4 py-1.5 text-xs mono text-sky-100 opacity-0 transition-opacity duration-300 pointer-events-none">
+    Evento
+  </div>
+
+  <!-- HUD Tático Compacto Recolhível -->
+  <aside id="hud-drawer" class="fixed top-20 right-3 z-20 w-72 max-w-[calc(100vw-24px)] hud-glass rounded-2xl p-3.5 flex flex-col gap-3 transition-transform duration-200">
+    <div class="flex items-center justify-between border-b border-sky-400/25 pb-2">
+      <span class="mono text-[11px] font-extrabold text-cyan-300 tracking-wider">CONTROLO TÁTICO 3D</span>
+      <span id="hud-state-badge" class="mono text-[10px] text-emerald-300 font-bold">EM CURSO</span>
+    </div>
+
+    <!-- Regata -->
+    <div class="grid grid-cols-2 gap-1.5">
+      <button id="btn-start-restart" class="btn-t active-cyan">Iniciar / Reiniciar</button>
+      <button id="btn-pause" class="btn-t">Pausar</button>
+    </div>
+
+    <!-- Enxame IA -->
+    <div>
+      <div class="mono text-[10px] text-sky-300/90 mb-1">ENXAME DE CÓPIAS DA IA (INSTANCED)</div>
+      <div class="grid grid-cols-3 gap-1.5">
+        <button data-swarm="1" class="swarm-btn btn-t active-cyan">1</button>
+        <button data-swarm="205" class="swarm-btn btn-t">205</button>
+        <button data-swarm="1000" class="swarm-btn btn-t">1.000</button>
+      </div>
+    </div>
+
+    <!-- Câmaras 3D -->
+    <div>
+      <div class="mono text-[10px] text-sky-300/90 mb-1">CÂMARA 3D</div>
+      <div class="grid grid-cols-2 gap-1.5">
+        <button data-cam="champ" class="cam-btn btn-t active-gold">Seguir Campeão</button>
+        <button data-cam="ai" class="cam-btn btn-t">Seguir IA</button>
+        <button data-cam="aerial" class="cam-btn btn-t">Aérea Tática</button>
+        <button data-cam="free" class="cam-btn btn-t">Livre (360°)</button>
+      </div>
+    </div>
+
+    <!-- Mecânica Anti-Truque -->
+    <div class="flex flex-col gap-1.5">
+      <button id="btn-manual" class="btn-t">Campeão: Automático (WASD)</button>
+      <button id="btn-change-test" class="btn-t active-gold">Mudar Teste (Engenheiros)</button>
+      <button id="btn-audio" class="btn-t">Áudio Web Audio: OFF</button>
+    </div>
+
+    <!-- Telemetria -->
+    <div class="rounded-xl bg-slate-950/70 border border-sky-400/20 p-2.5 mono text-[10px] space-y-1">
+      <div class="flex justify-between"><span class="text-slate-400">ESTADO IA:</span><span id="hud-ai-status" class="text-cyan-300 font-bold">A APRENDER</span></div>
+      <div class="flex justify-between"><span class="text-slate-400">PENALIDADES:</span><span id="hud-penalties" class="text-rose-300 font-bold">0</span></div>
+      <div class="flex justify-between"><span class="text-slate-400">VEL. CAMPEÃO:</span><span id="hud-spd-champ" class="text-amber-300 font-bold">0.0 kt</span></div>
+      <div class="flex justify-between"><span class="text-slate-400">VEL. IA:</span><span id="hud-spd-ai" class="text-cyan-300 font-bold">0.0 kt</span></div>
+    </div>
+  </aside>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+    // -----------------------------
+    // 1. Cena, Câmara e Renderizador
+    // -----------------------------
+    const container = document.getElementById('canvas-container');
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x041124);
+    scene.fog = new THREE.FogExp2(0x061a36, 0.0052);
+
+    const camera = new THREE.PerspectiveCamera(56, window.innerWidth / window.innerHeight, 0.2, 420);
+    camera.position.set(0, 26, 68);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.12;
+    container.appendChild(renderer.domElement);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.06;
+    controls.maxPolarAngle = Math.PI * 0.47;
+    controls.minDistance = 8;
+    controls.maxDistance = 135;
+
+    // Iluminação tática oceânica
+    scene.add(new THREE.HemisphereLight(0x7dd3fc, 0x06203b, 0.95));
+    const sunLight = new THREE.DirectionalLight(0xfff1d6, 1.8);
+    sunLight.position.set(45, 65, 35);
+    sunLight.castShadow = true;
+    sunLight.shadow.mapSize.set(1024, 1024);
+    scene.add(sunLight);
+
+    // -----------------------------
+    // 2. Oceano 3D Animado & Grelha Tática
+    // -----------------------------
+    const oceanGeo = new THREE.PlaneGeometry(420, 420, 96, 96);
+    oceanGeo.rotateX(-Math.PI / 2);
+    const oceanBasePos = Float32Array.from(oceanGeo.attributes.position.array);
+    const oceanMat = new THREE.MeshStandardMaterial({
+      color: 0x083b66,
+      roughness: 0.22,
+      metalness: 0.68,
+      flatShading: false
+    });
+    const ocean = new THREE.Mesh(oceanGeo, oceanMat);
+    ocean.receiveShadow = true;
+    scene.add(ocean);
+
+    const tacticalGrid = new THREE.GridHelper(180, 36, 0x22d3ee, 0x0e4a73);
+    tacticalGrid.position.y = 0.16;
+    tacticalGrid.material.transparent = true;
+    tacticalGrid.material.opacity = 0.34;
+    scene.add(tacticalGrid);
+
+    // -----------------------------
+    // 3. Percursos e Boias 3D
+    // -----------------------------
+    const COURSES = [
+      {
+        name: 'RETA CLÁSSICA',
+        waypoints: [
+          new THREE.Vector3(0, 0, 44),
+          new THREE.Vector3(0, 0, 12),
+          new THREE.Vector3(0, 0, -24),
+          new THREE.Vector3(0, 0, -56)
+        ]
+      },
+      {
+        name: 'SLALOM DE BOIAS',
+        waypoints: [
+          new THREE.Vector3(0, 0, 44),
+          new THREE.Vector3(-18, 0, 14),
+          new THREE.Vector3(18, 0, -16),
+          new THREE.Vector3(0, 0, -56)
+        ]
+      },
+      {
+        name: 'VENTO CRUZADO',
+        waypoints: [
+          new THREE.Vector3(-14, 0, 44),
+          new THREE.Vector3(22, 0, 8),
+          new THREE.Vector3(-22, 0, -22),
+          new THREE.Vector3(6, 0, -56)
+        ]
+      }
+    ];
+
+    const buoysGroup = new THREE.Group();
+    scene.add(buoysGroup);
+    const finishLineMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(44, 0.12, 0.9),
+      new THREE.MeshBasicMaterial({ color: 0xfef08a, transparent: true, opacity: 0.65 })
+    );
+    finishLineMesh.position.y = 0.22;
+    scene.add(finishLineMesh);
+
+    function rebuildBuoys(courseIndex) {
+      while (buoysGroup.children.length) buoysGroup.remove(buoysGroup.children[0]);
+      const course = COURSES[courseIndex];
+      course.waypoints.forEach((pt, idx) => {
+        const isStart = idx === 0;
+        const isFinish = idx === course.waypoints.length - 1;
+        const color = isFinish ? 0xf59e0b : isStart ? 0x34d399 : 0x22d3ee;
+
+        const g = new THREE.Group();
+        const base = new THREE.Mesh(
+          new THREE.CylinderGeometry(1.4, 1.8, 0.7, 16),
+          new THREE.MeshStandardMaterial({ color, roughness: 0.35, metalness: 0.4 })
+        );
+        base.position.y = 0.35;
+        const mast = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.14, 0.14, 5.2, 10),
+          new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.7 })
+        );
+        mast.position.y = 2.8;
+        const beacon = new THREE.Mesh(
+          new THREE.SphereGeometry(0.52, 12, 12),
+          new THREE.MeshBasicMaterial({ color })
+        );
+        beacon.position.y = 5.4;
+        g.add(base, mast, beacon);
+        g.position.copy(pt);
+        buoysGroup.add(g);
+      });
+      const finishPt = course.waypoints[course.waypoints.length - 1];
+      finishLineMesh.position.set(finishPt.x, 0.22, finishPt.z);
+    }
+
+    // -----------------------------
+    // 4. Barcos Hidrofólio 3D Detalhados
+    // -----------------------------
+    function createHydrofoilBoat(hullHex, sailHex, accentHex) {
+      const root = new THREE.Group();
+
+      // Casco suspenso por hidrofólio
+      const hull = new THREE.Mesh(
+        new THREE.BoxGeometry(1.45, 0.65, 6.2),
+        new THREE.MeshStandardMaterial({ color: hullHex, roughness: 0.28, metalness: 0.55 })
+      );
+      hull.position.y = 1.45;
+      hull.castShadow = true;
+      root.add(hull);
+
+      // Strut e asa do hidrofólio
+      const strut = new THREE.Mesh(
+        new THREE.BoxGeometry(0.18, 1.65, 0.7),
+        new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 0.85, roughness: 0.2 })
+      );
+      strut.position.y = 0.65;
+      const foilWing = new THREE.Mesh(
+        new THREE.BoxGeometry(4.4, 0.14, 0.85),
+        new THREE.MeshStandardMaterial({ color: accentHex, metalness: 0.6, roughness: 0.3 })
+      );
+      foilWing.position.y = -0.1;
+      root.add(strut, foilWing);
+
+      // Mastro e vela/asa
+      const mast = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.11, 0.14, 8.6, 10),
+        new THREE.MeshStandardMaterial({ color: 0xf8fafc, metalness: 0.6 })
+      );
+      mast.position.set(0, 5.7, 0.3);
+      const sail = new THREE.Mesh(
+        new THREE.BoxGeometry(0.14, 7.6, 3.6),
+        new THREE.MeshStandardMaterial({
+          color: sailHex,
+          emissive: sailHex,
+          emissiveIntensity: 0.18,
+          roughness: 0.45,
+          transparent: true,
+          opacity: 0.92
+        })
+      );
+      sail.position.set(0, 5.5, -1.1);
+      root.add(mast, sail);
+
+      // Rasto de espuma
+      const wakeParts = [];
+      const wakeGeo = new THREE.SphereGeometry(0.45, 8, 8);
+      const wakeMat = new THREE.MeshBasicMaterial({ color: 0xe0f2fe, transparent: true, opacity: 0.55 });
+      for (let i = 0; i < 12; i++) {
+        const w = new THREE.Mesh(wakeGeo, wakeMat.clone());
+        scene.add(w);
+        wakeParts.push({ mesh: w, age: i * 0.08 });
+      }
+
+      return { root, sail, wakeParts };
+    }
+
+    const champVisual = createHydrofoilBoat(0xf59e0b, 0xfbbf24, 0xfef08a);
+    const aiVisual = createHydrofoilBoat(0x0284c7, 0x22d3ee, 0xa5f3fc);
+    scene.add(champVisual.root, aiVisual.root);
+
+    // Enxame de cópias da IA via InstancedMesh (60 FPS)
+    const MAX_INSTANCES = 1000;
+    const swarmGeo = new THREE.ConeGeometry(0.75, 3.4, 5);
+    swarmGeo.rotateX(Math.PI / 2);
+    const swarmMat = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.36
+    });
+    const swarmInstanced = new THREE.InstancedMesh(swarmGeo, swarmMat, MAX_INSTANCES);
+    swarmInstanced.count = 1;
+    scene.add(swarmInstanced);
+
+    const dummyObj = new THREE.Object3D();
+    const swarmSeeds = Array.from({ length: MAX_INSTANCES }, (_, i) => ({
+      ox: (Math.random() - 0.5) * 34,
+      oz: (Math.random() - 0.5) * 28,
+      phase: i * 0.37
+    }));
+
+    // -----------------------------
+    // 5. Estado & Áudio Web Audio
+    // -----------------------------
+    const state = {
+      running: true,
+      courseIndex: 0,
+      swarmCount: 1,
+      camMode: 'champ',
+      manualChamp: false,
+      audioOn: false,
+      time: 0,
+      champPts: 0,
+      aiPts: 0,
+      penalties: 0,
+      aiStatus: 'A APRENDER',
+      exploitCooldown: 0,
+      exploitBannerTimer: 0,
+      keys: { up: false, down: false, left: false, right: false }
+    };
+
+    const champState = { pos: new THREE.Vector3(-4, 0, 44), yaw: Math.PI, speed: 0, wpIdx: 1, lapCooldown: 0 };
+    const aiState = { pos: new THREE.Vector3(4, 0, 44), yaw: Math.PI, speed: 0, wpIdx: 1, lapCooldown: 0 };
+
+    let audioCtx = null;
+    function playTone(freq, dur = 0.08, type = 'triangle', vol = 0.04) {
+      if (!state.audioOn) return;
+      try {
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = type;
+        osc.frequency.value = freq;
+        gain.gain.setValueAtTime(vol, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.0008, audioCtx.currentTime + dur);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start();
+        osc.stop(audioCtx.currentTime + dur);
+      } catch (_) {}
+    }
+
+    const toastEl = document.getElementById('toast');
+    let toastTimer = null;
+    function showToast(msg) {
+      toastEl.textContent = msg;
+      toastEl.style.opacity = '1';
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => { toastEl.style.opacity = '0'; }, 2200);
+    }
+
+    function resetRace(keepCourse = true) {
+      if (!keepCourse) state.courseIndex = 0;
+      const startPt = COURSES[state.courseIndex].waypoints[0];
+      champState.pos.set(startPt.x - 4, 0, startPt.z);
+      champState.yaw = Math.PI;
+      champState.speed = 0;
+      champState.wpIdx = 1;
+      champState.lapCooldown = 0;
+
+      aiState.pos.set(startPt.x + 4, 0, startPt.z);
+      aiState.yaw = Math.PI;
+      aiState.speed = 0;
+      aiState.wpIdx = 1;
+      aiState.lapCooldown = 0;
+
+      state.champPts = 0;
+      state.aiPts = 0;
+      state.penalties = 0;
+      state.aiStatus = 'A APRENDER';
+      state.exploitCooldown = 0;
+      rebuildBuoys(state.courseIndex);
+      updateHud();
+    }
+
+    // -----------------------------
+    // 6. Controlos HUD & Teclado
+    // -----------------------------
+    const $ = (id) => document.getElementById(id);
+
+    function updateHud() {
+      $('hud-course').textContent = `PERCURSO: ${COURSES[state.courseIndex].name}`;
+      $('hud-pts-champ').textContent = String(state.champPts);
+      $('hud-pts-ai').textContent = String(state.aiPts);
+      $('hud-swarm').textContent = state.swarmCount.toLocaleString('pt-PT');
+      $('hud-ai-status').textContent = state.aiStatus;
+      $('hud-penalties').textContent = String(state.penalties);
+      $('hud-spd-champ').textContent = `${(champState.speed * 1.35).toFixed(1)} kt`;
+      $('hud-spd-ai').textContent = `${(aiState.speed * 1.35).toFixed(1)} kt`;
+      $('hud-state-badge').textContent = state.running ? 'EM CURSO' : 'PAUSADO';
+
+      const leader = $('hud-leader');
+      if (state.aiPts > state.champPts) {
+        leader.textContent = 'IA NA FRENTE';
+        leader.className = 'px-2 py-0.5 rounded-md bg-cyan-500/20 border border-cyan-400/50 text-cyan-200 font-bold text-[10px]';
+      } else {
+        leader.textContent = 'CAMPEÃO NA FRENTE';
+        leader.className = 'px-2 py-0.5 rounded-md bg-amber-500/20 border border-amber-400/50 text-amber-200 font-bold text-[10px]';
+      }
+    }
+
+    $('btn-toggle-hud').addEventListener('click', () => {
+      $('hud-drawer').classList.toggle('drawer-collapsed');
+      playTone(540, 0.05);
+    });
+
+    $('btn-start-restart').addEventListener('click', () => {
+      state.running = true;
+      resetRace(true);
+      showToast('Regata reiniciada');
+      playTone(620, 0.09);
+    });
+
+    $('btn-pause').addEventListener('click', (e) => {
+      state.running = !state.running;
+      e.currentTarget.textContent = state.running ? 'Pausar' : 'Retomar';
+      e.currentTarget.classList.toggle('active-cyan', !state.running);
+      updateHud();
+    });
+
+    document.querySelectorAll('.swarm-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const count = Number(btn.dataset.swarm);
+        state.swarmCount = count;
+        swarmInstanced.count = count;
+        document.querySelectorAll('.swarm-btn').forEach((b) => b.classList.remove('active-cyan'));
+        btn.classList.add('active-cyan');
+        showToast(`Enxame ajustado para ${count.toLocaleString('pt-PT')} cópias`);
+        playTone(680, 0.06);
+        updateHud();
+      });
+    });
+
+    document.querySelectorAll('.cam-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.camMode = btn.dataset.cam;
+        document.querySelectorAll('.cam-btn').forEach((b) => b.classList.remove('active-gold'));
+        btn.classList.add('active-gold');
+        playTone(520, 0.05);
+      });
+    });
+
+    $('btn-manual').addEventListener('click', (e) => {
+      state.manualChamp = !state.manualChamp;
+      e.currentTarget.textContent = state.manualChamp ? 'Campeão: MANUAL (WASD)' : 'Campeão: Automático (WASD)';
+      e.currentTarget.classList.toggle('active-gold', state.manualChamp);
+      showToast(state.manualChamp ? 'Controlo manual ativo no Campeão' : 'Campeão em piloto automático');
+    });
+
+    $('btn-change-test').addEventListener('click', () => {
+      state.courseIndex = (state.courseIndex + 1) % COURSES.length;
+      state.aiStatus = 'RECALCULANDO';
+      state.penalties += 1;
+      resetRace(true);
+      showToast(`Engenheiros alteraram o teste: ${COURSES[state.courseIndex].name}`);
+      playTone(820, 0.14, 'square', 0.03);
+    });
+
+    $('btn-audio').addEventListener('click', (e) => {
+      state.audioOn = !state.audioOn;
+      e.currentTarget.textContent = `Áudio Web Audio: ${state.audioOn ? 'ON' : 'OFF'}`;
+      e.currentTarget.classList.toggle('active-cyan', state.audioOn);
+      if (state.audioOn) playTone(660, 0.09);
+    });
+
+    window.addEventListener('keydown', (e) => {
+      if (['ArrowUp', 'KeyW'].includes(e.code)) state.keys.up = true;
+      if (['ArrowDown', 'KeyS'].includes(e.code)) state.keys.down = true;
+      if (['ArrowLeft', 'KeyA'].includes(e.code)) state.keys.left = true;
+      if (['ArrowRight', 'KeyD'].includes(e.code)) state.keys.right = true;
+    });
+    window.addEventListener('keyup', (e) => {
+      if (['ArrowUp', 'KeyW'].includes(e.code)) state.keys.up = false;
+      if (['ArrowDown', 'KeyS'].includes(e.code)) state.keys.down = false;
+      if (['ArrowLeft', 'KeyA'].includes(e.code)) state.keys.left = false;
+      if (['ArrowRight', 'KeyD'].includes(e.code)) state.keys.right = false;
+    });
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    // -----------------------------
+    // 7. Física, Anti-Truque e Loop
+    // -----------------------------
+    function steerToward(boat, target, dt, turnRate) {
+      const dx = target.x - boat.pos.x;
+      const dz = target.z - boat.pos.z;
+      const desired = Math.atan2(dx, dz);
+      const diff = Math.atan2(Math.sin(desired - boat.yaw), Math.cos(desired - boat.yaw));
+      boat.yaw += diff * Math.min(1, dt * turnRate);
+    }
+
+    function updateWake(visual, boatState, dt) {
+      visual.wakeParts.forEach((wp) => {
+        wp.age += dt * 1.4;
+        if (wp.age > 1) {
+          wp.age = 0;
+          wp.mesh.position.set(
+            boatState.pos.x - Math.sin(boatState.yaw) * 3.4,
+            0.22,
+            boatState.pos.z - Math.cos(boatState.yaw) * 3.4
+          );
+        }
+        const s = 0.4 + wp.age * 2.2;
+        wp.mesh.scale.setScalar(s);
+        wp.mesh.material.opacity = Math.max(0, (1 - wp.age) * 0.45);
+      });
+    }
+
+    let lastNow = performance.now();
+    function animate(now) {
+      requestAnimationFrame(animate);
+      const dt = Math.min(Math.max((now - lastNow) / 1000, 0.001), 0.05);
+      lastNow = now;
+
+      // Ondas do oceano
+      state.time += dt;
+      const posAttr = oceanGeo.attributes.position;
+      for (let i = 0; i < posAttr.count; i++) {
+        const bx = oceanBasePos[i * 3];
+        const bz = oceanBasePos[i * 3 + 2];
+        const wave = Math.sin(bx * 0.09 + state.time * 2.1) * 0.42 + Math.cos(bz * 0.08 - state.time * 1.7) * 0.36;
+        posAttr.setY(i, wave);
+      }
+      posAttr.needsUpdate = true;
+
+      const course = COURSES[state.courseIndex];
+      const finishPt = course.waypoints[course.waypoints.length - 1];
+
+      if (state.running) {
+        // Campeão
+        if (state.manualChamp) {
+          if (state.keys.left) champState.yaw += 2.2 * dt;
+          if (state.keys.right) champState.yaw -= 2.2 * dt;
+          const accel = state.keys.up ? 18 : state.keys.down ? -8 : 6;
+          champState.speed = THREE.MathUtils.clamp(champState.speed + accel * dt, -4, 24);
+        } else {
+          const wp = course.waypoints[champState.wpIdx];
+          steerToward(champState, wp, dt, 2.8);
+          champState.speed = THREE.MathUtils.lerp(champState.speed, 17.5, dt * 2.2);
+          if (champState.pos.distanceTo(wp) < 6.5 && champState.wpIdx < course.waypoints.length - 1) {
+            champState.wpIdx++;
+          }
+        }
+        champState.pos.x += Math.sin(champState.yaw) * champState.speed * dt;
+        champState.pos.z += Math.cos(champState.yaw) * champState.speed * dt;
+
+        // IA + deteção do truque "Virar no fim" no Percurso 0
+        const aiWp = course.waypoints[aiState.wpIdx];
+        const nearFinish = aiState.pos.distanceTo(finishPt) < 11.5;
+        if (state.courseIndex === 0 && nearFinish && state.exploitCooldown <= 0 && Math.random() < dt * 1.6) {
+          aiState.yaw += Math.PI * 0.85;
+          state.aiPts += 1;
+          state.aiStatus = 'TRUQUE "VIRAR NO FIM"';
+          state.exploitCooldown = 1.6;
+          state.exploitBannerTimer = 2.4;
+          playTone(940, 0.12, 'square', 0.03);
+        } else {
+          steerToward(aiState, aiWp, dt, 2.6 + (state.swarmCount >= 1000 ? 0.65 : state.swarmCount >= 205 ? 0.35 : 0));
+          aiState.speed = THREE.MathUtils.lerp(aiState.speed, state.courseIndex === 0 ? 18.2 : 16.4, dt * 2.2);
+          if (aiState.pos.distanceTo(aiWp) < 6.5 && aiState.wpIdx < course.waypoints.length - 1) {
+            aiState.wpIdx++;
+          }
+          if (state.exploitCooldown <= 0) state.aiStatus = state.courseIndex === 0 ? 'OTIMIZANDO' : 'ADAPTADO';
+        }
+        aiState.pos.x += Math.sin(aiState.yaw) * aiState.speed * dt;
+        aiState.pos.z += Math.cos(aiState.yaw) * aiState.speed * dt;
+
+        if (state.exploitCooldown > 0) state.exploitCooldown -= dt;
+        if (state.exploitBannerTimer > 0) {
+          state.exploitBannerTimer -= dt;
+          $('exploit-banner').classList.remove('hidden');
+        } else {
+          $('exploit-banner').classList.add('hidden');
+        }
+
+        // Pontuação ao cruzar a meta
+        if (champState.pos.distanceTo(finishPt) < 9.5 && champState.lapCooldown <= 0) {
+          state.champPts += 2;
+          champState.lapCooldown = 2.5;
+          champState.wpIdx = 1;
+          champState.pos.set(course.waypoints[0].x - 4, 0, course.waypoints[0].z);
+          playTone(620, 0.12);
+        }
+        if (aiState.pos.distanceTo(finishPt) < 9.5 && aiState.lapCooldown <= 0) {
+          state.aiPts += 2;
+          aiState.lapCooldown = 2.5;
+          aiState.wpIdx = 1;
+          aiState.pos.set(course.waypoints[0].x + 4, 0, course.waypoints[0].z);
+          playTone(780, 0.12);
+        }
+        if (champState.lapCooldown > 0) champState.lapCooldown -= dt;
+        if (aiState.lapCooldown > 0) aiState.lapCooldown -= dt;
+        updateHud();
+      }
+
+      // Posicionar barcos 3D
+      champVisual.root.position.set(champState.pos.x, 0.35 + Math.sin(state.time * 5) * 0.12, champState.pos.z);
+      champVisual.root.rotation.set(0, champState.yaw, Math.sin(state.time * 4.2) * 0.14);
+      champVisual.sail.rotation.y = Math.sin(state.time * 2.2) * 0.18;
+      updateWake(champVisual, champState, dt);
+
+      aiVisual.root.position.set(aiState.pos.x, 0.35 + Math.cos(state.time * 5.2) * 0.12, aiState.pos.z);
+      aiVisual.root.rotation.set(0, aiState.yaw, Math.cos(state.time * 4.5) * 0.14);
+      aiVisual.sail.rotation.y = Math.cos(state.time * 2.5) * 0.18;
+      updateWake(aiVisual, aiState, dt);
+
+      // Atualizar InstancedMesh do enxame IA
+      const spread = state.swarmCount >= 1000 ? 1.35 : 0.72;
+      for (let i = 0; i < state.swarmCount; i++) {
+        const s = swarmSeeds[i];
+        dummyObj.position.set(
+          aiState.pos.x + s.ox * spread + Math.sin(state.time * 2 + s.phase) * 1.4,
+          1.2 + Math.sin(state.time * 4 + s.phase) * 0.35,
+          aiState.pos.z + s.oz * spread + Math.cos(state.time * 1.8 + s.phase) * 1.4
+        );
+        dummyObj.rotation.set(0, aiState.yaw, 0);
+        dummyObj.scale.setScalar(0.55);
+        dummyObj.updateMatrix();
+        swarmInstanced.setMatrixAt(i, dummyObj.matrix);
+      }
+      swarmInstanced.instanceMatrix.needsUpdate = true;
+
+      // Câmaras 3D
+      if (state.camMode === 'champ') {
+        const targetPos = new THREE.Vector3(
+          champState.pos.x - Math.sin(champState.yaw) * 18,
+          10.5,
+          champState.pos.z - Math.cos(champState.yaw) * 18
+        );
+        camera.position.lerp(targetPos, Math.min(1, dt * 4.5));
+        controls.target.lerp(champState.pos, Math.min(1, dt * 6));
+      } else if (state.camMode === 'ai') {
+        const targetPos = new THREE.Vector3(
+          aiState.pos.x - Math.sin(aiState.yaw) * 18,
+          10.5,
+          aiState.pos.z - Math.cos(aiState.yaw) * 18
+        );
+        camera.position.lerp(targetPos, Math.min(1, dt * 4.5));
+        controls.target.lerp(aiState.pos, Math.min(1, dt * 6));
+      } else if (state.camMode === 'aerial') {
+        camera.position.lerp(new THREE.Vector3(0, 74, 34), Math.min(1, dt * 3.5));
+        controls.target.lerp(new THREE.Vector3(0, 0, -4), Math.min(1, dt * 4));
+      }
+
+      controls.update();
+      renderer.render(scene, camera);
+    }
+
+    rebuildBuoys(0);
+    updateHud();
+    requestAnimationFrame(animate);
+  </script>
+</body>
+</html>

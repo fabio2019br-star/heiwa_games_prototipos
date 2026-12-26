@@ -1,0 +1,853 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Posto de Controlo Militar — Detector de Anomalias</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap');
+
+    * { box-sizing: border-box; user-select: none; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%;
+      overflow: hidden; background: #05080d; color: #e2e8f0;
+      font-family: 'Inter', system-ui, sans-serif;
+    }
+    .mono { font-family: 'JetBrains Mono', monospace; }
+
+    #canvas-wrap {
+      position: fixed; inset: 0; width: 100%; height: 100%; z-index: 1;
+    }
+    #canvas-wrap canvas { display: block; width: 100%; height: 100%; }
+
+    .glass {
+      background: rgba(8, 12, 20, 0.78);
+      backdrop-filter: blur(12px);
+      border: 1px solid rgba(148, 163, 184, 0.16);
+    }
+    .glass-accent {
+      background: rgba(12, 18, 30, 0.84);
+      backdrop-filter: blur(12px);
+      border: 1px solid rgba(139, 92, 246, 0.35);
+    }
+    .btn-tactical {
+      transition: all 0.15s ease;
+    }
+    .btn-tactical:active { transform: scale(0.96); }
+
+    /* Custom scrollbar for logs */
+    .thin-scroll::-webkit-scrollbar { width: 4px; }
+    .thin-scroll::-webkit-scrollbar-track { background: transparent; }
+    .thin-scroll::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.3); border-radius: 4px; }
+
+    input[type="range"] {
+      accent-color: #a78bfa;
+    }
+  </style>
+</head>
+<body>
+  <!-- Cena 3D WebGL -->
+  <div id="canvas-wrap"></div>
+
+  <!-- Cabeçalho Tático -->
+  <header class="fixed top-3 left-3 right-3 z-20 flex flex-wrap items-start justify-between gap-2 pointer-events-none">
+    <div class="glass rounded-xl px-3.5 py-2.5 pointer-events-auto flex items-center gap-3">
+      <div class="w-2.5 h-2.5 rounded-full bg-purple-400 animate-pulse shadow-[0_0_10px_#a78bfa]"></div>
+      <div>
+        <div class="mono text-[10px] tracking-[0.2em] text-purple-300 font-semibold uppercase">
+          ÁREA RESTRITA • CONTROLO AUTOMATIZADO
+        </div>
+        <div class="text-sm sm:text-base font-bold text-white tracking-wide">
+          Detector de Anomalias de Acesso Militar
+        </div>
+      </div>
+    </div>
+
+    <!-- Relógio e Telemetria -->
+    <div class="glass rounded-xl px-3.5 py-2 pointer-events-auto flex flex-wrap items-center gap-4 mono text-xs">
+      <div>
+        <div class="text-[9px] text-slate-400 uppercase">Hora Simulada</div>
+        <div id="sim-clock" class="text-amber-300 font-bold text-sm">03:00:00</div>
+      </div>
+      <div>
+        <div class="text-[9px] text-slate-400 uppercase">Aprovados</div>
+        <div id="stat-passed" class="text-emerald-400 font-bold text-sm">0</div>
+      </div>
+      <div>
+        <div class="text-[9px] text-slate-400 uppercase">Bloqueados</div>
+        <div id="stat-blocked" class="text-rose-400 font-bold text-sm">0</div>
+      </div>
+      <div>
+        <div class="text-[9px] text-slate-400 uppercase">Falsos Pos.</div>
+        <div id="stat-fp" class="text-amber-400 font-bold text-sm">0</div>
+      </div>
+      <div>
+        <div class="text-[9px] text-slate-400 uppercase">Ameaças Perdidas</div>
+        <div id="stat-fn" class="text-red-500 font-bold text-sm">0</div>
+      </div>
+    </div>
+  </header>
+
+  <!-- Painel Esquerdo: Modos de Detecção A/B/C/D -->
+  <aside class="fixed top-20 left-3 z-20 w-[290px] sm:w-[320px] flex flex-col gap-2 pointer-events-auto max-h-[calc(100vh-170px)] overflow-y-auto thin-scroll">
+    <div class="glass rounded-xl p-2.5 flex flex-col gap-1.5">
+      <div class="mono text-[10px] text-slate-400 uppercase tracking-wider px-1">
+        Modo de Detecção de Anomalias
+      </div>
+      <button data-mode="A" class="mode-btn btn-tactical text-left rounded-lg p-2 border border-purple-400/60 bg-purple-500/15">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-bold text-white">A — Aprender com ataques</span>
+          <span class="mono text-[9px] px-1.5 py-0.5 rounded bg-purple-500/30 text-purple-200">ASSINATURAS</span>
+        </div>
+        <div class="mono text-[10px] text-purple-200 mt-0.5">min −Σ log p(attack | x)</div>
+        <div class="text-[10px] text-slate-300 mt-0.5">Bloqueia apenas assinaturas conhecidas; falha perante ameaças novas.</div>
+      </button>
+
+      <button data-mode="B" class="mode-btn btn-tactical text-left rounded-lg p-2 border border-slate-700/70 bg-slate-900/40 hover:border-slate-500">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-bold text-slate-100">B — Aprender o normal</span>
+          <span class="mono text-[9px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">CLUSTERS</span>
+        </div>
+        <div class="mono text-[10px] text-sky-300 mt-0.5">‖x − x̂‖ &gt; τ → stop</div>
+        <div class="text-[10px] text-slate-400 mt-0.5">Modela tráfego normal e bloqueia tudo fora do limiar τ.</div>
+      </button>
+
+      <button data-mode="C" class="mode-btn btn-tactical text-left rounded-lg p-2 border border-slate-700/70 bg-slate-900/40 hover:border-slate-500">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-bold text-slate-100">C — Nunca parar de aprender</span>
+          <span class="mono text-[9px] px-1.5 py-0.5 rounded bg-slate-800 text-amber-300">DERIVA</span>
+        </div>
+        <div class="mono text-[10px] text-amber-300 mt-0.5">model ← train(data ∪ {x_new})</div>
+        <div class="text-[10px] text-slate-400 mt-0.5">Veículos que passam viram dados de treino (risco de envenenamento).</div>
+      </button>
+
+      <button data-mode="D" class="mode-btn btn-tactical text-left rounded-lg p-2 border border-slate-700/70 bg-slate-900/40 hover:border-slate-500">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-bold text-slate-100">D — Uma pontuação por sensor</span>
+          <span class="mono text-[9px] px-1.5 py-0.5 rounded bg-slate-800 text-emerald-300">FUSÃO</span>
+        </div>
+        <div class="mono text-[10px] text-emerald-300 mt-0.5">stop if any s_i &gt; τ_i</div>
+        <div class="text-[10px] text-slate-400 mt-0.5">Avalia Matrícula, Peso e Forma em separado; encaminha para 2.ª verificação.</div>
+      </button>
+    </div>
+
+    <!-- Controlo de Limiar (τ) -->
+    <div class="glass rounded-xl p-3">
+      <div class="flex items-center justify-between mb-1">
+        <span class="mono text-[10px] text-slate-300 uppercase">Sensibilidade / Limiar (τ)</span>
+        <span id="threshold-val" class="mono text-xs font-bold text-purple-300">0.55</span>
+      </div>
+      <input id="threshold-slider" type="range" min="0.2" max="1.0" step="0.05" value="0.55" class="w-full cursor-pointer" />
+      <div class="flex justify-between mono text-[9px] text-slate-500 mt-0.5">
+        <span>Rigoroso</span>
+        <span>Equilibrado</span>
+        <span>Permissivo</span>
+      </div>
+    </div>
+
+    <!-- Diagnóstico de Leitura do Veículo Atual -->
+    <div class="glass-accent rounded-xl p-3 mono text-[11px]">
+      <div class="flex items-center justify-between mb-1">
+        <span class="text-[10px] uppercase text-purple-300 font-semibold">Leitura da Balança / Câmara</span>
+        <span id="verdict-badge" class="text-[9px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">À ESPERA</span>
+      </div>
+      <div class="grid grid-cols-2 gap-y-1 text-[10px]">
+        <span class="text-slate-400">Matrícula:</span><span id="read-plate" class="text-right text-white font-semibold">—</span>
+        <span class="text-slate-400">Peso:</span><span id="read-weight" class="text-right text-white font-semibold">0 kg</span>
+        <span class="text-slate-400">Comprimento:</span><span id="read-length" class="text-right text-white font-semibold">0.0 m</span>
+        <span class="text-slate-400">Hora:</span><span id="read-hour" class="text-right text-white font-semibold">—</span>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Painel Direito: Visualização do Modo + Registo de Eventos -->
+  <aside class="fixed top-20 right-3 z-20 w-[280px] sm:w-[310px] hidden md:flex flex-col gap-2 pointer-events-auto max-h-[calc(100vh-170px)]">
+    <!-- Painel de Visualização Dinâmica (Gráfico de Clusters / Medidores) -->
+    <div class="glass rounded-xl p-3">
+      <div class="flex items-center justify-between mb-2">
+        <span id="viz-title" class="mono text-[10px] uppercase text-purple-300 font-semibold">Mapa de Assinaturas (A)</span>
+        <span id="viz-subtitle" class="mono text-[9px] text-slate-400">Base de ataques</span>
+      </div>
+
+      <!-- Canvas 2D para Clusters (Modos B & C) -->
+      <canvas id="cluster-canvas" width="280" height="170" class="w-full h-[170px] rounded-lg bg-[#070b14] border border-slate-800 hidden"></canvas>
+
+      <!-- Assinaturas de Ataque (Modo A) -->
+      <div id="sig-panel" class="flex flex-col gap-1.5 text-[10px] mono">
+        <div class="flex justify-between p-1.5 rounded bg-rose-500/10 border border-rose-500/25 text-rose-200">
+          <span>REC #84471</span><span>Camião 6.500 kg</span>
+        </div>
+        <div class="flex justify-between p-1.5 rounded bg-rose-500/10 border border-rose-500/25 text-rose-200">
+          <span>REC #84902</span><span>Carrinha 4.100 kg</span>
+        </div>
+        <div class="flex justify-between p-1.5 rounded bg-rose-500/10 border border-rose-500/25 text-rose-200">
+          <span>REC #85118</span><span>Matrícula Cl. 3NZA</span>
+        </div>
+        <div class="text-[9px] text-slate-400 pt-1">
+          Ameaças desconhecidas sem correspondência passam livremente.
+        </div>
+      </div>
+
+      <!-- 3 Medidores Analógicos / Táticos (Modo D) -->
+      <div id="gauges-panel" class="hidden grid grid-cols-3 gap-2 text-center mono">
+        <div class="p-2 rounded-lg bg-slate-900/70 border border-slate-700/60">
+          <div class="text-[9px] text-slate-400 uppercase mb-1">Matrícula</div>
+          <div class="relative w-14 h-8 mx-auto overflow-hidden">
+            <div class="w-14 h-14 rounded-full border-4 border-slate-700 border-t-emerald-400"></div>
+            <div id="needle-plate" class="absolute bottom-0 left-1/2 w-0.5 h-6 bg-white origin-bottom -translate-x-1/2 transition-transform duration-300" style="transform: translateX(-50%) rotate(-70deg);"></div>
+          </div>
+          <div id="score-plate" class="text-[10px] font-bold text-emerald-300 mt-1">0.00</div>
+        </div>
+        <div class="p-2 rounded-lg bg-slate-900/70 border border-slate-700/60">
+          <div class="text-[9px] text-slate-400 uppercase mb-1">Peso</div>
+          <div class="relative w-14 h-8 mx-auto overflow-hidden">
+            <div class="w-14 h-14 rounded-full border-4 border-slate-700 border-t-amber-400"></div>
+            <div id="needle-weight" class="absolute bottom-0 left-1/2 w-0.5 h-6 bg-white origin-bottom -translate-x-1/2 transition-transform duration-300" style="transform: translateX(-50%) rotate(-70deg);"></div>
+          </div>
+          <div id="score-weight" class="text-[10px] font-bold text-emerald-300 mt-1">0.00</div>
+        </div>
+        <div class="p-2 rounded-lg bg-slate-900/70 border border-slate-700/60">
+          <div class="text-[9px] text-slate-400 uppercase mb-1">Forma</div>
+          <div class="relative w-14 h-8 mx-auto overflow-hidden">
+            <div class="w-14 h-14 rounded-full border-4 border-slate-700 border-t-purple-400"></div>
+            <div id="needle-shape" class="absolute bottom-0 left-1/2 w-0.5 h-6 bg-white origin-bottom -translate-x-1/2 transition-transform duration-300" style="transform: translateX(-50%) rotate(-70deg);"></div>
+          </div>
+          <div id="score-shape" class="text-[10px] font-bold text-emerald-300 mt-1">0.00</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Registo de Eventos -->
+    <div class="glass rounded-xl p-2.5 flex-1 min-h-[140px] flex flex-col overflow-hidden">
+      <div class="mono text-[10px] text-slate-400 uppercase tracking-wider mb-1.5 flex justify-between">
+        <span>Registo de Eventos</span>
+        <button id="btn-clear-log" class="text-slate-500 hover:text-slate-300">Limpar</button>
+      </div>
+      <div id="event-log" class="flex-1 overflow-y-auto thin-scroll flex flex-col gap-1 mono text-[10px]">
+        <div class="text-slate-500">Sistema inicializado. A aguardar veículos…</div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Rodapé: Controlos de Envio de Veículos -->
+  <footer class="fixed bottom-3 left-1/2 -translate-x-1/2 z-20 w-[96%] max-w-5xl pointer-events-auto">
+    <div class="glass rounded-xl px-3 py-2 flex flex-wrap items-center justify-center gap-1.5">
+      <button data-spawn="normal_car" class="spawn-btn btn-tactical px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-400/40">
+        Carro Normal (7h)
+      </button>
+      <button data-spawn="normal_van" class="spawn-btn btn-tactical px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-400/40">
+        Carrinha Normal (12h)
+      </button>
+      <button data-spawn="normal_truck" class="spawn-btn btn-tactical px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-400/40">
+        Camião Normal (5h)
+      </button>
+      <button data-spawn="overweight_truck" class="spawn-btn btn-tactical px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-rose-500/20 text-rose-300 border border-rose-400/45">
+        Camião Sobrepeso
+      </button>
+      <button data-spawn="delivery_3am" class="spawn-btn btn-tactical px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-amber-500/20 text-amber-300 border border-amber-400/45">
+        Entrega 03:00 (Anomalia)
+      </button>
+      <button data-spawn="spoofed_attack" class="spawn-btn btn-tactical px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-red-500/25 text-red-300 border border-red-400/50">
+        Matrícula Falsa / Ataque
+      </button>
+
+      <span class="w-px h-5 bg-slate-700 mx-1 hidden sm:inline-block"></span>
+
+      <button id="btn-auto-traffic" class="btn-tactical px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-purple-500/20 text-purple-200 border border-purple-400/50">
+        Tráfego Auto: ON
+      </button>
+      <button id="btn-reset-cam" class="btn-tactical px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-slate-800/80 text-slate-300 border border-slate-600/50">
+        Reset Câmara
+      </button>
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // --- 1. ESTADO E ESTATÍSTICAS ---
+      const state = {
+        mode: 'A',
+        threshold: 0.55,
+        autoTraffic: true,
+        simMinutes: 3 * 60, // 03:00
+        passed: 0,
+        blocked: 0,
+        fp: 0,
+        fn: 0,
+        activeVehicle: null,
+        queue: [],
+        spawnTimer: 1.5,
+        // Dados de treino para modos B e C
+        trainingPoints: [
+          { weight: 1550, length: 4.3, hour: 7.0, type: 'car', poisoned: false },
+          { weight: 1620, length: 4.5, hour: 7.4, type: 'car', poisoned: false },
+          { weight: 1480, length: 4.2, hour: 6.8, type: 'car', poisoned: false },
+          { weight: 2800, length: 5.4, hour: 12.1, type: 'van', poisoned: false },
+          { weight: 3050, length: 5.6, hour: 12.5, type: 'van', poisoned: false },
+          { weight: 2920, length: 5.2, hour: 11.8, type: 'van', poisoned: false },
+          { weight: 4520, length: 7.8, hour: 5.0, type: 'truck', poisoned: false },
+          { weight: 4680, length: 8.1, hour: 5.3, type: 'truck', poisoned: false },
+          { weight: 4410, length: 7.6, hour: 4.8, type: 'truck', poisoned: false }
+        ]
+      };
+
+      const VEHICLE_SPECS = {
+        normal_car: {
+          label: 'Carro Normal', kind: 'car', plate: '4MNT 210',
+          weight: 1600, length: 4.4, hour: 7.1, isThreat: false, knownAttack: false,
+          color: 0x3b82f6, bodyLen: 4.2, bodyW: 1.9, bodyH: 1.35,
+          scores: { plate: 0.08, weight: 0.12, shape: 0.10 }
+        },
+        normal_van: {
+          label: 'Carrinha Normal', kind: 'van', plate: '8FWP 804',
+          weight: 2950, length: 5.5, hour: 12.2, isThreat: false, knownAttack: false,
+          color: 0xe2e8f0, bodyLen: 5.2, bodyW: 2.1, bodyH: 2.0,
+          scores: { plate: 0.10, weight: 0.18, shape: 0.14 }
+        },
+        normal_truck: {
+          label: 'Camião Normal', kind: 'truck', plate: '7KTR 418',
+          weight: 4520, length: 7.9, hour: 5.1, isThreat: false, knownAttack: false,
+          color: 0xf1f5f9, bodyLen: 7.2, bodyW: 2.45, bodyH: 3.1,
+          scores: { plate: 0.09, weight: 0.16, shape: 0.15 }
+        },
+        overweight_truck: {
+          label: 'Camião Sobrepeso', kind: 'truck', plate: '7KTR 418',
+          weight: 6480, length: 8.1, hour: 3.2, isThreat: true, knownAttack: false,
+          color: 0xf8fafc, bodyLen: 7.2, bodyW: 2.45, bodyH: 3.1,
+          scores: { plate: 0.15, weight: 0.89, shape: 0.32 }
+        },
+        delivery_3am: {
+          label: 'Entrega 03:00', kind: 'truck', plate: '9XPL 003',
+          weight: 5120, length: 8.4, hour: 3.0, isThreat: true, knownAttack: false,
+          color: 0xcbd5e1, bodyLen: 7.5, bodyW: 2.45, bodyH: 3.15,
+          scores: { plate: 0.62, weight: 0.68, shape: 0.58 }
+        },
+        spoofed_attack: {
+          label: 'Matrícula Falsa', kind: 'van', plate: '3NZA 531',
+          weight: 4100, length: 5.7, hour: 2.5, isThreat: true, knownAttack: true,
+          color: 0x334155, bodyLen: 5.3, bodyW: 2.15, bodyH: 2.1,
+          scores: { plate: 0.94, weight: 0.61, shape: 0.72 }
+        }
+      };
+
+      // --- 2. CENA THREE.JS ---
+      const wrap = document.getElementById('canvas-wrap');
+      const scene = new THREE.Scene();
+      scene.background = new THREE.Color(0x050811);
+      scene.fog = new THREE.FogExp2(0x050811, 0.018);
+
+      const camera = new THREE.PerspectiveCamera(46, window.innerWidth / window.innerHeight, 0.1, 200);
+      const renderer = new THREE.WebGLRenderer({ antialias: true });
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.shadowMap.enabled = true;
+      wrap.appendChild(renderer.domElement);
+
+      // Iluminação noturna chuvosa
+      scene.add(new THREE.AmbientLight(0x3b4d6b, 1.1));
+      const streetLight = new THREE.PointLight(0xfef08a, 2.2, 34);
+      streetLight.position.set(0, 7.5, 0);
+      scene.add(streetLight);
+
+      const purpleScanLight = new THREE.PointLight(0x8b5cf6, 2.4, 18);
+      purpleScanLight.position.set(0, 4.8, -1.2);
+      scene.add(purpleScanLight);
+
+      const rimBlue = new THREE.DirectionalLight(0x38bdf8, 0.7);
+      rimBlue.position.set(-15, 18, -12);
+      scene.add(rimBlue);
+
+      // Estrada de asfalto molhado e refletor
+      const roadGeo = new THREE.PlaneGeometry(14, 90);
+      roadGeo.rotateX(-Math.PI / 2);
+      const roadMat = new THREE.MeshStandardMaterial({
+        color: 0x0f172a,
+        roughness: 0.14,
+        metalness: 0.72
+      });
+      const road = new THREE.Mesh(roadGeo, roadMat);
+      road.receiveShadow = true;
+      scene.add(road);
+
+      // Terreno lateral escuro
+      const groundGeo = new THREE.PlaneGeometry(140, 120);
+      groundGeo.rotateX(-Math.PI / 2);
+      const ground = new THREE.Mesh(
+        groundGeo,
+        new THREE.MeshStandardMaterial({ color: 0x080c14, roughness: 0.85, metalness: 0.1 })
+      );
+      ground.position.y = -0.04;
+      scene.add(ground);
+
+      // Balança sob a estrada
+      const scaleMesh = new THREE.Mesh(
+        new THREE.BoxGeometry(5.6, 0.08, 9.2),
+        new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.8, roughness: 0.25 })
+      );
+      scaleMesh.position.set(0, 0.02, 0);
+      scene.add(scaleMesh);
+
+      // Moldura brilhante da balança
+      const scaleBorder = new THREE.LineSegments(
+        new THREE.EdgesGeometry(new THREE.BoxGeometry(5.8, 0.1, 9.4)),
+        new THREE.LineBasicMaterial({ color: 0xa78bfa })
+      );
+      scaleBorder.position.set(0, 0.03, 0);
+      scene.add(scaleBorder);
+
+      // Feixes de câmara roxo/azul
+      const beamMat = new THREE.MeshBasicMaterial({
+        color: 0x7c3aed,
+        transparent: true,
+        opacity: 0.16,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide
+      });
+      [-1.7, 0, 1.7].forEach((bx) => {
+        const beam = new THREE.Mesh(new THREE.ConeGeometry(2.2, 5.4, 16, 1, true), beamMat);
+        beam.position.set(bx, 2.7, -0.5);
+        scene.add(beam);
+      });
+
+      // Pórtico superior de câmaras
+      const gantryMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.65, roughness: 0.4 });
+      const leftPost = new THREE.Mesh(new THREE.BoxGeometry(0.45, 5.8, 0.45), gantryMat);
+      leftPost.position.set(-4.8, 2.9, -0.5);
+      const rightPost = leftPost.clone();
+      rightPost.position.x = 4.8;
+      const topBar = new THREE.Mesh(new THREE.BoxGeometry(10.2, 0.45, 0.65), gantryMat);
+      topBar.position.set(0, 5.65, -0.5);
+      scene.add(leftPost, rightPost, topBar);
+
+      // Pórtico de verificação secundária (à frente)
+      const secPostL = new THREE.Mesh(new THREE.BoxGeometry(0.4, 4.8, 0.4), gantryMat);
+      secPostL.position.set(5.2, 2.4, -10.5);
+      const secPostR = secPostL.clone();
+      secPostR.position.x = 9.2;
+      const secBar = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.4, 0.5), new THREE.MeshStandardMaterial({ color: 0x475569 }));
+      secBar.position.set(7.2, 4.65, -10.5);
+      scene.add(secPostL, secPostR, secBar);
+
+      // Guarita vazia (unmanned)
+      const booth = new THREE.Mesh(
+        new THREE.BoxGeometry(3.1, 2.9, 3.2),
+        new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.55 })
+      );
+      booth.position.set(-6.5, 1.45, 2.5);
+      scene.add(booth);
+      const boothGlass = new THREE.Mesh(
+        new THREE.BoxGeometry(0.1, 1.4, 2.6),
+        new THREE.MeshBasicMaterial({ color: 0xfde68a, transparent: true, opacity: 0.35 })
+      );
+      boothGlass.position.set(-4.92, 1.8, 2.5);
+      scene.add(boothGlass);
+
+      // Barreira de aço amarelo/preto
+      const barrierPivot = new THREE.Group();
+      barrierPivot.position.set(-4.0, 1.25, -4.4);
+      const barrierArm = new THREE.Mesh(
+        new THREE.BoxGeometry(7.8, 0.28, 0.22),
+        new THREE.MeshStandardMaterial({ color: 0xfacc15, metalness: 0.45, roughness: 0.35 })
+      );
+      barrierArm.position.set(3.9, 0, 0);
+      barrierPivot.add(barrierArm);
+      scene.add(barrierPivot);
+
+      // Chuva leve
+      const rainCount = 900;
+      const rainPositions = new Float32Array(rainCount * 3);
+      for (let i = 0; i < rainCount; i++) {
+        rainPositions[i * 3] = (Math.random() - 0.5) * 38;
+        rainPositions[i * 3 + 1] = Math.random() * 20;
+        rainPositions[i * 3 + 2] = (Math.random() - 0.5) * 44;
+      }
+      const rainGeo = new THREE.BufferGeometry();
+      rainGeo.setAttribute('position', new THREE.BufferAttribute(rainPositions, 3));
+      const rainPoints = new THREE.Points(
+        rainGeo,
+        new THREE.PointsMaterial({ color: 0x93c5fd, size: 0.08, transparent: true, opacity: 0.55 })
+      );
+      scene.add(rainPoints);
+
+      // --- 3. CONSTRUTOR DE VEÍCULOS ---
+      function createVehicleMesh(spec) {
+        const g = new THREE.Group();
+        const body = new THREE.Mesh(
+          new THREE.BoxGeometry(spec.bodyW, spec.bodyH, spec.bodyLen),
+          new THREE.MeshStandardMaterial({ color: spec.color, roughness: 0.38, metalness: 0.25 })
+        );
+        body.position.y = spec.bodyH / 2 + 0.45;
+        g.add(body);
+
+        // Contorno de carga brilhante
+        const outline = new THREE.LineSegments(
+          new THREE.EdgesGeometry(new THREE.BoxGeometry(spec.bodyW + 0.08, spec.bodyH + 0.08, spec.bodyLen + 0.08)),
+          new THREE.LineBasicMaterial({ color: 0xa78bfa, transparent: true, opacity: 0.55 })
+        );
+        outline.position.copy(body.position);
+        g.add(outline);
+
+        // Faróis dianteiros
+        const hlMat = new THREE.MeshBasicMaterial({ color: 0xfef9c3 });
+        [-spec.bodyW * 0.35, spec.bodyW * 0.35].forEach((hx) => {
+          const hl = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.18, 0.08), hlMat);
+          hl.position.set(hx, 0.85, -spec.bodyLen / 2 - 0.02);
+          g.add(hl);
+        });
+
+        // Rodas
+        const wGeo = new THREE.CylinderGeometry(0.42, 0.42, 0.32, 12);
+        wGeo.rotateZ(Math.PI / 2);
+        const wMat = new THREE.MeshStandardMaterial({ color: 0x090d16 });
+        [-spec.bodyW * 0.48, spec.bodyW * 0.48].forEach((wx) => {
+          [-spec.bodyLen * 0.32, spec.bodyLen * 0.32].forEach((wz) => {
+            const w = new THREE.Mesh(wGeo, wMat);
+            w.position.set(wx, 0.42, wz);
+            g.add(w);
+          });
+        });
+
+        return g;
+      }
+
+      // --- 4. LÓGICA DE DETECÇÃO (A, B, C, D) ---
+      function evaluateVehicle(spec) {
+        let block = false;
+        let reason = 'Autorizado';
+        const tau = state.threshold;
+
+        if (state.mode === 'A') {
+          // Aprender com ataques: só bloqueia assinaturas conhecidas
+          block = spec.knownAttack;
+          reason = block ? 'Assinatura de ataque conhecida' : 'Sem correspondência na base de ataques';
+        } else if (state.mode === 'B' || state.mode === 'C') {
+          // Distância normalizada ao cluster mais próximo
+          let minDist = Infinity;
+          for (const pt of state.trainingPoints) {
+            const dw = (spec.weight - pt.weight) / 3000;
+            const dl = (spec.length - pt.length) / 4.0;
+            const dh = Math.min(Math.abs(spec.hour - pt.hour), 24 - Math.abs(spec.hour - pt.hour)) / 6.0;
+            const dist = Math.hypot(dw, dl, dh);
+            if (dist < minDist) minDist = dist;
+          }
+          block = minDist > tau;
+          reason = block ? `Distância ${minDist.toFixed(2)} > τ (${tau.toFixed(2)})` : `Normal (${minDist.toFixed(2)} ≤ τ)`;
+        } else if (state.mode === 'D') {
+          const s = spec.scores;
+          const hit = s.plate > tau || s.weight > tau || s.shape > tau;
+          block = hit;
+          reason = hit ? 'Sensor excedeu τ → 2.ª verificação' : 'Todos os sensores dentro de τ';
+        }
+
+        // Atualizar estatísticas
+        if (block) {
+          state.blocked += 1;
+          if (!spec.isThreat) state.fp += 1;
+        } else {
+          state.passed += 1;
+          if (spec.isThreat) state.fn += 1;
+          // No modo C, veículos que passam viram dados de treino (risco de envenenamento)
+          if (state.mode === 'C') {
+            state.trainingPoints.push({
+              weight: spec.weight,
+              length: spec.length,
+              hour: spec.hour,
+              type: spec.kind,
+              poisoned: spec.isThreat
+            });
+            drawClusterChart();
+          }
+        }
+
+        updateStatsUI();
+        updateReadingUI(spec, block);
+        logEvent(spec, block, reason);
+        if (state.mode === 'D') updateGauges(spec.scores, tau);
+        if (state.mode === 'B' || state.mode === 'C') drawClusterChart(spec);
+
+        return block;
+      }
+
+      // --- 5. UI HELPERS ---
+      function updateStatsUI() {
+        document.getElementById('stat-passed').textContent = state.passed;
+        document.getElementById('stat-blocked').textContent = state.blocked;
+        document.getElementById('stat-fp').textContent = state.fp;
+        document.getElementById('stat-fn').textContent = state.fn;
+      }
+
+      function updateReadingUI(spec, blocked) {
+        document.getElementById('read-plate').textContent = spec.plate;
+        document.getElementById('read-weight').textContent = `${spec.weight.toLocaleString('pt-PT')} kg`;
+        document.getElementById('read-length').textContent = `${spec.length.toFixed(1)} m`;
+        const h = Math.floor(spec.hour);
+        const m = Math.round((spec.hour - h) * 60);
+        document.getElementById('read-hour').textContent = `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+
+        const badge = document.getElementById('verdict-badge');
+        badge.textContent = blocked ? 'BLOQUEADO' : 'AUTORIZADO';
+        badge.className = blocked
+          ? 'text-[9px] px-1.5 py-0.5 rounded bg-rose-500/30 text-rose-200 font-bold'
+          : 'text-[9px] px-1.5 py-0.5 rounded bg-emerald-500/30 text-emerald-200 font-bold';
+      }
+
+      function logEvent(spec, blocked, reason) {
+        const log = document.getElementById('event-log');
+        const el = document.createElement('div');
+        el.className = `p-1.5 rounded border ${
+          blocked
+            ? 'bg-rose-500/10 border-rose-500/25 text-rose-200'
+            : spec.isThreat
+              ? 'bg-red-500/20 border-red-400/50 text-red-200'
+              : 'bg-emerald-500/10 border-emerald-500/25 text-emerald-200'
+        }`;
+        const tag = blocked ? 'BLOCK' : spec.isThreat ? 'FALHA!' : 'PASS';
+        el.innerHTML = `<div class="flex justify-between font-bold"><span>[${state.mode}] ${spec.label}</span><span>${tag}</span></div><div class="text-[9px] opacity-80">${reason}</div>`;
+        log.prepend(el);
+        while (log.children.length > 18) log.removeChild(log.lastChild);
+      }
+
+      function updateGauges(scores, tau) {
+        const setNeedle = (id, scoreId, val) => {
+          const deg = -70 + val * 140;
+          document.getElementById(id).style.transform = `translateX(-50%) rotate(${deg}deg)`;
+          const sEl = document.getElementById(scoreId);
+          sEl.textContent = val.toFixed(2);
+          sEl.className = `text-[10px] font-bold mt-1 ${val > tau ? 'text-rose-400' : 'text-emerald-300'}`;
+        };
+        setNeedle('needle-plate', 'score-plate', scores.plate);
+        setNeedle('needle-weight', 'score-weight', scores.weight);
+        setNeedle('needle-shape', 'score-shape', scores.shape);
+      }
+
+      // Gráfico 2D de Clusters (Peso vs Hora)
+      const clusterCanvas = document.getElementById('cluster-canvas');
+      const ctx = clusterCanvas.getContext('2d');
+      function drawClusterChart(currentSpec = null) {
+        const w = clusterCanvas.width;
+        const h = clusterCanvas.height;
+        ctx.clearRect(0, 0, w, h);
+
+        // Grelha
+        ctx.strokeStyle = 'rgba(148,163,184,0.12)';
+        ctx.lineWidth = 1;
+        for (let i = 1; i < 4; i++) {
+          ctx.beginPath();
+          ctx.moveTo(0, (h / 4) * i);
+          ctx.lineTo(w, (h / 4) * i);
+          ctx.stroke();
+        }
+
+        // Pontos de treino
+        for (const pt of state.trainingPoints) {
+          const x = (pt.hour / 24) * (w - 24) + 12;
+          const y = h - 14 - ((pt.weight - 1000) / 6200) * (h - 28);
+          ctx.beginPath();
+          ctx.arc(x, y, pt.poisoned ? 4.2 : 3.2, 0, Math.PI * 2);
+          ctx.fillStyle = pt.poisoned ? '#ef4444' : '#a78bfa';
+          ctx.fill();
+        }
+
+        // Veículo atual
+        if (currentSpec) {
+          const x = (currentSpec.hour / 24) * (w - 24) + 12;
+          const y = h - 14 - ((currentSpec.weight - 1000) / 6200) * (h - 28);
+          ctx.beginPath();
+          ctx.arc(x, y, 6, 0, Math.PI * 2);
+          ctx.strokeStyle = currentSpec.isThreat ? '#f43f5e' : '#34d399';
+          ctx.lineWidth = 2;
+          ctx.stroke();
+        }
+      }
+
+      // --- 6. SPAWN & MOVIMENTO DOS VEÍCULOS ---
+      function enqueueVehicle(typeKey) {
+        state.queue.push(typeKey);
+      }
+
+      function spawnNextVehicle() {
+        if (state.activeVehicle || state.queue.length === 0) return;
+        const typeKey = state.queue.shift();
+        const spec = VEHICLE_SPECS[typeKey];
+        const mesh = createVehicleMesh(spec);
+        mesh.position.set(0, 0, 22);
+        scene.add(mesh);
+
+        state.activeVehicle = {
+          spec,
+          mesh,
+          phase: 'approach', // approach -> scan -> exit
+          scanTimer: 1.4,
+          blocked: false
+        };
+      }
+
+      // --- 7. CÂMARA ORBITAL ---
+      const orbit = { dragging: false, lastX: 0, lastY: 0, spherical: new THREE.Spherical(24, 1.15, 0.58), target: new THREE.Vector3(0, 2, -2) };
+      function applyOrbit() {
+        orbit.spherical.phi = Math.max(0.25, Math.min(Math.PI * 0.47, orbit.spherical.phi));
+        orbit.spherical.radius = Math.max(10, Math.min(48, orbit.spherical.radius));
+        camera.position.setFromSpherical(orbit.spherical).add(orbit.target);
+        camera.lookAt(orbit.target);
+      }
+      applyOrbit();
+
+      renderer.domElement.addEventListener('pointerdown', (e) => { orbit.dragging = true; orbit.lastX = e.clientX; orbit.lastY = e.clientY; });
+      window.addEventListener('pointermove', (e) => {
+        if (!orbit.dragging) return;
+        orbit.spherical.theta -= (e.clientX - orbit.lastX) * 0.006;
+        orbit.spherical.phi -= (e.clientY - orbit.lastY) * 0.006;
+        orbit.lastX = e.clientX; orbit.lastY = e.clientY;
+        applyOrbit();
+      });
+      window.addEventListener('pointerup', () => { orbit.dragging = false; });
+      renderer.domElement.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        orbit.spherical.radius += e.deltaY * 0.02;
+        applyOrbit();
+      }, { passive: false });
+
+      // --- 8. LOOP DE ANIMAÇÃO ---
+      let lastT = performance.now();
+      let barrierTargetRot = 0;
+
+      function animate(now) {
+        requestAnimationFrame(animate);
+        const dt = Math.min(0.05, (now - lastT) / 1000);
+        lastT = now;
+
+        // Chuva
+        const rp = rainPoints.geometry.attributes.position;
+        for (let i = 0; i < rainCount; i++) {
+          let y = rp.getY(i) - dt * 16;
+          if (y < 0) y = 20;
+          rp.setY(i, y);
+        }
+        rp.needsUpdate = true;
+
+        // Relógio simulado
+        state.simMinutes = (state.simMinutes + dt * 4) % 1440;
+        const hh = Math.floor(state.simMinutes / 60);
+        const mm = Math.floor(state.simMinutes % 60);
+        document.getElementById('sim-clock').textContent = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}:00`;
+
+        // Tráfego automático
+        if (state.autoTraffic && !state.activeVehicle && state.queue.length === 0) {
+          state.spawnTimer -= dt;
+          if (state.spawnTimer <= 0) {
+            const pool = ['normal_car', 'normal_van', 'normal_truck', 'overweight_truck', 'delivery_3am', 'spoofed_attack'];
+            enqueueVehicle(pool[Math.floor(Math.random() * pool.length)]);
+            state.spawnTimer = 2.0;
+          }
+        }
+
+        spawnNextVehicle();
+
+        // Atualizar veículo ativo
+        const av = state.activeVehicle;
+        if (av) {
+          if (av.phase === 'approach') {
+            av.mesh.position.z -= dt * 10;
+            if (av.mesh.position.z <= 0) {
+              av.mesh.position.z = 0;
+              av.phase = 'scan';
+            }
+          } else if (av.phase === 'scan') {
+            av.scanTimer -= dt;
+            if (av.scanTimer <= 0) {
+              av.blocked = evaluateVehicle(av.spec);
+              barrierTargetRot = av.blocked ? 0 : Math.PI * 0.44;
+              av.phase = 'exit';
+            }
+          } else if (av.phase === 'exit') {
+            if (av.blocked) {
+              // Desviar para a 2.ª verificação à direita
+              av.mesh.position.x += dt * 4.5;
+              av.mesh.position.z -= dt * 6.0;
+            } else {
+              av.mesh.position.z -= dt * 12;
+            }
+            if (av.mesh.position.z < -22 || av.mesh.position.x > 12) {
+              scene.remove(av.mesh);
+              state.activeVehicle = null;
+              barrierTargetRot = 0;
+            }
+          }
+        }
+
+        // Animação suave da barreira
+        barrierPivot.rotation.z += (barrierTargetRot - barrierPivot.rotation.z) * Math.min(1, dt * 6);
+
+        renderer.render(scene, camera);
+      }
+
+      // --- 9. EVENTOS DE UI ---
+      function setMode(mode) {
+        state.mode = mode;
+        document.querySelectorAll('.mode-btn').forEach((btn) => {
+          const active = btn.dataset.mode === mode;
+          btn.className = active
+            ? 'mode-btn btn-tactical text-left rounded-lg p-2 border border-purple-400/70 bg-purple-500/20'
+            : 'mode-btn btn-tactical text-left rounded-lg p-2 border border-slate-700/70 bg-slate-900/40 hover:border-slate-500';
+        });
+
+        document.getElementById('sig-panel').classList.toggle('hidden', mode !== 'A');
+        clusterCanvas.classList.toggle('hidden', mode !== 'B' && mode !== 'C');
+        document.getElementById('gauges-panel').classList.toggle('hidden', mode !== 'D');
+
+        const titles = {
+          A: ['Mapa de Assinaturas (A)', 'Base de ataques'],
+          B: ['Clusters Normais (B)', 'Peso × Hora'],
+          C: ['Aprendizagem Contínua (C)', 'Risco de deriva'],
+          D: ['Sensores Individuais (D)', 'Stop se s_i > τ']
+        };
+        document.getElementById('viz-title').textContent = titles[mode][0];
+        document.getElementById('viz-subtitle').textContent = titles[mode][1];
+        if (mode === 'B' || mode === 'C') drawClusterChart();
+      }
+
+      document.querySelectorAll('.mode-btn').forEach((btn) => {
+        btn.addEventListener('click', () => setMode(btn.dataset.mode));
+      });
+
+      document.querySelectorAll('.spawn-btn').forEach((btn) => {
+        btn.addEventListener('click', () => enqueueVehicle(btn.dataset.spawn));
+      });
+
+      document.getElementById('threshold-slider').addEventListener('input', (e) => {
+        state.threshold = parseFloat(e.target.value);
+        document.getElementById('threshold-val').textContent = state.threshold.toFixed(2);
+      });
+
+      document.getElementById('btn-auto-traffic').addEventListener('click', (e) => {
+        state.autoTraffic = !state.autoTraffic;
+        e.target.textContent = `Tráfego Auto: ${state.autoTraffic ? 'ON' : 'OFF'}`;
+      });
+
+      document.getElementById('btn-clear-log').addEventListener('click', () => {
+        document.getElementById('event-log').innerHTML = '';
+      });
+
+      document.getElementById('btn-reset-cam').addEventListener('click', () => {
+        orbit.spherical.set(24, 1.15, 0.58);
+        applyOrbit();
+      });
+
+      window.addEventListener('resize', () => {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+      });
+
+      setMode('A');
+      enqueueVehicle('overweight_truck');
+      requestAnimationFrame(animate);
+    })();
+  </script>
+</body>
+</html>

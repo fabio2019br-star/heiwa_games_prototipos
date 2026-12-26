@@ -1,0 +1,795 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Simulador 3D — Desfiladeiro Cristalino · Caça Stealth</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800;900&family=JetBrains+Mono:wght@500;700;800&display=swap');
+
+    :root {
+      --hud-bg: rgba(9, 15, 26, 0.78);
+      --hud-border: rgba(167, 139, 250, 0.36);
+      --violet: #a78bfa;
+      --cyan: #38bdf8;
+      --amber: #fb923c;
+      --danger: #f43f5e;
+      --ok: #34d399;
+    }
+
+    * {
+      box-sizing: border-box;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #101724;
+      color: #eef4ff;
+      font-family: 'Inter', system-ui, sans-serif;
+    }
+
+    .mono { font-family: 'JetBrains Mono', monospace; }
+
+    #canvas-container {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      touch-action: none;
+    }
+
+    .glass {
+      background: var(--hud-bg);
+      border: 1px solid var(--hud-border);
+      backdrop-filter: blur(10px);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+    }
+
+    .hud-btn {
+      border: 1px solid rgba(196, 181, 253, 0.32);
+      background: rgba(17, 26, 44, 0.85);
+      color: #eef4ff;
+      border-radius: 9px;
+      padding: 6px 10px;
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: transform 0.08s ease, background 0.15s ease, border-color 0.15s ease;
+      white-space: nowrap;
+    }
+    .hud-btn:hover {
+      background: rgba(76, 29, 149, 0.45);
+      border-color: var(--violet);
+    }
+    .hud-btn:active { transform: scale(0.96); }
+    .hud-btn.active {
+      background: rgba(139, 92, 246, 0.3);
+      border-color: #c4b5fd;
+      color: #f3e8ff;
+    }
+    .hud-btn.amber {
+      background: rgba(251, 146, 60, 0.25);
+      border-color: var(--amber);
+      color: #fed7aa;
+    }
+
+    /* Joystick virtual (canto inferior esquerdo) */
+    #joy-base {
+      position: fixed;
+      left: 18px;
+      bottom: 18px;
+      width: 122px;
+      height: 122px;
+      border-radius: 50%;
+      background: rgba(12, 19, 32, 0.72);
+      border: 2px solid rgba(167, 139, 250, 0.55);
+      z-index: 24;
+      touch-action: none;
+    }
+    #joy-knob {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: 48px;
+      height: 48px;
+      margin: -24px 0 0 -24px;
+      border-radius: 50%;
+      background: radial-gradient(circle at 35% 35%, #e9d5ff, #6d28d9 78%);
+      border: 2px solid #f5f3ff;
+      pointer-events: none;
+      transform: translate(0px, 0px);
+    }
+
+    .hud-collapsed {
+      transform: translateX(calc(100% + 18px));
+      pointer-events: none;
+    }
+
+    @keyframes pulseAlert {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.45; }
+    }
+    .alert-pulse { animation: pulseAlert 0.65s infinite; }
+  </style>
+</head>
+<body>
+  <div id="canvas-container"></div>
+
+  <!-- Barra Superior Minimalista -->
+  <header class="fixed top-3 left-3 right-3 z-20 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+    <div class="glass rounded-xl px-3.5 py-2 flex items-center gap-3 pointer-events-auto">
+      <span class="w-2.5 h-2.5 rounded-full bg-violet-400 animate-pulse"></span>
+      <div>
+        <div class="text-xs sm:text-sm font-extrabold tracking-wide text-white">
+          DESFILADEIRO CRISTALINO · CAÇA STEALTH
+        </div>
+        <div id="hud-cam-name" class="mono text-[10px] text-violet-300 uppercase">
+          CÂMARA: PERSEGUIÇÃO
+        </div>
+      </div>
+    </div>
+
+    <div class="glass rounded-xl px-3 py-1.5 flex flex-wrap items-center gap-2 pointer-events-auto">
+      <div id="prox-alert" class="hidden mono text-[11px] font-extrabold px-2.5 py-0.5 rounded-md bg-rose-500/25 border border-rose-400 text-rose-200 alert-pulse">
+        PROXIMIDADE TERRENO
+      </div>
+      <button id="btn-demo" class="hud-btn active">Demo Auto: ON</button>
+      <button id="btn-toggle-hud" class="hud-btn">HUD</button>
+    </div>
+  </header>
+
+  <!-- Joystick Virtual (Canto Inferior Esquerdo) -->
+  <div id="joy-base" title="Joystick de voo (Pitch / Roll)">
+    <div id="joy-knob"></div>
+  </div>
+
+  <!-- HUD Tático Recolhível -->
+  <aside id="hud-panel" class="fixed top-20 right-3 z-20 w-72 max-w-[calc(100vw-24px)] glass rounded-2xl p-3.5 flex flex-col gap-3 transition-transform duration-200">
+    <div class="flex items-center justify-between border-b border-violet-400/25 pb-2">
+      <span class="mono text-[11px] font-extrabold text-violet-300 tracking-wider">TELEMETRIA DE VOO</span>
+      <span id="hud-gamepad" class="mono text-[10px] text-slate-400">PAD: --</span>
+    </div>
+
+    <div class="grid grid-cols-2 gap-2 mono">
+      <div class="rounded-lg bg-slate-950/65 border border-white/10 p-2">
+        <div class="text-[9px] text-slate-400">VELOCIDADE</div>
+        <div id="hud-kt" class="text-sm font-extrabold text-cyan-300">420 kt</div>
+        <div id="hud-kmh" class="text-[10px] text-slate-400">778 km/h</div>
+      </div>
+      <div class="rounded-lg bg-slate-950/65 border border-white/10 p-2">
+        <div class="text-[9px] text-slate-400">ALTITUDE AGL</div>
+        <div id="hud-alt" class="text-sm font-extrabold text-emerald-300">118 m</div>
+        <div id="hud-ab" class="text-[10px] text-amber-300">PÓS-COMB: OFF</div>
+      </div>
+      <div class="rounded-lg bg-slate-950/65 border border-white/10 p-2">
+        <div class="text-[9px] text-slate-400">G-FORCE</div>
+        <div id="hud-g" class="text-sm font-extrabold text-violet-200">1.0 G</div>
+      </div>
+      <div class="rounded-lg bg-slate-950/65 border border-white/10 p-2">
+        <div class="text-[9px] text-slate-400">ÂNGULO ATAQUE</div>
+        <div id="hud-aoa" class="text-sm font-extrabold text-amber-200">2.4°</div>
+      </div>
+    </div>
+
+    <!-- Câmaras -->
+    <div>
+      <div class="mono text-[10px] text-slate-400 mb-1">MODOS DE CÂMARA (C)</div>
+      <div class="grid grid-cols-2 gap-1.5">
+        <button data-cam="chase" class="cam-btn hud-btn active">Perseguição</button>
+        <button data-cam="nose" class="cam-btn hud-btn">Cockpit / Nariz</button>
+        <button data-cam="side" class="cam-btn hud-btn">Lateral / Cine</button>
+        <button data-cam="aerial" class="cam-btn hud-btn">Aérea / Panorâmica</button>
+      </div>
+    </div>
+
+    <!-- Atmosfera & Reset -->
+    <div class="grid grid-cols-2 gap-1.5">
+      <button id="btn-weather" class="hud-btn amber">Atmosfera: Poeira</button>
+      <button id="btn-reset" class="hud-btn">Reiniciar (R)</button>
+    </div>
+
+    <div class="mono text-[10px] text-slate-400 leading-relaxed border-t border-white/10 pt-2">
+      W/S ou Setas: Pitch · A/D: Roll/Yaw · Shift: Pós-combustão · Espaço: Aerotravão · C: Câmara · R: Reset
+    </div>
+  </aside>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+
+  <script type="module">
+    import * as THREE from 'three';
+
+    // -----------------------------
+    // 1. Cena, Câmara e Renderizador
+    // -----------------------------
+    const container = document.getElementById('canvas-container');
+    const scene = new THREE.Scene();
+    const skyColor = new THREE.Color(0x9fb4c9);
+    scene.background = skyColor.clone();
+    scene.fog = new THREE.FogExp2(0x9fb4c9, 0.0023);
+
+    const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.3, 950);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.6));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.12;
+    container.appendChild(renderer.domElement);
+
+    // Iluminação atmosférica fria/dourada
+    const hemiLight = new THREE.HemisphereLight(0xdce8f5, 0x2c2836, 1.05);
+    scene.add(hemiLight);
+
+    const goldenSun = new THREE.DirectionalLight(0xffdfb8, 2.05);
+    goldenSun.position.set(160, 145, -110);
+    goldenSun.castShadow = true;
+    goldenSun.shadow.mapSize.set(1024, 1024);
+    scene.add(goldenSun);
+
+    const coolRim = new THREE.DirectionalLight(0x8ec5fc, 0.85);
+    coolRim.position.set(-140, 80, 120);
+    scene.add(coolRim);
+
+    // -----------------------------
+    // 2. Desfiladeiro Montanhoso & Cristais
+    // -----------------------------
+    function canyonPathX(z) {
+      return Math.sin(z * 0.009) * 58 + Math.cos(z * 0.0042) * 34;
+    }
+
+    function canyonHeight(x, z) {
+      const center = canyonPathX(z);
+      const dist = Math.abs(x - center);
+      const floorH = -16 + Math.sin(z * 0.025) * 4.5;
+      const wallFactor = THREE.MathUtils.smoothstep(dist, 24, 135);
+      const ridge =
+        Math.abs(Math.sin(x * 0.032 + z * 0.018)) * 42 +
+        Math.cos(x * 0.065 - z * 0.04) * 16 +
+        Math.sin(z * 0.05) * 12;
+      return floorH + wallFactor * (98 + ridge);
+    }
+
+    const terrainGeo = new THREE.PlaneGeometry(680, 920, 128, 148);
+    terrainGeo.rotateX(-Math.PI / 2);
+    const tPos = terrainGeo.attributes.position;
+    const tCols = new Float32Array(tPos.count * 3);
+    const tmpCol = new THREE.Color();
+
+    for (let i = 0; i < tPos.count; i++) {
+      const x = tPos.getX(i);
+      const z = tPos.getZ(i) - 240;
+      tPos.setZ(i, z);
+      const y = canyonHeight(x, z);
+      tPos.setY(i, y);
+
+      const hNorm = THREE.MathUtils.clamp((y + 18) / 170, 0, 1);
+      tmpCol.setRGB(
+        0.16 + hNorm * 0.25,
+        0.15 + hNorm * 0.24,
+        0.21 + hNorm * 0.26
+      );
+      tCols[i * 3] = tmpCol.r;
+      tCols[i * 3 + 1] = tmpCol.g;
+      tCols[i * 3 + 2] = tmpCol.b;
+    }
+    terrainGeo.setAttribute('color', new THREE.BufferAttribute(tCols, 3));
+    terrainGeo.computeVertexNormals();
+
+    const terrainMesh = new THREE.Mesh(
+      terrainGeo,
+      new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0.08 })
+    );
+    terrainMesh.receiveShadow = true;
+    scene.add(terrainMesh);
+
+    // Formações de cristais facetados (ametista translúcida + quartzo)
+    const crystalGeo = new THREE.ConeGeometry(1, 1, 6);
+    crystalGeo.translate(0, 0.5, 0);
+
+    const amethystMat = new THREE.MeshPhysicalMaterial({
+      color: 0xc084fc,
+      emissive: 0x581c87,
+      emissiveIntensity: 0.35,
+      roughness: 0.14,
+      metalness: 0.1,
+      transmission: 0.35,
+      transparent: true,
+      opacity: 0.88
+    });
+    const quartzMat = new THREE.MeshPhysicalMaterial({
+      color: 0xf1f5f9,
+      emissive: 0x334155,
+      emissiveIntensity: 0.15,
+      roughness: 0.12,
+      metalness: 0.15,
+      transparent: true,
+      opacity: 0.84
+    });
+
+    const crystalCount = 260;
+    const amethystInst = new THREE.InstancedMesh(crystalGeo, amethystMat, crystalCount);
+    const quartzInst = new THREE.InstancedMesh(crystalGeo, quartzMat, crystalCount);
+    const cDummy = new THREE.Object3D();
+
+    for (let i = 0; i < crystalCount; i++) {
+      const z = 140 - Math.random() * 640;
+      const side = Math.random() < 0.5 ? -1 : 1;
+      const dist = 16 + Math.random() * 92;
+      const x = canyonPathX(z) + side * dist;
+      const y = canyonHeight(x, z) - 1.5;
+
+      cDummy.position.set(x, y, z);
+      cDummy.rotation.set(
+        (Math.random() - 0.5) * 0.9,
+        Math.random() * Math.PI * 2,
+        side * (0.25 + Math.random() * 0.65)
+      );
+      const rad = 1.6 + Math.random() * 5.2;
+      const hgt = 7 + Math.random() * 24;
+      cDummy.scale.set(rad, hgt, rad);
+      cDummy.updateMatrix();
+      amethystInst.setMatrixAt(i, cDummy.matrix);
+
+      const qz = 140 - Math.random() * 640;
+      const qx = canyonPathX(qz) + (Math.random() - 0.5) * 145;
+      const qy = canyonHeight(qx, qz) - 1.0;
+      cDummy.position.set(qx, qy, qz);
+      cDummy.rotation.set((Math.random() - 0.5) * 0.8, Math.random() * Math.PI * 2, (Math.random() - 0.5) * 0.8);
+      const qRad = 1.2 + Math.random() * 3.8;
+      const qHgt = 5 + Math.random() * 16;
+      cDummy.scale.set(qRad, qHgt, qRad);
+      cDummy.updateMatrix();
+      quartzInst.setMatrixAt(i, cDummy.matrix);
+    }
+    scene.add(amethystInst, quartzInst);
+
+    // Nevoeiro baixo volumétrico (camada de sprites suaves no fundo do canhão)
+    const mistGroup = new THREE.Group();
+    const mistGeo = new THREE.PlaneGeometry(58, 22);
+    const mistMat = new THREE.MeshBasicMaterial({
+      color: 0xe2e8f0,
+      transparent: true,
+      opacity: 0.14,
+      depthWrite: false,
+      side: THREE.DoubleSide
+    });
+    for (let i = 0; i < 36; i++) {
+      const m = new THREE.Mesh(mistGeo, mistMat);
+      const z = 120 - i * 18;
+      m.position.set(canyonPathX(z) + (Math.random() - 0.5) * 28, -4 + Math.random() * 14, z);
+      mistGroup.add(m);
+    }
+    scene.add(mistGroup);
+
+    // -----------------------------
+    // 3. Caça Stealth Bimotor (5.ª Geração)
+    // -----------------------------
+    const jet = new THREE.Group();
+    scene.add(jet);
+
+    const stealthMat = new THREE.MeshStandardMaterial({ color: 0x4b5563, roughness: 0.42, metalness: 0.65 });
+    const darkHullMat = new THREE.MeshStandardMaterial({ color: 0x1f2937, roughness: 0.55, metalness: 0.72 });
+    const canopyMat = new THREE.MeshPhysicalMaterial({
+      color: 0xf59e0b,
+      roughness: 0.12,
+      metalness: 0.25,
+      transparent: true,
+      opacity: 0.78
+    });
+
+    // Fuselagem facetada
+    const fuselage = new THREE.Mesh(new THREE.BoxGeometry(2.1, 1.05, 11.2), stealthMat);
+    fuselage.castShadow = true;
+    jet.add(fuselage);
+
+    const nose = new THREE.Mesh(new THREE.ConeGeometry(1.18, 4.4, 4), stealthMat);
+    nose.rotation.x = -Math.PI / 2;
+    nose.rotation.y = Math.PI / 4;
+    nose.position.set(0, -0.05, -7.6);
+    jet.add(nose);
+
+    const canopy = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.68, 3.2), canopyMat);
+    canopy.position.set(0, 0.72, -2.5);
+    jet.add(canopy);
+
+    // Asas delta integradas
+    const wingGeo = new THREE.BoxGeometry(11.6, 0.22, 4.6);
+    const wingMesh = new THREE.Mesh(wingGeo, stealthMat);
+    wingMesh.position.set(0, -0.05, 0.8);
+    wingMesh.castShadow = true;
+    jet.add(wingMesh);
+
+    // Estabilizadores horizontais
+    const stabMesh = new THREE.Mesh(new THREE.BoxGeometry(6.8, 0.16, 2.1), darkHullMat);
+    stabMesh.position.set(0, -0.08, 4.4);
+    jet.add(stabMesh);
+
+    // Cauda dupla inclinada
+    const finGeo = new THREE.BoxGeometry(0.18, 2.4, 2.5);
+    const finL = new THREE.Mesh(finGeo, stealthMat);
+    finL.position.set(-1.35, 1.05, 3.8);
+    finL.rotation.z = 0.34;
+    const finR = new THREE.Mesh(finGeo, stealthMat);
+    finR.position.set(1.35, 1.05, 3.8);
+    finR.rotation.z = -0.34;
+    jet.add(finL, finR);
+
+    // Pós-combustão alaranjada animada (bimotor)
+    const abMat = new THREE.MeshBasicMaterial({ color: 0xff7b1c, transparent: true, opacity: 0.92 });
+    const abL = new THREE.Mesh(new THREE.ConeGeometry(0.46, 4.6, 12), abMat);
+    abL.rotation.x = Math.PI / 2;
+    abL.position.set(-0.62, -0.05, 7.8);
+    const abR = abL.clone();
+    abR.position.x = 0.62;
+    jet.add(abL, abR);
+
+    // Pontos de referência para vórtices de ponta de asa
+    const tipL = new THREE.Object3D(); tipL.position.set(-5.7, -0.05, 2.6);
+    const tipR = new THREE.Object3D(); tipR.position.set(5.7, -0.05, 2.6);
+    jet.add(tipL, tipR);
+
+    // -----------------------------
+    // 4. Trilhos de Condensação & Poeira Rasante
+    // -----------------------------
+    const trailCount = 120;
+    const trailGeo = new THREE.BufferGeometry();
+    const trailPositions = new Float32Array(trailCount * 2 * 3);
+    trailGeo.setAttribute('position', new THREE.BufferAttribute(trailPositions, 3));
+    const trailMat = new THREE.LineBasicMaterial({ color: 0xf8fafc, transparent: true, opacity: 0.68 });
+    const vortexLines = new THREE.LineSegments(trailGeo, trailMat);
+    scene.add(vortexLines);
+
+    const trailHistoryL = [];
+    const trailHistoryR = [];
+
+    const dustParticles = [];
+    const dustGeo = new THREE.SphereGeometry(1.1, 7, 7);
+    for (let i = 0; i < 36; i++) {
+      const m = new THREE.Mesh(dustGeo, new THREE.MeshBasicMaterial({ color: 0xd6d3d1, transparent: true, opacity: 0 }));
+      scene.add(m);
+      dustParticles.push({ mesh: m, life: Math.random() * 1.4, maxLife: 1.4 });
+    }
+
+    // Chuva / Poeira atmosférica
+    const weatherCount = 700;
+    const weatherPos = new Float32Array(weatherCount * 3);
+    for (let i = 0; i < weatherCount; i++) {
+      weatherPos[i * 3] = (Math.random() - 0.5) * 160;
+      weatherPos[i * 3 + 1] = Math.random() * 90;
+      weatherPos[i * 3 + 2] = (Math.random() - 0.5) * 160;
+    }
+    const weatherGeo = new THREE.BufferGeometry();
+    weatherGeo.setAttribute('position', new THREE.BufferAttribute(weatherPos, 3));
+    const weatherMat = new THREE.PointsMaterial({ color: 0xe2e8f0, size: 0.55, transparent: true, opacity: 0.45 });
+    const weatherPoints = new THREE.Points(weatherGeo, weatherMat);
+    scene.add(weatherPoints);
+
+    // -----------------------------
+    // 5. Estado, Controlos & Gamepad
+    // -----------------------------
+    const state = {
+      demo: true,
+      weatherMode: 'dust', // 'dust' | 'rain'
+      camMode: 'chase',
+      time: 0,
+      pos: new THREE.Vector3(0, 14, 70),
+      yaw: 0,
+      pitch: 0,
+      roll: 0,
+      speed: 135, // unidades/s (~420 kt base)
+      gForce: 1.0,
+      aoa: 2.0,
+      afterburner: false,
+      airbrake: false,
+      keys: new Set(),
+      joy: { x: 0, y: 0, active: false, pointerId: null }
+    };
+
+    const $ = (id) => document.getElementById(id);
+
+    function setCameraMode(mode) {
+      state.camMode = mode;
+      document.querySelectorAll('.cam-btn').forEach((b) => b.classList.toggle('active', b.dataset.cam === mode));
+      const labels = {
+        chase: 'PERSEGUIÇÃO',
+        nose: 'COCKPIT / NARIZ',
+        side: 'LATERAL / CINEMATOGRÁFICA',
+        aerial: 'AÉREA / PANORÂMICA'
+      };
+      $('hud-cam-name').textContent = `CÂMARA: ${labels[mode] || mode.toUpperCase()}`;
+    }
+
+    function resetAircraft() {
+      state.pos.set(canyonPathX(70), canyonHeight(canyonPathX(70), 70) + 28, 70);
+      state.yaw = 0;
+      state.pitch = 0;
+      state.roll = 0;
+      state.speed = 135;
+      trailHistoryL.length = 0;
+      trailHistoryR.length = 0;
+    }
+
+    document.querySelectorAll('.cam-btn').forEach((btn) => {
+      btn.addEventListener('click', () => setCameraMode(btn.dataset.cam));
+    });
+
+    $('btn-toggle-hud').addEventListener('click', () => {
+      $('hud-panel').classList.toggle('hud-collapsed');
+    });
+
+    $('btn-demo').addEventListener('click', (e) => {
+      state.demo = !state.demo;
+      e.currentTarget.textContent = `Demo Auto: ${state.demo ? 'ON' : 'OFF'}`;
+      e.currentTarget.classList.toggle('active', state.demo);
+    });
+
+    $('btn-weather').addEventListener('click', (e) => {
+      state.weatherMode = state.weatherMode === 'dust' ? 'rain' : 'dust';
+      e.currentTarget.textContent = `Atmosfera: ${state.weatherMode === 'dust' ? 'Poeira' : 'Chuva'}`;
+      weatherMat.color.setHex(state.weatherMode === 'dust' ? 0xe7d8c9 : 0xbae6fd);
+      weatherMat.size = state.weatherMode === 'dust' ? 0.95 : 0.45;
+    });
+
+    $('btn-reset').addEventListener('click', resetAircraft);
+
+    // Joystick com captura segura de ponteiro
+    const joyBase = $('joy-base');
+    const joyKnob = $('joy-knob');
+    function updateJoy(dx, dy) {
+      const maxR = 38;
+      const dist = Math.hypot(dx, dy);
+      if (dist > maxR) { dx = (dx / dist) * maxR; dy = (dy / dist) * maxR; }
+      joyKnob.style.transform = `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px)`;
+      state.joy.x = dx / maxR;
+      state.joy.y = dy / maxR;
+      if (dist > 4) state.demo = false;
+    }
+    joyBase.addEventListener('pointerdown', (e) => {
+      state.joy.active = true;
+      state.joy.pointerId = e.pointerId;
+      try { joyBase.setPointerCapture(e.pointerId); } catch (_) {}
+      const r = joyBase.getBoundingClientRect();
+      updateJoy(e.clientX - (r.left + r.width / 2), e.clientY - (r.top + r.height / 2));
+    });
+    joyBase.addEventListener('pointermove', (e) => {
+      if (!state.joy.active || e.pointerId !== state.joy.pointerId) return;
+      const r = joyBase.getBoundingClientRect();
+      updateJoy(e.clientX - (r.left + r.width / 2), e.clientY - (r.top + r.height / 2));
+    });
+    const releaseJoy = () => { state.joy.active = false; state.joy.pointerId = null; updateJoy(0, 0); };
+    joyBase.addEventListener('pointerup', releaseJoy);
+    joyBase.addEventListener('pointercancel', releaseJoy);
+    joyBase.addEventListener('lostpointercapture', releaseJoy);
+
+    // Teclado
+    const camOrder = ['chase', 'nose', 'side', 'aerial'];
+    window.addEventListener('keydown', (e) => {
+      state.keys.add(e.code);
+      if (['KeyW', 'KeyS', 'KeyA', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ShiftLeft', 'ShiftRight', 'Space'].includes(e.code)) {
+        state.demo = false;
+        $('btn-demo').textContent = 'Demo Auto: OFF';
+        $('btn-demo').classList.remove('active');
+      }
+      if (e.code === 'KeyC') {
+        const next = camOrder[(camOrder.indexOf(state.camMode) + 1) % camOrder.length];
+        setCameraMode(next);
+      }
+      if (e.code === 'KeyR') resetAircraft();
+    });
+    window.addEventListener('keyup', (e) => state.keys.delete(e.code));
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    // -----------------------------
+    // 6. Loop Principal com Clamp de dt
+    // -----------------------------
+    resetAircraft();
+    let lastTime = performance.now();
+    const worldTipL = new THREE.Vector3();
+    const worldTipR = new THREE.Vector3();
+    const desiredCam = new THREE.Vector3();
+    const desiredLook = new THREE.Vector3();
+
+    function animate(now) {
+      requestAnimationFrame(animate);
+      const dt = Math.min(Math.max((now - lastTime) / 1000, 0.001), 0.05);
+      lastTime = now;
+      state.time += dt;
+
+      // Entradas (Teclado + Joystick + Gamepad)
+      let pitchIn = 0;
+      let rollIn = 0;
+      state.afterburner = state.keys.has('ShiftLeft') || state.keys.has('ShiftRight');
+      state.airbrake = state.keys.has('Space');
+
+      if (state.keys.has('KeyW') || state.keys.has('ArrowUp')) pitchIn -= 1;
+      if (state.keys.has('KeyS') || state.keys.has('ArrowDown')) pitchIn += 1;
+      if (state.keys.has('KeyA') || state.keys.has('ArrowLeft')) rollIn += 1;
+      if (state.keys.has('KeyD') || state.keys.has('ArrowRight')) rollIn -= 1;
+
+      if (state.joy.active) {
+        rollIn = -state.joy.x;
+        pitchIn = state.joy.y;
+      }
+
+      let padConnected = false;
+      if (navigator.getGamepads) {
+        const pads = navigator.getGamepads();
+        const pad = pads && pads[0];
+        if (pad) {
+          padConnected = true;
+          const axX = Math.abs(pad.axes[0] || 0) > 0.14 ? pad.axes[0] : 0;
+          const axY = Math.abs(pad.axes[1] || 0) > 0.14 ? pad.axes[1] : 0;
+          if (axX || axY) { state.demo = false; rollIn = -axX; pitchIn = axY; }
+          if (pad.buttons[7]?.pressed) state.afterburner = true;
+          if (pad.buttons[6]?.pressed) state.airbrake = true;
+        }
+      }
+      $('hud-gamepad').textContent = padConnected ? 'PAD: ON' : 'PAD: --';
+
+      // Modo Demo Automático pelo desfiladeiro
+      if (state.demo) {
+        const lookZ = state.pos.z - 42;
+        const targetX = canyonPathX(lookZ);
+        const targetY = canyonHeight(targetX, lookZ) + 22;
+        const dx = targetX - state.pos.x;
+        const dy = targetY - state.pos.y;
+        const desiredYaw = Math.atan2(-dx, -42);
+        const yawDiff = Math.atan2(Math.sin(desiredYaw - state.yaw), Math.cos(desiredYaw - state.yaw));
+        rollIn = THREE.MathUtils.clamp(yawDiff * 2.2, -0.75, 0.75);
+        pitchIn = THREE.MathUtils.clamp(-dy * 0.025, -0.45, 0.45);
+        state.afterburner = Math.sin(state.time * 0.65) > 0.35;
+      }
+
+      // Dinâmica de voo
+      const targetSpeed = state.afterburner ? 215 : state.airbrake ? 88 : 138;
+      state.speed = THREE.MathUtils.lerp(state.speed, targetSpeed, dt * 2.2);
+
+      state.roll = THREE.MathUtils.lerp(state.roll, rollIn * 1.15, dt * 4.5);
+      state.pitch = THREE.MathUtils.lerp(state.pitch, pitchIn * 0.68, dt * 4.5);
+      state.yaw += -state.roll * dt * 1.35;
+
+      state.pos.x += Math.sin(state.yaw) * state.speed * dt;
+      state.pos.z -= Math.cos(state.yaw) * state.speed * dt;
+      state.pos.y += Math.sin(state.pitch) * state.speed * 0.52 * dt;
+
+      const groundH = canyonHeight(state.pos.x, state.pos.z);
+      const agl = state.pos.y - groundH;
+      if (agl < 4.5) {
+        state.pos.y = groundH + 4.5;
+        state.pitch = Math.max(state.pitch, 0.12);
+      }
+
+      // Loop contínuo do desfiladeiro
+      if (state.pos.z < -560) {
+        state.pos.z += 620;
+        state.pos.x = canyonPathX(state.pos.z);
+        state.pos.y = canyonHeight(state.pos.x, state.pos.z) + 26;
+        trailHistoryL.length = 0;
+        trailHistoryR.length = 0;
+      }
+
+      jet.position.copy(state.pos);
+      jet.rotation.order = 'YXZ';
+      jet.rotation.y = state.yaw;
+      jet.rotation.x = state.pitch;
+      jet.rotation.z = state.roll;
+
+      // Pós-combustão animada
+      const abScale = state.afterburner ? 1.35 + Math.sin(state.time * 48) * 0.25 : 0.28 + Math.sin(state.time * 24) * 0.05;
+      abL.scale.set(1, abScale, 1);
+      abR.scale.set(1, abScale, 1);
+      abMat.color.setHex(state.afterburner ? 0xff9d2e : 0xff5e1a);
+
+      // Trilhos de vórtice nas pontas das asas
+      jet.updateMatrixWorld();
+      tipL.getWorldPosition(worldTipL);
+      tipR.getWorldPosition(worldTipR);
+      trailHistoryL.unshift(worldTipL.clone());
+      trailHistoryR.unshift(worldTipR.clone());
+      if (trailHistoryL.length > trailCount) trailHistoryL.pop();
+      if (trailHistoryR.length > trailCount) trailHistoryR.pop();
+
+      const tArr = trailGeo.attributes.position.array;
+      for (let i = 0; i < trailCount - 1; i++) {
+        const aL = trailHistoryL[i] || worldTipL;
+        const bL = trailHistoryL[i + 1] || aL;
+        const base = i * 6;
+        tArr[base] = aL.x; tArr[base + 1] = aL.y; tArr[base + 2] = aL.z;
+        tArr[base + 3] = bL.x; tArr[base + 4] = bL.y; tArr[base + 5] = bL.z;
+      }
+      trailGeo.attributes.position.needsUpdate = true;
+
+      // Poeira / fumo em voo rasante
+      const lowAlt = agl < 24;
+      dustParticles.forEach((dp) => {
+        dp.life += dt;
+        if (dp.life >= dp.maxLife) {
+          dp.life = 0;
+          dp.mesh.position.set(
+            state.pos.x + (Math.random() - 0.5) * 8,
+            groundH + 1.2,
+            state.pos.z + (Math.random() - 0.5) * 8
+          );
+          dp.mesh.scale.setScalar(0.8);
+        }
+        const t = dp.life / dp.maxLife;
+        dp.mesh.position.y += dt * 4.5;
+        dp.mesh.scale.setScalar(0.8 + t * 4.2);
+        dp.mesh.material.opacity = lowAlt ? (1 - t) * 0.42 : 0;
+      });
+
+      // Chuva / poeira atmosférica
+      const wArr = weatherGeo.attributes.position.array;
+      const fallSpeed = state.weatherMode === 'rain' ? 75 : 9;
+      for (let i = 0; i < weatherCount; i++) {
+        let wy = wArr[i * 3 + 1] - fallSpeed * dt;
+        if (wy < -20) {
+          wArr[i * 3] = state.pos.x + (Math.random() - 0.5) * 160;
+          wy = state.pos.y + 55;
+          wArr[i * 3 + 2] = state.pos.z + (Math.random() - 0.5) * 160;
+        }
+        wArr[i * 3 + 1] = wy;
+      }
+      weatherGeo.attributes.position.needsUpdate = true;
+
+      // Câmaras
+      const fwdX = Math.sin(state.yaw);
+      const fwdZ = -Math.cos(state.yaw);
+      if (state.camMode === 'chase') {
+        desiredCam.set(state.pos.x - fwdX * 22, state.pos.y + 6.5, state.pos.z - fwdZ * 22);
+        desiredLook.set(state.pos.x + fwdX * 24, state.pos.y + 1.2, state.pos.z + fwdZ * 24);
+      } else if (state.camMode === 'nose') {
+        desiredCam.set(state.pos.x + fwdX * 5.8, state.pos.y + 1.35, state.pos.z + fwdZ * 5.8);
+        desiredLook.set(state.pos.x + fwdX * 55, state.pos.y + Math.sin(state.pitch) * 18, state.pos.z + fwdZ * 55);
+      } else if (state.camMode === 'side') {
+        desiredCam.set(state.pos.x + 28, state.pos.y + 5.5, state.pos.z + 8);
+        desiredLook.copy(state.pos);
+      } else {
+        desiredCam.set(state.pos.x, state.pos.y + 68, state.pos.z + 36);
+        desiredLook.set(state.pos.x + fwdX * 18, groundH + 14, state.pos.z + fwdZ * 18);
+      }
+      camera.position.lerp(desiredCam, Math.min(1, dt * 6.5));
+      camera.lookAt(desiredLook);
+
+      // Telemetria HUD
+      const knots = Math.round(state.speed * 3.05);
+      const kmh = Math.round(knots * 1.852);
+      state.gForce = THREE.MathUtils.clamp(1 + Math.abs(rollIn) * 3.2 + Math.abs(pitchIn) * 2.1, 0.4, 8.8);
+      state.aoa = THREE.MathUtils.clamp(2.2 + Math.abs(pitchIn) * 14, 0.5, 22.0);
+
+      $('hud-kt').textContent = `${knots} kt`;
+      $('hud-kmh').textContent = `${kmh} km/h`;
+      $('hud-alt').textContent = `${Math.max(1, Math.round(agl))} m`;
+      $('hud-ab').textContent = `PÓS-COMB: ${state.afterburner ? 'ON' : 'OFF'}`;
+      $('hud-g').textContent = `${state.gForce.toFixed(1)} G`;
+      $('hud-aoa').textContent = `${state.aoa.toFixed(1)}°`;
+      $('prox-alert').classList.toggle('hidden', agl >= 22);
+
+      renderer.render(scene, camera);
+    }
+
+    requestAnimationFrame(animate);
+  </script>
+</body>
+</html>

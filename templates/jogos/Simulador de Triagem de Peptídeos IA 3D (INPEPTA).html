@@ -1,0 +1,788 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Simulador de Triagem de Peptídeos IA 3D (INPEPTA)</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      width: 100%; height: 100%; overflow: hidden;
+      background: #060b14;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      color: #f1f5f9;
+      user-select: none;
+      touch-action: none;
+    }
+    #scene { position: fixed; inset: 0; width: 100%; height: 100%; display: block; z-index: 1; }
+
+    /* Cabeçalho minimalista */
+    #hud-top {
+      position: fixed; top: 12px; left: 12px; right: 12px;
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+      gap: 8px; pointer-events: none; z-index: 20;
+    }
+    .pill {
+      background: rgba(8, 15, 28, 0.76);
+      border: 1px solid rgba(148, 163, 184, 0.24);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      padding: 6px 12px; border-radius: 999px;
+      font-size: 12px; font-weight: 600; color: #e2e8f0;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+    }
+    .pill strong { color: #7dd3fc; }
+
+    /* Etiqueta flutuante 'AI-Designed Peptide' */
+    #peptide-tag {
+      position: fixed; left: 50%; top: 62px; transform: translateX(-50%);
+      background: rgba(10, 22, 40, 0.82);
+      border: 1px solid rgba(125, 211, 252, 0.55);
+      color: #e0f2fe; padding: 6px 14px; border-radius: 999px;
+      font-size: 12px; font-weight: 700; letter-spacing: 0.5px;
+      pointer-events: none; z-index: 20;
+      opacity: 0; transition: opacity 0.35s ease;
+      box-shadow: 0 0 22px rgba(56, 189, 248, 0.25);
+    }
+    #peptide-tag.visible { opacity: 1; }
+
+    /* Barra inferior de controlos */
+    #dock {
+      position: fixed; left: 50%; bottom: 12px; transform: translateX(-50%);
+      display: flex; flex-wrap: nowrap; align-items: center; gap: 5px;
+      max-width: 96vw; overflow-x: auto; scrollbar-width: none;
+      padding: 7px 9px; border-radius: 18px;
+      background: rgba(8, 15, 28, 0.86);
+      border: 1px solid rgba(148, 163, 184, 0.22);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      z-index: 25;
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45);
+    }
+    #dock::-webkit-scrollbar { display: none; }
+    button, select {
+      appearance: none;
+      border: 1px solid rgba(148, 163, 184, 0.25);
+      background: rgba(255, 255, 255, 0.07);
+      color: #f8fafc;
+      padding: 7px 10px; border-radius: 11px;
+      font-size: 11.5px; font-weight: 600;
+      white-space: nowrap; cursor: pointer;
+      transition: transform 0.1s ease, background 0.15s ease, border-color 0.15s ease;
+    }
+    button:hover, select:hover { background: rgba(255, 255, 255, 0.15); }
+    button:active { transform: scale(0.95); }
+    button.active {
+      background: linear-gradient(135deg, #0284c7, #1d4ed8);
+      border-color: rgba(125, 211, 252, 0.85);
+      box-shadow: 0 0 14px rgba(56, 189, 248, 0.35);
+    }
+    select option { background: #0b1322; color: #f8fafc; }
+    .sep { width: 1px; height: 22px; background: rgba(148, 163, 184, 0.22); flex: 0 0 auto; }
+
+    /* Fallback de erro WebGL/CDN */
+    #fallback {
+      display: none; position: fixed; inset: 0; z-index: 50;
+      align-items: center; justify-content: center; padding: 24px;
+      background: #060b14; text-align: center;
+    }
+    #fallback.show { display: flex; }
+    .fallback-card {
+      max-width: 440px; padding: 24px; border-radius: 18px;
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(148, 163, 184, 0.25);
+    }
+  </style>
+</head>
+<body>
+  <canvas id="scene"></canvas>
+
+  <div id="hud-top">
+    <div class="pill"><strong>INPEPTA</strong> • Simulador de Triagem de Peptídeos IA 3D</div>
+    <div class="pill" id="status-pill">Candidato: P-2388 • Clique num cubo para selecionar</div>
+  </div>
+
+  <div id="peptide-tag">AI-Designed Peptide • Candidato P-2388</div>
+
+  <div id="dock">
+    <button id="btn-matrix" class="active">Matriz IA</button>
+    <button id="btn-select">Seleção Peptídeo</button>
+    <button id="btn-cells">Células</button>
+    <button id="btn-docking">Acoplamento</button>
+    <button id="btn-vial">Frasco 3D</button>
+    <button id="btn-auto">Auto-Demo</button>
+    <div class="sep"></div>
+    <select id="cam-select" title="Modo de câmara">
+      <option value="orbit">Câmara: Órbita</option>
+      <option value="pedestal">Câmara: Pedestal</option>
+      <option value="vial">Câmara: Frasco</option>
+    </select>
+    <button id="btn-audio">Som: OFF</button>
+  </div>
+
+  <div id="fallback">
+    <div class="fallback-card">
+      <h2 style="font-size:18px; margin-bottom:8px;">WebGL indisponível</h2>
+      <p style="font-size:14px; opacity:0.85; line-height:1.5;">
+        Não foi possível inicializar o contexto WebGL ou carregar o Three.js. Ative a aceleração por hardware ou utilize outro navegador.
+      </p>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const canvas = document.getElementById('scene');
+      const fallback = document.getElementById('fallback');
+      const statusPill = document.getElementById('status-pill');
+      const peptideTag = document.getElementById('peptide-tag');
+
+      // Verificação segura de WebGL
+      let gl = null;
+      try {
+        gl = canvas.getContext('webgl2', { antialias: true }) || canvas.getContext('webgl', { antialias: true });
+      } catch (e) {}
+      if (!gl) {
+        fallback.classList.add('show');
+        return;
+      }
+
+      // Carregamento de Three.js com fallback de CDN
+      function loadThree(onReady) {
+        if (window.THREE) return onReady();
+        const urls = [
+          'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js',
+          'https://unpkg.com/three@0.160.0/build/three.min.js'
+        ];
+        let i = 0;
+        const next = () => {
+          if (i >= urls.length) {
+            fallback.classList.add('show');
+            return;
+          }
+          const s = document.createElement('script');
+          s.src = urls[i++];
+          s.onload = () => (window.THREE ? onReady() : next());
+          s.onerror = next;
+          document.head.appendChild(s);
+        };
+        next();
+      }
+
+      loadThree(function () {
+        const THREE = window.THREE;
+
+        // =====================================================================
+        // 1. RENDERER, CENA E ILUMINAÇÃO DE LABORATÓRIO ESCURO
+        // =====================================================================
+        const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.outputColorSpace = THREE.SRGBColorSpace;
+        renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        renderer.toneMappingExposure = 1.15;
+
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x060b14);
+        scene.fog = new THREE.FogExp2(0x060b14, 0.022);
+
+        const camera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.1, 180);
+
+        scene.add(new THREE.AmbientLight(0x94a3b8, 0.75));
+        const keyLight = new THREE.DirectionalLight(0xe0f2fe, 2.1);
+        keyLight.position.set(8, 14, 10);
+        scene.add(keyLight);
+
+        const rimLight = new THREE.PointLight(0x38bdf8, 2.4, 28);
+        rimLight.position.set(0, 4.5, 2.5);
+        scene.add(rimLight);
+
+        const studioFill = new THREE.PointLight(0x818cf8, 1.3, 30);
+        studioFill.position.set(-8, 5, -6);
+        scene.add(studioFill);
+
+        // Piso reflexivo escuro do laboratório
+        const floor = new THREE.Mesh(
+          new THREE.CircleGeometry(36, 48),
+          new THREE.MeshStandardMaterial({ color: 0x0b1322, roughness: 0.25, metalness: 0.75 })
+        );
+        floor.rotation.x = -Math.PI / 2;
+        floor.position.y = -2.4;
+        scene.add(floor);
+
+        // Anel superior de teto iluminado
+        const ceilingRing = new THREE.Mesh(
+          new THREE.TorusGeometry(9.5, 0.16, 12, 64),
+          new THREE.MeshBasicMaterial({ color: 0x7dd3fc })
+        );
+        ceilingRing.rotation.x = Math.PI / 2;
+        ceilingRing.position.set(0, 8.2, -3);
+        scene.add(ceilingRing);
+
+        // =====================================================================
+        // 2. PAINEL HOLOGRÁFICO CURVO + SILHUETA DE INVESTIGADOR DE COSTAS
+        // =====================================================================
+        const labGroup = new THREE.Group();
+        scene.add(labGroup);
+
+        function createHoloGridTexture() {
+          const c = document.createElement('canvas');
+          c.width = 1024;
+          c.height = 512;
+          const ctx = c.getContext('2d');
+          ctx.fillStyle = '#071426';
+          ctx.fillRect(0, 0, c.width, c.height);
+
+          ctx.strokeStyle = 'rgba(125, 211, 252, 0.22)';
+          ctx.lineWidth = 1.5;
+          const cols = 8, rows = 4;
+          const cw = c.width / cols, ch = c.height / rows;
+          for (let r = 0; r < rows; r++) {
+            for (let col = 0; col < cols; col++) {
+              const x = col * cw + 10, y = r * ch + 10;
+              ctx.strokeRect(x, y, cw - 20, ch - 20);
+              const code = `P-${2300 + r * 17 + col * 11}`;
+              ctx.fillStyle = 'rgba(186, 230, 253, 0.72)';
+              ctx.font = '600 14px monospace';
+              ctx.fillText(code, x + 8, y + 20);
+
+              // Pequeno cluster molecular esquemático
+              const cx = x + cw * 0.5, cy = y + ch * 0.56;
+              for (let k = 0; k < 7; k++) {
+                const a = k * 1.15;
+                const rad = 12 + (k % 3) * 10;
+                ctx.beginPath();
+                ctx.arc(cx + Math.cos(a) * rad, cy + Math.sin(a) * rad * 0.65, 5 + (k % 2) * 3, 0, Math.PI * 2);
+                ctx.fillStyle = (r === 1 && col === 3) ? '#7dd3fc' : 'rgba(226, 232, 240, 0.75)';
+                ctx.fill();
+              }
+            }
+          }
+          const tex = new THREE.CanvasTexture(c);
+          tex.colorSpace = THREE.SRGBColorSpace;
+          return tex;
+        }
+
+        const curveRadius = 15.5;
+        const holoGeo = new THREE.CylinderGeometry(curveRadius, curveRadius, 7.6, 48, 1, true, -Math.PI * 0.42, Math.PI * 0.84);
+        const holoMat = new THREE.MeshBasicMaterial({
+          map: createHoloGridTexture(),
+          side: THREE.BackSide,
+          transparent: true,
+          opacity: 0.72
+        });
+        const holoPanel = new THREE.Mesh(holoGeo, holoMat);
+        holoPanel.position.set(0, 1.4, 2.5);
+        labGroup.add(holoPanel);
+
+        // Silhueta estilizada de investigador de costas
+        const researcher = new THREE.Group();
+        researcher.position.set(0, -2.4, -5.2);
+        labGroup.add(researcher);
+
+        const coatMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.75, metalness: 0.15 });
+        const head = new THREE.Mesh(new THREE.SphereGeometry(0.32, 16, 16), coatMat);
+        head.position.y = 3.55;
+        const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.56, 1.65, 14), coatMat);
+        torso.position.y = 2.45;
+        const coatSkirt = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.78, 1.65, 14), coatMat);
+        coatSkirt.position.y = 0.85;
+        researcher.add(head, torso, coatSkirt);
+
+        // =====================================================================
+        // 3. MATRIZ 3D DE CUBOS DE VIDRO + PEPTÍDEOS PROCEDURAIS
+        // =====================================================================
+        const matrixGroup = new THREE.Group();
+        scene.add(matrixGroup);
+
+        const peptideCodes = [
+          'P-2311', 'P-2324', 'P-2340', 'P-2356', 'P-2369',
+          'P-2375', 'P-2388', 'P-2392', 'P-2405', 'P-2418',
+          'P-2429', 'P-2441', 'P-2453', 'P-2467', 'P-2478'
+        ];
+
+        const cubeGeo = new THREE.BoxGeometry(1.55, 1.55, 1.55);
+        const glassCubeMat = new THREE.MeshPhysicalMaterial({
+          color: 0xcbe8ff,
+          transparent: true,
+          opacity: 0.24,
+          roughness: 0.12,
+          metalness: 0.05,
+          depthWrite: false
+        });
+        const edgeMat = new THREE.LineBasicMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.55 });
+        const atomGeo = new THREE.SphereGeometry(0.16, 12, 12);
+
+        const candidates = [];
+        const rows = 3, cols = 5;
+        const spacing = 2.15;
+
+        for (let r = 0; r < rows; r++) {
+          for (let c = 0; c < cols; c++) {
+            const idx = r * cols + c;
+            const slot = new THREE.Group();
+            const baseX = (c - (cols - 1) * 0.5) * spacing;
+            const baseZ = (r - (rows - 1) * 0.5) * spacing;
+            const baseY = -1.35 + ((idx % 3) * 0.22);
+            slot.position.set(baseX, baseY, baseZ);
+
+            const cube = new THREE.Mesh(cubeGeo, glassCubeMat.clone());
+            cube.userData.candidateIndex = idx;
+            slot.add(cube);
+
+            const edges = new THREE.LineSegments(new THREE.EdgesGeometry(cubeGeo), edgeMat.clone());
+            slot.add(edges);
+
+            // Molécula/peptídeo procedural 3D
+            const mol = new THREE.Group();
+            mol.position.y = 0.08;
+            const palette = [0xe2e8f0, 0x38bdf8, 0x818cf8, 0xf8fafc];
+            const atomCount = 7 + (idx % 4);
+            for (let a = 0; a < atomCount; a++) {
+              const ang = a * 1.35 + idx * 0.4;
+              const rad = 0.18 + (a % 3) * 0.16;
+              const atom = new THREE.Mesh(
+                atomGeo,
+                new THREE.MeshStandardMaterial({
+                  color: palette[(a + idx) % palette.length],
+                  roughness: 0.25,
+                  metalness: 0.35
+                })
+              );
+              atom.position.set(Math.cos(ang) * rad, (a - atomCount * 0.5) * 0.12, Math.sin(ang) * rad);
+              mol.add(atom);
+            }
+            slot.add(mol);
+
+            matrixGroup.add(slot);
+            candidates.push({
+              index: idx,
+              code: peptideCodes[idx],
+              slot,
+              cube,
+              edges,
+              mol,
+              baseX,
+              baseY,
+              baseZ,
+              lift: 0
+            });
+          }
+        }
+
+        // Pedestal central luminoso + Acoplamento molecular (recetor celular)
+        const pedestalGroup = new THREE.Group();
+        pedestalGroup.position.set(0, -1.65, 0);
+        scene.add(pedestalGroup);
+
+        const pedColumn = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.95, 1.25, 1.5, 24),
+          new THREE.MeshStandardMaterial({ color: 0x0f1f36, roughness: 0.2, metalness: 0.85 })
+        );
+        pedestalGroup.add(pedColumn);
+
+        const pedHalo = new THREE.Mesh(
+          new THREE.TorusGeometry(1.12, 0.05, 12, 48),
+          new THREE.MeshBasicMaterial({ color: 0x38bdf8 })
+        );
+        pedHalo.rotation.x = Math.PI / 2;
+        pedHalo.position.y = 0.78;
+        pedestalGroup.add(pedHalo);
+
+        const dockingGroup = new THREE.Group();
+        dockingGroup.position.set(0, 1.9, 0);
+        dockingGroup.visible = false;
+        scene.add(dockingGroup);
+
+        const receptorSphere = new THREE.Mesh(
+          new THREE.IcosahedronGeometry(1.15, 2),
+          new THREE.MeshStandardMaterial({ color: 0x1e3a5f, roughness: 0.3, metalness: 0.6, wireframe: false })
+        );
+        const receptorRing = new THREE.Mesh(
+          new THREE.TorusGeometry(1.45, 0.04, 10, 48),
+          new THREE.MeshBasicMaterial({ color: 0x7dd3fc })
+        );
+        receptorRing.rotation.x = Math.PI / 2;
+        dockingGroup.add(receptorSphere, receptorRing);
+
+        // =====================================================================
+        // 4. VISTA MICROSCÓPICA CELULAR (CÉLULAS POLIGONAIS EM DIVISÃO)
+        // =====================================================================
+        const cellsGroup = new THREE.Group();
+        cellsGroup.visible = false;
+        scene.add(cellsGroup);
+
+        const cellNodes = [];
+        const cellMat = new THREE.MeshPhysicalMaterial({
+          color: 0x93c5fd,
+          transparent: true,
+          opacity: 0.42,
+          roughness: 0.18,
+          metalness: 0.08
+        });
+        const nucleusMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.3, metalness: 0.4 });
+
+        for (let i = 0; i < 19; i++) {
+          const ring = i === 0 ? 0 : (i < 7 ? 1 : 2);
+          const ang = (i / 6) * Math.PI * 2;
+          const rad = ring * 2.15;
+          const cellWrap = new THREE.Group();
+          cellWrap.position.set(Math.cos(ang) * rad, Math.sin(ang) * rad, (i % 3 - 1) * 0.35);
+
+          const poly = new THREE.Mesh(new THREE.CylinderGeometry(1.12, 1.12, 0.65, 6), cellMat.clone());
+          poly.rotation.x = Math.PI / 2;
+          const nucleus = new THREE.Mesh(new THREE.SphereGeometry(0.36, 14, 14), nucleusMat);
+          cellWrap.add(poly, nucleus);
+          cellsGroup.add(cellWrap);
+          cellNodes.push({ mesh: cellWrap, phase: i * 0.7 });
+        }
+
+        // =====================================================================
+        // 5. FRASCO 3D ('INPEPTA CollaBurst Vial • 3.0 mL') + SELAGEM ANIMADA
+        // =====================================================================
+        const vialGroup = new THREE.Group();
+        vialGroup.visible = false;
+        scene.add(vialGroup);
+
+        const glassMat = new THREE.MeshPhysicalMaterial({
+          color: 0xe2f1ff,
+          transparent: true,
+          opacity: 0.36,
+          roughness: 0.08,
+          metalness: 0.1,
+          depthWrite: false
+        });
+
+        const vialBody = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.15, 3.1, 32), glassMat);
+        vialGroup.add(vialBody);
+
+        const liquid = new THREE.Mesh(
+          new THREE.CylinderGeometry(1.02, 1.02, 1.9, 28),
+          new THREE.MeshStandardMaterial({ color: 0x1d4ed8, roughness: 0.2, metalness: 0.3, transparent: true, opacity: 0.78 })
+        );
+        liquid.position.y = -0.45;
+        vialGroup.add(liquid);
+
+        // Rótulo azul escuro com texto 'INPEPTA CollaBurst Vial • 3.0 mL'
+        function createLabelTexture() {
+          const c = document.createElement('canvas');
+          c.width = 1024;
+          c.height = 512;
+          const ctx = c.getContext('2d');
+          const g = ctx.createLinearGradient(0, 0, c.width, 0);
+          g.addColorStop(0, '#0f2547');
+          g.addColorStop(0.5, '#1e3a8a');
+          g.addColorStop(1, '#0f2547');
+          ctx.fillStyle = g;
+          ctx.fillRect(0, 0, c.width, c.height);
+
+          ctx.strokeStyle = 'rgba(125, 211, 252, 0.55)';
+          ctx.lineWidth = 4;
+          ctx.strokeRect(18, 18, c.width - 36, c.height - 36);
+
+          ctx.fillStyle = '#ffffff';
+          ctx.font = '800 84px Inter, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText('INPEPTA', c.width * 0.5, 195);
+
+          ctx.fillStyle = '#bae6fd';
+          ctx.font = '600 42px Inter, sans-serif';
+          ctx.fillText('CollaBurst Vial', c.width * 0.5, 280);
+
+          ctx.fillStyle = '#7dd3fc';
+          ctx.font = '700 34px monospace';
+          ctx.fillText('3.0 mL', c.width * 0.5, 375);
+
+          const tex = new THREE.CanvasTexture(c);
+          tex.colorSpace = THREE.SRGBColorSpace;
+          return tex;
+        }
+
+        const labelMesh = new THREE.Mesh(
+          new THREE.CylinderGeometry(1.17, 1.17, 1.85, 32, 1, true),
+          new THREE.MeshBasicMaterial({ map: createLabelTexture(), side: THREE.DoubleSide })
+        );
+        labelMesh.position.y = -0.15;
+        vialGroup.add(labelMesh);
+
+        // Tampa metálica/branca animada a descer e cravar
+        const capGroup = new THREE.Group();
+        capGroup.position.set(0, 3.8, 0);
+        vialGroup.add(capGroup);
+
+        const crimpMetal = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.95, 1.0, 0.48, 28),
+          new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.25, metalness: 0.88 })
+        );
+        crimpMetal.position.y = -0.15;
+        const whiteFlipTop = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.92, 0.92, 0.22, 28),
+          new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.4, metalness: 0.05 })
+        );
+        whiteFlipTop.position.y = 0.16;
+        capGroup.add(crimpMetal, whiteFlipTop);
+
+        // =====================================================================
+        // 6. ÁUDIO SINTETIZADO (WEB AUDIO API)
+        // =====================================================================
+        let audioOn = false;
+        let audioCtx = null;
+
+        function ensureAudio() {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          if (!AC) return null;
+          if (!audioCtx) audioCtx = new AC();
+          if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+          return audioCtx;
+        }
+
+        function playTone(freq = 520, dur = 0.18, type = 'sine') {
+          if (!audioOn) return;
+          const ctx = ensureAudio();
+          if (!ctx) return;
+          const o = ctx.createOscillator();
+          const g = ctx.createGain();
+          o.type = type;
+          const now = ctx.currentTime;
+          o.frequency.setValueAtTime(freq, now);
+          o.frequency.exponentialRampToValueAtTime(freq * 1.25, now + dur * 0.7);
+          g.gain.setValueAtTime(0.06, now);
+          g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+          o.connect(g); g.connect(ctx.destination);
+          o.start(now); o.stop(now + dur + 0.02);
+        }
+
+        // =====================================================================
+        // 7. ESTADO, CONTROLES, ÓRBITA SEGURA E AUTO-DEMO
+        // =====================================================================
+        const state = {
+          mode: 'matrix', // 'matrix' | 'selection' | 'cells' | 'docking' | 'vial'
+          camPreset: 'orbit', // 'orbit' | 'pedestal' | 'vial'
+          selectedIndex: 6, // P-2388
+          autoDemo: false,
+          autoTimer: 0,
+          autoStep: 0,
+          orbitYaw: 0.45,
+          orbitPitch: 0.28,
+          orbitDist: 13.5,
+          capProgress: 0
+        };
+
+        const btnMatrix = document.getElementById('btn-matrix');
+        const btnSelect = document.getElementById('btn-select');
+        const btnCells = document.getElementById('btn-cells');
+        const btnDocking = document.getElementById('btn-docking');
+        const btnVial = document.getElementById('btn-vial');
+        const btnAuto = document.getElementById('btn-auto');
+        const camSelect = document.getElementById('cam-select');
+        const btnAudio = document.getElementById('btn-audio');
+
+        function setMode(nextMode) {
+          state.mode = nextMode;
+          btnMatrix.classList.toggle('active', nextMode === 'matrix');
+          btnSelect.classList.toggle('active', nextMode === 'selection');
+          btnCells.classList.toggle('active', nextMode === 'cells');
+          btnDocking.classList.toggle('active', nextMode === 'docking');
+          btnVial.classList.toggle('active', nextMode === 'vial');
+
+          const isCells = nextMode === 'cells';
+          const isVial = nextMode === 'vial';
+          labGroup.visible = !isCells && !isVial;
+          matrixGroup.visible = !isCells && !isVial;
+          pedestalGroup.visible = !isCells && !isVial;
+          cellsGroup.visible = isCells;
+          vialGroup.visible = isVial;
+          dockingGroup.visible = nextMode === 'docking';
+
+          if (isVial) {
+            state.capProgress = 0;
+            camSelect.value = 'vial';
+            state.camPreset = 'vial';
+          } else if (nextMode === 'selection' || nextMode === 'docking') {
+            camSelect.value = 'pedestal';
+            state.camPreset = 'pedestal';
+          } else {
+            camSelect.value = 'orbit';
+            state.camPreset = 'orbit';
+          }
+
+          const cand = candidates[state.selectedIndex];
+          peptideTag.textContent = `AI-Designed Peptide • Candidato ${cand.code}`;
+          peptideTag.classList.toggle('visible', nextMode === 'selection' || nextMode === 'docking');
+          statusPill.textContent = `Candidato: ${cand.code} • Modo: ${nextMode.toUpperCase()}`;
+          playTone(nextMode === 'docking' ? 660 : 520, 0.2, 'triangle');
+        }
+
+        function cycleCandidate() {
+          state.selectedIndex = (state.selectedIndex + 1) % candidates.length;
+          if (state.mode !== 'selection' && state.mode !== 'docking') {
+            setMode('selection');
+          } else {
+            const cand = candidates[state.selectedIndex];
+            peptideTag.textContent = `AI-Designed Peptide • Candidato ${cand.code}`;
+            statusPill.textContent = `Candidato: ${cand.code} • Elevado no pedestal`;
+            playTone(740, 0.16, 'sine');
+          }
+        }
+
+        btnMatrix.onclick = () => { state.autoDemo = false; btnAuto.classList.remove('active'); setMode('matrix'); };
+        btnSelect.onclick = () => { state.autoDemo = false; btnAuto.classList.remove('active'); cycleCandidate(); };
+        btnCells.onclick = () => { state.autoDemo = false; btnAuto.classList.remove('active'); setMode('cells'); };
+        btnDocking.onclick = () => { state.autoDemo = false; btnAuto.classList.remove('active'); setMode('docking'); };
+        btnVial.onclick = () => { state.autoDemo = false; btnAuto.classList.remove('active'); setMode('vial'); };
+        btnAuto.onclick = () => {
+          state.autoDemo = !state.autoDemo;
+          state.autoTimer = 0;
+          state.autoStep = 0;
+          btnAuto.classList.toggle('active', state.autoDemo);
+          if (state.autoDemo) setMode('matrix');
+        };
+        camSelect.onchange = () => { state.camPreset = camSelect.value; };
+        btnAudio.onclick = () => {
+          audioOn = !audioOn;
+          ensureAudio();
+          btnAudio.classList.toggle('active', audioOn);
+          btnAudio.textContent = audioOn ? 'Som: ON' : 'Som: OFF';
+          if (audioOn) playTone(880, 0.14, 'sine');
+        };
+
+        // Clique em cubo da matriz + arrastar seguro para orbitar
+        const raycaster = new THREE.Raycaster();
+        const ptrNDC = new THREE.Vector2();
+        let dragging = false, lastX = 0, lastY = 0, downX = 0, downY = 0;
+
+        canvas.addEventListener('pointerdown', (e) => {
+          dragging = true;
+          lastX = downX = e.clientX;
+          lastY = downY = e.clientY;
+        });
+        window.addEventListener('pointermove', (e) => {
+          if (!dragging) return;
+          const dx = e.clientX - lastX;
+          const dy = e.clientY - lastY;
+          lastX = e.clientX; lastY = e.clientY;
+          state.orbitYaw -= dx * 0.0065;
+          state.orbitPitch = Math.max(-0.25, Math.min(1.15, state.orbitPitch + dy * 0.0055));
+        });
+        window.addEventListener('pointerup', (e) => {
+          if (!dragging) return;
+          dragging = false;
+          if (Math.hypot(e.clientX - downX, e.clientY - downY) < 6 && matrixGroup.visible) {
+            const rect = canvas.getBoundingClientRect();
+            ptrNDC.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+            ptrNDC.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+            raycaster.setFromCamera(ptrNDC, camera);
+            const hits = raycaster.intersectObjects(candidates.map(c => c.cube), false);
+            if (hits.length > 0) {
+              state.selectedIndex = hits[0].object.userData.candidateIndex;
+              setMode('selection');
+            }
+          }
+        });
+        canvas.addEventListener('wheel', (e) => {
+          e.preventDefault();
+          state.orbitDist = Math.max(5.5, Math.min(24, state.orbitDist + e.deltaY * 0.008));
+        }, { passive: false });
+
+        window.addEventListener('resize', () => {
+          camera.aspect = window.innerWidth / window.innerHeight;
+          camera.updateProjectionMatrix();
+          renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        // =====================================================================
+        // 8. LOOP DE ANIMAÇÃO (60 FPS)
+        // =====================================================================
+        let last = performance.now();
+        let elapsed = 0;
+
+        function animate(now) {
+          requestAnimationFrame(animate);
+          try {
+            const dt = Math.min((now - last) / 1000, 0.05);
+            last = now;
+            elapsed += dt;
+
+            if (state.autoDemo) {
+              state.autoTimer += dt;
+              if (state.autoTimer > 3.8) {
+                state.autoTimer = 0;
+                state.autoStep = (state.autoStep + 1) % 5;
+                const seq = ['matrix', 'selection', 'docking', 'cells', 'vial'];
+                setMode(seq[state.autoStep]);
+              }
+            }
+
+            // Matriz 3D: eleva candidato selecionado no pedestal central
+            for (let i = 0; i < candidates.length; i++) {
+              const cand = candidates[i];
+              const isSel = i === state.selectedIndex && (state.mode === 'selection' || state.mode === 'docking');
+              cand.lift += ((isSel ? 1 : 0) - cand.lift) * Math.min(1, dt * 6.5);
+
+              const targetX = THREE.MathUtils.lerp(cand.baseX, 0, cand.lift);
+              const targetZ = THREE.MathUtils.lerp(cand.baseZ, 0, cand.lift);
+              const targetY = THREE.MathUtils.lerp(
+                cand.baseY + Math.sin(elapsed * 1.4 + i * 0.6) * 0.08,
+                state.mode === 'docking' ? 2.45 : 0.65,
+                cand.lift
+              );
+
+              cand.slot.position.lerp(new THREE.Vector3(targetX, targetY, targetZ), Math.min(1, dt * 7));
+              cand.mol.rotation.y += dt * (isSel ? 1.4 : 0.45);
+              cand.edges.material.opacity = isSel ? 0.98 : 0.45;
+            }
+
+            // Acoplamento molecular
+            if (dockingGroup.visible) {
+              receptorSphere.rotation.y += dt * 0.55;
+              receptorRing.rotation.z -= dt * 0.9;
+            }
+
+            // Vista celular
+            if (cellsGroup.visible) {
+              for (let i = 0; i < cellNodes.length; i++) {
+                const n = cellNodes[i];
+                const pulse = 1 + 0.09 * Math.sin(elapsed * 2.4 + n.phase);
+                n.mesh.scale.set(pulse, pulse, 1);
+                n.mesh.rotation.z += dt * 0.14;
+              }
+            }
+
+            // Frasco 3D: selagem da tampa a descer e cravar
+            if (vialGroup.visible) {
+              state.capProgress = Math.min(1, state.capProgress + dt * 0.42);
+              const ease = 1 - Math.pow(1 - state.capProgress, 3);
+              capGroup.position.y = THREE.MathUtils.lerp(3.8, 1.62, ease);
+              vialGroup.rotation.y = Math.sin(elapsed * 0.55) * 0.45;
+            }
+
+            // Câmera
+            const targetLook = new THREE.Vector3(0, state.mode === 'cells' ? 0 : 0.35, 0);
+            if (state.camPreset === 'vial') {
+              camera.position.lerp(new THREE.Vector3(0, 0.85, 6.4), 0.07);
+              targetLook.set(0, 0.35, 0);
+            } else if (state.camPreset === 'pedestal') {
+              camera.position.lerp(new THREE.Vector3(0, 1.65, 7.6), 0.07);
+              targetLook.set(0, 0.75, 0);
+            } else {
+              const dist = state.mode === 'cells' ? 10.5 : state.orbitDist;
+              const desired = new THREE.Vector3(
+                Math.sin(state.orbitYaw) * Math.cos(state.orbitPitch) * dist,
+                Math.max(-0.8, Math.sin(state.orbitPitch) * dist),
+                Math.cos(state.orbitYaw) * Math.cos(state.orbitPitch) * dist
+              );
+              camera.position.lerp(desired, 0.08);
+            }
+            camera.lookAt(targetLook);
+
+            renderer.render(scene, camera);
+          } catch (err) {
+            console.error(err);
+          }
+        }
+
+        requestAnimationFrame(animate);
+      });
+    })();
+  </script>
+</body>
+</html>

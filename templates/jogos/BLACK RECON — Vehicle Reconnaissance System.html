@@ -1,0 +1,817 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>BLACK RECON · Vehicle Reconnaissance System</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=JetBrains+Mono:wght@500;700;800&display=swap');
+
+    :root {
+      --panel-bg: rgba(9, 15, 18, 0.84);
+      --panel-border: rgba(100, 149, 130, 0.35);
+      --accent: #38bdf8;
+      --warn: #f59e0b;
+      --ok: #34d399;
+      --danger: #fb7185;
+    }
+
+    * {
+      box-sizing: border-box;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #172122;
+      color: #e6f0ee;
+      font-family: 'Inter', system-ui, sans-serif;
+    }
+
+    .mono { font-family: 'JetBrains Mono', monospace; }
+
+    #canvas-container {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      touch-action: none;
+    }
+
+    .glass {
+      background: var(--panel-bg);
+      border: 1px solid var(--panel-border);
+      backdrop-filter: blur(10px);
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.5);
+    }
+
+    .btn-t {
+      border: 1px solid rgba(148, 184, 174, 0.32);
+      background: rgba(18, 29, 32, 0.88);
+      color: #e6f0ee;
+      border-radius: 9px;
+      padding: 7px 10px;
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: transform 0.08s ease, background 0.15s ease, border-color 0.15s ease;
+      white-space: nowrap;
+    }
+    .btn-t:hover {
+      background: rgba(34, 62, 68, 0.85);
+      border-color: var(--accent);
+    }
+    .btn-t:active { transform: scale(0.96); }
+    .btn-t.active {
+      background: rgba(56, 189, 248, 0.22);
+      border-color: var(--accent);
+      color: #bae6fd;
+    }
+    .btn-t.warn {
+      background: rgba(245, 158, 11, 0.22);
+      border-color: var(--warn);
+      color: #fde68a;
+    }
+    .btn-t.ok {
+      background: rgba(52, 211, 153, 0.2);
+      border-color: var(--ok);
+      color: #a7f3d0;
+    }
+
+    /* Joystick tátil simples */
+    #joy-base {
+      position: fixed;
+      left: 16px;
+      bottom: 16px;
+      width: 114px;
+      height: 114px;
+      border-radius: 50%;
+      background: rgba(10, 17, 20, 0.78);
+      border: 2px solid rgba(56, 189, 248, 0.48);
+      z-index: 25;
+      touch-action: none;
+    }
+    #joy-knob {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: 44px;
+      height: 44px;
+      margin: -22px 0 0 -22px;
+      border-radius: 50%;
+      background: radial-gradient(circle at 35% 35%, #e0f2fe, #0284c7 80%);
+      border: 2px solid #f0f9ff;
+      pointer-events: none;
+      transform: translate(0px, 0px);
+    }
+
+    .hud-collapsed {
+      transform: translateX(calc(100% + 20px));
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+  <div id="canvas-container"></div>
+
+  <!-- Barra Superior -->
+  <header class="fixed top-3 left-3 right-3 z-20 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+    <div class="glass rounded-xl px-3.5 py-2 flex items-center gap-3 pointer-events-auto">
+      <span class="w-2.5 h-2.5 rounded-full bg-sky-400 animate-pulse"></span>
+      <div>
+        <div class="text-xs sm:text-sm font-extrabold tracking-wider text-white">
+          BLACK RECON · VEHICLE RECONNAISSANCE SYSTEM
+        </div>
+        <div id="hud-phase" class="mono text-[10px] text-amber-300 uppercase">
+          FASE: EM CAIXA / CARGA
+        </div>
+      </div>
+    </div>
+
+    <div class="glass rounded-xl px-3 py-1.5 flex items-center gap-2 pointer-events-auto">
+      <button id="btn-audio" class="btn-t">Áudio: OFF</button>
+      <button id="btn-hide-hud" class="btn-t active">Ocultar HUD</button>
+    </div>
+  </header>
+
+  <button id="btn-show-hud" class="hidden fixed top-20 right-3 z-30 btn-t active">Mostrar HUD</button>
+
+  <!-- Joystick Tátil -->
+  <div id="joy-base" title="Controlo manual do drone (avanço/guinada)">
+    <div id="joy-knob"></div>
+  </div>
+
+  <!-- HUD Tático Recolhível -->
+  <aside id="hud-panel" class="fixed top-20 right-3 z-20 w-76 max-w-[calc(100vw-24px)] glass rounded-2xl p-3.5 flex flex-col gap-3 transition-transform duration-200">
+    <!-- Telemetria -->
+    <div class="grid grid-cols-2 gap-2 mono">
+      <div class="rounded-lg bg-black/45 border border-white/10 p-2">
+        <div class="text-[9px] text-slate-400">RPM ROTOR</div>
+        <div id="tel-rpm" class="text-sm font-extrabold text-sky-300">0</div>
+      </div>
+      <div class="rounded-lg bg-black/45 border border-white/10 p-2">
+        <div class="text-[9px] text-slate-400">ALTITUDE</div>
+        <div id="tel-alt" class="text-sm font-extrabold text-emerald-300">0.0 m</div>
+      </div>
+      <div class="rounded-lg bg-black/45 border border-white/10 p-2">
+        <div class="text-[9px] text-slate-400">BATERIA</div>
+        <div id="tel-bat" class="text-sm font-extrabold text-amber-300">100%</div>
+      </div>
+      <div class="rounded-lg bg-black/45 border border-white/10 p-2">
+        <div class="text-[9px] text-slate-400">DIST. BERÇO</div>
+        <div id="tel-dist" class="text-sm font-extrabold text-white">0.0 m</div>
+      </div>
+      <div class="rounded-lg bg-black/45 border border-white/10 p-2">
+        <div class="text-[9px] text-slate-400">GARRAS</div>
+        <div id="tel-claws" class="text-xs font-extrabold text-amber-200">BLOQUEADAS</div>
+      </div>
+      <div class="rounded-lg bg-black/45 border border-white/10 p-2">
+        <div class="text-[9px] text-slate-400">ALVOS DETETADOS</div>
+        <div id="tel-targets" class="text-xs font-extrabold text-rose-300">0</div>
+      </div>
+    </div>
+
+    <!-- Fases & Sensores -->
+    <div class="grid grid-cols-2 gap-1.5">
+      <button id="btn-lid" class="btn-t">Abrir/Fechar Tampa</button>
+      <button id="btn-takeoff" class="btn-t ok">Descolar</button>
+      <button id="btn-patrol" class="btn-t">Patrulha Recon</button>
+      <button id="btn-capture" class="btn-t warn">Recolher/Capturar</button>
+      <button id="btn-scan" class="btn-t">Varredura Ótica</button>
+      <button id="btn-weather" class="btn-t active">Névoa/Chuva</button>
+    </div>
+
+    <!-- Câmaras -->
+    <div>
+      <div class="mono text-[10px] text-slate-400 mb-1">CÂMARAS</div>
+      <div class="grid grid-cols-2 gap-1.5">
+        <button data-cam="exterior" class="cam-btn btn-t active">Exterior</button>
+        <button data-cam="dock" class="cam-btn btn-t">Berço/Garras</button>
+        <button data-cam="fpv" class="cam-btn btn-t">Drone FPV</button>
+        <button data-cam="aerial" class="cam-btn btn-t">Aérea</button>
+      </div>
+    </div>
+
+    <div class="mono text-[10px] text-slate-400 border-t border-white/10 pt-2">
+      WASD / Setas: Manual · Q/E: Altitude · Rato: 360°
+    </div>
+  </aside>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+    // -----------------------------
+    // 1. Cena, Câmara e Renderizador
+    // -----------------------------
+    const container = document.getElementById('canvas-container');
+    const scene = new THREE.Scene();
+    const fogColor = new THREE.Color(0x6b7c7a);
+    scene.background = fogColor.clone();
+    scene.fog = new THREE.FogExp2(0x6b7c7a, 0.015);
+
+    const camera = new THREE.PerspectiveCamera(56, window.innerWidth / window.innerHeight, 0.15, 280);
+    camera.position.set(11.5, 6.2, 12.5);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.05;
+    container.appendChild(renderer.domElement);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.06;
+    controls.maxPolarAngle = Math.PI * 0.49;
+    controls.minDistance = 2.2;
+    controls.maxDistance = 85;
+    controls.target.set(0, 2.2, 0);
+
+    // Iluminação fria nórdica/báltica
+    scene.add(new THREE.HemisphereLight(0xb7ccd0, 0x2c3329, 1.05));
+    const dirLight = new THREE.DirectionalLight(0xd9e8ec, 1.35);
+    dirLight.position.set(26, 42, 18);
+    dirLight.castShadow = true;
+    dirLight.shadow.mapSize.set(1024, 1024);
+    scene.add(dirLight);
+
+    // -----------------------------
+    // 2. Terreno, Estrada de Terra e Pinheiros
+    // -----------------------------
+    function moundHeight(x, z) {
+      const r = Math.hypot(x, z);
+      const hill = Math.exp(-(r * r) / 36) * 1.45;
+      const noise = Math.sin(x * 0.12) * Math.cos(z * 0.12) * 0.35;
+      return hill + noise;
+    }
+
+    const groundGeo = new THREE.PlaneGeometry(220, 220, 80, 80);
+    groundGeo.rotateX(-Math.PI / 2);
+    const gPos = groundGeo.attributes.position;
+    const gCols = new Float32Array(gPos.count * 3);
+    const tmpC = new THREE.Color();
+
+    for (let i = 0; i < gPos.count; i++) {
+      const x = gPos.getX(i);
+      const z = gPos.getZ(i);
+      gPos.setY(i, moundHeight(x, z));
+
+      const roadDist = Math.abs(z + 34 - Math.sin(x * 0.04) * 7);
+      if (roadDist < 4.5) tmpC.setHex(0x6e6253); // Estrada de terra ao fundo
+      else if (Math.hypot(x, z) < 4.8) tmpC.setHex(0x525753); // Monte rochoso
+      else tmpC.setHex(0x3a4d39); // Musgo
+      gCols[i * 3] = tmpC.r;
+      gCols[i * 3 + 1] = tmpC.g;
+      gCols[i * 3 + 2] = tmpC.b;
+    }
+    groundGeo.setAttribute('color', new THREE.BufferAttribute(gCols, 3));
+    groundGeo.computeVertexNormals();
+
+    const ground = new THREE.Mesh(
+      groundGeo,
+      new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0.02 })
+    );
+    ground.receiveShadow = true;
+    scene.add(ground);
+
+    // Pedras em redor do monte
+    const rockGeo = new THREE.DodecahedronGeometry(0.65, 0);
+    const rockMat = new THREE.MeshStandardMaterial({ color: 0x5c6466, roughness: 0.92 });
+    const rockInst = new THREE.InstancedMesh(rockGeo, rockMat, 36);
+    const rDummy = new THREE.Object3D();
+    for (let i = 0; i < 36; i++) {
+      const ang = (i / 36) * Math.PI * 2 + Math.random() * 0.2;
+      const dist = 2.6 + Math.random() * 4.5;
+      const rx = Math.cos(ang) * dist;
+      const rz = Math.sin(ang) * dist;
+      rDummy.position.set(rx, moundHeight(rx, rz) + 0.15, rz);
+      rDummy.rotation.set(Math.random(), Math.random(), Math.random());
+      const s = 0.45 + Math.random() * 1.1;
+      rDummy.scale.set(s, s * 0.65, s);
+      rDummy.updateMatrix();
+      rockInst.setMatrixAt(i, rDummy.matrix);
+    }
+    scene.add(rockInst);
+
+    // Pinheiros / Coníferas em camadas
+    const trunkGeo = new THREE.CylinderGeometry(0.18, 0.3, 5.5, 6);
+    trunkGeo.translate(0, 2.75, 0);
+    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x3b2f26, roughness: 0.96 });
+    const coneGeo = new THREE.ConeGeometry(2.1, 6.2, 6);
+    coneGeo.translate(0, 7.6, 0);
+    const coneMat = new THREE.MeshStandardMaterial({ color: 0x243b2c, roughness: 0.92 });
+
+    const treeCount = 120;
+    const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, treeCount);
+    const cones = new THREE.InstancedMesh(coneGeo, coneMat, treeCount);
+    trunks.castShadow = true;
+    cones.castShadow = true;
+    const tDummy = new THREE.Object3D();
+    let placedTrees = 0;
+    for (let attempt = 0; attempt < 400 && placedTrees < treeCount; attempt++) {
+      const tx = (Math.random() - 0.5) * 145;
+      const tz = (Math.random() - 0.5) * 145;
+      if (Math.hypot(tx, tz) < 11) continue;
+      if (Math.abs(tz + 34) < 5.5) continue;
+      const s = 0.7 + Math.random() * 0.95;
+      tDummy.position.set(tx, moundHeight(tx, tz), tz);
+      tDummy.rotation.y = Math.random() * Math.PI * 2;
+      tDummy.scale.set(s, s * (0.9 + Math.random() * 0.45), s);
+      tDummy.updateMatrix();
+      trunks.setMatrixAt(placedTrees, tDummy.matrix);
+      cones.setMatrixAt(placedTrees, tDummy.matrix);
+      placedTrees++;
+    }
+    scene.add(trunks, cones);
+
+    // Alvos táticos na floresta (para deteção ótica/lidar)
+    const targetMeshes = [];
+    const targetCoords = [
+      [-18, -14], [21, -18], [-24, 15], [17, 19], [0, -32]
+    ];
+    targetCoords.forEach(([tx, tz], idx) => {
+      const m = new THREE.Mesh(
+        new THREE.BoxGeometry(1.8, 1.2, 3.2),
+        new THREE.MeshStandardMaterial({ color: 0x4b5548, roughness: 0.8 })
+      );
+      m.position.set(tx, moundHeight(tx, tz) + 0.6, tz);
+      m.userData = { id: idx + 1, detected: false };
+      scene.add(m);
+      targetMeshes.push(m);
+    });
+
+    // -----------------------------
+    // 3. Estação de Lançamento BLACK RECON
+    // -----------------------------
+    const dockOrigin = new THREE.Vector3(0, moundHeight(0, 0) + 0.4, 0);
+    const station = new THREE.Group();
+    station.position.copy(dockOrigin);
+    scene.add(station);
+
+    const crateMat = new THREE.MeshStandardMaterial({ color: 0x161b20, roughness: 0.55, metalness: 0.72 });
+    const frameMat = new THREE.MeshStandardMaterial({ color: 0x283138, roughness: 0.4, metalness: 0.85 });
+
+    const crateBody = new THREE.Mesh(new THREE.BoxGeometry(3.4, 1.45, 4.2), crateMat);
+    crateBody.position.y = 0.72;
+    crateBody.castShadow = true;
+    crateBody.receiveShadow = true;
+    station.add(crateBody);
+
+    // Tampa articulada
+    const lidPivot = new THREE.Group();
+    lidPivot.position.set(0, 1.45, -2.05);
+    const lidMesh = new THREE.Mesh(new THREE.BoxGeometry(3.36, 0.16, 4.12), crateMat);
+    lidMesh.position.set(0, 0.08, 2.05);
+    lidMesh.castShadow = true;
+    lidPivot.add(lidMesh);
+    station.add(lidPivot);
+
+    // Garras robóticas paralelas (4 braços com amortecedores)
+    const clawPivots = [];
+    const clawOffsets = [
+      [-1.18, 1.45, 1.15, 1],
+      [1.18, 1.45, 1.15, -1],
+      [-1.18, 1.45, -1.15, 1],
+      [1.18, 1.45, -1.15, -1]
+    ];
+    clawOffsets.forEach(([cx, cy, cz, dir]) => {
+      const piv = new THREE.Group();
+      piv.position.set(cx, cy, cz);
+
+      const armA = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.35, 0.18), frameMat);
+      armA.position.set(dir * 0.12, 0.62, 0);
+      armA.rotation.z = dir * -0.22;
+
+      const armB = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.25, 0.14), new THREE.MeshStandardMaterial({ color: 0x0f1317, metalness: 0.9 }));
+      armB.position.set(dir * 0.34, 0.58, -0.08);
+      armB.rotation.z = dir * -0.35;
+
+      const damper = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.07, 0.07, 0.85, 8),
+        new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.4, metalness: 0.5 })
+      );
+      damper.position.set(dir * 0.24, 0.45, 0.14);
+
+      piv.add(armA, armB, damper);
+      station.add(piv);
+      clawPivots.push({ piv, dir });
+    });
+
+    // Cabo espiral amarelo/preto de ancoragem
+    const coilPts = [];
+    for (let i = 0; i <= 48; i++) {
+      const t = i / 48;
+      const ang = t * Math.PI * 12;
+      coilPts.push(new THREE.Vector3(Math.cos(ang) * 0.18, 0.85 + t * 0.95, Math.sin(ang) * 0.18));
+    }
+    const coilGeo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(coilPts), 52, 0.055, 8, false);
+    const coilMesh = new THREE.Mesh(coilGeo, new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.5 }));
+    coilMesh.position.set(0.65, 0.55, -0.8);
+    station.add(coilMesh);
+
+    // -----------------------------
+    // 4. Drone Helicóptero Tático BLACK RECON
+    // -----------------------------
+    const drone = new THREE.Group();
+    scene.add(drone);
+
+    const droneHullMat = new THREE.MeshStandardMaterial({ color: 0x1b232a, roughness: 0.36, metalness: 0.78 });
+    const bodyMesh = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.72, 2.35), droneHullMat);
+    bodyMesh.castShadow = true;
+    drone.add(bodyMesh);
+
+    const nosePod = new THREE.Mesh(new THREE.ConeGeometry(0.58, 1.15, 4), droneHullMat);
+    nosePod.rotation.x = Math.PI / 2;
+    nosePod.rotation.y = Math.PI / 4;
+    nosePod.position.set(0, -0.06, 1.68);
+    drone.add(nosePod);
+
+    // Câmara ótica frontal + luz de estado
+    const camTurret = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.24, 0.34, 12), frameMat);
+    camTurret.rotation.x = Math.PI / 2;
+    camTurret.position.set(0, -0.28, 1.25);
+    drone.add(camTurret);
+
+    const statusLedMat = new THREE.MeshBasicMaterial({ color: 0x34d399 });
+    const statusLed = new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 10), statusLedMat);
+    statusLed.position.set(0, 0.22, 1.18);
+    drone.add(statusLed);
+
+    // Cauda e rotor de cauda
+    const tailBoom = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.26, 2.45), droneHullMat);
+    tailBoom.position.set(0, 0.14, -2.25);
+    drone.add(tailBoom);
+
+    const tailRotor = new THREE.Mesh(new THREE.BoxGeometry(0.06, 1.05, 0.14), new THREE.MeshBasicMaterial({ color: 0xdbeafe }));
+    tailRotor.position.set(0.18, 0.22, -3.38);
+    drone.add(tailRotor);
+
+    // Rotor principal
+    const mainRotor = new THREE.Group();
+    mainRotor.position.set(0, 0.62, 0.08);
+    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 0.42, 8), frameMat);
+    const blade1 = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.04, 0.22), new THREE.MeshBasicMaterial({ color: 0xe2e8f0 }));
+    const blade2 = blade1.clone();
+    blade2.rotation.y = Math.PI / 2;
+    mainRotor.add(mast, blade1, blade2);
+    drone.add(mainRotor);
+
+    // Cone de varrimento ótico / lidar opcional
+    const scanCone = new THREE.Mesh(
+      new THREE.ConeGeometry(7.5, 16, 20, 1, true),
+      new THREE.MeshBasicMaterial({
+        color: 0x38bdf8,
+        transparent: true,
+        opacity: 0.16,
+        side: THREE.DoubleSide,
+        depthWrite: false
+      })
+    );
+    scanCone.position.set(0, -8.2, 1.1);
+    scanCone.visible = false;
+    drone.add(scanCone);
+
+    // Chuva opcional
+    const rainCount = 550;
+    const rainPos = new Float32Array(rainCount * 3);
+    for (let i = 0; i < rainCount; i++) {
+      rainPos[i * 3] = (Math.random() - 0.5) * 90;
+      rainPos[i * 3 + 1] = Math.random() * 36;
+      rainPos[i * 3 + 2] = (Math.random() - 0.5) * 90;
+    }
+    const rainGeo = new THREE.BufferGeometry();
+    rainGeo.setAttribute('position', new THREE.BufferAttribute(rainPos, 3));
+    const rainPoints = new THREE.Points(rainGeo, new THREE.PointsMaterial({ color: 0xcbd5e1, size: 0.15, transparent: true, opacity: 0.5 }));
+    rainPoints.visible = false;
+    scene.add(rainPoints);
+
+    // -----------------------------
+    // 5. Estado, Áudio & Controlos
+    // -----------------------------
+    const state = {
+      phase: 'DOCKED', // 'DOCKED' | 'TAKEOFF' | 'RECON' | 'CAPTURE'
+      lidOpen: false,
+      clawsOpen: false,
+      scanActive: false,
+      weatherMode: 'fog', // 'fog' | 'rain'
+      camMode: 'exterior',
+      hudHidden: false,
+      audioOn: false,
+      time: 0,
+      rpm: 0,
+      battery: 100,
+      detectedCount: 0,
+      manualOverride: false,
+      pos: dockOrigin.clone().add(new THREE.Vector3(0, 1.95, 0)),
+      yaw: 0,
+      orbitAngle: 0,
+      keys: new Set(),
+      joy: { x: 0, y: 0, active: false, pointerId: null }
+    };
+
+    let audioCtx = null;
+    function playBeep(freq = 580, dur = 0.06, type = 'sine', vol = 0.035) {
+      if (!state.audioOn) return;
+      try {
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = type;
+        osc.frequency.value = freq;
+        gain.gain.setValueAtTime(vol, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.0008, audioCtx.currentTime + dur);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start();
+        osc.stop(audioCtx.currentTime + dur);
+      } catch (_) {}
+    }
+
+    const $ = (id) => document.getElementById(id);
+
+    function setPhase(nextPhase) {
+      state.phase = nextPhase;
+      state.manualOverride = false;
+      if (nextPhase === 'TAKEOFF') {
+        state.lidOpen = true;
+        state.clawsOpen = true;
+        playBeep(720, 0.1);
+      } else if (nextPhase === 'RECON') {
+        state.lidOpen = true;
+        state.clawsOpen = true;
+        playBeep(640, 0.08);
+      } else if (nextPhase === 'CAPTURE') {
+        state.lidOpen = true;
+        state.clawsOpen = true;
+        playBeep(460, 0.1);
+      } else if (nextPhase === 'DOCKED') {
+        state.clawsOpen = false;
+      }
+      const labels = {
+        DOCKED: 'EM CAIXA / CARGA',
+        TAKEOFF: 'DESCOLAGEM',
+        RECON: 'RECONHECIMENTO',
+        CAPTURE: 'APROXIMAÇÃO & CAPTURA'
+      };
+      $('hud-phase').textContent = `FASE: ${labels[nextPhase] || nextPhase}`;
+    }
+
+    $('btn-lid').addEventListener('click', () => {
+      state.lidOpen = !state.lidOpen;
+      playBeep(state.lidOpen ? 540 : 380, 0.08);
+    });
+    $('btn-takeoff').addEventListener('click', () => setPhase('TAKEOFF'));
+    $('btn-patrol').addEventListener('click', () => setPhase('RECON'));
+    $('btn-capture').addEventListener('click', () => setPhase('CAPTURE'));
+    $('btn-scan').addEventListener('click', (e) => {
+      state.scanActive = !state.scanActive;
+      scanCone.visible = state.scanActive;
+      e.currentTarget.classList.toggle('active', state.scanActive);
+      playBeep(840, 0.07);
+    });
+    $('btn-weather').addEventListener('click', (e) => {
+      state.weatherMode = state.weatherMode === 'fog' ? 'rain' : 'fog';
+      rainPoints.visible = state.weatherMode === 'rain';
+      scene.fog = new THREE.FogExp2(state.weatherMode === 'rain' ? 0x526266 : 0x6b7c7a, state.weatherMode === 'rain' ? 0.019 : 0.014);
+      e.currentTarget.textContent = state.weatherMode === 'rain' ? 'Chuva: ON' : 'Névoa/Chuva';
+    });
+
+    $('btn-audio').addEventListener('click', (e) => {
+      state.audioOn = !state.audioOn;
+      e.currentTarget.textContent = `Áudio: ${state.audioOn ? 'ON' : 'OFF'}`;
+      e.currentTarget.classList.toggle('active', state.audioOn);
+      if (state.audioOn) playBeep(660, 0.08);
+    });
+
+    $('btn-hide-hud').addEventListener('click', () => {
+      $('hud-panel').classList.add('hud-collapsed');
+      $('btn-show-hud').classList.remove('hidden');
+    });
+    $('btn-show-hud').addEventListener('click', () => {
+      $('hud-panel').classList.remove('hud-collapsed');
+      $('btn-show-hud').classList.add('hidden');
+    });
+
+    document.querySelectorAll('.cam-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.camMode = btn.dataset.cam;
+        document.querySelectorAll('.cam-btn').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        playBeep(520, 0.05);
+      });
+    });
+
+    // Joystick tátil
+    const joyBase = $('joy-base');
+    const joyKnob = $('joy-knob');
+    function updateJoy(dx, dy) {
+      const maxR = 35;
+      const dist = Math.hypot(dx, dy);
+      if (dist > maxR) { dx = (dx / dist) * maxR; dy = (dy / dist) * maxR; }
+      joyKnob.style.transform = `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px)`;
+      state.joy.x = dx / maxR;
+      state.joy.y = dy / maxR;
+      if (dist > 5 && state.phase !== 'DOCKED') state.manualOverride = true;
+    }
+    joyBase.addEventListener('pointerdown', (e) => {
+      state.joy.active = true;
+      state.joy.pointerId = e.pointerId;
+      try { joyBase.setPointerCapture(e.pointerId); } catch (_) {}
+      const r = joyBase.getBoundingClientRect();
+      updateJoy(e.clientX - (r.left + r.width / 2), e.clientY - (r.top + r.height / 2));
+    });
+    joyBase.addEventListener('pointermove', (e) => {
+      if (!state.joy.active || e.pointerId !== state.joy.pointerId) return;
+      const r = joyBase.getBoundingClientRect();
+      updateJoy(e.clientX - (r.left + r.width / 2), e.clientY - (r.top + r.height / 2));
+    });
+    const resetJoy = () => { state.joy.active = false; state.joy.pointerId = null; updateJoy(0, 0); };
+    joyBase.addEventListener('pointerup', resetJoy);
+    joyBase.addEventListener('pointercancel', resetJoy);
+    joyBase.addEventListener('lostpointercapture', resetJoy);
+
+    window.addEventListener('keydown', (e) => {
+      state.keys.add(e.code);
+      if (['KeyW', 'KeyS', 'KeyA', 'KeyD', 'KeyQ', 'KeyE', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
+        if (state.phase !== 'DOCKED') state.manualOverride = true;
+      }
+    });
+    window.addEventListener('keyup', (e) => state.keys.delete(e.code));
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    // -----------------------------
+    // 6. Loop Principal (dt <= 0.05s)
+    // -----------------------------
+    let lastNow = performance.now();
+    const desiredCamPos = new THREE.Vector3();
+    const desiredTarget = new THREE.Vector3();
+
+    function animate(now) {
+      requestAnimationFrame(animate);
+      const dt = Math.min(Math.max((now - lastNow) / 1000, 0.001), 0.05);
+      lastNow = now;
+      state.time += dt;
+
+      // Tampa articulada
+      const targetLidRot = state.lidOpen ? -Math.PI * 0.62 : 0;
+      lidPivot.rotation.x = THREE.MathUtils.lerp(lidPivot.rotation.x, targetLidRot, dt * 3.5);
+
+      // Garras paralelas
+      const targetClawRot = state.clawsOpen ? 0.62 : -0.06;
+      clawPivots.forEach(({ piv, dir }) => {
+        piv.rotation.z = THREE.MathUtils.lerp(piv.rotation.z, dir * targetClawRot, dt * 4.2);
+      });
+
+      // Fases da missão & cinemática do drone
+      const dockPadPos = dockOrigin.clone().add(new THREE.Vector3(0, 1.95, 0));
+      let targetRpm = 0;
+
+      if (state.phase === 'DOCKED') {
+        state.pos.lerp(dockPadPos, dt * 6);
+        state.yaw = THREE.MathUtils.lerp(state.yaw, 0, dt * 5);
+        state.battery = Math.min(100, state.battery + dt * 2.2);
+        statusLedMat.color.setHex(0x34d399);
+      } else if (state.phase === 'TAKEOFF') {
+        targetRpm = 2450;
+        const hoverPos = dockOrigin.clone().add(new THREE.Vector3(0, 6.2, 0));
+        state.pos.lerp(hoverPos, dt * 1.8);
+        if (state.pos.distanceTo(hoverPos) < 0.35) setPhase('RECON');
+        statusLedMat.color.setHex(0xf59e0b);
+      } else if (state.phase === 'RECON') {
+        targetRpm = 2680;
+        state.orbitAngle += dt * 0.42;
+        const radius = 17.5;
+        const ox = Math.cos(state.orbitAngle) * radius;
+        const oz = Math.sin(state.orbitAngle) * radius;
+        const reconPos = new THREE.Vector3(ox, moundHeight(ox, oz) + 8.5 + Math.sin(state.time * 1.8) * 0.5, oz);
+        state.pos.lerp(reconPos, dt * 2.0);
+        state.yaw = Math.atan2(-ox, -oz) + Math.PI * 0.5;
+        state.battery = Math.max(8, state.battery - dt * 0.65);
+        statusLedMat.color.setHex(0x38bdf8);
+      } else if (state.phase === 'CAPTURE') {
+        targetRpm = 1450;
+        const dist = state.pos.distanceTo(dockPadPos);
+        const approachPos = dist > 4.2
+          ? dockOrigin.clone().add(new THREE.Vector3(0, 4.4, 0))
+          : dockPadPos;
+        state.pos.lerp(approachPos, dt * 2.2);
+        state.yaw = THREE.MathUtils.lerp(state.yaw, 0, dt * 3);
+        if (dist < 0.28) {
+          state.clawsOpen = false;
+          setPhase('DOCKED');
+        }
+        statusLedMat.color.setHex(0xfb7185);
+      }
+
+      // Controlo manual opcional (WASD/Setas + Q/E + Joystick)
+      if (state.manualOverride && state.phase !== 'DOCKED') {
+        let fwd = 0, turn = 0, alt = 0;
+        if (state.keys.has('KeyW') || state.keys.has('ArrowUp')) fwd += 1;
+        if (state.keys.has('KeyS') || state.keys.has('ArrowDown')) fwd -= 1;
+        if (state.keys.has('KeyA') || state.keys.has('ArrowLeft')) turn += 1;
+        if (state.keys.has('KeyD') || state.keys.has('ArrowRight')) turn -= 1;
+        if (state.keys.has('KeyE')) alt += 1;
+        if (state.keys.has('KeyQ')) alt -= 1;
+        if (state.joy.active) {
+          fwd += -state.joy.y;
+          turn += -state.joy.x;
+        }
+        state.yaw += turn * dt * 1.9;
+        state.pos.x += Math.sin(state.yaw) * fwd * dt * 10;
+        state.pos.z += Math.cos(state.yaw) * fwd * dt * 10;
+        state.pos.y = Math.max(moundHeight(state.pos.x, state.pos.z) + 1.8, state.pos.y + alt * dt * 7);
+        targetRpm = 2600;
+      }
+
+      state.rpm = THREE.MathUtils.lerp(state.rpm, targetRpm, dt * 3.2);
+      mainRotor.rotation.y += (state.rpm / 60) * Math.PI * 2 * dt * 0.25;
+      tailRotor.rotation.x += (state.rpm / 60) * Math.PI * 2 * dt * 0.65;
+
+      drone.position.copy(state.pos);
+      drone.rotation.set(0, state.yaw, 0);
+
+      // Deteção de alvos na varredura ótica
+      let detected = 0;
+      targetMeshes.forEach((m) => {
+        const d = m.position.distanceTo(state.pos);
+        const hit = state.scanActive && d < 36;
+        if (hit) detected++;
+        m.material.emissive.setHex(hit ? 0x0284c7 : 0x000000);
+        m.material.emissiveIntensity = hit ? 0.65 : 0;
+      });
+      state.detectedCount = detected;
+
+      // Chuva
+      if (state.weatherMode === 'rain') {
+        const rp = rainGeo.attributes.position;
+        for (let i = 0; i < rainCount; i++) {
+          let y = rp.getY(i) - 24 * dt;
+          if (y < 0) y = 34;
+          rp.setY(i, y);
+        }
+        rp.needsUpdate = true;
+      }
+
+      // Câmaras
+      if (state.camMode === 'dock') {
+        desiredCamPos.set(4.8, dockOrigin.y + 3.6, 5.2);
+        desiredTarget.copy(dockOrigin).add(new THREE.Vector3(0, 1.8, 0));
+        camera.position.lerp(desiredCamPos, Math.min(1, dt * 5));
+        controls.target.lerp(desiredTarget, Math.min(1, dt * 6));
+      } else if (state.camMode === 'fpv') {
+        desiredCamPos.copy(state.pos).add(new THREE.Vector3(Math.sin(state.yaw) * 1.4, 0.2, Math.cos(state.yaw) * 1.4));
+        desiredTarget.copy(state.pos).add(new THREE.Vector3(Math.sin(state.yaw) * 18, -2.5, Math.cos(state.yaw) * 18));
+        camera.position.lerp(desiredCamPos, Math.min(1, dt * 8));
+        controls.target.lerp(desiredTarget, Math.min(1, dt * 8));
+      } else if (state.camMode === 'aerial') {
+        desiredCamPos.set(0, 38, 26);
+        desiredTarget.set(0, 1, 0);
+        camera.position.lerp(desiredCamPos, Math.min(1, dt * 4));
+        controls.target.lerp(desiredTarget, Math.min(1, dt * 5));
+      } else {
+        controls.target.lerp(state.pos.clone().lerp(dockOrigin, 0.35), Math.min(1, dt * 4));
+      }
+
+      controls.update();
+
+      // Telemetria HUD
+      const altAgl = Math.max(0, state.pos.y - moundHeight(state.pos.x, state.pos.z));
+      const distDock = state.pos.distanceTo(dockPadPos);
+      $('tel-rpm').textContent = String(Math.round(state.rpm));
+      $('tel-alt').textContent = `${altAgl.toFixed(1)} m`;
+      $('tel-bat').textContent = `${Math.round(state.battery)}%`;
+      $('tel-dist').textContent = `${distDock.toFixed(1)} m`;
+      $('tel-claws').textContent = state.clawsOpen ? 'ABERTAS' : 'BLOQUEADAS';
+      $('tel-targets').textContent = String(state.detectedCount);
+
+      renderer.render(scene, camera);
+    }
+
+    requestAnimationFrame(animate);
+  </script>
+</body>
+</html>

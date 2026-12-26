@@ -1,0 +1,1077 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>C-UAS Defence System — Simulador 3D Tático</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600;700&display=swap');
+
+    * {
+      box-sizing: border-box;
+      user-select: none;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #06080c;
+      color: #e2e8f0;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    }
+
+    .mono {
+      font-family: 'JetBrains Mono', monospace;
+    }
+
+    #canvas-wrap {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 1;
+    }
+
+    #canvas-wrap canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    /* Camada HUD de rastreamento */
+    #hud-layer {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 10;
+      overflow: hidden;
+    }
+
+    .track-box {
+      position: absolute;
+      transform: translate(-50%, -50%);
+      pointer-events: auto;
+      cursor: pointer;
+      transition: border-color 0.15s ease;
+    }
+
+    .track-corner {
+      position: absolute;
+      width: 9px;
+      height: 9px;
+      border-color: currentColor;
+      border-style: solid;
+    }
+    .track-corner.tl { top: -1px; left: -1px; border-width: 2px 0 0 2px; }
+    .track-corner.tr { top: -1px; right: -1px; border-width: 2px 2px 0 0; }
+    .track-corner.bl { bottom: -1px; left: -1px; border-width: 0 0 2px 2px; }
+    .track-corner.br { bottom: -1px; right: -1px; border-width: 0 2px 2px 0; }
+
+    .track-tag {
+      position: absolute;
+      top: -18px;
+      left: 0;
+      font-size: 9px;
+      letter-spacing: 0.08em;
+      padding: 1px 4px;
+      background: rgba(6, 10, 16, 0.85);
+      border-left: 2px solid currentColor;
+      white-space: nowrap;
+      font-family: 'JetBrains Mono', monospace;
+    }
+
+    /* Brackets táticos no estilo do vídeo */
+    .tactical-banner {
+      position: relative;
+      padding: 6px 14px;
+      background: rgba(7, 12, 18, 0.72);
+      border-left: 3px solid #22c55e;
+      border-right: 3px solid #22c55e;
+      backdrop-filter: blur(6px);
+    }
+
+    .glass-panel {
+      background: rgba(9, 14, 22, 0.78);
+      backdrop-filter: blur(10px);
+      border: 1px solid rgba(148, 163, 184, 0.18);
+    }
+
+    .btn-tactical {
+      transition: all 0.15s ease;
+    }
+    .btn-tactical:active {
+      transform: scale(0.96);
+    }
+
+    .scanline {
+      background: linear-gradient(
+        to bottom,
+        rgba(255,255,255,0) 0%,
+        rgba(34,197,94,0.03) 50%,
+        rgba(255,255,255,0) 100%
+      );
+      background-size: 100% 6px;
+    }
+  </style>
+</head>
+<body>
+  <!-- Container 3D WebGL -->
+  <div id="canvas-wrap"></div>
+
+  <!-- Camada de Caixas de Rastreamento HUD -->
+  <div id="hud-layer"></div>
+
+  <!-- Efeito sutil de varredura tática -->
+  <div class="fixed inset-0 pointer-events-none z-20 scanline opacity-60"></div>
+
+  <!-- Topo: Título do Cenário & Telemetria -->
+  <header class="fixed top-3 left-3 right-3 z-30 flex flex-wrap items-start justify-between gap-2 pointer-events-none">
+    <div class="flex flex-col gap-1.5 pointer-events-auto">
+      <div class="tactical-banner flex items-center gap-3 rounded">
+        <span class="inline-block w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+        <div>
+          <div id="scenario-code" class="mono text-[10px] tracking-[0.2em] text-emerald-400 font-semibold">
+            C-UAS DEFENCE SYSTEM
+          </div>
+          <div id="scenario-title" class="text-sm sm:text-base font-bold tracking-wider text-white">
+            BORDER PROTECTION
+          </div>
+        </div>
+      </div>
+
+      <!-- Seletor de Cenários -->
+      <div class="flex flex-wrap gap-1.5">
+        <button data-scenario="border" class="scenario-btn btn-tactical px-2.5 py-1.5 text-[11px] font-semibold rounded glass-panel text-emerald-300 border-emerald-400/60">
+          Border Protection
+        </button>
+        <button data-scenario="mobile" class="scenario-btn btn-tactical px-2.5 py-1.5 text-[11px] font-semibold rounded glass-panel text-slate-300 hover:text-white">
+          Mobile Forces
+        </button>
+        <button data-scenario="naval" class="scenario-btn btn-tactical px-2.5 py-1.5 text-[11px] font-semibold rounded glass-panel text-slate-300 hover:text-white">
+          Naval Fleets
+        </button>
+        <button data-scenario="inspection" class="scenario-btn btn-tactical px-2.5 py-1.5 text-[11px] font-semibold rounded glass-panel text-slate-300 hover:text-white">
+          Turret / Laser Lock
+        </button>
+      </div>
+    </div>
+
+    <!-- Painel de Telemetria -->
+    <div class="glass-panel rounded-lg px-3 py-2 flex flex-wrap items-center gap-3 sm:gap-5 pointer-events-auto mono text-xs">
+      <div>
+        <div class="text-[9px] text-slate-400 uppercase">Alvos Ativos</div>
+        <div id="tel-targets" class="text-amber-400 font-bold text-sm">0</div>
+      </div>
+      <div>
+        <div class="text-[9px] text-slate-400 uppercase">Interceptações</div>
+        <div id="tel-kills" class="text-emerald-400 font-bold text-sm">0</div>
+      </div>
+      <div>
+        <div class="text-[9px] text-slate-400 uppercase">Munição</div>
+        <div id="tel-ammo" class="text-sky-300 font-bold text-sm">100%</div>
+      </div>
+      <div>
+        <div class="text-[9px] text-slate-400 uppercase">Alcance</div>
+        <div id="tel-range" class="text-slate-200 font-bold text-sm">4.2 km</div>
+      </div>
+      <div class="hidden sm:block">
+        <div class="text-[9px] text-slate-400 uppercase">Modo Alvo</div>
+        <div id="tel-mode" class="text-emerald-300 font-bold text-sm">AUTO</div>
+      </div>
+    </div>
+  </header>
+
+  <!-- Mira Circular Central para Inspeção / Laser Lock -->
+  <div id="reticle-overlay" class="fixed inset-0 z-20 pointer-events-none hidden items-center justify-center">
+    <div class="relative w-44 h-44 flex items-center justify-center">
+      <div class="absolute inset-0 rounded-full border border-emerald-400/70 animate-spin" style="animation-duration: 12s;"></div>
+      <div class="absolute inset-4 rounded-full border border-dashed border-lime-300/60"></div>
+      <div class="w-3 h-3 rounded-full border-2 border-emerald-400 bg-emerald-400/20"></div>
+      <div class="mono text-[10px] text-emerald-300 absolute -bottom-6 tracking-widest">
+        LASER DESIGNATOR LOCKED
+      </div>
+    </div>
+  </div>
+
+  <!-- Notificação / Toast Minimalista (substitui alert) -->
+  <div id="toast-msg" class="fixed top-24 left-1/2 -translate-x-1/2 z-40 glass-panel border-emerald-400/50 text-emerald-200 mono text-xs px-4 py-1.5 rounded-full opacity-0 transition-opacity duration-300 pointer-events-none">
+    Sistema pronto
+  </div>
+
+  <!-- Barra de Controles Inferior -->
+  <footer class="fixed bottom-3 left-1/2 -translate-x-1/2 z-30 w-[96%] max-w-4xl pointer-events-auto">
+    <div class="glass-panel rounded-xl px-3 py-2 flex flex-wrap items-center justify-center gap-2">
+      <button id="btn-auto-mode" class="btn-tactical px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-400/50">
+        Auto-Fogo: ON
+      </button>
+      <button id="btn-salvo" class="btn-tactical px-3 py-1.5 rounded-lg text-xs font-semibold bg-amber-500/20 text-amber-300 border border-amber-400/50">
+        Disparar Salva
+      </button>
+      <button id="btn-wave" class="btn-tactical px-3 py-1.5 rounded-lg text-xs font-semibold bg-rose-500/20 text-rose-300 border border-rose-400/50">
+        Spawnar Onda
+      </button>
+      <button id="btn-laser" class="btn-tactical px-3 py-1.5 rounded-lg text-xs font-semibold bg-lime-500/20 text-lime-300 border border-lime-400/50">
+        Laser: ON
+      </button>
+      <button id="btn-pause" class="btn-tactical px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-700/60 text-slate-200 border border-slate-500/40">
+        Pausar
+      </button>
+      <button id="btn-reload" class="btn-tactical px-3 py-1.5 rounded-lg text-xs font-semibold bg-sky-500/20 text-sky-300 border border-sky-400/50">
+        Recarregar
+      </button>
+      <button id="btn-reset-cam" class="btn-tactical px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-800/70 text-slate-300 border border-slate-600/40">
+        Reset Câmara
+      </button>
+    </div>
+    <div class="text-center mt-1 text-[10px] text-slate-400 mono">
+      Arraste para orbitar • Scroll para zoom • Clique num drone no HUD ou 3D para travar alvo
+    </div>
+  </footer>
+
+  <script>
+    /**
+     * C-UAS Defence System — Simulador 3D Interativo
+     * Arquitetura modular em arquivo único:
+     * 1. Estado global & telemetria
+     * 2. Inicialização Three.js (cena, iluminação, terreno/oceano, grelha topográfica)
+     * 3. Construtores de entidades 3D (Torre C-UAS + laser, Radar, Edifício, Veículo Móvel, Porta-Aviões, Drone Inimigo)
+     * 4. Gerenciamento de cenários (border, mobile, naval, inspection)
+     * 5. Balística, traçadores, explosões, fumaça e partículas
+     * 6. Projeção HUD 2D para caixas de rastreamento e seleção manual por clique
+     * 7. Controles orbitais de câmara (mouse + touch) e loop principal
+     */
+
+    (function () {
+      'use strict';
+
+      // --- 1. ESTADO GLOBAL ---
+      const state = {
+        scenario: 'border',
+        paused: false,
+        autoFire: true,
+        laserEnabled: true,
+        ammo: 1000,
+        maxAmmo: 1000,
+        intercepts: 0,
+        lockedDroneId: null,
+        time: 0
+      };
+
+      const SCENARIO_META = {
+        border: {
+          code: 'C-UAS DEFENCE SYSTEM',
+          title: 'BORDER PROTECTION',
+          range: '4.2 km',
+          camPos: new THREE.Vector3(0, 26, 56),
+          camTarget: new THREE.Vector3(0, 4, -4),
+          isOcean: false
+        },
+        mobile: {
+          code: 'TACTICAL CONVOY',
+          title: 'MOBILE FORCES',
+          range: '3.6 km',
+          camPos: new THREE.Vector3(-22, 18, 38),
+          camTarget: new THREE.Vector3(0, 3, -2),
+          isOcean: false
+        },
+        naval: {
+          code: 'MARITIME SHIELD',
+          title: 'NAVAL FLEETS',
+          range: '5.0 km',
+          camPos: new THREE.Vector3(28, 24, 42),
+          camTarget: new THREE.Vector3(-4, 2, -2),
+          isOcean: true
+        },
+        inspection: {
+          code: 'OPTICAL / LASER DESIGNATOR',
+          title: 'TURRET INSPECTION',
+          range: '1.8 km',
+          camPos: new THREE.Vector3(8.5, 4.8, 9.5),
+          camTarget: new THREE.Vector3(0, 3.2, 0),
+          isOcean: false
+        }
+      };
+
+      // --- 2. REFERÊNCIAS DOM ---
+      const canvasWrap = document.getElementById('canvas-wrap');
+      const hudLayer = document.getElementById('hud-layer');
+      const reticleOverlay = document.getElementById('reticle-overlay');
+      const toastEl = document.getElementById('toast-msg');
+
+      function showToast(text) {
+        toastEl.textContent = text;
+        toastEl.classList.remove('opacity-0');
+        toastEl.classList.add('opacity-100');
+        clearTimeout(showToast._timer);
+        showToast._timer = setTimeout(() => {
+          toastEl.classList.remove('opacity-100');
+          toastEl.classList.add('opacity-0');
+        }, 1800);
+      }
+
+      // --- 3. CENA THREE.JS ---
+      const scene = new THREE.Scene();
+      scene.background = new THREE.Color(0x0b1018);
+      scene.fog = new THREE.FogExp2(0x0b1018, 0.0065);
+
+      const camera = new THREE.PerspectiveCamera(48, window.innerWidth / window.innerHeight, 0.2, 450);
+      const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      canvasWrap.appendChild(renderer.domElement);
+
+      // Iluminação tática dramática
+      const ambientLight = new THREE.AmbientLight(0x6b8299, 1.15);
+      scene.add(ambientLight);
+
+      const dirLight = new THREE.DirectionalLight(0xdbeafe, 1.8);
+      dirLight.position.set(35, 55, 30);
+      dirLight.castShadow = true;
+      dirLight.shadow.mapSize.set(1024, 1024);
+      scene.add(dirLight);
+
+      const rimLight = new THREE.DirectionalLight(0x22c55e, 0.55);
+      rimLight.position.set(-40, 20, -30);
+      scene.add(rimLight);
+
+      // Grupos dinâmicos
+      const scenarioGroup = new THREE.Group();
+      const entitiesGroup = new THREE.Group();
+      const fxGroup = new THREE.Group();
+      scene.add(scenarioGroup, entitiesGroup, fxGroup);
+
+      // Coleções de simulação
+      let turrets = [];
+      let drones = [];
+      let tracers = [];
+      let particles = [];
+      let radarDish = null;
+      let nextDroneId = 1;
+
+      // --- 4. TERRENO / OCEANO & GRELHA TOPOGRÁFICA ---
+      function buildTerrain(isOcean) {
+        const geo = new THREE.PlaneGeometry(240, 240, 72, 72);
+        geo.rotateX(-Math.PI / 2);
+        const pos = geo.attributes.position;
+
+        for (let i = 0; i < pos.count; i++) {
+          const x = pos.getX(i);
+          const z = pos.getZ(i);
+          const distFromCenter = Math.hypot(x, z);
+
+          if (isOcean) {
+            const wave = Math.sin(x * 0.12) * 0.35 + Math.cos(z * 0.14) * 0.35;
+            pos.setY(i, wave);
+          } else {
+            // Montanhas ao fundo, planalto tático no centro
+            const ridge = Math.max(0, (distFromCenter - 26) * 0.14);
+            const noise =
+              Math.sin(x * 0.06) * Math.cos(z * 0.06) * 4.5 +
+              Math.sin(x * 0.15 + z * 0.1) * 1.4;
+            const y = ridge * (0.65 + 0.35 * Math.sin(x * 0.08)) + (distFromCenter > 16 ? noise * 0.45 : 0);
+            pos.setY(i, y);
+          }
+        }
+        geo.computeVertexNormals();
+
+        const mat = new THREE.MeshStandardMaterial({
+          color: isOcean ? 0x102236 : 0x1c2533,
+          roughness: isOcean ? 0.35 : 0.88,
+          metalness: isOcean ? 0.45 : 0.15
+        });
+
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.receiveShadow = true;
+        scenarioGroup.add(mesh);
+
+        // Grelha topográfica sobreposta
+        const grid = new THREE.GridHelper(220, 44, isOcean ? 0x2dd4bf : 0x38bdf8, 0x1e293b);
+        grid.position.y = isOcean ? 0.25 : 0.15;
+        grid.material.opacity = 0.26;
+        grid.material.transparent = true;
+        scenarioGroup.add(grid);
+      }
+
+      // --- 5. CONSTRUTOR DA TORRE C-UAS + LASER ---
+      function createCuasTurret(scale = 1, withLaser = true) {
+        const root = new THREE.Group();
+        root.scale.setScalar(scale);
+
+        const darkMetal = new THREE.MeshStandardMaterial({
+          color: 0x26303d,
+          metalness: 0.72,
+          roughness: 0.32
+        });
+        const accentMat = new THREE.MeshStandardMaterial({
+          color: 0x3b4d44,
+          metalness: 0.5,
+          roughness: 0.5
+        });
+
+        // Base fixa
+        const base = new THREE.Mesh(new THREE.CylinderGeometry(1.35, 1.65, 1.4, 8), darkMetal);
+        base.position.y = 0.7;
+        base.castShadow = true;
+        root.add(base);
+
+        // Anel verde tático no chão
+        const ringGeo = new THREE.RingGeometry(1.9, 2.15, 32);
+        ringGeo.rotateX(-Math.PI / 2);
+        const ringMat = new THREE.MeshBasicMaterial({
+          color: 0x22c55e,
+          side: THREE.DoubleSide,
+          transparent: true,
+          opacity: 0.65
+        });
+        const ring = new THREE.Mesh(ringGeo, ringMat);
+        ring.position.y = 0.18;
+        root.add(ring);
+
+        // Cabeça giratória (Azimute)
+        const yawGroup = new THREE.Group();
+        yawGroup.position.y = 1.5;
+        root.add(yawGroup);
+
+        const housing = new THREE.Mesh(new THREE.BoxGeometry(2.1, 1.35, 2.0), darkMetal);
+        housing.position.y = 0.65;
+        housing.castShadow = true;
+        yawGroup.add(housing);
+
+        // Módulo óptico / designador lateral
+        const sensorPod = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.85, 1.25), accentMat);
+        sensorPod.position.set(-1.35, 0.9, 0.25);
+        yawGroup.add(sensorPod);
+
+        const lens = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.24, 0.24, 0.25, 16),
+          new THREE.MeshBasicMaterial({ color: 0x4ade80 })
+        );
+        lens.rotation.x = Math.PI / 2;
+        lens.position.set(-1.35, 0.9, 0.9);
+        yawGroup.add(lens);
+
+        // Elevação (Pitch)
+        const pitchGroup = new THREE.Group();
+        pitchGroup.position.set(0, 1.05, 0.4);
+        yawGroup.add(pitchGroup);
+
+        const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.22, 4.8, 12), darkMetal);
+        barrel.rotation.x = Math.PI / 2;
+        barrel.position.set(0, 0, 2.3);
+        barrel.castShadow = true;
+        pitchGroup.add(barrel);
+
+        const muzzle = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.45, 12), accentMat);
+        muzzle.rotation.x = Math.PI / 2;
+        muzzle.position.set(0, 0, 4.75);
+        pitchGroup.add(muzzle);
+
+        // Feixe laser verde de designação
+        const laserGeo = new THREE.CylinderGeometry(0.035, 0.09, 1, 8, 1, true);
+        laserGeo.translate(0, 0.5, 0);
+        laserGeo.rotateX(Math.PI / 2);
+        const laserMat = new THREE.MeshBasicMaterial({
+          color: 0x22c55e,
+          transparent: true,
+          opacity: 0.42,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          side: THREE.DoubleSide
+        });
+        const laserBeam = new THREE.Mesh(laserGeo, laserMat);
+        laserBeam.position.set(-1.35, 0.9, 0.95);
+        laserBeam.visible = withLaser && state.laserEnabled;
+        yawGroup.add(laserBeam);
+
+        const muzzleWorldRef = new THREE.Object3D();
+        muzzleWorldRef.position.set(0, 0, 4.95);
+        pitchGroup.add(muzzleWorldRef);
+
+        return {
+          root,
+          yawGroup,
+          pitchGroup,
+          laserBeam,
+          muzzleWorldRef,
+          cooldown: Math.random() * 0.4
+        };
+      }
+
+      // --- 6. CONSTRUTOR DE DRONE INIMIGO ---
+      function spawnDrone(customPos = null) {
+        const group = new THREE.Group();
+        const bodyMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.4, roughness: 0.5 });
+        const wingMat = new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.3, roughness: 0.6 });
+
+        const fuselage = new THREE.Mesh(new THREE.ConeGeometry(0.45, 2.4, 6), bodyMat);
+        fuselage.rotation.x = Math.PI / 2;
+        group.add(fuselage);
+
+        const wings = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.12, 0.8), wingMat);
+        wings.position.z = -0.2;
+        group.add(wings);
+
+        const tail = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.1, 0.45), wingMat);
+        tail.position.z = -1.05;
+        group.add(tail);
+
+        const angle = (Math.random() - 0.5) * Math.PI * 1.15;
+        const radius = 44 + Math.random() * 24;
+        const pos = customPos || new THREE.Vector3(
+          Math.sin(angle) * radius,
+          11 + Math.random() * 14,
+          -Math.cos(angle) * radius * 0.85
+        );
+        group.position.copy(pos);
+
+        entitiesGroup.add(group);
+
+        const targetCenter = new THREE.Vector3(
+          (Math.random() - 0.5) * 18,
+          1.5,
+          (Math.random() - 0.5) * 14
+        );
+
+        drones.push({
+          id: nextDroneId++,
+          mesh: group,
+          hp: 45,
+          speed: 5.2 + Math.random() * 3.1,
+          targetCenter,
+          phase: Math.random() * Math.PI * 2
+        });
+      }
+
+      function spawnWave(count = 5) {
+        for (let i = 0; i < count; i++) {
+          spawnDrone();
+        }
+        showToast(`Onda de ${count} drones detectada`);
+      }
+
+      // --- 7. CONSTRUÇÃO DOS 4 CENÁRIOS ---
+      function clearSimulation() {
+        while (scenarioGroup.children.length) scenarioGroup.remove(scenarioGroup.children[0]);
+        while (entitiesGroup.children.length) entitiesGroup.remove(entitiesGroup.children[0]);
+        while (fxGroup.children.length) fxGroup.remove(fxGroup.children[0]);
+        turrets = [];
+        drones = [];
+        tracers = [];
+        particles = [];
+        radarDish = null;
+        state.lockedDroneId = null;
+      }
+
+      function loadScenario(key) {
+        state.scenario = key;
+        const meta = SCENARIO_META[key];
+        clearSimulation();
+
+        document.getElementById('scenario-code').textContent = meta.code;
+        document.getElementById('scenario-title').textContent = meta.title;
+        document.getElementById('tel-range').textContent = meta.range;
+
+        document.querySelectorAll('.scenario-btn').forEach((btn) => {
+          const active = btn.dataset.scenario === key;
+          btn.className = active
+            ? 'scenario-btn btn-tactical px-2.5 py-1.5 text-[11px] font-semibold rounded glass-panel text-emerald-300 border-emerald-400/70'
+            : 'scenario-btn btn-tactical px-2.5 py-1.5 text-[11px] font-semibold rounded glass-panel text-slate-300 hover:text-white';
+        });
+
+        reticleOverlay.classList.toggle('hidden', key !== 'inspection');
+        reticleOverlay.classList.toggle('flex', key === 'inspection');
+
+        buildTerrain(meta.isOcean);
+
+        if (key === 'border') {
+          // Edifício de comando
+          const bldg = new THREE.Mesh(
+            new THREE.BoxGeometry(10, 4.2, 6),
+            new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.7 })
+          );
+          bldg.position.set(-14, 2.1, -2);
+          bldg.castShadow = true;
+          scenarioGroup.add(bldg);
+
+          // Torre de radar
+          const tower = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.6, 1.4, 11, 4),
+            new THREE.MeshStandardMaterial({ color: 0x64748b, wireframe: false })
+          );
+          tower.position.set(-22, 5.5, -4);
+          scenarioGroup.add(tower);
+
+          radarDish = new THREE.Mesh(
+            new THREE.BoxGeometry(5.5, 1.2, 0.7),
+            new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.4 })
+          );
+          radarDish.position.set(-22, 11.4, -4);
+          scenarioGroup.add(radarDish);
+
+          // Rota pontilhada de defesa
+          const routePts = [
+            new THREE.Vector3(-18, 0.4, 8),
+            new THREE.Vector3(-7, 0.4, 7),
+            new THREE.Vector3(5, 0.4, 6),
+            new THREE.Vector3(17, 0.4, 4)
+          ];
+          const routeGeo = new THREE.BufferGeometry().setFromPoints(routePts);
+          const routeLine = new THREE.Line(
+            routeGeo,
+            new THREE.LineDashedMaterial({ color: 0x38bdf8, dashSize: 1.5, gapSize: 1 })
+          );
+          routeLine.computeLineDistances();
+          scenarioGroup.add(routeLine);
+
+          // Múltiplas torres C-UAS
+          const positions = [
+            new THREE.Vector3(-10, 0, 7),
+            new THREE.Vector3(2, 0, 6.5),
+            new THREE.Vector3(14, 0, 4.5)
+          ];
+          positions.forEach((p) => {
+            const t = createCuasTurret(1.0, true);
+            t.root.position.copy(p);
+            entitiesGroup.add(t.root);
+            turrets.push(t);
+          });
+
+          spawnWave(6);
+        } else if (key === 'mobile') {
+          // Veículo tático móvel (MRAP / APC)
+          const hull = new THREE.Mesh(
+            new THREE.BoxGeometry(4.4, 2.0, 8.2),
+            new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.5, roughness: 0.5 })
+          );
+          hull.position.set(0, 1.7, 0);
+          hull.castShadow = true;
+          scenarioGroup.add(hull);
+
+          const wheelGeo = new THREE.CylinderGeometry(0.95, 0.95, 0.8, 12);
+          wheelGeo.rotateZ(Math.PI / 2);
+          const wheelMat = new THREE.MeshStandardMaterial({ color: 0x0f172a });
+          [[-2.3, 0.95, -2.6], [2.3, 0.95, -2.6], [-2.3, 0.95, 2.6], [2.3, 0.95, 2.6]].forEach((wp) => {
+            const w = new THREE.Mesh(wheelGeo, wheelMat);
+            w.position.set(...wp);
+            scenarioGroup.add(w);
+          });
+
+          const t = createCuasTurret(0.85, true);
+          t.root.position.set(0, 2.6, 0.4);
+          entitiesGroup.add(t.root);
+          turrets.push(t);
+
+          spawnWave(5);
+        } else if (key === 'naval') {
+          // Porta-aviões estilizado
+          const carrier = new THREE.Group();
+          const deck = new THREE.Mesh(
+            new THREE.BoxGeometry(12, 2.4, 38),
+            new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.4, roughness: 0.7 })
+          );
+          deck.position.y = 1.2;
+          carrier.add(deck);
+
+          const island = new THREE.Mesh(
+            new THREE.BoxGeometry(2.8, 5.2, 8.5),
+            new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.5 })
+          );
+          island.position.set(-3.8, 4.2, -3);
+          carrier.add(island);
+
+          // Faixa de pouso
+          const stripe = new THREE.Mesh(
+            new THREE.PlaneGeometry(0.5, 32),
+            new THREE.MeshBasicMaterial({ color: 0xe2e8f0, side: THREE.DoubleSide })
+          );
+          stripe.rotation.x = -Math.PI / 2;
+          stripe.position.set(2.2, 2.44, 0);
+          carrier.add(stripe);
+
+          carrier.position.set(-4, 0, 0);
+          scenarioGroup.add(carrier);
+
+          // Torres CIWS / C-UAS no convés
+          [
+            new THREE.Vector3(-4, 2.4, 14),
+            new THREE.Vector3(-1.5, 2.4, -13),
+            new THREE.Vector3(-7.5, 2.4, 4)
+          ].forEach((p) => {
+            const t = createCuasTurret(0.82, true);
+            t.root.position.copy(p);
+            entitiesGroup.add(t.root);
+            turrets.push(t);
+          });
+
+          spawnWave(6);
+        } else if (key === 'inspection') {
+          // Visão aproximada da torre C-UAS
+          const t = createCuasTurret(1.55, true);
+          t.root.position.set(0, 0, 0);
+          entitiesGroup.add(t.root);
+          turrets.push(t);
+
+          spawnDrone(new THREE.Vector3(0, 14, -36));
+          spawnDrone(new THREE.Vector3(18, 12, -32));
+        }
+
+        resetCamera();
+      }
+
+      // --- 8. BALÍSTICA, TRAÇADORES & EXPLOSÕES ---
+      const tmpPos = new THREE.Vector3();
+      const tmpDir = new THREE.Vector3();
+
+      function fireTurretAt(turret, drone) {
+        if (state.ammo <= 0) return;
+        state.ammo = Math.max(0, state.ammo - 1);
+
+        turret.muzzleWorldRef.getWorldPosition(tmpPos);
+        const targetPos = drone.mesh.position.clone();
+        tmpDir.subVectors(targetPos, tmpPos).normalize();
+
+        // Pequena dispersão balística
+        tmpDir.x += (Math.random() - 0.5) * 0.025;
+        tmpDir.y += (Math.random() - 0.5) * 0.025;
+        tmpDir.z += (Math.random() - 0.5) * 0.025;
+        tmpDir.normalize();
+
+        const tracerGeo = new THREE.CylinderGeometry(0.06, 0.06, 3.8, 6);
+        tracerGeo.rotateX(Math.PI / 2);
+        const tracerMat = new THREE.MeshBasicMaterial({ color: 0xfbbf24 });
+        const tracer = new THREE.Mesh(tracerGeo, tracerMat);
+        tracer.position.copy(tmpPos);
+        tracer.lookAt(tmpPos.clone().add(tmpDir));
+        fxGroup.add(tracer);
+
+        tracers.push({
+          mesh: tracer,
+          vel: tmpDir.clone().multiplyScalar(115),
+          life: 0.75,
+          targetId: drone.id
+        });
+
+        // Flash no cano
+        spawnExplosion(tmpPos, 0xfde047, 3, 0.14);
+      }
+
+      function spawnExplosion(pos, colorHex = 0xf97316, count = 18, scale = 1.0) {
+        for (let i = 0; i < count; i++) {
+          const isSmoke = i > count * 0.65;
+          const mat = new THREE.MeshBasicMaterial({
+            color: isSmoke ? 0x94a3b8 : colorHex,
+            transparent: true,
+            opacity: isSmoke ? 0.55 : 0.95
+          });
+          const p = new THREE.Mesh(new THREE.DodecahedronGeometry(0.35 * scale, 0), mat);
+          p.position.copy(pos);
+          fxGroup.add(p);
+
+          particles.push({
+            mesh: p,
+            vel: new THREE.Vector3(
+              (Math.random() - 0.5) * 14 * scale,
+              (Math.random() * 0.8 + 0.1) * 10 * scale,
+              (Math.random() - 0.5) * 14 * scale
+            ),
+            life: (isSmoke ? 1.1 : 0.55) + Math.random() * 0.35,
+            maxLife: 1.2,
+            isSmoke
+          });
+        }
+      }
+
+      function fireSalvo() {
+        if (drones.length === 0) {
+          showToast('Sem alvos no radar');
+          return;
+        }
+        turrets.forEach((t, idx) => {
+          const target = drones[idx % drones.length];
+          for (let s = 0; s < 3; s++) fireTurretAt(t, target);
+        });
+        showToast('Salva disparada!');
+      }
+
+      // --- 9. CONTROLES ORBITAIS DE CÂMERA (MOUSE + TOUCH) ---
+      const orbit = {
+        dragging: false,
+        lastX: 0,
+        lastY: 0,
+        spherical: new THREE.Spherical(),
+        target: new THREE.Vector3()
+      };
+
+      function resetCamera() {
+        const meta = SCENARIO_META[state.scenario];
+        orbit.target.copy(meta.camTarget);
+        const offset = meta.camPos.clone().sub(meta.camTarget);
+        orbit.spherical.setFromVector3(offset);
+        applyCameraOrbit();
+      }
+
+      function applyCameraOrbit() {
+        orbit.spherical.phi = Math.max(0.18, Math.min(Math.PI * 0.48, orbit.spherical.phi));
+        orbit.spherical.radius = Math.max(5.5, Math.min(130, orbit.spherical.radius));
+        const pos = new THREE.Vector3().setFromSpherical(orbit.spherical).add(orbit.target);
+        camera.position.copy(pos);
+        camera.lookAt(orbit.target);
+      }
+
+      renderer.domElement.addEventListener('pointerdown', (e) => {
+        orbit.dragging = true;
+        orbit.lastX = e.clientX;
+        orbit.lastY = e.clientY;
+      });
+
+      window.addEventListener('pointermove', (e) => {
+        if (!orbit.dragging) return;
+        const dx = e.clientX - orbit.lastX;
+        const dy = e.clientY - orbit.lastY;
+        orbit.lastX = e.clientX;
+        orbit.lastY = e.clientY;
+        orbit.spherical.theta -= dx * 0.0065;
+        orbit.spherical.phi -= dy * 0.0065;
+        applyCameraOrbit();
+      });
+
+      window.addEventListener('pointerup', () => {
+        orbit.dragging = false;
+      });
+
+      renderer.domElement.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        orbit.spherical.radius += e.deltaY * 0.03;
+        applyCameraOrbit();
+      }, { passive: false });
+
+      // --- 10. ATUALIZAÇÃO HUD 2D ---
+      function updateHudBoxes() {
+        const w = window.innerWidth;
+        const h = window.innerHeight;
+        const frag = document.createDocumentFragment();
+
+        for (const d of drones) {
+          const proj = d.mesh.position.clone().project(camera);
+          if (proj.z > 1) continue;
+
+          const x = (proj.x * 0.5 + 0.5) * w;
+          const y = (-proj.y * 0.5 + 0.5) * h;
+          if (x < -80 || x > w + 80 || y < -80 || y > h + 80) continue;
+
+          const isLocked = d.id === state.lockedDroneId;
+          const color = isLocked ? '#ef4444' : d.hp < 25 ? '#f59e0b' : '#22c55e';
+
+          const box = document.createElement('div');
+          box.className = 'track-box';
+          box.style.left = `${x}px`;
+          box.style.top = `${y}px`;
+          box.style.width = isLocked ? '74px' : '58px';
+          box.style.height = isLocked ? '54px' : '42px';
+          box.style.color = color;
+
+          box.innerHTML = `
+            <span class="track-corner tl"></span>
+            <span class="track-corner tr"></span>
+            <span class="track-corner bl"></span>
+            <span class="track-corner br"></span>
+            <div class="track-tag">${isLocked ? 'LOCK' : 'UAS'}-${d.id}</div>
+          `;
+
+          box.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            state.lockedDroneId = d.id;
+            showToast(`Alvo UAS-${d.id} travado`);
+          });
+
+          frag.appendChild(box);
+        }
+
+        hudLayer.innerHTML = '';
+        hudLayer.appendChild(frag);
+      }
+
+      // --- 11. LOOP PRINCIPAL ---
+      let lastTime = performance.now();
+
+      function animate(now) {
+        requestAnimationFrame(animate);
+        const dt = Math.min(0.05, (now - lastTime) / 1000);
+        lastTime = now;
+
+        if (!state.paused) {
+          state.time += dt;
+
+          if (radarDish) radarDish.rotation.y += dt * 1.4;
+
+          // Mover drones
+          for (let i = drones.length - 1; i >= 0; i--) {
+            const d = drones[i];
+            const toTarget = d.targetCenter.clone().sub(d.mesh.position);
+            toTarget.y = 0;
+            const dist = toTarget.length();
+            if (dist < 6) {
+              d.targetCenter.set(
+                (Math.random() - 0.5) * 24,
+                2,
+                (Math.random() - 0.5) * 18
+              );
+            } else {
+              toTarget.normalize();
+              d.mesh.position.addScaledVector(toTarget, d.speed * dt);
+              d.mesh.position.y += Math.sin(state.time * 2.2 + d.phase) * dt * 1.8;
+              d.mesh.lookAt(d.mesh.position.clone().add(toTarget));
+            }
+          }
+
+          // Reabastecimento automático suave se vazio
+          if (drones.length < 2 && state.scenario !== 'inspection') {
+            spawnWave(4);
+          }
+
+          // Mirar torres e disparar
+          const lockedDrone = drones.find((d) => d.id === state.lockedDroneId) || drones[0] || null;
+          if (lockedDrone) state.lockedDroneId = lockedDrone.id;
+
+          for (const t of turrets) {
+            t.laserBeam.visible = state.laserEnabled;
+
+            if (lockedDrone) {
+              const tPos = t.yawGroup.getWorldPosition(new THREE.Vector3());
+              const dPos = lockedDrone.mesh.position;
+              const dx = dPos.x - tPos.x;
+              const dz = dPos.z - tPos.z;
+              const dy = dPos.y - (tPos.y + 1.0);
+
+              const desiredYaw = Math.atan2(dx, dz);
+              t.yawGroup.rotation.y = desiredYaw;
+
+              const horizDist = Math.max(0.1, Math.hypot(dx, dz));
+              t.pitchGroup.rotation.x = -Math.atan2(dy, horizDist);
+
+              // Ajustar comprimento do feixe laser
+              const beamDist = Math.min(85, dPos.distanceTo(tPos));
+              t.laserBeam.scale.set(1, 1, beamDist);
+
+              t.cooldown -= dt;
+              if (state.autoFire && t.cooldown <= 0 && state.ammo > 0) {
+                t.cooldown = state.scenario === 'inspection' ? 0.28 : 0.16;
+                fireTurretAt(t, lockedDrone);
+              }
+            } else {
+              t.yawGroup.rotation.y += dt * 0.5;
+              t.pitchGroup.rotation.x = -0.15;
+              t.laserBeam.scale.set(1, 1, 28);
+            }
+          }
+
+          // Atualizar traçadores e colisões
+          for (let i = tracers.length - 1; i >= 0; i--) {
+            const tr = tracers[i];
+            tr.life -= dt;
+            tr.mesh.position.addScaledVector(tr.vel, dt);
+
+            let hit = false;
+            for (let j = drones.length - 1; j >= 0; j--) {
+              const d = drones[j];
+              if (d.mesh.position.distanceTo(tr.mesh.position) < 2.6) {
+                d.hp -= 18;
+                spawnExplosion(tr.mesh.position, 0xfbbf24, 5, 0.55);
+                hit = true;
+                if (d.hp <= 0) {
+                  spawnExplosion(d.mesh.position, 0xf97316, 26, 1.35);
+                  entitiesGroup.remove(d.mesh);
+                  drones.splice(j, 1);
+                  state.intercepts += 1;
+                  if (state.lockedDroneId === d.id) state.lockedDroneId = null;
+                }
+                break;
+              }
+            }
+
+            if (hit || tr.life <= 0) {
+              fxGroup.remove(tr.mesh);
+              tracers.splice(i, 1);
+            }
+          }
+
+          // Atualizar partículas
+          for (let i = particles.length - 1; i >= 0; i--) {
+            const p = particles[i];
+            p.life -= dt;
+            p.mesh.position.addScaledVector(p.vel, dt);
+            if (!p.isSmoke) p.vel.y -= 18 * dt;
+            p.mesh.material.opacity = Math.max(0, p.life / p.maxLife);
+            if (p.life <= 0) {
+              fxGroup.remove(p.mesh);
+              particles.splice(i, 1);
+            }
+          }
+        }
+
+        // Telemetria
+        document.getElementById('tel-targets').textContent = String(drones.length);
+        document.getElementById('tel-kills').textContent = String(state.intercepts);
+        document.getElementById('tel-ammo').textContent = `${Math.round((state.ammo / state.maxAmmo) * 100)}%`;
+        document.getElementById('tel-mode').textContent = state.autoFire ? 'AUTO' : 'MANUAL';
+
+        updateHudBoxes();
+        renderer.render(scene, camera);
+      }
+
+      // --- 12. EVENTOS DE UI ---
+      document.querySelectorAll('.scenario-btn').forEach((btn) => {
+        btn.addEventListener('click', () => loadScenario(btn.dataset.scenario));
+      });
+
+      document.getElementById('btn-auto-mode').addEventListener('click', (e) => {
+        state.autoFire = !state.autoFire;
+        e.target.textContent = `Auto-Fogo: ${state.autoFire ? 'ON' : 'OFF'}`;
+        showToast(state.autoFire ? 'Auto-Fogo ativado' : 'Modo Manual ativo');
+      });
+
+      document.getElementById('btn-salvo').addEventListener('click', fireSalvo);
+      document.getElementById('btn-wave').addEventListener('click', () => spawnWave(5));
+
+      document.getElementById('btn-laser').addEventListener('click', (e) => {
+        state.laserEnabled = !state.laserEnabled;
+        e.target.textContent = `Laser: ${state.laserEnabled ? 'ON' : 'OFF'}`;
+        showToast(state.laserEnabled ? 'Laser de designação ON' : 'Laser desligado');
+      });
+
+      document.getElementById('btn-pause').addEventListener('click', (e) => {
+        state.paused = !state.paused;
+        e.target.textContent = state.paused ? 'Retomar' : 'Pausar';
+        showToast(state.paused ? 'Simulação pausada' : 'Simulação retomada');
+      });
+
+      document.getElementById('btn-reload').addEventListener('click', () => {
+        state.ammo = state.maxAmmo;
+        showToast('Munição recarregada (100%)');
+      });
+
+      document.getElementById('btn-reset-cam').addEventListener('click', () => {
+        resetCamera();
+        showToast('Câmara reiniciada');
+      });
+
+      window.addEventListener('resize', () => {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+      });
+
+      // Inicialização
+      loadScenario('border');
+      requestAnimationFrame(animate);
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,619 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Simulador de Enxame de Drones &amp; Intercepção 3D</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      width: 100%; height: 100%; overflow: hidden;
+      background: #87b5dc;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      color: #f8fafc;
+      user-select: none;
+      touch-action: none;
+    }
+    #scene { position: fixed; inset: 0; width: 100%; height: 100%; display: block; z-index: 1; }
+
+    /* Cabeçalho superior minimalista */
+    #hud-top {
+      position: fixed; top: 12px; left: 12px; right: 12px;
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+      gap: 8px; pointer-events: none; z-index: 20;
+    }
+    .pill {
+      background: rgba(10, 18, 30, 0.74);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      padding: 6px 12px; border-radius: 999px;
+      font-size: 12px; font-weight: 600; color: #f1f5f9;
+      box-shadow: 0 8px 22px rgba(0, 0, 0, 0.22);
+    }
+    .pill strong { color: #38bdf8; }
+
+    /* Indicador de fase da sequência */
+    #phase-banner {
+      position: fixed; left: 50%; top: 56px; transform: translateX(-50%);
+      background: rgba(10, 18, 30, 0.65);
+      border: 1px solid rgba(125, 211, 252, 0.35);
+      padding: 4px 12px; border-radius: 999px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px; color: #bae6fd; pointer-events: none; z-index: 20;
+    }
+
+    /* Barra inferior de controlos */
+    #dock {
+      position: fixed; left: 50%; bottom: 12px; transform: translateX(-50%);
+      display: flex; flex-wrap: nowrap; align-items: center; gap: 5px;
+      max-width: 96vw; overflow-x: auto; scrollbar-width: none;
+      padding: 7px 9px; border-radius: 18px;
+      background: rgba(10, 18, 30, 0.84);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      z-index: 25;
+      box-shadow: 0 14px 34px rgba(0, 0, 0, 0.35);
+    }
+    #dock::-webkit-scrollbar { display: none; }
+    button, select {
+      appearance: none;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      background: rgba(255, 255, 255, 0.08);
+      color: #f8fafc;
+      padding: 7px 10px; border-radius: 11px;
+      font-size: 11.5px; font-weight: 600;
+      white-space: nowrap; cursor: pointer;
+      transition: transform 0.1s ease, background 0.15s ease, border-color 0.15s ease;
+    }
+    button:hover, select:hover { background: rgba(255, 255, 255, 0.16); }
+    button:active { transform: scale(0.95); }
+    button.active {
+      background: linear-gradient(135deg, #0284c7, #0369a1);
+      border-color: rgba(125, 211, 252, 0.85);
+    }
+    button.alert {
+      background: linear-gradient(135deg, #ea580c, #c2410c);
+      border-color: rgba(253, 186, 116, 0.85);
+    }
+    select option { background: #0f172a; color: #f8fafc; }
+    .sep { width: 1px; height: 22px; background: rgba(255, 255, 255, 0.15); flex: 0 0 auto; }
+
+    /* Fallback de erro WebGL/CDN */
+    #fallback {
+      display: none; position: fixed; inset: 0; z-index: 50;
+      align-items: center; justify-content: center; padding: 24px;
+      background: #0f172a; text-align: center;
+    }
+    #fallback.show { display: flex; }
+    .fallback-card {
+      max-width: 440px; padding: 24px; border-radius: 18px;
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.15);
+    }
+  </style>
+</head>
+<body>
+  <canvas id="scene"></canvas>
+
+  <div id="hud-top">
+    <div class="pill"><strong>C-UAS</strong> • Simulador de Enxame de Drones &amp; Intercepção 3D</div>
+    <div class="pill" id="telemetry-pill">ALVO 110m • ENXAME: 0/16 • CÉU LIMPO</div>
+  </div>
+
+  <div id="phase-banner">FASE 1 • PERSEGUIÇÃO &amp; ENXAME CURVO</div>
+
+  <div id="dock">
+    <select id="cam-select" title="Modo de câmara">
+      <option value="field">Câmara: Campo Aberto</option>
+      <option value="chase">Câmara: Seguir Caça</option>
+      <option value="target">Câmara: Alvo</option>
+      <option value="low">Câmara: Vista Baixa</option>
+    </select>
+    <div class="sep"></div>
+    <select id="weather-select" title="Cenário atmosférico">
+      <option value="clear">Cenário: Céu Limpo</option>
+      <option value="hazy">Cenário: Neblina</option>
+    </select>
+    <div class="sep"></div>
+    <button id="btn-launch">Lançar Enxame</button>
+    <button id="btn-lowpass">Mergulho/Passagem Baixa</button>
+    <button id="btn-auto" class="active">Auto-Demo: ON</button>
+    <button id="btn-audio">Som: OFF</button>
+  </div>
+
+  <div id="fallback">
+    <div class="fallback-card">
+      <h2 style="font-size:18px; margin-bottom:8px;">Simulação 3D indisponível</h2>
+      <p style="font-size:14px; opacity:0.85; line-height:1.5;">
+        Não foi possível inicializar o WebGL ou carregar o Three.js. Ative a aceleração por hardware ou utilize outro navegador.
+      </p>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const canvas = document.getElementById('scene');
+      const fallback = document.getElementById('fallback');
+      const telemetryPill = document.getElementById('telemetry-pill');
+      const phaseBanner = document.getElementById('phase-banner');
+
+      // Verificação segura de WebGL
+      let gl = null;
+      try {
+        gl = canvas.getContext('webgl2', { antialias: true }) || canvas.getContext('webgl', { antialias: true });
+      } catch (e) {}
+      if (!gl) {
+        fallback.classList.add('show');
+        return;
+      }
+
+      // Carregamento de Three.js com fallback de CDN
+      function loadThree(onReady) {
+        if (window.THREE) return onReady();
+        const urls = [
+          'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js',
+          'https://unpkg.com/three@0.160.0/build/three.min.js'
+        ];
+        let i = 0;
+        const next = () => {
+          if (i >= urls.length) {
+            fallback.classList.add('show');
+            return;
+          }
+          const s = document.createElement('script');
+          s.src = urls[i++];
+          s.onload = () => (window.THREE ? onReady() : next());
+          s.onerror = next;
+          document.head.appendChild(s);
+        };
+        next();
+      }
+
+      loadThree(function () {
+        const THREE = window.THREE;
+
+        // =====================================================================
+        // 1. RENDERER, CENA, ILUMINAÇÃO E TRANSIÇÃO DE CÉU
+        // =====================================================================
+        const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+        const clearSkyColor = new THREE.Color(0x7fb3dc);
+        const hazySkyColor = new THREE.Color(0xb8c4ce);
+        const currentSkyColor = clearSkyColor.clone();
+
+        const scene = new THREE.Scene();
+        scene.background = currentSkyColor.clone();
+        scene.fog = new THREE.FogExp2(0x7fb3dc, 0.0024);
+
+        const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.2, 460);
+
+        const ambient = new THREE.AmbientLight(0xeef6ff, 1.05);
+        scene.add(ambient);
+
+        const sun = new THREE.DirectionalLight(0xfffbeb, 1.85);
+        sun.position.set(55, 85, 45);
+        sun.castShadow = true;
+        sun.shadow.mapSize.set(1024, 1024);
+        scene.add(sun);
+
+        // Campo aberto de relva com variação procedural suave
+        function createGrassTexture() {
+          const c = document.createElement('canvas');
+          c.width = 512;
+          c.height = 512;
+          const ctx = c.getContext('2d');
+          ctx.fillStyle = '#6f8454';
+          ctx.fillRect(0, 0, 512, 512);
+          for (let i = 0; i < 4200; i++) {
+            const x = (i * 73) % 512;
+            const y = (i * 137) % 512;
+            ctx.fillStyle = (i % 3 === 0) ? 'rgba(130, 152, 92, 0.35)' : 'rgba(72, 92, 53, 0.32)';
+            ctx.fillRect(x, y, 2, 5);
+          }
+          const tex = new THREE.CanvasTexture(c);
+          tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+          tex.repeat.set(36, 36);
+          tex.colorSpace = THREE.SRGBColorSpace;
+          return tex;
+        }
+
+        const field = new THREE.Mesh(
+          new THREE.PlaneGeometry(620, 620),
+          new THREE.MeshStandardMaterial({ map: createGrassTexture(), roughness: 0.96, metalness: 0.01 })
+        );
+        field.rotation.x = -Math.PI / 2;
+        field.receiveShadow = true;
+        scene.add(field);
+
+        // Sensor/câmara fixa no solo em primeiro plano
+        const groundCam = new THREE.Group();
+        groundCam.position.set(-1.5, 0, 32);
+        scene.add(groundCam);
+        const podMat = new THREE.MeshStandardMaterial({ color: 0x18202c, roughness: 0.55, metalness: 0.5 });
+        const podBase = new THREE.Mesh(new THREE.BoxGeometry(1.9, 1.35, 2.2), podMat);
+        podBase.position.y = 0.68;
+        groundCam.add(podBase);
+
+        // Linha de árvores distantes e edifícios de campus/apartamentos
+        const horizon = new THREE.Group();
+        horizon.position.set(0, 0, -175);
+        scene.add(horizon);
+
+        const treeTrunkMat = new THREE.MeshStandardMaterial({ color: 0x4a3b2c, roughness: 0.95 });
+        const treeCanopyMat = new THREE.MeshStandardMaterial({ color: 0x3b5938, roughness: 0.92 });
+        const treeGeo = new THREE.ConeGeometry(4.6, 15, 7);
+        const treeCount = 46;
+        const treeInst = new THREE.InstancedMesh(treeGeo, treeCanopyMat, treeCount);
+        const dummy = new THREE.Object3D();
+        for (let i = 0; i < treeCount; i++) {
+          const x = (i - treeCount * 0.5) * 9.5;
+          const z = ((i * 19) % 16) - 8;
+          const s = 0.78 + (i % 4) * 0.18;
+          dummy.position.set(x, 7.2 * s, z);
+          dummy.scale.set(s, s, s);
+          dummy.updateMatrix();
+          treeInst.setMatrixAt(i, dummy.matrix);
+        }
+        horizon.add(treeInst);
+
+        const bldgMat = new THREE.MeshStandardMaterial({ color: 0x9fb0be, roughness: 0.85 });
+        const winMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.35, metalness: 0.4 });
+        const bldgSpecs = [
+          [-145, 22, -26, 26, 44, 14],
+          [-105, 16, -22, 22, 32, 12],
+          [115, 20, -24, 24, 40, 14],
+          [156, 27, -28, 30, 54, 16]
+        ];
+        bldgSpecs.forEach(([x, y, z, w, h, d]) => {
+          const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), bldgMat);
+          b.position.set(x, y, z);
+          horizon.add(b);
+          const strip = new THREE.Mesh(new THREE.BoxGeometry(w * 0.82, h * 0.68, d + 0.3), winMat);
+          strip.position.set(x, y + 1.5, z);
+          horizon.add(strip);
+        });
+
+        // =====================================================================
+        // 2. DRONES: INTERCEPTOR HEXACÓPTERO, ALVO ÁGIL E DRONE DE PASSAGEM BAIXA
+        // =====================================================================
+        function buildMultiRotor(scale, armCount, bodyHex, rotorHex) {
+          const g = new THREE.Group();
+          const bodyMat = new THREE.MeshStandardMaterial({ color: bodyHex, roughness: 0.42, metalness: 0.45 });
+          const armMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.6 });
+          const discMat = new THREE.MeshBasicMaterial({ color: rotorHex, transparent: true, opacity: 0.38, side: THREE.DoubleSide });
+
+          const core = new THREE.Mesh(new THREE.BoxGeometry(1.1 * scale, 0.48 * scale, 1.5 * scale), bodyMat);
+          core.castShadow = true;
+          g.add(core);
+
+          const rotors = [];
+          for (let i = 0; i < armCount; i++) {
+            const ang = (i / armCount) * Math.PI * 2 + Math.PI / armCount;
+            const len = 2.05 * scale;
+            const arm = new THREE.Mesh(new THREE.BoxGeometry(len, 0.11 * scale, 0.14 * scale), armMat);
+            arm.position.set(Math.cos(ang) * len * 0.5, 0.04 * scale, Math.sin(ang) * len * 0.5);
+            arm.rotation.y = -ang;
+            g.add(arm);
+
+            const disc = new THREE.Mesh(new THREE.RingGeometry(0.18 * scale, 0.66 * scale, 16), discMat);
+            disc.rotation.x = -Math.PI / 2;
+            disc.position.set(Math.cos(ang) * len, 0.18 * scale, Math.sin(ang) * len);
+            g.add(disc);
+            rotors.push(disc);
+          }
+          return { group: g, rotors };
+        }
+
+        const interceptor = buildMultiRotor(1.45, 6, 0x111827, 0x38bdf8);
+        scene.add(interceptor.group);
+
+        const targetDrone = buildMultiRotor(0.75, 4, 0xf8fafc, 0xf97316);
+        scene.add(targetDrone.group);
+
+        const lowPassDrone = buildMultiRotor(1.22, 6, 0x1e293b, 0xfacc15);
+        scene.add(lowPassDrone.group);
+
+        // =====================================================================
+        // 3. ENXAME DE MICRO-DRONES INTERCEPTORES (FORMAÇÃO CURVA)
+        // =====================================================================
+        const SWARM_COUNT = 16;
+        const swarm = [];
+        const microGeo = new THREE.ConeGeometry(0.24, 0.72, 6);
+        microGeo.rotateX(Math.PI / 2);
+        const microMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, emissive: 0x0ea5e9, emissiveIntensity: 0.45, roughness: 0.35 });
+        const trailGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0, -2.4)]);
+        const trailMat = new THREE.LineBasicMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.55 });
+
+        for (let i = 0; i < SWARM_COUNT; i++) {
+          const holder = new THREE.Group();
+          const mesh = new THREE.Mesh(microGeo, microMat);
+          const trail = new THREE.Line(trailGeo, trailMat);
+          holder.add(mesh, trail);
+          holder.visible = false;
+          scene.add(holder);
+          swarm.push({ holder, active: false, age: 0, delay: i * 0.14, curveOffset: (i - SWARM_COUNT * 0.5) * 0.45 });
+        }
+
+        // =====================================================================
+        // 4. ÁUDIO SINTETIZADO (WEB AUDIO API)
+        // =====================================================================
+        let audioOn = false;
+        let audioCtx = null;
+        let rotorOsc = null, rotorGain = null;
+
+        function ensureAudio() {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          if (!AC) return null;
+          if (!audioCtx) {
+            audioCtx = new AC();
+            rotorOsc = audioCtx.createOscillator();
+            rotorOsc.type = 'sawtooth';
+            rotorOsc.frequency.value = 145;
+            const filter = audioCtx.createBiquadFilter();
+            filter.type = 'bandpass';
+            filter.frequency.value = 390;
+            rotorGain = audioCtx.createGain();
+            rotorGain.gain.value = 0.0001;
+            rotorOsc.connect(filter);
+            filter.connect(rotorGain);
+            rotorGain.connect(audioCtx.destination);
+            rotorOsc.start();
+          }
+          if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+          return audioCtx;
+        }
+
+        function playLaunchWhoosh() {
+          if (!audioOn) return;
+          const ctx = ensureAudio();
+          if (!ctx) return;
+          const o = ctx.createOscillator();
+          const g = ctx.createGain();
+          o.type = 'triangle';
+          const now = ctx.currentTime;
+          o.frequency.setValueAtTime(240, now);
+          o.frequency.exponentialRampToValueAtTime(880, now + 0.28);
+          g.gain.setValueAtTime(0.08, now);
+          g.gain.exponentialRampToValueAtTime(0.0001, now + 0.32);
+          o.connect(g); g.connect(ctx.destination);
+          o.start(now); o.stop(now + 0.34);
+        }
+
+        // =====================================================================
+        // 5. ESTADO, CONTROLES, ÓRBITA E SEQUÊNCIA TEMPORAL
+        // =====================================================================
+        const state = {
+          camMode: 'field',      // 'field' | 'chase' | 'target' | 'low'
+          weather: 'clear',      // 'clear' | 'hazy'
+          autoDemo: true,
+          simTime: 0,
+          lowPassTimer: 0,
+          orbitYaw: 0.14,
+          orbitPitch: 0.14,
+          orbitDist: 64
+        };
+
+        const camSelect = document.getElementById('cam-select');
+        const weatherSelect = document.getElementById('weather-select');
+        const btnLaunch = document.getElementById('btn-launch');
+        const btnLowPass = document.getElementById('btn-lowpass');
+        const btnAuto = document.getElementById('btn-auto');
+        const btnAudio = document.getElementById('btn-audio');
+
+        function launchSwarm() {
+          playLaunchWhoosh();
+          for (let i = 0; i < SWARM_COUNT; i++) {
+            swarm[i].active = true;
+            swarm[i].age = -swarm[i].delay;
+            swarm[i].holder.visible = false;
+          }
+        }
+
+        camSelect.onchange = () => { state.camMode = camSelect.value; };
+        weatherSelect.onchange = () => { state.weather = weatherSelect.value; };
+        btnLaunch.onclick = launchSwarm;
+        btnLowPass.onclick = () => {
+          state.lowPassTimer = 5.5;
+          playLaunchWhoosh();
+        };
+        btnAuto.onclick = () => {
+          state.autoDemo = !state.autoDemo;
+          btnAuto.classList.toggle('active', state.autoDemo);
+          btnAuto.textContent = state.autoDemo ? 'Auto-Demo: ON' : 'Auto-Demo: OFF';
+        };
+        btnAudio.onclick = () => {
+          audioOn = !audioOn;
+          ensureAudio();
+          btnAudio.classList.toggle('active', audioOn);
+          btnAudio.textContent = audioOn ? 'Som: ON' : 'Som: OFF';
+          if (audioOn) playLaunchWhoosh();
+        };
+
+        // Controlos de rato/toque e teclado
+        const keys = {};
+        window.addEventListener('keydown', (e) => { keys[e.code] = true; });
+        window.addEventListener('keyup', (e) => { keys[e.code] = false; });
+
+        let dragging = false, lastX = 0, lastY = 0;
+        canvas.addEventListener('pointerdown', (e) => { dragging = true; lastX = e.clientX; lastY = e.clientY; });
+        window.addEventListener('pointermove', (e) => {
+          if (!dragging) return;
+          state.orbitYaw -= (e.clientX - lastX) * 0.0055;
+          state.orbitPitch = Math.max(0.02, Math.min(0.95, state.orbitPitch + (e.clientY - lastY) * 0.0045));
+          lastX = e.clientX; lastY = e.clientY;
+        });
+        window.addEventListener('pointerup', () => { dragging = false; });
+        canvas.addEventListener('wheel', (e) => {
+          e.preventDefault();
+          state.orbitDist = Math.max(16, Math.min(140, state.orbitDist + e.deltaY * 0.04));
+        }, { passive: false });
+
+        window.addEventListener('resize', () => {
+          camera.aspect = window.innerWidth / window.innerHeight;
+          camera.updateProjectionMatrix();
+          renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        // =====================================================================
+        // 6. LOOP DE SIMULAÇÃO (60 FPS)
+        // =====================================================================
+        let last = performance.now();
+        let lastCycle = -1;
+        const intPos = new THREE.Vector3();
+        const tgtPos = new THREE.Vector3();
+        const lowPos = new THREE.Vector3();
+        const swarmGoal = new THREE.Vector3();
+
+        function animate(now) {
+          requestAnimationFrame(animate);
+          try {
+            const dt = Math.min((now - last) / 1000, 0.05);
+            last = now;
+            state.simTime += dt;
+
+            // Teclado para órbita suave
+            if (keys['ArrowLeft'] || keys['KeyA']) state.orbitYaw -= dt * 1.1;
+            if (keys['ArrowRight'] || keys['KeyD']) state.orbitYaw += dt * 1.1;
+            if (keys['ArrowUp'] || keys['KeyW']) state.orbitPitch = Math.min(0.95, state.orbitPitch + dt * 0.8);
+            if (keys['ArrowDown'] || keys['KeyS']) state.orbitPitch = Math.max(0.02, state.orbitPitch - dt * 0.8);
+
+            // Auto-Demo: ciclo de 14s (00:01–00:06 enxame curvo, 00:07–00:14 neblina + 2.ª vaga/passagem baixa)
+            const cycleT = state.simTime % 14.0;
+            const cycleIdx = Math.floor(state.simTime / 14.0);
+            if (state.autoDemo) {
+              if (cycleIdx !== lastCycle) {
+                lastCycle = cycleIdx;
+                launchSwarm();
+              }
+              if (cycleT < 6.5) {
+                state.weather = 'clear';
+                weatherSelect.value = 'clear';
+                phaseBanner.textContent = 'FASE 1 • PERSEGUIÇÃO & ENXAME CURVO (00:01–00:06)';
+              } else {
+                state.weather = 'hazy';
+                weatherSelect.value = 'hazy';
+                phaseBanner.textContent = 'FASE 2 • NEBLINA & PASSAGEM BAIXA (00:07–00:14)';
+                if (cycleT > 7.2 && cycleT < 7.4 && state.lowPassTimer <= 0.1) {
+                  state.lowPassTimer = 5.2;
+                }
+              }
+            }
+
+            // Transição suave de céu limpo para neblina
+            const goalSky = state.weather === 'hazy' ? hazySkyColor : clearSkyColor;
+            currentSkyColor.lerp(goalSky, Math.min(1, dt * 1.8));
+            scene.background.copy(currentSkyColor);
+            scene.fog.color.copy(currentSkyColor);
+            scene.fog.density += ((state.weather === 'hazy' ? 0.0082 : 0.0022) - scene.fog.density) * Math.min(1, dt * 2.0);
+
+            // Trajetória do alvo ágil e do caça interceptor
+            const t = state.simTime * 0.58;
+            tgtPos.set(
+              Math.sin(t * 1.35) * 44,
+              27 + Math.sin(t * 2.4) * 7.5,
+              Math.cos(t * 0.9) * 28 - 18
+            );
+            targetDrone.group.position.copy(tgtPos);
+            targetDrone.group.lookAt(tgtPos.x + Math.cos(t * 1.35) * 10, tgtPos.y + Math.cos(t * 2.4) * 2, tgtPos.z - Math.sin(t * 0.9) * 10);
+
+            intPos.lerpVectors(
+              new THREE.Vector3(tgtPos.x - 10, tgtPos.y - 2.5, tgtPos.z + 18),
+              tgtPos,
+              0.24
+            );
+            interceptor.group.position.copy(intPos);
+            interceptor.group.lookAt(tgtPos);
+
+            // 2.ª vaga: drone de passagem baixa junto à câmara
+            if (state.lowPassTimer > 0) {
+              state.lowPassTimer = Math.max(0, state.lowPassTimer - dt);
+              const p = 1 - state.lowPassTimer / 5.5;
+              lowPos.set((p - 0.5) * 92, 5.5 + Math.sin(p * Math.PI) * 7.5, 24 - Math.sin(p * Math.PI) * 18);
+              lowPassDrone.group.visible = true;
+              lowPassDrone.group.position.copy(lowPos);
+              lowPassDrone.group.lookAt(lowPos.x + 12, lowPos.y + 0.4, lowPos.z - 2);
+            } else {
+              lowPassDrone.group.visible = false;
+            }
+
+            // Rotores
+            for (const r of interceptor.rotors) r.rotation.z += dt * 42;
+            for (const r of targetDrone.rotors) r.rotation.z += dt * 52;
+            for (const r of lowPassDrone.rotors) r.rotation.z += dt * 46;
+
+            // Enxame de micro-drones em formação curva
+            let activeCount = 0;
+            for (let i = 0; i < SWARM_COUNT; i++) {
+              const m = swarm[i];
+              if (!m.active) continue;
+              m.age += dt;
+              if (m.age < 0) continue;
+              activeCount++;
+              const frac = Math.min(1, m.age / 3.4);
+              m.holder.visible = frac < 1;
+
+              // Curva parabólica de intercepção
+              const arch = Math.sin(frac * Math.PI) * (5.2 + Math.abs(m.curveOffset) * 1.4);
+              swarmGoal.lerpVectors(intPos, tgtPos, frac);
+              swarmGoal.x += m.curveOffset * (1 - frac * 0.4);
+              swarmGoal.y += arch * 0.45;
+              m.holder.position.copy(swarmGoal);
+              m.holder.lookAt(tgtPos);
+
+              if (frac >= 1) m.active = false;
+            }
+
+            // Áudio sintetizado
+            if (audioOn && rotorGain && rotorOsc) {
+              const lowBoost = state.lowPassTimer > 0 ? 75 : 0;
+              rotorOsc.frequency.setTargetAtTime(140 + lowBoost + activeCount * 4, audioCtx.currentTime, 0.08);
+              rotorGain.gain.setTargetAtTime(state.lowPassTimer > 0 ? 0.075 : 0.032, audioCtx.currentTime, 0.12);
+            } else if (rotorGain) {
+              rotorGain.gain.setTargetAtTime(0.0001, audioCtx.currentTime, 0.1);
+            }
+
+            // Modos de câmara
+            if (state.camMode === 'chase') {
+              const camGoal = intPos.clone().add(new THREE.Vector3(0, 4.5, 16));
+              camera.position.lerp(camGoal, 0.08);
+              camera.lookAt(tgtPos);
+            } else if (state.camMode === 'target') {
+              const camGoal = tgtPos.clone().add(new THREE.Vector3(5, 2.5, 11));
+              camera.position.lerp(camGoal, 0.08);
+              camera.lookAt(intPos);
+            } else if (state.camMode === 'low') {
+              camera.position.lerp(new THREE.Vector3(0, 3.8, 38), 0.08);
+              camera.lookAt(state.lowPassTimer > 0 ? lowPos : tgtPos);
+            } else {
+              const camGoal = new THREE.Vector3(
+                Math.sin(state.orbitYaw) * Math.cos(state.orbitPitch) * state.orbitDist,
+                Math.max(4.5, Math.sin(state.orbitPitch) * state.orbitDist * 0.55 + 9),
+                Math.cos(state.orbitYaw) * Math.cos(state.orbitPitch) * state.orbitDist
+              );
+              camera.position.lerp(camGoal, 0.07);
+              camera.lookAt(0, 18, -12);
+            }
+
+            const distM = Math.round(intPos.distanceTo(tgtPos));
+            const skyLabel = state.weather === 'hazy' ? 'NEBLINA' : 'CÉU LIMPO';
+            telemetryPill.textContent = `ALVO ${distM}m • ENXAME: ${activeCount}/${SWARM_COUNT} • ${skyLabel}`;
+
+            renderer.render(scene, camera);
+          } catch (err) {
+            console.error(err);
+          }
+        }
+
+        requestAnimationFrame(animate);
+      });
+    })();
+  </script>
+</body>
+</html>
