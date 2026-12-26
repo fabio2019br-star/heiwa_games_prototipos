@@ -1,0 +1,707 @@
+<!DOCTYPE html>
+<html lang="pt-PT" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Arsenal 2 — Simulador de Estaleiro Software-Defined (Anduril)</title>
+    <!-- Tailwind CSS via CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Tipografia Inter & JetBrains Mono -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                        mono: ['JetBrains Mono', 'monospace'],
+                    }
+                }
+            }
+        };
+    </script>
+    <style>
+        body {
+            background-color: #06090f;
+            color: #e2e8f0;
+        }
+        .shipyard-panel {
+            background: linear-gradient(180deg, rgba(15, 23, 42, 0.94) 0%, rgba(8, 12, 20, 0.98) 100%);
+            border: 1px solid rgba(51, 65, 85, 0.78);
+        }
+        .grid-bg {
+            background-image:
+                linear-gradient(to right, rgba(56, 189, 248, 0.04) 1px, transparent 1px),
+                linear-gradient(to bottom, rgba(56, 189, 248, 0.04) 1px, transparent 1px);
+            background-size: 26px 26px;
+        }
+        input[type="range"].yard-slider {
+            -webkit-appearance: none;
+            appearance: none;
+            background: transparent;
+            cursor: pointer;
+            width: 100%;
+        }
+        input[type="range"].yard-slider::-webkit-slider-runnable-track {
+            height: 6px;
+            border-radius: 9999px;
+            background: #1e293b;
+        }
+        input[type="range"].yard-slider::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            margin-top: -5px;
+            width: 16px;
+            height: 16px;
+            border-radius: 9999px;
+            background: #38bdf8;
+            border: 2px solid #f8fafc;
+        }
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col grid-bg antialiased selection:bg-sky-500 selection:text-slate-950">
+
+    <!-- Cabeçalho do Centro de Operações -->
+    <header class="border-b border-slate-800/90 bg-slate-950/95 backdrop-blur sticky top-0 z-30">
+        <div class="max-w-[1680px] mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center gap-3">
+                <div class="w-10 h-10 rounded-xl bg-sky-500/15 border border-sky-400/40 flex items-center justify-center text-sky-400 font-mono font-bold text-sm">
+                    A2
+                </div>
+                <div>
+                    <div class="flex items-center gap-2 flex-wrap">
+                        <h1 class="text-sm sm:text-base font-bold tracking-wider uppercase text-white">
+                            Arsenal 2 • Software-Defined Shipyard
+                        </h1>
+                        <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-500/30">
+                            SPARROW'S POINT • BALTIMORE
+                        </span>
+                    </div>
+                    <p class="text-[11px] text-slate-400">
+                        Simulação industrial de componentes para submarinos da classe Virginia (Anduril / US Navy)
+                    </p>
+                </div>
+            </div>
+
+            <!-- Cenários Rápidos + Pausa/Retoma + Reinício -->
+            <div class="flex items-center gap-2 flex-wrap">
+                <button type="button" data-scenario="ramp2030" class="scenario-btn text-xs font-semibold px-3 py-1.5 rounded-lg border border-sky-500/60 bg-sky-500/20 text-sky-200 hover:bg-sky-500/30 transition-colors">
+                    Arranque 2030
+                </button>
+                <button type="button" data-scenario="maxrate" class="scenario-btn text-xs font-semibold px-3 py-1.5 rounded-lg border border-slate-700 bg-slate-900 text-slate-300 hover:border-emerald-500/60 hover:text-emerald-200 transition-colors">
+                    Cadência Máxima
+                </button>
+                <button type="button" data-scenario="torpedoes" class="scenario-btn text-xs font-semibold px-3 py-1.5 rounded-lg border border-slate-700 bg-slate-900 text-slate-300 hover:border-amber-500/60 hover:text-amber-200 transition-colors">
+                    Foco Torpedos
+                </button>
+                <span class="h-5 w-px bg-slate-800 mx-1 hidden sm:inline-block"></span>
+                <button type="button" id="btn-pause" class="text-xs font-mono font-semibold px-3 py-1.5 rounded-lg border border-amber-500/40 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25 transition-colors">
+                    Pausar
+                </button>
+                <button type="button" id="btn-reset" class="text-xs font-mono font-semibold px-3 py-1.5 rounded-lg border border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800 transition-colors">
+                    Reiniciar
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- Faixa de Estado / Gargalo -->
+    <div class="max-w-[1680px] w-full mx-auto px-4 sm:px-6 pt-3">
+        <div id="status-banner" class="rounded-xl border px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs font-mono bg-emerald-500/10 border-emerald-500/35 text-emerald-300">
+            <div class="flex items-center gap-2">
+                <span id="status-dot" class="w-2.5 h-2.5 rounded-full bg-emerald-400"></span>
+                <span id="status-text">ESTALEIRO EM RAMPA • FLUXO AGV ESTÁVEL</span>
+            </div>
+            <span id="status-bottleneck" class="text-[11px] text-slate-300">Gargalo: Nenhum</span>
+        </div>
+    </div>
+
+    <!-- Corpo Principal -->
+    <main class="flex-1 max-w-[1680px] w-full mx-auto px-4 sm:px-6 py-4 grid grid-cols-1 xl:grid-cols-12 gap-4">
+
+        <!-- Coluna Esquerda: Linha Animada + Gráfico Temporal + KPIs (8 cols) -->
+        <section class="xl:col-span-8 flex flex-col gap-4">
+
+            <!-- KPIs Operacionais -->
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div class="shipyard-panel rounded-xl p-3.5">
+                    <span class="block text-[10px] font-mono uppercase text-slate-400">Componentes / Mês</span>
+                    <div class="flex items-baseline gap-1 mt-1">
+                        <span id="kpi-parts-month" class="font-mono text-2xl sm:text-3xl font-bold text-sky-400">0</span>
+                        <span class="text-xs font-mono text-slate-400">unid.</span>
+                    </div>
+                    <span id="kpi-parts-sub" class="text-[10px] font-mono text-slate-500">0 tubos • 0 secções</span>
+                </div>
+
+                <div class="shipyard-panel rounded-xl p-3.5">
+                    <span class="block text-[10px] font-mono uppercase text-slate-400">Cadência Virginia</span>
+                    <div class="flex items-baseline gap-1 mt-1">
+                        <span id="kpi-virginia-rate" class="font-mono text-2xl sm:text-3xl font-bold text-emerald-400">0.0</span>
+                        <span class="text-xs font-mono text-slate-400">cascos/ano</span>
+                    </div>
+                    <span id="kpi-eff-label" class="text-[10px] font-mono text-slate-500">Eficiência: 0%</span>
+                </div>
+
+                <div class="shipyard-panel rounded-xl p-3.5">
+                    <span class="block text-[10px] font-mono uppercase text-slate-400">Marcos US Navy</span>
+                    <div class="flex items-baseline gap-1 mt-1">
+                        <span id="kpi-payout" class="font-mono text-2xl sm:text-3xl font-bold text-amber-300">$0.00B</span>
+                    </div>
+                    <span id="kpi-payout-cap" class="text-[10px] font-mono text-slate-500">de $2.90B</span>
+                </div>
+
+                <div class="shipyard-panel rounded-xl p-3.5">
+                    <span class="block text-[10px] font-mono uppercase text-slate-400">Ano Simulado</span>
+                    <div class="flex items-baseline gap-1 mt-1">
+                        <span id="kpi-year" class="font-mono text-2xl sm:text-3xl font-bold text-white">2030</span>
+                    </div>
+                    <span id="kpi-phase" class="text-[10px] font-mono text-sky-300">Produção Inicial</span>
+                </div>
+            </div>
+
+            <!-- Linha de Produção Animada (Canvas 2D) -->
+            <div class="shipyard-panel rounded-2xl overflow-hidden shadow-2xl">
+                <div class="px-4 py-3 border-b border-slate-800/90 flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                        <h2 class="text-xs sm:text-sm font-bold uppercase tracking-wider text-white">
+                            Linha de Produção Modular (Estações 01–06)
+                        </h2>
+                        <p class="text-[11px] text-slate-400">
+                            AGVs autónomos, células de soldadura robótica e expedição para estaleiros finais
+                        </p>
+                    </div>
+                    <div class="flex items-center gap-3 text-[10px] font-mono text-slate-300">
+                        <span class="flex items-center gap-1.5"><i class="w-2.5 h-2.5 rounded-full bg-sky-400 inline-block"></i>AGV Ativo</span>
+                        <span class="flex items-center gap-1.5"><i class="w-2.5 h-2.5 rounded-full bg-emerald-400 inline-block"></i>Nominal</span>
+                        <span class="flex items-center gap-1.5"><i class="w-2.5 h-2.5 rounded-full bg-amber-400 inline-block"></i>Gargalo</span>
+                    </div>
+                </div>
+                <div class="w-full h-[270px] sm:h-[310px] bg-[#070c16]">
+                    <canvas id="lineCanvas"></canvas>
+                </div>
+            </div>
+
+            <!-- Gráfico Temporal: Entregas Acumuladas & Pagamentos por Marcos -->
+            <div class="shipyard-panel rounded-2xl p-4 sm:p-5 shadow-xl">
+                <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+                    <div>
+                        <h2 class="text-xs sm:text-sm font-bold uppercase tracking-wider text-white">
+                            Entregas Acumuladas &amp; Pagamentos por Marcos (2026–2035)
+                        </h2>
+                        <p class="text-[11px] text-slate-400">Evolução histórica e projetada consoante o ritmo de automação e mix</p>
+                    </div>
+                    <div class="flex items-center gap-4 text-[11px] font-mono">
+                        <span class="flex items-center gap-1.5 text-sky-400"><i class="w-2.5 h-2.5 rounded-full bg-sky-400 inline-block"></i>Entregas</span>
+                        <span class="flex items-center gap-1.5 text-amber-300"><i class="w-2.5 h-2.5 rounded-full bg-amber-300 inline-block"></i>Marcos (M USD)</span>
+                    </div>
+                </div>
+                <div class="w-full h-48 bg-slate-950/80 border border-slate-800 rounded-xl overflow-hidden">
+                    <canvas id="chartCanvas"></canvas>
+                </div>
+            </div>
+        </section>
+
+        <!-- Coluna Direita: Controles Interativos + Painel Operacional (4 cols) -->
+        <aside class="xl:col-span-4 flex flex-col gap-4">
+
+            <!-- Controles Interativos -->
+            <div class="shipyard-panel rounded-2xl p-4 sm:p-5 shadow-xl">
+                <h2 class="text-xs font-bold uppercase tracking-widest text-white mb-4">
+                    Controlos de Operação
+                </h2>
+
+                <div class="space-y-4 text-xs">
+                    <!-- Ano do Cronograma -->
+                    <div class="bg-slate-950/80 border border-slate-800 rounded-xl p-3">
+                        <div class="flex justify-between font-mono mb-1.5">
+                            <span class="text-slate-300">Cronograma (Ano)</span>
+                            <span id="val-year" class="text-sky-400 font-semibold">2030</span>
+                        </div>
+                        <input type="range" id="ctrl-year" min="2026" max="2035" step="1" value="2030" class="yard-slider">
+                        <div class="flex justify-between text-[10px] font-mono text-slate-500 mt-1">
+                            <span>2026 (Obras)</span>
+                            <span>2030 (Início)</span>
+                            <span>2035 (Escala)</span>
+                        </div>
+                    </div>
+
+                    <!-- Ritmo de Software / Automação -->
+                    <div class="bg-slate-950/80 border border-slate-800 rounded-xl p-3">
+                        <div class="flex justify-between font-mono mb-1.5">
+                            <span class="text-slate-300">Ritmo de Software / Automação</span>
+                            <span id="val-auto" class="text-emerald-400 font-semibold">78%</span>
+                        </div>
+                        <input type="range" id="ctrl-auto" min="0" max="100" step="1" value="78" class="yard-slider">
+                    </div>
+
+                    <!-- Linhas Ativas -->
+                    <div class="bg-slate-950/80 border border-slate-800 rounded-xl p-3">
+                        <div class="flex justify-between font-mono mb-1.5">
+                            <span class="text-slate-300">Linhas Ativas (Estações)</span>
+                            <span id="val-lines" class="text-sky-400 font-semibold">6 / 6</span>
+                        </div>
+                        <input type="range" id="ctrl-lines" min="1" max="6" step="1" value="6" class="yard-slider">
+                    </div>
+
+                    <!-- Mix de Produção -->
+                    <div class="bg-slate-950/80 border border-slate-800 rounded-xl p-3">
+                        <div class="flex justify-between font-mono mb-1.5">
+                            <span class="text-slate-300">Mix: Torpedos vs. Secções Casco</span>
+                            <span id="val-mix" class="text-amber-300 font-semibold">45% T / 55% C</span>
+                        </div>
+                        <input type="range" id="ctrl-mix" min="0" max="100" step="5" value="45" class="yard-slider">
+                        <div class="flex justify-between text-[10px] font-mono text-slate-500 mt-1">
+                            <span>100% Cascos Virginia</span>
+                            <span>100% Tubos Torpedos</span>
+                        </div>
+                    </div>
+
+                    <!-- Investimento Privado Ajustável -->
+                    <div class="bg-slate-950/80 border border-slate-800 rounded-xl p-3">
+                        <div class="flex justify-between font-mono mb-1.5">
+                            <span class="text-slate-300">Investimento Privado Anduril</span>
+                            <span id="val-capex" class="text-white font-semibold">$3.70B USD</span>
+                        </div>
+                        <input type="range" id="ctrl-capex" min="2.0" max="5.5" step="0.1" value="3.7" class="yard-slider">
+                    </div>
+                </div>
+            </div>
+
+            <!-- Painel Operacional / Dados do Programa -->
+            <div class="shipyard-panel rounded-2xl p-4 sm:p-5 shadow-xl">
+                <h2 class="text-xs font-bold uppercase tracking-widest text-slate-400 mb-3">
+                    Dados do Programa • Arsenal 2
+                </h2>
+                <dl class="grid grid-cols-2 gap-2.5 text-xs">
+                    <div class="bg-slate-950/80 border border-slate-800 rounded-xl p-3">
+                        <dt class="text-[10px] font-mono uppercase text-slate-400">Área do Edifício</dt>
+                        <dd class="font-mono text-sm font-bold text-white mt-0.5">~35 campos de futebol</dd>
+                    </div>
+                    <div class="bg-slate-950/80 border border-slate-800 rounded-xl p-3">
+                        <dt class="text-[10px] font-mono uppercase text-slate-400">Empregos Permanentes</dt>
+                        <dd class="font-mono text-sm font-bold text-emerald-400 mt-0.5">&gt; 3 100 postos</dd>
+                    </div>
+                    <div class="bg-slate-950/80 border border-slate-800 rounded-xl p-3">
+                        <dt class="text-[10px] font-mono uppercase text-slate-400">Contrato US Navy</dt>
+                        <dd class="font-mono text-sm font-bold text-amber-300 mt-0.5">até $2.9B USD</dd>
+                    </div>
+                    <div class="bg-slate-950/80 border border-slate-800 rounded-xl p-3">
+                        <dt class="text-[10px] font-mono uppercase text-slate-400">Início de Produção</dt>
+                        <dd class="font-mono text-sm font-bold text-sky-400 mt-0.5">Previsto 2030</dd>
+                    </div>
+                </dl>
+            </div>
+        </aside>
+    </main>
+
+    <script>
+        (function () {
+            'use strict';
+
+            // =================================================================
+            // ESTADO DA SIMULAÇÃO
+            // =================================================================
+            const STATIONS = [
+                { id: '01', name: 'Tubos Torpedo', short: 'TORPEDOS' },
+                { id: '02', name: 'Secções Casco', short: 'CASCOS' },
+                { id: '03', name: 'Anéis Estrut.', short: 'ANÉIS' },
+                { id: '04', name: 'Soldadura/QC', short: 'SOLDADURA' },
+                { id: '05', name: 'Logística AGV', short: 'AGV HUB' },
+                { id: '06', name: 'Expedição', short: 'EXPEDIÇÃO' }
+            ];
+
+            const state = {
+                year: 2030,
+                automation: 78,     // 0..100 %
+                activeLines: 6,     // 1..6
+                torpedoMix: 45,     // 0..100 % (restante = secções de casco)
+                capexB: 3.7,        // mil milhões USD
+                paused: false,
+
+                // Métricas derivadas
+                partsPerMonth: 0,
+                torpedoMonth: 0,
+                hullMonth: 0,
+                virginiaRate: 0,
+                efficiencyPct: 0,
+                milestonePayoutB: 0,
+                cumDeliveries: 0,
+                bottleneckStation: -1,
+
+                // Animação AGV e séries temporais
+                agvs: [
+                    { pos: 0.05, speed: 0.14, line: 0 },
+                    { pos: 0.35, speed: 0.16, line: 1 },
+                    { pos: 0.65, speed: 0.13, line: 2 },
+                    { pos: 0.85, speed: 0.15, line: 3 }
+                ],
+                seriesYears: [2026, 2027, 2028, 2029, 2030, 2031, 2032, 2033, 2034, 2035],
+                seriesDeliveries: [],
+                seriesPayoutsM: []
+            };
+
+            const lineCanvas = document.getElementById('lineCanvas');
+            const lineCtx = lineCanvas.getContext('2d');
+            const chartCanvas = document.getElementById('chartCanvas');
+            const chartCtx = chartCanvas.getContext('2d');
+
+            // =================================================================
+            // CÁLCULOS INDUSTRIAIS E FINANCEIROS
+            // =================================================================
+            function computeMetrics() {
+                // Rampa temporal: antes de 2030 há obras/comissionamento; a partir de 2030 escala
+                const yearDelta = state.year - 2030;
+                let rampFactor = 0;
+                if (yearDelta < -2) rampFactor = 0.05;
+                else if (yearDelta < 0) rampFactor = 0.18 + (yearDelta + 2) * 0.08;
+                else rampFactor = Math.min(1.35, 0.55 + yearDelta * 0.16);
+
+                const capexFactor = Math.min(1.25, state.capexB / 3.7);
+                const lineFactor = state.activeLines / 6;
+                const autoFactor = 0.35 + (state.automation / 100) * 0.85;
+
+                // Deteção simples de gargalo por desequilíbrio entre automação e linhas ativas
+                let efficiency = Math.min(100, Math.round((state.automation * 0.55 + state.activeLines * 7.5)));
+                state.bottleneckStation = -1;
+                if (state.activeLines < 3 && state.automation > 70) {
+                    efficiency = Math.max(35, efficiency - 22);
+                    state.bottleneckStation = 4; // AGV Hub
+                } else if (state.automation < 30 && state.activeLines >= 5) {
+                    efficiency = Math.max(40, efficiency - 18);
+                    state.bottleneckStation = 3; // Soldadura/QC
+                }
+
+                const baseMonthly = 44 * rampFactor * capexFactor * lineFactor * autoFactor * (efficiency / 100);
+                state.partsPerMonth = Math.max(0, Math.round(baseMonthly));
+                state.torpedoMonth = Math.round(state.partsPerMonth * (state.torpedoMix / 100));
+                state.hullMonth = Math.max(0, state.partsPerMonth - state.torpedoMonth);
+                state.efficiencyPct = efficiency;
+
+                // Contribuição estimada para cadência de submarinos Virginia
+                const hullContribution = state.hullMonth * 0.14;
+                const torpedoContribution = state.torpedoMonth * 0.04;
+                state.virginiaRate = Number((hullContribution + torpedoContribution).toFixed(2));
+
+                // Entregas acumuladas e pagamentos por marcos (até $2.9B USD)
+                const activeYears = Math.max(0, state.year - 2028);
+                const cumParts = Math.round(activeYears * 12 * Math.max(4, state.partsPerMonth * 0.72));
+                state.cumDeliveries = cumParts;
+
+                const completionRatio = Math.min(1, (cumParts / 420) * (0.65 + (state.automation / 100) * 0.35));
+                state.milestonePayoutB = Number((2.9 * completionRatio).toFixed(2));
+
+                // Série temporal 2026-2035 para gráfico
+                state.seriesDeliveries = [];
+                state.seriesPayoutsM = [];
+                let accParts = 0;
+                for (let i = 0; i < state.seriesYears.length; i++) {
+                    const y = state.seriesYears[i];
+                    const yrRamp = y < 2030 ? Math.max(0, (y - 2027) * 2) : (y - 2029) * Math.max(12, state.partsPerMonth * 0.75);
+                    accParts += Math.round(yrRamp);
+                    state.seriesDeliveries.push(accParts);
+                    const payRatio = Math.min(1, (accParts / 420) * (0.65 + (state.automation / 100) * 0.35));
+                    state.seriesPayoutsM.push(Number((2900 * payRatio).toFixed(0)));
+                }
+
+                updateDOM();
+            }
+
+            function updateDOM() {
+                document.getElementById('kpi-parts-month').textContent = state.partsPerMonth.toString();
+                document.getElementById('kpi-parts-sub').textContent = `${state.torpedoMonth} tubos • ${state.hullMonth} secções`;
+                document.getElementById('kpi-virginia-rate').textContent = state.virginiaRate.toFixed(2);
+                document.getElementById('kpi-eff-label').textContent = `Eficiência: ${state.efficiencyPct}%`;
+                document.getElementById('kpi-payout').textContent = `$${state.milestonePayoutB.toFixed(2)}B`;
+                document.getElementById('kpi-year').textContent = state.year.toString();
+
+                let phase = 'Produção Inicial';
+                if (state.year <= 2027) phase = 'Obras & Fundações';
+                else if (state.year <= 2029) phase = 'Instalação Robótica';
+                else if (state.year <= 2032) phase = 'Rampa Virginia';
+                else phase = 'Cadência Escala';
+                document.getElementById('kpi-phase').textContent = phase;
+
+                // Valores dos sliders
+                document.getElementById('val-year').textContent = state.year.toString();
+                document.getElementById('val-auto').textContent = `${state.automation}%`;
+                document.getElementById('val-lines').textContent = `${state.activeLines} / 6`;
+                document.getElementById('val-mix').textContent = `${state.torpedoMix}% T / ${100 - state.torpedoMix}% C`;
+                document.getElementById('val-capex').textContent = `$${state.capexB.toFixed(2)}B USD`;
+
+                // Banner de gargalo / estado
+                const banner = document.getElementById('status-banner');
+                const dot = document.getElementById('status-dot');
+                const text = document.getElementById('status-text');
+                const bn = document.getElementById('status-bottleneck');
+
+                if (state.paused) {
+                    banner.className = 'rounded-xl border px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs font-mono bg-slate-800/80 border-slate-600 text-slate-300';
+                    dot.className = 'w-2.5 h-2.5 rounded-full bg-slate-400';
+                    text.textContent = 'SIMULAÇÃO EM PAUSA • AGVs EM ESPERA';
+                    bn.textContent = 'Estado: Pausado';
+                } else if (state.bottleneckStation >= 0) {
+                    const st = STATIONS[state.bottleneckStation];
+                    banner.className = 'rounded-xl border px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs font-mono bg-amber-500/15 border-amber-500/45 text-amber-200';
+                    dot.className = 'w-2.5 h-2.5 rounded-full bg-amber-400';
+                    text.textContent = `ALERTA DE GARGALO NA ESTAÇÃO ${st.id} (${st.name.toUpperCase()})`;
+                    bn.textContent = `Eficiência: ${state.efficiencyPct}%`;
+                } else {
+                    banner.className = 'rounded-xl border px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs font-mono bg-emerald-500/10 border-emerald-500/35 text-emerald-300';
+                    dot.className = 'w-2.5 h-2.5 rounded-full bg-emerald-400';
+                    text.textContent = 'ESTALEIRO EM RAMPA • FLUXO AGV ESTÁVEL';
+                    bn.textContent = `Entregas acum.: ${state.cumDeliveries} unid.`;
+                }
+            }
+
+            // =================================================================
+            // DESENHO DO CANVAS 2D (LINHA DE PRODUÇÃO + AGVs)
+            // =================================================================
+            function drawProductionLine(dt) {
+                const rect = lineCanvas.parentElement.getBoundingClientRect();
+                const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+                const w = Math.max(rect.width, 320);
+                const h = Math.max(rect.height, 220);
+
+                if (lineCanvas.width !== Math.round(w * dpr) || lineCanvas.height !== Math.round(h * dpr)) {
+                    lineCanvas.width = Math.round(w * dpr);
+                    lineCanvas.height = Math.round(h * dpr);
+                }
+                lineCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+                lineCtx.clearRect(0, 0, w, h);
+
+                const padX = 28;
+                const usableW = w - padX * 2;
+                const stepW = usableW / STATIONS.length;
+                const trackY = h * 0.66;
+
+                // Trilho principal de AGVs
+                lineCtx.strokeStyle = 'rgba(56, 189, 248, 0.28)';
+                lineCtx.lineWidth = 4;
+                lineCtx.beginPath();
+                lineCtx.moveTo(padX, trackY);
+                lineCtx.lineTo(w - padX, trackY);
+                lineCtx.stroke();
+
+                // Estações 01..06
+                for (let i = 0; i < STATIONS.length; i++) {
+                    const st = STATIONS[i];
+                    const active = i < state.activeLines && state.year >= 2028;
+                    const isBottleneck = i === state.bottleneckStation;
+                    const boxW = Math.max(54, stepW - 14);
+                    const boxX = padX + i * stepW + (stepW - boxW) * 0.5;
+                    const boxY = h * 0.18;
+                    const boxH = h * 0.34;
+
+                    lineCtx.fillStyle = active ? 'rgba(15, 23, 42, 0.92)' : 'rgba(15, 23, 42, 0.45)';
+                    lineCtx.strokeStyle = isBottleneck ? '#fbbf24' : (active ? '#38bdf8' : '#334155');
+                    lineCtx.lineWidth = isBottleneck ? 2 : 1.25;
+
+                    lineCtx.beginPath();
+                    lineCtx.roundRect(boxX, boxY, boxW, boxH, 10);
+                    lineCtx.fill();
+                    lineCtx.stroke();
+
+                    // Cabeçalho da estação
+                    lineCtx.fillStyle = isBottleneck ? '#fde68a' : (active ? '#7dd3fc' : '#64748b');
+                    lineCtx.font = 'bold 11px "JetBrains Mono", monospace';
+                    lineCtx.textAlign = 'center';
+                    lineCtx.fillText(`EST. ${st.id}`, boxX + boxW / 2, boxY + 20);
+
+                    lineCtx.fillStyle = active ? '#e2e8f0' : '#64748b';
+                    lineCtx.font = '10px Inter, sans-serif';
+                    lineCtx.fillText(st.short, boxX + boxW / 2, boxY + 38);
+
+                    // Indicador luminoso
+                    lineCtx.fillStyle = isBottleneck ? '#f59e0b' : (active ? '#10b981' : '#475569');
+                    lineCtx.beginPath();
+                    lineCtx.arc(boxX + boxW / 2, boxY + boxH - 14, 4, 0, Math.PI * 2);
+                    lineCtx.fill();
+                }
+
+                // Atualizar e desenhar AGVs
+                const speedScale = (0.08 + (state.automation / 100) * 0.25) * (state.activeLines / 6);
+                state.agvs.forEach((agv, idx) => {
+                    if (!state.paused && state.year >= 2028) {
+                        agv.pos = (agv.pos + dt * agv.speed * speedScale * 3.5) % 1;
+                    }
+                    const ax = padX + agv.pos * usableW;
+                    const isTorpedo = idx % 2 === 0 ? state.torpedoMix >= 50 : state.torpedoMix < 50;
+
+                    // Carga transportada (tubo de torpedo ou secção de casco)
+                    lineCtx.fillStyle = isTorpedo ? '#f59e0b' : '#38bdf8';
+                    lineCtx.beginPath();
+                    lineCtx.roundRect(ax - 16, trackY - 22, 32, 9, 4);
+                    lineCtx.fill();
+
+                    // Chassis AGV
+                    lineCtx.fillStyle = '#0f172a';
+                    lineCtx.strokeStyle = '#38bdf8';
+                    lineCtx.lineWidth = 1.5;
+                    lineCtx.beginPath();
+                    lineCtx.roundRect(ax - 14, trackY - 11, 28, 12, 3);
+                    lineCtx.fill();
+                    lineCtx.stroke();
+                });
+            }
+
+            // =================================================================
+            // DESENHO DO GRÁFICO TEMPORAL (ENTREGAS & MARCOS)
+            // =================================================================
+            function drawChart() {
+                const rect = chartCanvas.parentElement.getBoundingClientRect();
+                const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+                const w = Math.max(rect.width, 300);
+                const h = Math.max(rect.height, 140);
+
+                if (chartCanvas.width !== Math.round(w * dpr) || chartCanvas.height !== Math.round(h * dpr)) {
+                    chartCanvas.width = Math.round(w * dpr);
+                    chartCanvas.height = Math.round(h * dpr);
+                }
+                chartCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+                chartCtx.clearRect(0, 0, w, h);
+
+                const padL = 42;
+                const padR = 16;
+                const padT = 16;
+                const padB = 26;
+                const plotW = w - padL - padR;
+                const plotH = h - padT - padB;
+
+                // Grelha horizontal
+                chartCtx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
+                chartCtx.lineWidth = 1;
+                for (let i = 0; i <= 4; i++) {
+                    const y = padT + (plotH / 4) * i;
+                    chartCtx.beginPath();
+                    chartCtx.moveTo(padL, y);
+                    chartCtx.lineTo(w - padR, y);
+                    chartCtx.stroke();
+                }
+
+                const maxDel = Math.max(100, ...state.seriesDeliveries) * 1.1;
+                const maxPay = 2900;
+
+                function drawLine(arr, maxVal, color) {
+                    chartCtx.strokeStyle = color;
+                    chartCtx.lineWidth = 2.2;
+                    chartCtx.beginPath();
+                    arr.forEach((v, i) => {
+                        const x = padL + (i / (arr.length - 1)) * plotW;
+                        const y = padT + plotH - (Math.min(v, maxVal) / maxVal) * plotH;
+                        if (i === 0) chartCtx.moveTo(x, y);
+                        else chartCtx.lineTo(x, y);
+                    });
+                    chartCtx.stroke();
+                }
+
+                drawLine(state.seriesPayoutsM, maxPay, '#fbbf24');
+                drawLine(state.seriesDeliveries, maxDel, '#38bdf8');
+
+                // Rótulos de anos no eixo X
+                chartCtx.fillStyle = '#94a3b8';
+                chartCtx.font = '10px "JetBrains Mono", monospace';
+                chartCtx.textAlign = 'center';
+                state.seriesYears.forEach((yr, i) => {
+                    const x = padL + (i / (state.seriesYears.length - 1)) * plotW;
+                    chartCtx.fillText(yr.toString(), x, h - 8);
+                    if (yr === state.year) {
+                        chartCtx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
+                        chartCtx.beginPath();
+                        chartCtx.moveTo(x, padT);
+                        chartCtx.lineTo(x, padT + plotH);
+                        chartCtx.stroke();
+                    }
+                });
+            }
+
+            // =================================================================
+            // LOOP PRINCIPAL COM DELTA LIMITADO
+            // =================================================================
+            let lastTime = performance.now();
+
+            function loop(now) {
+                requestAnimationFrame(loop);
+                const dt = Math.min((now - lastTime) / 1000, 0.05);
+                lastTime = now;
+                drawProductionLine(dt);
+            }
+
+            // =================================================================
+            // EVENTOS E CENÁRIOS RÁPIDOS
+            // =================================================================
+            const elYear = document.getElementById('ctrl-year');
+            const elAuto = document.getElementById('ctrl-auto');
+            const elLines = document.getElementById('ctrl-lines');
+            const elMix = document.getElementById('ctrl-mix');
+            const elCapex = document.getElementById('ctrl-capex');
+
+            function syncSliders() {
+                elYear.value = state.year;
+                elAuto.value = state.automation;
+                elLines.value = state.activeLines;
+                elMix.value = state.torpedoMix;
+                elCapex.value = state.capexB;
+            }
+
+            elYear.addEventListener('input', e => { state.year = Number(e.target.value); computeMetrics(); drawChart(); });
+            elAuto.addEventListener('input', e => { state.automation = Number(e.target.value); computeMetrics(); drawChart(); });
+            elLines.addEventListener('input', e => { state.activeLines = Number(e.target.value); computeMetrics(); drawChart(); });
+            elMix.addEventListener('input', e => { state.torpedoMix = Number(e.target.value); computeMetrics(); drawChart(); });
+            elCapex.addEventListener('input', e => { state.capexB = Number(e.target.value); computeMetrics(); drawChart(); });
+
+            document.querySelectorAll('.scenario-btn').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    const key = btn.getAttribute('data-scenario');
+                    if (key === 'ramp2030') {
+                        state.year = 2030; state.automation = 78; state.activeLines = 6; state.torpedoMix = 45; state.capexB = 3.7;
+                    } else if (key === 'maxrate') {
+                        state.year = 2034; state.automation = 96; state.activeLines = 6; state.torpedoMix = 30; state.capexB = 4.5;
+                    } else if (key === 'torpedoes') {
+                        state.year = 2031; state.automation = 85; state.activeLines = 5; state.torpedoMix = 85; state.capexB = 3.7;
+                    }
+                    syncSliders();
+                    computeMetrics();
+                    drawChart();
+                });
+            });
+
+            const btnPause = document.getElementById('btn-pause');
+            btnPause.addEventListener('click', () => {
+                state.paused = !state.paused;
+                btnPause.textContent = state.paused ? 'Retomar' : 'Pausar';
+                updateDOM();
+            });
+
+            document.getElementById('btn-reset').addEventListener('click', () => {
+                state.year = 2030;
+                state.automation = 78;
+                state.activeLines = 6;
+                state.torpedoMix = 45;
+                state.capexB = 3.7;
+                state.paused = false;
+                btnPause.textContent = 'Pausar';
+                syncSliders();
+                computeMetrics();
+                drawChart();
+            });
+
+            window.addEventListener('resize', () => {
+                drawChart();
+            });
+
+            // Arranque
+            computeMetrics();
+            drawChart();
+            requestAnimationFrame(loop);
+        })();
+    </script>
+</body>
+</html>

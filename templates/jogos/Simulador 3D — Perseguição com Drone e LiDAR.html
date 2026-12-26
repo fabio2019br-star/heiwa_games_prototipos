@@ -1,0 +1,1131 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Simulador 3D — Perseguição Drone & LiDAR</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <style>
+    :root {
+      --bg: #06090d;
+      --panel: rgba(9, 14, 21, 0.82);
+      --panel-strong: rgba(12, 18, 27, 0.94);
+      --line: rgba(125, 211, 252, 0.18);
+      --ink: #eef4fa;
+      --muted: #9fb0c3;
+      --cyan: #38bdf8;
+      --amber: #fbbf24;
+      --rose: #fb7185;
+      --emerald: #34d399;
+      --violet: #a78bfa;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: var(--sans);
+    }
+
+    .app {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+    }
+
+    #stage {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      cursor: grab;
+      touch-action: none;
+    }
+    #stage.dragging { cursor: grabbing; }
+
+    #fallback-2d {
+      display: none;
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
+
+    .glass {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      backdrop-filter: blur(10px);
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+    }
+
+    .topbar {
+      position: absolute;
+      top: 10px;
+      left: 10px;
+      right: 10px;
+      z-index: 10;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      pointer-events: none;
+    }
+
+    .group {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      pointer-events: auto;
+    }
+
+    .title-pill {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 12px;
+      font-size: 0.78rem;
+      font-family: var(--mono);
+    }
+
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--cyan);
+      box-shadow: 0 0 12px var(--cyan);
+    }
+
+    .btn {
+      font-family: var(--mono);
+      font-size: 0.72rem;
+      padding: 7px 10px;
+      border-radius: 9px;
+      border: 1px solid var(--line);
+      background: rgba(16, 24, 36, 0.88);
+      color: var(--ink);
+      cursor: pointer;
+      transition: border-color 0.14s, background 0.14s;
+    }
+    .btn:hover { border-color: var(--cyan); background: rgba(56, 189, 248, 0.14); }
+    .btn[aria-selected="true"], .btn.active {
+      border-color: var(--amber);
+      background: rgba(251, 191, 36, 0.18);
+      color: #fff3c4;
+    }
+
+    .sidebar {
+      position: absolute;
+      top: 58px;
+      right: 10px;
+      width: 316px;
+      max-height: calc(100vh - 122px);
+      overflow-y: auto;
+      z-index: 10;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .sidebar.collapsed .sidebar-body { display: none; }
+
+    .sidebar-body {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .section-title {
+      font-family: var(--mono);
+      font-size: 0.69rem;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+      margin-bottom: 4px;
+    }
+
+    .formula {
+      font-family: var(--mono);
+      font-size: 0.7rem;
+      line-height: 1.45;
+      padding: 8px;
+      border-radius: 8px;
+      background: rgba(4, 7, 11, 0.72);
+      border: 1px solid rgba(255, 255, 255, 0.06);
+      color: #cde8ff;
+    }
+
+    .control-row {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .control-meta {
+      display: flex;
+      justify-content: space-between;
+      font-family: var(--mono);
+      font-size: 0.71rem;
+      color: var(--muted);
+    }
+    .control-meta strong { color: var(--cyan); }
+
+    input[type="range"] {
+      width: 100%;
+      accent-color: var(--cyan);
+      cursor: pointer;
+    }
+
+    .metrics-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 6px;
+    }
+
+    .metric-card {
+      padding: 7px 9px;
+      border-radius: 8px;
+      background: rgba(5, 9, 15, 0.75);
+      border: 1px solid rgba(255, 255, 255, 0.06);
+    }
+    .metric-card .k {
+      font-size: 0.66rem;
+      color: var(--muted);
+    }
+    .metric-card .v {
+      font-family: var(--mono);
+      font-size: 0.86rem;
+      font-weight: 600;
+      margin-top: 2px;
+    }
+
+    .compare-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-family: var(--mono);
+      font-size: 0.68rem;
+    }
+    .compare-table th, .compare-table td {
+      padding: 4px 5px;
+      text-align: left;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    }
+    .compare-table th { color: var(--muted); font-weight: 500; }
+
+    .verdict {
+      font-size: 0.73rem;
+      line-height: 1.45;
+      color: #d7e6f5;
+      padding: 8px 9px;
+      border-radius: 8px;
+      background: rgba(52, 211, 153, 0.09);
+      border: 1px solid rgba(52, 211, 153, 0.28);
+    }
+
+    .bottombar {
+      position: absolute;
+      left: 10px;
+      right: 10px;
+      bottom: 10px;
+      z-index: 10;
+      padding: 7px 12px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-family: var(--mono);
+      font-size: 0.71rem;
+      color: var(--muted);
+    }
+
+    .legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+    }
+    .legend span { display: inline-flex; align-items: center; gap: 5px; }
+    .swatch { width: 9px; height: 9px; border-radius: 2px; display: inline-block; }
+
+    #cdn-banner {
+      display: none;
+      position: absolute;
+      top: 58px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 25;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: rgba(30, 18, 12, 0.92);
+      border: 1px solid rgba(251, 191, 36, 0.45);
+      color: #fde68a;
+      font-family: var(--mono);
+      font-size: 0.72rem;
+    }
+
+    @media (max-width: 820px) {
+      .sidebar {
+        top: auto;
+        bottom: 58px;
+        left: 10px;
+        right: 10px;
+        width: auto;
+        max-height: 36vh;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div id="stage"></div>
+    <canvas id="fallback-2d"></canvas>
+    <div id="cdn-banner">Three.js CDN indisponível — fallback 2D ativo</div>
+
+    <header class="topbar">
+      <div class="group glass title-pill">
+        <span class="dot"></span>
+        <span id="t-title">Drone LiDAR · Floresta 3D</span>
+      </div>
+
+      <div class="group glass" style="padding:3px;" role="tablist">
+        <button class="btn" id="btn-m-a" data-mode="A" aria-selected="true">1 · A</button>
+        <button class="btn" id="btn-m-b" data-mode="B" aria-selected="false">2 · B</button>
+        <button class="btn" id="btn-m-c" data-mode="C" aria-selected="false">3 · C</button>
+        <button class="btn" id="btn-m-d" data-mode="D" aria-selected="false">4 · D</button>
+        <button class="btn" id="btn-m-all" data-mode="ALL" aria-selected="false">5 · ALL</button>
+      </div>
+
+      <div class="group">
+        <button class="btn glass" id="btn-cam" type="button">Câmara: Órbita</button>
+        <button class="btn glass" id="btn-pause" type="button">Space · Pausa</button>
+        <button class="btn glass" id="btn-reset" type="button">Reset</button>
+        <button class="btn glass" id="btn-lang" type="button">PT-PT</button>
+        <button class="btn glass" id="btn-panel" type="button">HUD</button>
+      </div>
+    </header>
+
+    <aside class="glass sidebar" id="sidebar">
+      <div style="display:flex;justify-content:space-between;align-items:center;font-family:var(--mono);font-size:0.74rem;color:var(--cyan);">
+        <span id="t-insp">Telemetria & Estratégia</span>
+        <span id="fps-lbl">-- FPS</span>
+      </div>
+
+      <div class="sidebar-body">
+        <div class="formula" id="formula-lbl"></div>
+
+        <div class="control-row">
+          <div class="control-meta"><span id="t-speed">Velocidade</span><strong id="v-speed">1.0x</strong></div>
+          <input id="s-speed" type="range" min="0.4" max="2.5" step="0.1" value="1.0" />
+        </div>
+
+        <div class="control-row">
+          <div class="control-meta"><span id="t-density">Densidade da floresta</span><strong id="v-density">95</strong></div>
+          <input id="s-density" type="range" min="40" max="160" step="5" value="95" />
+        </div>
+
+        <div>
+          <div class="section-title" id="t-metrics">Métricas (Drone Ativo / Foco)</div>
+          <div class="metrics-grid">
+            <div class="metric-card"><div class="k" id="k-col">Colisões</div><div class="v" id="m-col" style="color:var(--rose)">0</div></div>
+            <div class="metric-card"><div class="k" id="k-vis">Visibilidade do cão</div><div class="v" id="m-vis" style="color:var(--emerald)">0%</div></div>
+            <div class="metric-card"><div class="k" id="k-dist">Distância ao cão</div><div class="v" id="m-dist" style="color:var(--cyan)">0.0 m</div></div>
+            <div class="metric-card"><div class="k" id="k-rate">Taxa replaneamento</div><div class="v" id="m-rate" style="color:var(--amber)">0 Hz</div></div>
+            <div class="metric-card" style="grid-column:span 2"><div class="k" id="k-cov">Cobertura LiDAR</div><div class="v" id="m-cov" style="color:var(--violet)">0.0%</div></div>
+          </div>
+        </div>
+
+        <div>
+          <div class="section-title" id="t-cmp">Comparação A / B / C / D</div>
+          <table class="compare-table">
+            <thead>
+              <tr><th>Est.</th><th>Col.</th><th>Vis.</th><th>Dist.</th><th>Hz</th></tr>
+            </thead>
+            <tbody id="cmp-body"></tbody>
+          </table>
+        </div>
+
+        <div class="verdict" id="verdict-lbl"></div>
+      </div>
+    </aside>
+
+    <footer class="glass bottombar">
+      <div class="legend">
+        <span><i class="swatch" style="background:#fb7185"></i><span id="l-dog">Cão</span></span>
+        <span><i class="swatch" style="background:#38bdf8"></i>A</span>
+        <span><i class="swatch" style="background:#fbbf24"></i>B</span>
+        <span><i class="swatch" style="background:#a78bfa"></i>C</span>
+        <span><i class="swatch" style="background:#34d399"></i>D</span>
+        <span><i class="swatch" style="background:#67e8f9"></i>LiDAR</span>
+      </div>
+      <span id="t-hint">Arrastar: órbita · Scroll: zoom · Teclas 1-5 & Space</span>
+    </footer>
+  </div>
+
+  <script>
+    (() => {
+      'use strict';
+
+      const I18N = {
+        'pt-PT': {
+          title: 'Drone LiDAR · Floresta 3D',
+          insp: 'Telemetria & Estratégia',
+          speed: 'Velocidade',
+          density: 'Densidade da floresta',
+          metrics: 'Métricas (Foco)',
+          col: 'Colisões',
+          vis: 'Visibilidade do cão',
+          dist: 'Distância ao cão',
+          rate: 'Taxa replaneamento',
+          cov: 'Cobertura LiDAR',
+          cmp: 'Comparação A / B / C / D',
+          dog: 'Cão',
+          hint: 'Arrastar: órbita · Scroll: zoom · Teclas 1-5 & Space',
+          pause: 'Space · Pausa',
+          resume: 'Space · Retomar',
+          camNames: ['Órbita', 'Seguir Drone', 'Vista Aérea'],
+          formulas: {
+            A: 'A: ξ : x_d → x̂_cão(t + 5 s) — rota longa e suave (sem replaneamento denso).',
+            B: 'B: ξ̇ ∥ x_cão(t) − ξ(t) — perseguição direta com desvio reativo ao LiDAR.',
+            C: 'C: ξ(t) = x_cão(t − τ) — segue exatamente o rasto anterior do cão.',
+            D: 'D: d_l ≤ ‖ξ − x̂_cão‖ ≤ d_u · 15 Hz — previsão curta com janela de visão.',
+            ALL: 'ALL: 4 drones em paralelo na mesma floresta e mapa LiDAR partilhado.'
+          },
+          verdict: 'Por que D vence na prática: equilibra horizonte curto (2 s), replaneamento a 15 Hz e janela de distância [d_l, d_u], reduzindo oclusões por troncos e colisões face a A (erro de previsão), B (oscilação/colisão) e C (atraso de rasto).'
+        },
+        'pt-BR': {
+          title: 'Drone LiDAR · Floresta 3D',
+          insp: 'Telemetria & Estratégia',
+          speed: 'Velocidade',
+          density: 'Densidade da floresta',
+          metrics: 'Métricas (Foco)',
+          col: 'Colisões',
+          vis: 'Visibilidade do cão',
+          dist: 'Distância ao cão',
+          rate: 'Taxa replaneamento',
+          cov: 'Cobertura LiDAR',
+          cmp: 'Comparação A / B / C / D',
+          dog: 'Cão',
+          hint: 'Arrastar: órbita · Scroll: zoom · Teclas 1-5 & Space',
+          pause: 'Space · Pausa',
+          resume: 'Space · Retomar',
+          camNames: ['Órbita', 'Seguir Drone', 'Vista Aérea'],
+          formulas: {
+            A: 'A: ξ : x_d → x̂_cão(t + 5 s) — rota longa e suave (sem replanejamento denso).',
+            B: 'B: ξ̇ ∥ x_cão(t) − ξ(t) — perseguição direta com desvio reativo ao LiDAR.',
+            C: 'C: ξ(t) = x_cão(t − τ) — segue exatamente o rastro anterior do cão.',
+            D: 'D: d_l ≤ ‖ξ − x̂_cão‖ ≤ d_u · 15 Hz — previsão curta com janela de visão.',
+            ALL: 'ALL: 4 drones em paralelo na mesma floresta e mapa LiDAR compartilhado.'
+          },
+          verdict: 'Por que D vence na prática: equilibra horizonte curto (2 s), replanejamento a 15 Hz e janela de distância [d_l, d_u], reduzindo oclusões por troncos e colisões em relação a A (erro de previsão), B (oscilação/colisão) e C (atraso de rastro).'
+        }
+      };
+
+      const STRATEGIES = ['A', 'B', 'C', 'D'];
+      const COLORS = { A: 0x38bdf8, B: 0xfbbf24, C: 0xa78bfa, D: 0x34d399 };
+      const HEX = { A: '#38bdf8', B: '#fbbf24', C: '#a78bfa', D: '#34d399' };
+
+      const ARENA_HALF = 34;
+      const GRID_CELLS = 34; // discovered vs unknown occupancy map
+
+      const state = {
+        lang: 'pt-PT',
+        mode: 'A',
+        camMode: 0, // 0 orbit, 1 follow, 2 top
+        paused: false,
+        speed: 1.0,
+        treeCount: 95,
+        simTime: 0,
+        trees: [],
+        discovered: new Uint8Array(GRID_CELLS * GRID_CELLS),
+        dog: {
+          x: 0, y: 0.45, z: 0,
+          vx: 0, vz: 0,
+          heading: 0,
+          trail: []
+        },
+        drones: {}
+      };
+
+      function mulberry32(seed) {
+        let a = seed >>> 0;
+        return () => {
+          a |= 0; a = (a + 0x6d2b79f5) | 0;
+          let t = Math.imul(a ^ (a >>> 15), 1 | a);
+          t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+      }
+
+      function generateForest() {
+        const rng = mulberry32(202709);
+        state.trees = [];
+        let attempts = 0;
+        while (state.trees.length < state.treeCount && attempts < state.treeCount * 12) {
+          attempts++;
+          const x = (rng() * 2 - 1) * (ARENA_HALF - 2.5);
+          const z = (rng() * 2 - 1) * (ARENA_HALF - 2.5);
+          if (Math.hypot(x, z) < 3.5) continue;
+          const r = 0.55 + rng() * 0.72;
+          const h = 8.5 + rng() * 9.5;
+          const tooClose = state.trees.some((t) => Math.hypot(t.x - x, t.z - z) < t.r + r + 1.45);
+          if (!tooClose) state.trees.push({ x, z, r, h });
+        }
+      }
+
+      function createDroneState(key) {
+        const offset = { A: -2.4, B: -0.8, C: 0.8, D: 2.4 }[key];
+        return {
+          key,
+          x: offset,
+          y: 2.35,
+          z: -4.2,
+          vx: 0,
+          vz: 0,
+          collisions: 0,
+          cooldown: 0,
+          replanTimer: 0,
+          replanHz: key === 'D' ? 15 : key === 'A' ? 0.5 : key === 'B' ? 8 : 4,
+          visibleDog: false,
+          distDog: 0,
+          path: [],
+          waypoint: { x: 0, z: 0 }
+        };
+      }
+
+      function hasLineOfSight(x1, z1, x2, z2) {
+        const dx = x2 - x1;
+        const dz = z2 - z1;
+        const lenSq = dx * dx + dz * dz;
+        if (lenSq < 1e-4) return true;
+        for (let i = 0; i < state.trees.length; i++) {
+          const t = state.trees[i];
+          const proj = ((t.x - x1) * dx + (t.z - z1) * dz) / lenSq;
+          if (proj <= 0 || proj >= 1) continue;
+          const cx = x1 + proj * dx;
+          const cz = z1 + proj * dz;
+          if (Math.hypot(cx - t.x, cz - t.z) < t.r * 0.92) return false;
+        }
+        return true;
+      }
+
+      function markDiscovered(x, z) {
+        const gx = Math.floor(((x + ARENA_HALF) / (ARENA_HALF * 2)) * GRID_CELLS);
+        const gz = Math.floor(((z + ARENA_HALF) / (ARENA_HALF * 2)) * GRID_CELLS);
+        if (gx >= 0 && gx < GRID_CELLS && gz >= 0 && gz < GRID_CELLS) {
+          state.discovered[gz * GRID_CELLS + gx] = 1;
+        }
+      }
+
+      function predictDog(horizonSec) {
+        const d = state.dog;
+        const speed = Math.hypot(d.vx, d.vz);
+        const h = Math.min(horizonSec, 3.2);
+        return {
+          x: Math.max(-ARENA_HALF + 2, Math.min(ARENA_HALF - 2, d.x + Math.cos(d.heading) * speed * h)),
+          z: Math.max(-ARENA_HALF + 2, Math.min(ARENA_HALF - 2, d.z + Math.sin(d.heading) * speed * h))
+        };
+      }
+
+      function computeAvoidance(x, z, tx, tz) {
+        let ax = 0;
+        let az = 0;
+        const dirX = tx - x;
+        const dirZ = tz - z;
+        const len = Math.hypot(dirX, dirZ) || 1;
+        const nx = dirX / len;
+        const nz = dirZ / len;
+
+        for (let i = 0; i < state.trees.length; i++) {
+          const t = state.trees[i];
+          const ox = x - t.x;
+          const oz = z - t.z;
+          const dist = Math.hypot(ox, oz);
+          const safe = t.r + 2.1;
+          if (dist < safe && dist > 1e-4) {
+            const push = (safe - dist) / safe;
+            // Tangential bias so drone steers around trunk cleanly
+            const tangX = -nz;
+            const tangZ = nx;
+            const side = (ox * tangX + oz * tangZ) >= 0 ? 1 : -1;
+            ax += (ox / dist) * push * 4.8 + tangX * side * push * 2.2;
+            az += (oz / dist) * push * 4.8 + tangZ * side * push * 2.2;
+          }
+        }
+        return { ax, az };
+      }
+
+      function resetSimulation() {
+        state.simTime = 0;
+        state.discovered.fill(0);
+        generateForest();
+        state.dog = {
+          x: 0, y: 0.45, z: 0,
+          vx: 0, vz: 0,
+          heading: 0.4,
+          trail: []
+        };
+        state.drones = {
+          A: createDroneState('A'),
+          B: createDroneState('B'),
+          C: createDroneState('C'),
+          D: createDroneState('D')
+        };
+        rebuildThreeForest();
+      }
+
+      function stepDog(dt) {
+        const d = state.dog;
+        const t = state.simTime;
+        const targetAngle = Math.sin(t * 0.42) * 1.45 + Math.cos(t * 0.19) * 0.9;
+        let diff = targetAngle - d.heading;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        d.heading += diff * Math.min(1, dt * 2.4);
+
+        const baseSpeed = 6.2;
+        d.vx = Math.cos(d.heading) * baseSpeed;
+        d.vz = Math.sin(d.heading) * baseSpeed;
+
+        let nx = d.x + d.vx * dt;
+        let nz = d.z + d.vz * dt;
+
+        // Soft boundary turn
+        if (Math.abs(nx) > ARENA_HALF - 3.2 || Math.abs(nz) > ARENA_HALF - 3.2) {
+          d.heading = Math.atan2(-d.z, -d.x);
+          nx = d.x + Math.cos(d.heading) * baseSpeed * dt;
+          nz = d.z + Math.sin(d.heading) * baseSpeed * dt;
+        }
+
+        // Dog weaves around trunks
+        for (let i = 0; i < state.trees.length; i++) {
+          const tr = state.trees[i];
+          const dx = nx - tr.x;
+          const dz = nz - tr.z;
+          const dist = Math.hypot(dx, dz);
+          const minD = tr.r + 0.95;
+          if (dist < minD && dist > 1e-4) {
+            nx = tr.x + (dx / dist) * minD;
+            nz = tr.z + (dz / dist) * minD;
+            d.heading += 0.45;
+          }
+        }
+
+        d.x = nx;
+        d.z = nz;
+        d.trail.push({ x: d.x, y: d.y, z: d.z, t: state.simTime });
+        if (d.trail.length > 260) d.trail.shift();
+      }
+
+      function stepDrone(dr, dt) {
+        const dog = state.dog;
+        dr.cooldown = Math.max(0, dr.cooldown - dt);
+        dr.replanTimer += dt;
+
+        let targetX = dog.x;
+        let targetZ = dog.z;
+        let maxSpeed = 7.4;
+
+        if (dr.key === 'A') {
+          if (dr.replanTimer >= 2.0) {
+            dr.replanTimer = 0;
+            const pred = predictDog(5.0);
+            dr.waypoint = pred;
+          }
+          targetX = dr.waypoint.x;
+          targetZ = dr.waypoint.z;
+          maxSpeed = 6.9;
+        } else if (dr.key === 'B') {
+          dr.replanTimer = 0;
+          targetX = dog.x;
+          targetZ = dog.z;
+          maxSpeed = 8.4;
+        } else if (dr.key === 'C') {
+          dr.replanTimer = 0;
+          const tau = 1.15;
+          let chosen = dog.trail[0] || dog;
+          for (let i = dog.trail.length - 1; i >= 0; i--) {
+            if (state.simTime - dog.trail[i].t >= tau) {
+              chosen = dog.trail[i];
+              break;
+            }
+          }
+          targetX = chosen.x;
+          targetZ = chosen.z;
+          maxSpeed = 7.2;
+        } else if (dr.key === 'D') {
+          const interval = 1 / 15;
+          if (dr.replanTimer >= interval) {
+            dr.replanTimer %= interval;
+            const pred = predictDog(1.4);
+            const dx = pred.x - dr.x;
+            const dz = pred.z - dr.z;
+            const dist = Math.hypot(dx, dz) || 1;
+            const dl = 3.2;
+            const du = 8.5;
+            const clamped = Math.max(dl, Math.min(du, dist));
+            dr.waypoint = {
+              x: pred.x - (dx / dist) * clamped,
+              z: pred.z - (dz / dist) * clamped
+            };
+          }
+          targetX = dr.waypoint.x;
+          targetZ = dr.waypoint.z;
+          maxSpeed = 8.1;
+        }
+
+        const toX = targetX - dr.x;
+        const toZ = targetZ - dr.z;
+        const distT = Math.hypot(toX, toZ) || 1;
+        const dirX = toX / distT;
+        const dirZ = toZ / distT;
+
+        const avoid = computeAvoidance(dr.x, dr.z, targetX, targetZ);
+        const steerX = dirX * maxSpeed + avoid.ax * (dr.key === 'B' ? 0.65 : 1.15);
+        const steerZ = dirZ * maxSpeed + avoid.az * (dr.key === 'B' ? 0.65 : 1.15);
+
+        dr.vx += (steerX - dr.vx) * Math.min(1, dt * (dr.key === 'A' ? 2.2 : 5.5));
+        dr.vz += (steerZ - dr.vz) * Math.min(1, dt * (dr.key === 'A' ? 2.2 : 5.5));
+
+        dr.x = Math.max(-ARENA_HALF + 1.5, Math.min(ARENA_HALF - 1.5, dr.x + dr.vx * dt));
+        dr.z = Math.max(-ARENA_HALF + 1.5, Math.min(ARENA_HALF - 1.5, dr.z + dr.vz * dt));
+
+        // Trunk collisions
+        for (let i = 0; i < state.trees.length; i++) {
+          const tr = state.trees[i];
+          const dx = dr.x - tr.x;
+          const dz = dr.z - tr.z;
+          const dist = Math.hypot(dx, dz);
+          const hitR = tr.r + 0.65;
+          if (dist < hitR && dist > 1e-4) {
+            if (dr.cooldown <= 0) {
+              dr.collisions++;
+              dr.cooldown = 0.85;
+            }
+            dr.x = tr.x + (dx / dist) * hitR;
+            dr.z = tr.z + (dz / dist) * hitR;
+          }
+        }
+
+        // LiDAR scan & discovery
+        const rays = 14;
+        const range = 13.5;
+        for (let r = 0; r < rays; r++) {
+          const ang = (r / rays) * Math.PI * 2 + state.simTime * 2.4;
+          let hitDist = range;
+          const rx = Math.cos(ang);
+          const rz = Math.sin(ang);
+          for (let step = 1.2; step <= range; step += 1.2) {
+            const px = dr.x + rx * step;
+            const pz = dr.z + rz * step;
+            markDiscovered(px, pz);
+            const blocked = state.trees.some((t) => Math.hypot(t.x - px, t.z - pz) < t.r);
+            if (blocked) { hitDist = step; break; }
+          }
+        }
+
+        dr.distDog = Math.hypot(dog.x - dr.x, dog.z - dr.z);
+        dr.visibleDog = dr.distDog < 18 && hasLineOfSight(dr.x, dr.z, dog.x, dog.z);
+
+        dr.path = [
+          { x: dr.x, y: dr.y, z: dr.z },
+          { x: (dr.x + targetX) * 0.5, y: dr.y + 0.45, z: (dr.z + targetZ) * 0.5 },
+          { x: targetX, y: dr.y, z: targetZ }
+        ];
+      }
+
+      // =========================================================================
+      // Three.js Renderer + Graceful 2D Fallback
+      // =========================================================================
+      const hasThree = typeof window.THREE !== 'undefined';
+      const stage = document.getElementById('stage');
+      const canvas2d = document.getElementById('fallback-2d');
+      let renderer, scene, camera, forestGroup, dogMesh, dogTrailLine, lidarLines;
+      const droneVisuals = {};
+
+      const orbit = { theta: 0.65, phi: 0.96, radius: 26, dragging: false, lx: 0, ly: 0 };
+
+      function updateCamera() {
+        if (!hasThree || !camera) return;
+        const focusKey = state.mode === 'ALL' ? 'D' : state.mode;
+        const dr = state.drones[focusKey] || state.dog;
+        if (state.camMode === 1 && dr) {
+          camera.position.lerp(new THREE.Vector3(dr.x - 10, dr.y + 7.5, dr.z - 11), 0.08);
+          camera.lookAt(state.dog.x, 1.0, state.dog.z);
+        } else if (state.camMode === 2) {
+          camera.position.lerp(new THREE.Vector3(state.dog.x * 0.4, 38, state.dog.z * 0.4 + 0.01), 0.08);
+          camera.lookAt(state.dog.x * 0.4, 0, state.dog.z * 0.4);
+        } else {
+          const s = Math.sin(orbit.phi);
+          const tx = state.dog.x * 0.35;
+          const tz = state.dog.z * 0.35;
+          camera.position.set(
+            tx + orbit.radius * s * Math.sin(orbit.theta),
+            orbit.radius * Math.cos(orbit.phi),
+            tz + orbit.radius * s * Math.cos(orbit.theta)
+          );
+          camera.lookAt(tx, 1.1, tz);
+        }
+      }
+
+      function rebuildThreeForest() {
+        if (!hasThree || !forestGroup) return;
+        while (forestGroup.children.length) forestGroup.remove(forestGroup.children[0]);
+        const trunkMat = new THREE.MeshStandardMaterial({ color: 0x1b2430, roughness: 0.85, metalness: 0.15 });
+        const ringMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, wireframe: true, transparent: true, opacity: 0.35 });
+        for (const t of state.trees) {
+          const geo = new THREE.CylinderGeometry(t.r * 0.85, t.r, t.h, 10);
+          const mesh = new THREE.Mesh(geo, trunkMat);
+          mesh.position.set(t.x, t.h * 0.5 - 0.5, t.z);
+          forestGroup.add(mesh);
+
+          const band = new THREE.Mesh(new THREE.CylinderGeometry(t.r * 1.03, t.r * 1.03, 2.2, 10, 1, true), ringMat);
+          band.position.set(t.x, 2.4, t.z);
+          forestGroup.add(band);
+        }
+      }
+
+      function initThree() {
+        if (!hasThree) {
+          document.getElementById('cdn-banner').style.display = 'block';
+          canvas2d.style.display = 'block';
+          return;
+        }
+        scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x06090d);
+        scene.fog = new THREE.FogExp2(0x06090d, 0.018);
+
+        camera = new THREE.PerspectiveCamera(48, stage.clientWidth / Math.max(1, stage.clientHeight), 0.1, 180);
+        renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        renderer.setSize(stage.clientWidth, stage.clientHeight);
+        stage.appendChild(renderer.domElement);
+
+        scene.add(new THREE.AmbientLight(0x9ec5e8, 0.72));
+        const key = new THREE.DirectionalLight(0xe0f2fe, 1.25);
+        key.position.set(18, 30, 14);
+        scene.add(key);
+
+        const grid = new THREE.GridHelper(ARENA_HALF * 2, GRID_CELLS, 0x1e3a5f, 0x0e1722);
+        grid.position.y = -0.5;
+        scene.add(grid);
+
+        forestGroup = new THREE.Group();
+        scene.add(forestGroup);
+
+        // Search dog
+        dogMesh = new THREE.Mesh(
+          new THREE.BoxGeometry(1.3, 0.75, 0.62),
+          new THREE.MeshStandardMaterial({ color: 0xfb7185, emissive: 0x6b1327, roughness: 0.4 })
+        );
+        scene.add(dogMesh);
+
+        dogTrailLine = new THREE.Line(
+          new THREE.BufferGeometry(),
+          new THREE.LineBasicMaterial({ color: 0xfb7185, transparent: true, opacity: 0.65 })
+        );
+        scene.add(dogTrailLine);
+
+        // LiDAR ray lines
+        lidarLines = new THREE.LineSegments(
+          new THREE.BufferGeometry(),
+          new THREE.LineBasicMaterial({ color: 0x67e8f9, transparent: true, opacity: 0.28 })
+        );
+        scene.add(lidarLines);
+
+        // 4 Drones + planned trajectory lines + waypoint markers
+        for (const keyName of STRATEGIES) {
+          const group = new THREE.Group();
+          const body = new THREE.Mesh(
+            new THREE.BoxGeometry(1.1, 0.28, 1.1),
+            new THREE.MeshStandardMaterial({ color: COLORS[keyName], emissive: COLORS[keyName], emissiveIntensity: 0.35 })
+          );
+          group.add(body);
+          scene.add(group);
+
+          const pathLine = new THREE.Line(
+            new THREE.BufferGeometry(),
+            new THREE.LineBasicMaterial({ color: COLORS[keyName], linewidth: 2 })
+          );
+          scene.add(pathLine);
+
+          const marker = new THREE.Mesh(
+            new THREE.OctahedronGeometry(0.42, 0),
+            new THREE.MeshBasicMaterial({ color: COLORS[keyName], wireframe: true })
+          );
+          scene.add(marker);
+
+          droneVisuals[keyName] = { group, pathLine, marker };
+        }
+      }
+
+      function syncThree() {
+        if (!hasThree) return;
+        dogMesh.position.set(state.dog.x, state.dog.y, state.dog.z);
+        dogMesh.rotation.y = -state.dog.heading;
+
+        const trailPts = state.dog.trail.map((p) => new THREE.Vector3(p.x, 0.25, p.z));
+        dogTrailLine.geometry.setFromPoints(trailPts.length ? trailPts : [new THREE.Vector3()]);
+
+        const activeKeys = state.mode === 'ALL' ? STRATEGIES : [state.mode];
+        const rayVerts = [];
+
+        for (const k of STRATEGIES) {
+          const dr = state.drones[k];
+          const vis = droneVisuals[k];
+          const show = activeKeys.includes(k);
+          vis.group.visible = show;
+          vis.pathLine.visible = show;
+          vis.marker.visible = show;
+          if (!show) continue;
+
+          vis.group.position.set(dr.x, dr.y, dr.z);
+          vis.group.rotation.y = -Math.atan2(dr.vz, dr.vx);
+
+          const pts = dr.path.map((p) => new THREE.Vector3(p.x, p.y, p.z));
+          vis.pathLine.geometry.setFromPoints(pts);
+          vis.marker.position.set(dr.waypoint.x, dr.y, dr.waypoint.z);
+          vis.marker.rotation.y += 0.05;
+
+          const rays = 12;
+          for (let r = 0; r < rays; r++) {
+            const ang = (r / rays) * Math.PI * 2 + state.simTime * 2.2;
+            const tx = dr.x + Math.cos(ang) * 9.5;
+            const tz = dr.z + Math.sin(ang) * 9.5;
+            rayVerts.push(dr.x, dr.y, dr.z, tx, 0.6, tz);
+          }
+        }
+
+        lidarLines.geometry.setAttribute('position', new THREE.Float32BufferAttribute(rayVerts, 3));
+        updateCamera();
+        renderer.render(scene, camera);
+      }
+
+      function renderFallback2D() {
+        const ctx = canvas2d.getContext('2d');
+        const w = canvas2d.width = canvas2d.clientWidth;
+        const h = canvas2d.height = canvas2d.clientHeight;
+        ctx.fillStyle = '#06090d';
+        ctx.fillRect(0, 0, w, h);
+
+        const scale = Math.min(w, h) / (ARENA_HALF * 2.2);
+        const cx = w * 0.5;
+        const cy = h * 0.5;
+        const toPx = (x, z) => [cx + x * scale, cy + z * scale];
+
+        // Discovered cells
+        const cellPx = (ARENA_HALF * 2 * scale) / GRID_CELLS;
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.08)';
+        for (let gz = 0; gz < GRID_CELLS; gz++) {
+          for (let gx = 0; gx < GRID_CELLS; gx++) {
+            if (state.discovered[gz * GRID_CELLS + gx]) {
+              ctx.fillRect(cx - ARENA_HALF * scale + gx * cellPx, cy - ARENA_HALF * scale + gz * cellPx, cellPx, cellPx);
+            }
+          }
+        }
+
+        // Trees
+        ctx.fillStyle = '#1e293b';
+        for (const t of state.trees) {
+          const [px, py] = toPx(t.x, t.z);
+          ctx.beginPath(); ctx.arc(px, py, Math.max(2, t.r * scale), 0, Math.PI * 2); ctx.fill();
+        }
+
+        // Dog
+        const [dx, dy] = toPx(state.dog.x, state.dog.z);
+        ctx.fillStyle = '#fb7185';
+        ctx.beginPath(); ctx.arc(dx, dy, 6, 0, Math.PI * 2); ctx.fill();
+
+        // Drones
+        const activeKeys = state.mode === 'ALL' ? STRATEGIES : [state.mode];
+        for (const k of activeKeys) {
+          const dr = state.drones[k];
+          const [px, py] = toPx(dr.x, dr.z);
+          ctx.fillStyle = HEX[k];
+          ctx.beginPath(); ctx.arc(px, py, 5, 0, Math.PI * 2); ctx.fill();
+        }
+      }
+
+      // =========================================================================
+      // UI & Controls
+      // =========================================================================
+      function updateUI() {
+        const L = I18N[state.lang];
+        const focusKey = state.mode === 'ALL' ? 'D' : state.mode;
+        const dr = state.drones[focusKey];
+        let disc = 0;
+        for (let i = 0; i < state.discovered.length; i++) disc += state.discovered[i];
+        const covPct = ((disc / state.discovered.length) * 100).toFixed(1);
+
+        document.getElementById('formula-lbl').textContent = L.formulas[state.mode];
+        document.getElementById('m-col').textContent = dr.collisions;
+        document.getElementById('m-vis').textContent = dr.visibleDog ? '100%' : '0%';
+        document.getElementById('m-dist').textContent = dr.distDog.toFixed(1) + ' m';
+        document.getElementById('m-rate').textContent = dr.replanHz + ' Hz';
+        document.getElementById('m-cov').textContent = covPct + '%';
+
+        const tbody = document.getElementById('cmp-body');
+        tbody.innerHTML = STRATEGIES.map((k) => {
+          const d = state.drones[k];
+          return `<tr>
+            <td style="color:${HEX[k]};font-weight:700">${k}</td>
+            <td>${d.collisions}</td>
+            <td>${d.visibleDog ? 'SIM' : 'OCL'}</td>
+            <td>${d.distDog.toFixed(1)}</td>
+            <td>${d.replanHz}</td>
+          </tr>`;
+        }).join('');
+      }
+
+      function applyLang() {
+        const L = I18N[state.lang];
+        document.documentElement.lang = state.lang;
+        document.getElementById('t-title').textContent = L.title;
+        document.getElementById('t-insp').textContent = L.insp;
+        document.getElementById('t-speed').textContent = L.speed;
+        document.getElementById('t-density').textContent = L.density;
+        document.getElementById('t-metrics').textContent = L.metrics;
+        document.getElementById('k-col').textContent = L.col;
+        document.getElementById('k-vis').textContent = L.vis;
+        document.getElementById('k-dist').textContent = L.dist;
+        document.getElementById('k-rate').textContent = L.rate;
+        document.getElementById('k-cov').textContent = L.cov;
+        document.getElementById('t-cmp').textContent = L.cmp;
+        document.getElementById('l-dog').textContent = L.dog;
+        document.getElementById('t-hint').textContent = L.hint;
+        document.getElementById('verdict-lbl').textContent = L.verdict;
+        document.getElementById('btn-lang').textContent = state.lang;
+        document.getElementById('btn-cam').textContent = 'Câmara: ' + L.camNames[state.camMode];
+        document.getElementById('btn-pause').textContent = state.paused ? L.resume : L.pause;
+      }
+
+      function setMode(m) {
+        state.mode = m;
+        document.querySelectorAll('[data-mode]').forEach((b) => {
+          b.setAttribute('aria-selected', String(b.dataset.mode === m));
+        });
+        updateUI();
+      }
+
+      document.querySelectorAll('[data-mode]').forEach((btn) => {
+        btn.addEventListener('click', () => setMode(btn.dataset.mode));
+      });
+
+      document.getElementById('s-speed').addEventListener('input', (e) => {
+        state.speed = parseFloat(e.target.value);
+        document.getElementById('v-speed').textContent = state.speed.toFixed(1) + 'x';
+      });
+
+      document.getElementById('s-density').addEventListener('input', (e) => {
+        state.treeCount = parseInt(e.target.value, 10);
+        document.getElementById('v-density').textContent = String(state.treeCount);
+        resetSimulation();
+      });
+
+      document.getElementById('btn-cam').addEventListener('click', () => {
+        state.camMode = (state.camMode + 1) % 3;
+        applyLang();
+      });
+
+      document.getElementById('btn-pause').addEventListener('click', () => {
+        state.paused = !state.paused;
+        applyLang();
+      });
+
+      document.getElementById('btn-reset').addEventListener('click', () => {
+        resetSimulation();
+        updateUI();
+      });
+
+      document.getElementById('btn-lang').addEventListener('click', () => {
+        state.lang = state.lang === 'pt-PT' ? 'pt-BR' : 'pt-PT';
+        applyLang();
+      });
+
+      document.getElementById('btn-panel').addEventListener('click', () => {
+        document.getElementById('sidebar').classList.toggle('collapsed');
+      });
+
+      window.addEventListener('keydown', (e) => {
+        if (e.target && ['INPUT', 'TEXTAREA'].includes(e.target.tagName)) return;
+        if (e.key === '1') setMode('A');
+        else if (e.key === '2') setMode('B');
+        else if (e.key === '3') setMode('C');
+        else if (e.key === '4') setMode('D');
+        else if (e.key === '5') setMode('ALL');
+        else if (e.code === 'Space') { e.preventDefault(); state.paused = !state.paused; applyLang(); }
+      });
+
+      stage.addEventListener('pointerdown', (e) => {
+        orbit.dragging = true; orbit.lx = e.clientX; orbit.ly = e.clientY;
+        stage.classList.add('dragging');
+      });
+      window.addEventListener('pointermove', (e) => {
+        if (!orbit.dragging) return;
+        orbit.theta -= (e.clientX - orbit.lx) * 0.008;
+        orbit.phi = Math.max(0.25, Math.min(1.42, orbit.phi - (e.clientY - orbit.ly) * 0.008));
+        orbit.lx = e.clientX; orbit.ly = e.clientY;
+      });
+      window.addEventListener('pointerup', () => { orbit.dragging = false; stage.classList.remove('dragging'); });
+      stage.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        orbit.radius = Math.max(10, Math.min(54, orbit.radius + e.deltaY * 0.015));
+      }, { passive: false });
+
+      window.addEventListener('resize', () => {
+        if (!hasThree || !renderer || !camera) return;
+        camera.aspect = stage.clientWidth / Math.max(1, stage.clientHeight);
+        camera.updateProjectionMatrix();
+        renderer.setSize(stage.clientWidth, stage.clientHeight);
+      });
+
+      initThree();
+      resetSimulation();
+      applyLang();
+
+      let last = performance.now();
+      let fpsAcc = 0, fpsFrames = 0, uiAcc = 0;
+
+      function loop(now) {
+        requestAnimationFrame(loop);
+        const dt = Math.min(0.05, (now - last) / 1000);
+        last = now;
+
+        fpsAcc += dt; fpsFrames++;
+        if (fpsAcc >= 0.6) {
+          document.getElementById('fps-lbl').textContent = Math.round(fpsFrames / fpsAcc) + ' FPS';
+          fpsAcc = 0; fpsFrames = 0;
+        }
+
+        if (!state.paused) {
+          const sdt = dt * state.speed;
+          state.simTime += sdt;
+          stepDog(sdt);
+          for (const k of STRATEGIES) stepDrone(state.drones[k], sdt);
+        }
+
+        if (hasThree) syncThree();
+        else renderFallback2D();
+
+        uiAcc += dt;
+        if (uiAcc >= 0.16) {
+          uiAcc = 0;
+          updateUI();
+        }
+      }
+
+      requestAnimationFrame(loop);
+    })();
+  </script>
+</body>
+</html>

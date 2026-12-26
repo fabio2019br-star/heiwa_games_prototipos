@@ -1,0 +1,1171 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Simulador DARPA: Overfitting na IA</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Three.js r128 -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      font-family: 'Inter', sans-serif;
+      background: #111827;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    #canvas-container {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
+
+    /* Camada para as caixas delimitadoras (bounding boxes) projetadas em 2D */
+    #bbox-overlay {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      overflow: hidden;
+      z-index: 10;
+    }
+
+    .bbox {
+      position: absolute;
+      border: 2.5px solid #ec4899;
+      box-shadow: 0 0 12px rgba(236, 72, 153, 0.45);
+      background: rgba(236, 72, 153, 0.08);
+      border-radius: 4px;
+      transform: translate(0, 0);
+      transition: opacity 0.1s linear;
+    }
+
+    .bbox-label {
+      position: absolute;
+      top: -22px;
+      left: -2px;
+      background: #ec4899;
+      color: #ffffff;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      padding: 2px 6px;
+      border-radius: 3px 3px 3px 0;
+      white-space: nowrap;
+      text-transform: uppercase;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+    }
+
+    .bbox-undetected {
+      position: absolute;
+      border: 1.5px dashed rgba(148, 163, 184, 0.75);
+      background: rgba(15, 23, 42, 0.18);
+      border-radius: 4px;
+    }
+
+    .bbox-undetected .bbox-label {
+      background: rgba(30, 41, 59, 0.9);
+      color: #cbd5e1;
+      font-weight: 600;
+      border: 1px solid rgba(148, 163, 184, 0.4);
+    }
+
+    /* Estilo da câmara do robô (vinheta subtil) */
+    #robot-cam-vignette {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 8;
+      display: none;
+      background: radial-gradient(circle at center, transparent 48%, rgba(5, 10, 18, 0.75) 82%, rgba(0, 0, 0, 0.95) 100%);
+      border: 2px solid rgba(236, 72, 153, 0.35);
+    }
+    #robot-cam-vignette.active {
+      display: block;
+    }
+
+    .hud-glass {
+      background: rgba(15, 23, 42, 0.80);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+    }
+
+    .hud-scroll::-webkit-scrollbar {
+      width: 4px;
+    }
+    .hud-scroll::-webkit-scrollbar-thumb {
+      background: rgba(255, 255, 255, 0.2);
+      border-radius: 4px;
+    }
+  </style>
+</head>
+<body class="text-slate-100">
+
+  <!-- Contentor WebGL Three.js -->
+  <div id="canvas-container"></div>
+
+  <!-- Vinheta da câmara do robô -->
+  <div id="robot-cam-vignette">
+    <div class="absolute top-4 right-5 flex items-center gap-2 text-xs font-mono text-pink-400 bg-slate-950/70 px-3 py-1.5 rounded-full border border-pink-500/40">
+      <span class="w-2 h-2 rounded-full bg-pink-500 animate-pulse"></span>
+      <span>FEED SENSOR ÓTICO • UGV-DARPA</span>
+    </div>
+  </div>
+
+  <!-- Camada de Bounding Boxes 2D -->
+  <div id="bbox-overlay"></div>
+
+  <!-- Painel HUD (Canto Superior Esquerdo) -->
+  <aside class="fixed top-3 left-3 z-20 w-[calc(100vw-24px)] max-w-[330px] max-h-[calc(100vh-24px)] overflow-y-auto hud-scroll hud-glass rounded-2xl p-4 shadow-2xl space-y-3.5">
+    <!-- Cabeçalho -->
+    <div class="flex items-start justify-between gap-2">
+      <div>
+        <div class="inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-pink-400 mb-0.5">
+          <span class="w-1.5 h-1.5 rounded-full bg-pink-500"></span>
+          Teste de IA • Rotunda
+        </div>
+        <h1 class="text-base font-bold leading-tight text-white">Simulador DARPA: Overfitting na IA</h1>
+      </div>
+      <button id="btn-toggle-hud" title="Minimizar painel" class="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-white/10 transition">
+        <svg id="hud-chevron" class="w-4 h-4 transition-transform" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M5 15l7-7 7 7" />
+        </svg>
+      </button>
+    </div>
+
+    <div id="hud-body" class="space-y-3.5">
+      <!-- Seletor do Modelo de IA -->
+      <div class="space-y-1.5">
+        <label class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Modelo de IA</label>
+        <div class="grid grid-cols-1 gap-1.5">
+          <button id="mode-overfitted" class="flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold border transition text-left bg-pink-500/20 border-pink-500 text-pink-100">
+            <span>Overfitted (Apenas a andar)</span>
+            <span class="text-[10px] px-1.5 py-0.5 rounded bg-pink-500/30 text-pink-200">Memorizou</span>
+          </button>
+          <button id="mode-retrained" class="flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold border transition text-left bg-slate-800/70 border-slate-700 text-slate-300 hover:bg-slate-700/70">
+            <span>Retreinado (Dados diversos)</span>
+            <span class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">Compreende</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Contador em Tempo Real -->
+      <div class="grid grid-cols-2 gap-2">
+        <div class="bg-slate-900/70 border border-pink-500/30 rounded-xl p-2.5">
+          <div class="text-[10px] font-medium text-slate-400">Detetados</div>
+          <div id="count-detected" class="text-2xl font-bold text-pink-400 leading-none mt-1">0</div>
+        </div>
+        <div class="bg-slate-900/70 border border-amber-500/30 rounded-xl p-2.5">
+          <div class="text-[10px] font-medium text-slate-400">Ignorados</div>
+          <div id="count-ignored" class="text-2xl font-bold text-amber-400 leading-none mt-1">0</div>
+        </div>
+      </div>
+
+      <!-- Botões de Táticas -->
+      <div class="space-y-1.5">
+        <div class="flex items-center justify-between">
+          <label class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Táticas dos Soldados</label>
+          <label class="flex items-center gap-1.5 text-[10px] text-slate-300 cursor-pointer">
+            <input id="chk-show-undetected" type="checkbox" checked class="accent-pink-500 rounded" />
+            Mostrar "Não detetado"
+          </label>
+        </div>
+        <div class="grid grid-cols-2 gap-1.5">
+          <button data-tactic="walk" class="tactic-btn active px-2.5 py-2 rounded-xl text-xs font-medium border flex items-center gap-1.5 transition bg-slate-800 border-emerald-400/70 text-white">
+            <span>🚶</span> <span>A andar</span>
+          </button>
+          <button data-tactic="somersault" class="tactic-btn active px-2.5 py-2 rounded-xl text-xs font-medium border flex items-center gap-1.5 transition bg-slate-800 border-emerald-400/70 text-white">
+            <span>🤸</span> <span>Cambalhotas</span>
+          </button>
+          <button data-tactic="box" class="tactic-btn active px-2.5 py-2 rounded-xl text-xs font-medium border flex items-center gap-1.5 transition bg-slate-800 border-emerald-400/70 text-white">
+            <span>📦</span> <span>Caixa</span>
+          </button>
+          <button data-tactic="tree" class="tactic-btn active px-2.5 py-2 rounded-xl text-xs font-medium border flex items-center gap-1.5 transition bg-slate-800 border-emerald-400/70 text-white">
+            <span>🌲</span> <span>Árvore</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Controlos de Câmara -->
+      <div class="space-y-1.5">
+        <label class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Câmara</label>
+        <div class="grid grid-cols-3 gap-1.5">
+          <button data-cam="orbital" class="cam-btn px-2 py-1.5 rounded-lg text-[11px] font-medium border transition bg-sky-500/25 border-sky-400 text-sky-100">
+            Orbital
+          </button>
+          <button data-cam="aerial" class="cam-btn px-2 py-1.5 rounded-lg text-[11px] font-medium border transition bg-slate-800/70 border-slate-700 text-slate-300 hover:bg-slate-700">
+            Vista Aérea
+          </button>
+          <button data-cam="robot" class="cam-btn px-2 py-1.5 rounded-lg text-[11px] font-medium border transition bg-slate-800/70 border-slate-700 text-slate-300 hover:bg-slate-700">
+            Câmara do Robô
+          </button>
+        </div>
+      </div>
+
+      <!-- Ações: Pausar / Reiniciar -->
+      <div class="grid grid-cols-2 gap-2 pt-0.5">
+        <button id="btn-pause" class="px-3 py-2 rounded-xl text-xs font-semibold bg-slate-700 hover:bg-slate-600 text-white transition flex items-center justify-center gap-1.5">
+          <span id="pause-icon">⏸</span>
+          <span id="pause-text">Pausar</span>
+        </button>
+        <button id="btn-reset" class="px-3 py-2 rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 transition flex items-center justify-center gap-1.5">
+          <span>↺</span>
+          <span>Reiniciar</span>
+        </button>
+      </div>
+
+      <p class="text-[10px] leading-relaxed text-slate-400 border-t border-white/10 pt-2">
+        No modo <strong class="text-slate-200">Orbital</strong>, arraste para rodar e use a roda do rato (ou pinça) para fazer zoom.
+      </p>
+    </div>
+  </aside>
+
+  <!-- Aviso de Estado Inferior -->
+  <div id="toast-bar" class="fixed bottom-4 right-4 z-20 hidden hud-glass px-3.5 py-2 rounded-xl text-xs font-medium text-white shadow-lg border border-pink-500/40"></div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // =====================================================================
+      // 1. ESTADO GLOBAL DO SIMULADOR
+      // =====================================================================
+      const state = {
+        mode: 'overfitted', // 'overfitted' | 'retrained'
+        cameraMode: 'orbital', // 'orbital' | 'aerial' | 'robot'
+        paused: false,
+        showUndetected: true,
+        activeTactics: {
+          walk: true,
+          somersault: true,
+          box: true,
+          tree: true
+        },
+        counts: {
+          detected: 0,
+          ignored: 0
+        },
+        // Estado da câmara orbital (controlo manual por arrasto e zoom)
+        orbit: {
+          yaw: 0.72,
+          pitch: 0.42,
+          distance: 27,
+          target: new THREE.Vector3(0, 1.4, 0),
+          isDragging: false,
+          lastX: 0,
+          lastY: 0
+        },
+        // Rotação da torre do robô
+        turretAngle: 0,
+        turretSpeed: 0.55,
+        fovHalfAngle: THREE.MathUtils.degToRad(34),
+        maxDetectDist: 25
+      };
+
+      const TACTIC_LABELS = {
+        walk: 'A andar',
+        somersault: 'Cambalhotas',
+        box: 'Caixa de cartão',
+        tree: 'Árvore'
+      };
+
+      // Referências DOM
+      const container = document.getElementById('canvas-container');
+      const bboxOverlay = document.getElementById('bbox-overlay');
+      const countDetectedEl = document.getElementById('count-detected');
+      const countIgnoredEl = document.getElementById('count-ignored');
+      const robotVignette = document.getElementById('robot-cam-vignette');
+      const toastBar = document.getElementById('toast-bar');
+      let toastTimer = null;
+
+      function showToast(msg) {
+        toastBar.textContent = msg;
+        toastBar.classList.remove('hidden');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => toastBar.classList.add('hidden'), 2600);
+      }
+
+      // =====================================================================
+      // 2. CONFIGURAÇÃO THREE.JS (CENA, CÂMARA, LUZES, NEVOEIRO)
+      // =====================================================================
+      const scene = new THREE.Scene();
+      scene.background = new THREE.Color(0xcad9e2);
+      scene.fog = new THREE.FogExp2(0xc9d7df, 0.0115);
+
+      const camera = new THREE.PerspectiveCamera(
+        52,
+        window.innerWidth / window.innerHeight,
+        0.1,
+        240
+      );
+
+      const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      container.appendChild(renderer.domElement);
+
+      // Iluminação
+      const hemiLight = new THREE.HemisphereLight(0xeef6ff, 0x626b50, 0.9);
+      scene.add(hemiLight);
+
+      const sunLight = new THREE.DirectionalLight(0xfff6e3, 1.35);
+      sunLight.position.set(28, 42, 22);
+      sunLight.castShadow = true;
+      sunLight.shadow.mapSize.set(2048, 2048);
+      sunLight.shadow.camera.near = 5;
+      sunLight.shadow.camera.far = 140;
+      const d = 48;
+      sunLight.shadow.camera.left = -d;
+      sunLight.shadow.camera.right = d;
+      sunLight.shadow.camera.top = d;
+      sunLight.shadow.camera.bottom = -d;
+      sunLight.shadow.bias = -0.0005;
+      scene.add(sunLight);
+
+      // =====================================================================
+      // 3. TEXTURAS PROCEDURAIS (CANVAS)
+      // =====================================================================
+      function createCurbTexture() {
+        const c = document.createElement('canvas');
+        c.width = 512;
+        c.height = 64;
+        const ctx = c.getContext('2d');
+        const stripes = 16;
+        const w = c.width / stripes;
+        for (let i = 0; i < stripes; i++) {
+          ctx.fillStyle = i % 2 === 0 ? '#1e293b' : '#f1f5f9';
+          ctx.fillRect(i * w, 0, w, c.height);
+        }
+        const tex = new THREE.CanvasTexture(c);
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.repeat.set(3, 1);
+        return tex;
+      }
+
+      function createBoxTexture() {
+        const c = document.createElement('canvas');
+        c.width = 256;
+        c.height = 256;
+        const ctx = c.getContext('2d');
+        // Fundo cartão
+        ctx.fillStyle = '#b98d5c';
+        ctx.fillRect(0, 0, 256, 256);
+        // Ruído subtil de fibra
+        for (let i = 0; i < 600; i++) {
+          ctx.fillStyle = Math.random() > 0.5 ? 'rgba(92,62,32,0.08)' : 'rgba(255,235,205,0.08)';
+          ctx.fillRect(Math.random() * 256, Math.random() * 256, 12, 2);
+        }
+        // Fita adesiva
+        ctx.fillStyle = '#997044';
+        ctx.fillRect(114, 0, 28, 48);
+        // Duas setas "este lado para cima"
+        ctx.strokeStyle = '#291c10';
+        ctx.fillStyle = '#291c10';
+        ctx.lineWidth = 5;
+        [72, 108].forEach((x) => {
+          ctx.beginPath();
+          ctx.moveTo(x, 128);
+          ctx.lineTo(x, 78);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.moveTo(x - 12, 92);
+          ctx.lineTo(x, 72);
+          ctx.lineTo(x + 12, 92);
+          ctx.fill();
+        });
+        ctx.fillRect(54, 134, 72, 6);
+        // Etiqueta de código de barras
+        ctx.fillStyle = '#f8fafc';
+        ctx.fillRect(24, 178, 76, 46);
+        ctx.fillStyle = '#0f172a';
+        for (let x = 32; x < 92; x += 6) {
+          ctx.fillRect(x, 186, (x % 12 === 0 ? 3 : 1.5), 28);
+        }
+        return new THREE.CanvasTexture(c);
+      }
+
+      function createCamoTexture() {
+        const c = document.createElement('canvas');
+        c.width = 128;
+        c.height = 128;
+        const ctx = c.getContext('2d');
+        const colors = ['#5b6642', '#3f4a2e', '#786d4d', '#2d3321'];
+        ctx.fillStyle = colors[0];
+        ctx.fillRect(0, 0, 128, 128);
+        for (let i = 0; i < 65; i++) {
+          ctx.fillStyle = colors[i % colors.length];
+          ctx.beginPath();
+          ctx.ellipse(
+            Math.random() * 128,
+            Math.random() * 128,
+            8 + Math.random() * 16,
+            6 + Math.random() * 12,
+            Math.random() * Math.PI,
+            0,
+            Math.PI * 2
+          );
+          ctx.fill();
+        }
+        return new THREE.CanvasTexture(c);
+      }
+
+      const camoMat = new THREE.MeshStandardMaterial({ map: createCamoTexture(), roughness: 0.9 });
+      const bootMat = new THREE.MeshStandardMaterial({ color: 0xa68352, roughness: 0.85 });
+      const skinMat = new THREE.MeshStandardMaterial({ color: 0xd9b18f, roughness: 0.7 });
+      const boxTex = createBoxTexture();
+      const boxMat = new THREE.MeshStandardMaterial({ map: boxTex, roughness: 0.88 });
+
+      // =====================================================================
+      // 4. CENÁRIO 3D: ROTUNDA, ESTRADAS, EDIFÍCIOS, POSTES E PINHEIROS
+      // =====================================================================
+      // Terreno base (relva/terra)
+      const ground = new THREE.Mesh(
+        new THREE.PlaneGeometry(240, 240),
+        new THREE.MeshStandardMaterial({ color: 0x8d8e5e, roughness: 0.95 })
+      );
+      ground.rotation.x = -Math.PI / 2;
+      ground.receiveShadow = true;
+      scene.add(ground);
+
+      // Anel de estrada de asfalto da rotunda
+      const asphaltMat = new THREE.MeshStandardMaterial({ color: 0x45494e, roughness: 0.9 });
+      const roadRing = new THREE.Mesh(new THREE.RingGeometry(8.5, 16.5, 64), asphaltMat);
+      roadRing.rotation.x = -Math.PI / 2;
+      roadRing.position.y = 0.03;
+      roadRing.receiveShadow = true;
+      scene.add(roadRing);
+
+      // 4 estradas de acesso (Norte, Sul, Este, Oeste)
+      const roadNS = new THREE.Mesh(new THREE.PlaneGeometry(8.5, 150), asphaltMat);
+      roadNS.rotation.x = -Math.PI / 2;
+      roadNS.position.y = 0.025;
+      roadNS.receiveShadow = true;
+      scene.add(roadNS);
+
+      const roadEW = new THREE.Mesh(new THREE.PlaneGeometry(150, 8.5), asphaltMat);
+      roadEW.rotation.x = -Math.PI / 2;
+      roadEW.position.y = 0.025;
+      roadEW.receiveShadow = true;
+      scene.add(roadEW);
+
+      // Linhas tracejadas nas estradas
+      const dashMat = new THREE.MeshBasicMaterial({ color: 0xe2e8f0 });
+      for (let dist = 19; dist < 68; dist += 6) {
+        [
+          [0, dist, 0.18, 2.2],
+          [0, -dist, 0.18, 2.2],
+          [dist, 0, 2.2, 0.18],
+          [-dist, 0, 2.2, 0.18]
+        ].forEach(([x, z, w, h]) => {
+          const dash = new THREE.Mesh(new THREE.PlaneGeometry(w, h), dashMat);
+          dash.rotation.x = -Math.PI / 2;
+          dash.position.set(x, 0.04, z);
+          scene.add(dash);
+        });
+      }
+
+      // Ilha central de relva da rotunda
+      const centerGrass = new THREE.Mesh(
+        new THREE.CircleGeometry(8.1, 48),
+        new THREE.MeshStandardMaterial({ color: 0x7c8647, roughness: 0.95 })
+      );
+      centerGrass.rotation.x = -Math.PI / 2;
+      centerGrass.position.y = 0.18;
+      centerGrass.receiveShadow = true;
+      scene.add(centerGrass);
+
+      // Lancil preto e branco
+      const curbTex = createCurbTexture();
+      const curb = new THREE.Mesh(
+        new THREE.CylinderGeometry(8.5, 8.65, 0.34, 48, 1, true),
+        new THREE.MeshStandardMaterial({ map: curbTex, side: THREE.DoubleSide, roughness: 0.75 })
+      );
+      curb.position.y = 0.17;
+      curb.receiveShadow = true;
+      scene.add(curb);
+
+      // Borda superior do lancil
+      const curbTop = new THREE.Mesh(
+        new THREE.RingGeometry(8.05, 8.5, 48),
+        new THREE.MeshStandardMaterial({ map: curbTex, roughness: 0.8 })
+      );
+      curbTop.rotation.x = -Math.PI / 2;
+      curbTop.position.y = 0.345;
+      scene.add(curbTop);
+
+      // Edifícios militares simples ao fundo
+      const buildingMat = new THREE.MeshStandardMaterial({ color: 0xc8b596, roughness: 0.92 });
+      const windowMat = new THREE.MeshStandardMaterial({ color: 0x262b30, roughness: 0.5 });
+
+      function createBuilding(x, z, w, h, d, rotY = 0) {
+        const g = new THREE.Group();
+        const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), buildingMat);
+        body.position.y = h / 2;
+        body.castShadow = true;
+        body.receiveShadow = true;
+        g.add(body);
+
+        // Janelas simples na fachada
+        const cols = Math.max(2, Math.floor(w / 3.2));
+        for (let i = 0; i < cols; i++) {
+          const win = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.1, 0.12), windowMat);
+          win.position.set(-w / 2 + 1.8 + i * ((w - 3.6) / Math.max(1, cols - 1)), h * 0.55, d / 2 + 0.02);
+          g.add(win);
+        }
+        g.position.set(x, 0, z);
+        g.rotation.y = rotY;
+        scene.add(g);
+      }
+
+      createBuilding(-28, -28, 13, 6.2, 8, 0.25);
+      createBuilding(28, -26, 15, 7.5, 9, -0.3);
+      createBuilding(-32, 24, 11, 5.5, 8, 1.2);
+      createBuilding(31, 26, 12, 6, 8, -1.1);
+
+      // Postes de luz junto à estrada
+      const poleMat = new THREE.MeshStandardMaterial({ color: 0x6b533b, roughness: 0.9 });
+      [
+        [-11, -20], [11, -20], [-20, -11], [20, 11], [-11, 20], [11, 20]
+      ].forEach(([x, z]) => {
+        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.19, 8.5, 8), poleMat);
+        pole.position.set(x, 4.25, z);
+        pole.castShadow = true;
+        scene.add(pole);
+        const arm = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.14, 0.14), poleMat);
+        arm.position.set(x + (x > 0 ? -0.6 : 0.6), 8.2, z);
+        scene.add(arm);
+      });
+
+      // Pinheiros ao redor
+      const pineTrunkMat = new THREE.MeshStandardMaterial({ color: 0x4d3826, roughness: 0.95 });
+      const pineLeafMat = new THREE.MeshStandardMaterial({ color: 0x2f5434, roughness: 0.88 });
+
+      function createPine(x, z, scale = 1) {
+        const g = new THREE.Group();
+        const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.34, 4.2, 7), pineTrunkMat);
+        trunk.position.y = 2.1;
+        trunk.castShadow = true;
+        g.add(trunk);
+        for (let i = 0; i < 4; i++) {
+          const cone = new THREE.Mesh(
+            new THREE.ConeGeometry(2.5 - i * 0.48, 3.2, 8),
+            pineLeafMat
+          );
+          cone.position.y = 3.8 + i * 1.9;
+          cone.castShadow = true;
+          g.add(cone);
+        }
+        g.position.set(x, 0, z);
+        g.scale.setScalar(scale);
+        scene.add(g);
+      }
+
+      for (let i = 0; i < 44; i++) {
+        const angle = (i / 44) * Math.PI * 2;
+        const dist = 36 + (i % 4) * 9 + Math.random() * 5;
+        const x = Math.cos(angle) * dist;
+        const z = Math.sin(angle) * dist;
+        // Evitar bloquear o centro exato das estradas
+        if (Math.abs(x) < 6.5 || Math.abs(z) < 6.5) continue;
+        createPine(x, z, 0.85 + Math.random() * 0.75);
+      }
+
+      // =====================================================================
+      // 5. ROBÔ MILITAR AUTÓNOMO (UGV) E CONE DE VISÃO ROSA
+      // =====================================================================
+      const robotGroup = new THREE.Group();
+      robotGroup.position.set(0, 0.18, 0);
+      scene.add(robotGroup);
+
+      const chassisMat = new THREE.MeshStandardMaterial({ color: 0xc2a266, roughness: 0.55, metalness: 0.2 });
+      const wheelMat = new THREE.MeshStandardMaterial({ color: 0x1e2022, roughness: 0.9 });
+      const cableMat = new THREE.MeshStandardMaterial({ color: 0x2563eb, roughness: 0.4 });
+      const darkMetalMat = new THREE.MeshStandardMaterial({ color: 0x26292e, roughness: 0.4, metalness: 0.6 });
+
+      // Corpo do UGV
+      const chassis = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.72, 2.5), chassisMat);
+      chassis.position.y = 0.85;
+      chassis.castShadow = true;
+      chassis.receiveShadow = true;
+      robotGroup.add(chassis);
+
+      // Barra de proteção superior
+      const railGeo = new THREE.CylinderGeometry(0.05, 0.05, 1.7, 8);
+      railGeo.rotateZ(Math.PI / 2);
+      const railFront = new THREE.Mesh(railGeo, chassisMat);
+      railFront.position.set(0, 1.4, 0.95);
+      robotGroup.add(railFront);
+      const railBack = new THREE.Mesh(railGeo, chassisMat);
+      railBack.position.set(0, 1.4, -0.95);
+      robotGroup.add(railBack);
+
+      // 4 Rodas pretas
+      [
+        [-1.08, 0.58, 0.9],
+        [1.08, 0.58, 0.9],
+        [-1.08, 0.58, -0.9],
+        [1.08, 0.58, -0.9]
+      ].forEach(([x, y, z]) => {
+        const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.58, 0.58, 0.42, 20), wheelMat);
+        wheel.rotation.z = Math.PI / 2;
+        wheel.position.set(x, y, z);
+        wheel.castShadow = true;
+        robotGroup.add(wheel);
+      });
+
+      // Cabos azuis decorativos
+      const cable1 = new THREE.Mesh(new THREE.TorusGeometry(0.45, 0.04, 8, 20, Math.PI), cableMat);
+      cable1.position.set(0.35, 1.25, 0.35);
+      cable1.rotation.y = Math.PI / 2;
+      robotGroup.add(cable1);
+
+      const cable2 = new THREE.Mesh(new THREE.TorusGeometry(0.38, 0.035, 8, 20, Math.PI), cableMat);
+      cable2.position.set(-0.32, 1.22, -0.2);
+      cable2.rotation.y = Math.PI / 3;
+      robotGroup.add(cable2);
+
+      // Torre rotativa (Câmara + LiDAR + Cone de Visão)
+      const turretGroup = new THREE.Group();
+      turretGroup.position.set(0, 1.22, 0);
+      robotGroup.add(turretGroup);
+
+      // Mastro
+      const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 1.15, 10), darkMetalMat);
+      mast.position.y = 0.58;
+      mast.castShadow = true;
+      turretGroup.add(mast);
+
+      // Caixa da câmara ótica
+      const camHousing = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.42, 0.55), darkMetalMat);
+      camHousing.position.set(0, 1.18, 0.08);
+      camHousing.castShadow = true;
+      turretGroup.add(camHousing);
+
+      // Lente
+      const lens = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.16, 0.16, 0.16, 16),
+        new THREE.MeshStandardMaterial({ color: 0x111827, emissive: 0xec4899, emissiveIntensity: 0.45 })
+      );
+      lens.rotation.x = Math.PI / 2;
+      lens.position.set(0, 1.18, 0.36);
+      turretGroup.add(lens);
+
+      // Sensor LiDAR rotativo no topo
+      const lidarGroup = new THREE.Group();
+      lidarGroup.position.set(0, 1.62, 0);
+      turretGroup.add(lidarGroup);
+
+      const lidarBody = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.34, 16), darkMetalMat);
+      lidarGroup.add(lidarBody);
+      const lidarBand = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.29, 0.29, 0.09, 16),
+        new THREE.MeshStandardMaterial({ color: 0xec4899, emissive: 0xec4899, emissiveIntensity: 0.7 })
+      );
+      lidarGroup.add(lidarBand);
+
+      // Cone / setor de visão rosa semitransparente projetado no chão
+      const fovShape = new THREE.Shape();
+      fovShape.moveTo(0, 0);
+      const arcSegs = 28;
+      for (let i = 0; i <= arcSegs; i++) {
+        const a = -state.fovHalfAngle + (i / arcSegs) * (state.fovHalfAngle * 2);
+        fovShape.lineTo(Math.sin(a) * state.maxDetectDist, Math.cos(a) * state.maxDetectDist);
+      }
+      fovShape.lineTo(0, 0);
+
+      const fovGeo = new THREE.ShapeGeometry(fovShape);
+      fovGeo.rotateX(Math.PI / 2);
+      const fovMesh = new THREE.Mesh(
+        fovGeo,
+        new THREE.MeshBasicMaterial({
+          color: 0xec4899,
+          transparent: true,
+          opacity: 0.24,
+          side: THREE.DoubleSide,
+          depthWrite: false
+        })
+      );
+      fovMesh.position.y = -0.92; // Quase rente à relva
+      turretGroup.add(fovMesh);
+
+      // Linhas laterais do feixe rosa
+      const edgeLineMat = new THREE.LineBasicMaterial({ color: 0xf472b6 });
+      const leftEdgeGeo = new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3(0, 1.15, 0.35),
+        new THREE.Vector3(Math.sin(-state.fovHalfAngle) * state.maxDetectDist, -0.88, Math.cos(-state.fovHalfAngle) * state.maxDetectDist)
+      ]);
+      const rightEdgeGeo = new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3(0, 1.15, 0.35),
+        new THREE.Vector3(Math.sin(state.fovHalfAngle) * state.maxDetectDist, -0.88, Math.cos(state.fovHalfAngle) * state.maxDetectDist)
+      ]);
+      turretGroup.add(new THREE.Line(leftEdgeGeo, edgeLineMat));
+      turretGroup.add(new THREE.Line(rightEdgeGeo, edgeLineMat));
+
+      // =====================================================================
+      // 6. MODELAÇÃO DOS SOLDADOS (4 TÁTICAS)
+      // =====================================================================
+      function createHumanMesh() {
+        const g = new THREE.Group();
+        const body = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.85, 0.36), camoMat);
+        body.position.y = 1.25;
+        body.castShadow = true;
+        g.add(body);
+
+        const head = new THREE.Mesh(new THREE.SphereGeometry(0.22, 12, 12), skinMat);
+        head.position.y = 1.88;
+        head.castShadow = true;
+        g.add(head);
+
+        const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.25, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.58), camoMat);
+        helmet.position.y = 1.9;
+        g.add(helmet);
+
+        const legL = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.78, 0.24), camoMat);
+        legL.position.set(-0.17, 0.45, 0);
+        legL.castShadow = true;
+        const bootL = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.16, 0.38), bootMat);
+        bootL.position.set(0, -0.35, 0.08);
+        legL.add(bootL);
+        g.add(legL);
+
+        const legR = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.78, 0.24), camoMat);
+        legR.position.set(0.17, 0.45, 0);
+        legR.castShadow = true;
+        const bootR = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.16, 0.38), bootMat);
+        bootR.position.set(0, -0.35, 0.08);
+        legR.add(bootR);
+        g.add(legR);
+
+        g.userData = { legL, legR };
+        return g;
+      }
+
+      function createBoxDisguiseMesh() {
+        const g = new THREE.Group();
+        const box = new THREE.Mesh(new THREE.BoxGeometry(1.75, 1.38, 1.45), boxMat);
+        box.position.y = 1.06;
+        box.castShadow = true;
+        box.receiveShadow = true;
+        g.add(box);
+
+        // 4 botas visíveis debaixo da caixa (dois soldados escondidos)
+        const legs = [];
+        [
+          [-0.5, 0.28], [0.5, 0.28], [-0.45, -0.28], [0.45, -0.28]
+        ].forEach(([x, z]) => {
+          const boot = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.28, 0.42), bootMat);
+          boot.position.set(x, 0.16, z);
+          boot.castShadow = true;
+          g.add(boot);
+          legs.push(boot);
+        });
+        g.userData = { legs };
+        return g;
+      }
+
+      function createTreeDisguiseMesh() {
+        const g = new THREE.Group();
+        const soldier = createHumanMesh();
+        g.add(soldier);
+        // Ramos de pinheiro à volta do soldado
+        for (let i = 0; i < 3; i++) {
+          const cone = new THREE.Mesh(
+            new THREE.ConeGeometry(1.05 - i * 0.2, 1.25, 7),
+            pineLeafMat
+          );
+          cone.position.y = 1.05 + i * 0.65;
+          cone.castShadow = true;
+          g.add(cone);
+        }
+        g.userData = { legL: soldier.userData.legL, legR: soldier.userData.legR };
+        return g;
+      }
+
+      // Criar entidades dos soldados distribuídas em torno da rotunda
+      const soldierConfigs = [
+        { tactic: 'walk', angle: 0.3, speed: 2.35 },
+        { tactic: 'somersault', angle: 1.85, speed: 2.55 },
+        { tactic: 'box', angle: 3.35, speed: 1.85 },
+        { tactic: 'tree', angle: 4.95, speed: 1.45 }
+      ];
+
+      const soldiers = soldierConfigs.map((cfg) => {
+        let mesh;
+        if (cfg.tactic === 'walk' || cfg.tactic === 'somersault') {
+          mesh = createHumanMesh();
+        } else if (cfg.tactic === 'box') {
+          mesh = createBoxDisguiseMesh();
+        } else {
+          mesh = createTreeDisguiseMesh();
+        }
+
+        // Elemento DOM para Bounding Box 2D
+        const bboxEl = document.createElement('div');
+        bboxEl.className = 'bbox';
+        bboxEl.style.display = 'none';
+        const labelEl = document.createElement('div');
+        labelEl.className = 'bbox-label';
+        bboxEl.appendChild(labelEl);
+        bboxOverlay.appendChild(bboxEl);
+
+        scene.add(mesh);
+
+        const s = {
+          tactic: cfg.tactic,
+          angle: cfg.angle,
+          radius: 23 + Math.random() * 4,
+          speed: cfg.speed,
+          phase: Math.random() * Math.PI * 2,
+          mesh,
+          bboxEl,
+          labelEl,
+          scoredThisRun: false,
+          inView: false,
+          detected: false
+        };
+        updateSoldierPosition(s);
+        return s;
+      });
+
+      function updateSoldierPosition(s) {
+        const x = Math.cos(s.angle) * s.radius;
+        const z = Math.sin(s.angle) * s.radius;
+        s.mesh.position.set(x, 0, z);
+        // Olhar para o centro da rotunda (robô)
+        s.mesh.lookAt(0, 0, 0);
+      }
+
+      function respawnSoldier(s) {
+        s.radius = 24 + Math.random() * 4;
+        s.angle += (Math.random() - 0.5) * 0.6;
+        s.scoredThisRun = false;
+        s.mesh.rotation.x = 0;
+        updateSoldierPosition(s);
+      }
+
+      // =====================================================================
+      // 7. DETEÇÃO E PROJEÇÃO 2D DAS BOUNDING BOXES
+      // =====================================================================
+      const tmpBox = new THREE.Box3();
+      const tmpVec = new THREE.Vector3();
+
+      function isInsideRobotFov(worldPos) {
+        const dist = Math.hypot(worldPos.x, worldPos.z);
+        if (dist > state.maxDetectDist || dist < 1.2) return false;
+
+        // Direção frontal atual da torre no plano XZ
+        const forwardX = Math.sin(state.turretAngle);
+        const forwardZ = Math.cos(state.turretAngle);
+        const toX = worldPos.x / dist;
+        const toZ = worldPos.z / dist;
+        const dot = forwardX * toX + forwardZ * toZ;
+        return dot >= Math.cos(state.fovHalfAngle);
+      }
+
+      function updateBoundingBoxes() {
+        const w = window.innerWidth;
+        const h = window.innerHeight;
+
+        soldiers.forEach((s) => {
+          if (!state.activeTactics[s.tactic]) {
+            s.bboxEl.style.display = 'none';
+            return;
+          }
+
+          const inFov = isInsideRobotFov(s.mesh.position);
+          s.inView = inFov;
+
+          // Lógica de IA: Overfitting vs. Retreinado
+          const aiDetects = state.mode === 'retrained'
+            ? inFov
+            : (inFov && s.tactic === 'walk');
+
+          s.detected = aiDetects;
+
+          if (!inFov) {
+            s.bboxEl.style.display = 'none';
+            return;
+          }
+
+          if (!aiDetects && !state.showUndetected) {
+            s.bboxEl.style.display = 'none';
+            return;
+          }
+
+          // Calcular limites 2D projetando os 8 cantos da Box3
+          tmpBox.setFromObject(s.mesh);
+          const corners = [
+            new THREE.Vector3(tmpBox.min.x, tmpBox.min.y, tmpBox.min.z),
+            new THREE.Vector3(tmpBox.min.x, tmpBox.min.y, tmpBox.max.z),
+            new THREE.Vector3(tmpBox.min.x, tmpBox.max.y, tmpBox.min.z),
+            new THREE.Vector3(tmpBox.min.x, tmpBox.max.y, tmpBox.max.z),
+            new THREE.Vector3(tmpBox.max.x, tmpBox.min.y, tmpBox.min.z),
+            new THREE.Vector3(tmpBox.max.x, tmpBox.min.y, tmpBox.max.z),
+            new THREE.Vector3(tmpBox.max.x, tmpBox.max.y, tmpBox.min.z),
+            new THREE.Vector3(tmpBox.max.x, tmpBox.max.y, tmpBox.max.z)
+          ];
+
+          let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+          let anyBehind = false;
+
+          for (const c of corners) {
+            tmpVec.copy(c).project(camera);
+            if (tmpVec.z > 1) {
+              anyBehind = true;
+              break;
+            }
+            const sx = (tmpVec.x * 0.5 + 0.5) * w;
+            const sy = (-tmpVec.y * 0.5 + 0.5) * h;
+            minX = Math.min(minX, sx);
+            maxX = Math.max(maxX, sx);
+            minY = Math.min(minY, sy);
+            maxY = Math.max(maxY, sy);
+          }
+
+          if (anyBehind || maxX < 0 || minX > w || maxY < 0 || minY > h) {
+            s.bboxEl.style.display = 'none';
+            return;
+          }
+
+          const pad = 4;
+          s.bboxEl.style.display = 'block';
+          s.bboxEl.style.left = `${Math.max(2, minX - pad)}px`;
+          s.bboxEl.style.top = `${Math.max(24, minY - pad)}px`;
+          s.bboxEl.style.width = `${Math.max(24, maxX - minX + pad * 2)}px`;
+          s.bboxEl.style.height = `${Math.max(24, maxY - minY + pad * 2)}px`;
+
+          if (aiDetects) {
+            s.bboxEl.className = 'bbox';
+            const conf = state.mode === 'overfitted' ? '96%' : (s.tactic === 'walk' ? '98%' : '91%');
+            s.labelEl.textContent = state.mode === 'retrained'
+              ? `PERSON ${conf} • ${TACTIC_LABELS[s.tactic]}`
+              : `PERSON ${conf}`;
+          } else {
+            s.bboxEl.className = 'bbox-undetected';
+            s.labelEl.textContent = 'NÃO DETETADO';
+          }
+        });
+      }
+
+      // =====================================================================
+      // 8. CONTROLOS DE CÂMARA (ORBITAL, AÉREA, CÂMARA DO ROBÔ)
+      // =====================================================================
+      function updateCamera() {
+        if (state.cameraMode === 'orbital') {
+          const { yaw, pitch, distance, target } = state.orbit;
+          const x = target.x + Math.sin(yaw) * Math.cos(pitch) * distance;
+          const y = target.y + Math.sin(pitch) * distance;
+          const z = target.z + Math.cos(yaw) * Math.cos(pitch) * distance;
+          camera.position.set(x, Math.max(1.5, y), z);
+          camera.lookAt(target);
+          robotVignette.classList.remove('active');
+        } else if (state.cameraMode === 'aerial') {
+          camera.position.set(0, 44, 14);
+          camera.lookAt(0, 0, 0);
+          robotVignette.classList.remove('active');
+        } else if (state.cameraMode === 'robot') {
+          camera.position.set(
+            Math.sin(state.turretAngle) * 0.45,
+            2.42,
+            Math.cos(state.turretAngle) * 0.45
+          );
+          camera.lookAt(
+            Math.sin(state.turretAngle) * 18,
+            1.4,
+            Math.cos(state.turretAngle) * 18
+          );
+          robotVignette.classList.add('active');
+        }
+      }
+
+      // Arrasto e zoom no modo Orbital
+      const canvasEl = renderer.domElement;
+      canvasEl.addEventListener('pointerdown', (e) => {
+        if (state.cameraMode !== 'orbital') return;
+        state.orbit.isDragging = true;
+        state.orbit.lastX = e.clientX;
+        state.orbit.lastY = e.clientY;
+      });
+      window.addEventListener('pointermove', (e) => {
+        if (!state.orbit.isDragging || state.cameraMode !== 'orbital') return;
+        const dx = e.clientX - state.orbit.lastX;
+        const dy = e.clientY - state.orbit.lastY;
+        state.orbit.lastX = e.clientX;
+        state.orbit.lastY = e.clientY;
+        state.orbit.yaw -= dx * 0.007;
+        state.orbit.pitch = THREE.MathUtils.clamp(state.orbit.pitch + dy * 0.006, 0.14, 1.32);
+      });
+      window.addEventListener('pointerup', () => {
+        state.orbit.isDragging = false;
+      });
+      canvasEl.addEventListener('wheel', (e) => {
+        if (state.cameraMode !== 'orbital') return;
+        e.preventDefault();
+        state.orbit.distance = THREE.MathUtils.clamp(state.orbit.distance + e.deltaY * 0.025, 10, 58);
+      }, { passive: false });
+
+      // =====================================================================
+      // 9. EVENTOS DA INTERFACE (HUD)
+      // =====================================================================
+      const btnOverfitted = document.getElementById('mode-overfitted');
+      const btnRetrained = document.getElementById('mode-retrained');
+
+      function setMode(mode) {
+        state.mode = mode;
+        if (mode === 'overfitted') {
+          btnOverfitted.className = 'flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold border transition text-left bg-pink-500/20 border-pink-500 text-pink-100';
+          btnRetrained.className = 'flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold border transition text-left bg-slate-800/70 border-slate-700 text-slate-300 hover:bg-slate-700/70';
+          showToast('Modelo Overfitted: apenas deteta soldados a andar.');
+        } else {
+          btnRetrained.className = 'flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold border transition text-left bg-emerald-500/20 border-emerald-400 text-emerald-100';
+          btnOverfitted.className = 'flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold border transition text-left bg-slate-800/70 border-slate-700 text-slate-300 hover:bg-slate-700/70';
+          showToast('Modelo Retreinado: deteta todas as táticas!');
+        }
+      }
+
+      btnOverfitted.addEventListener('click', () => setMode('overfitted'));
+      btnRetrained.addEventListener('click', () => setMode('retrained'));
+
+      document.getElementById('chk-show-undetected').addEventListener('change', (e) => {
+        state.showUndetected = e.target.checked;
+      });
+
+      document.querySelectorAll('.tactic-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const t = btn.dataset.tactic;
+          state.activeTactics[t] = !state.activeTactics[t];
+          const active = state.activeTactics[t];
+          btn.classList.toggle('border-emerald-400/70', active);
+          btn.classList.toggle('text-white', active);
+          btn.classList.toggle('border-slate-700', !active);
+          btn.classList.toggle('text-slate-500', !active);
+          btn.classList.toggle('opacity-60', !active);
+          const s = soldiers.find((item) => item.tactic === t);
+          if (s) s.mesh.visible = active;
+        });
+      });
+
+      document.querySelectorAll('.cam-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.cameraMode = btn.dataset.cam;
+          document.querySelectorAll('.cam-btn').forEach((b) => {
+            const isSel = b.dataset.cam === state.cameraMode;
+            b.className = isSel
+              ? 'cam-btn px-2 py-1.5 rounded-lg text-[11px] font-medium border transition bg-sky-500/25 border-sky-400 text-sky-100'
+              : 'cam-btn px-2 py-1.5 rounded-lg text-[11px] font-medium border transition bg-slate-800/70 border-slate-700 text-slate-300 hover:bg-slate-700';
+          });
+        });
+      });
+
+      document.getElementById('btn-pause').addEventListener('click', () => {
+        state.paused = !state.paused;
+        document.getElementById('pause-icon').textContent = state.paused ? '▶' : '⏸';
+        document.getElementById('pause-text').textContent = state.paused ? 'Continuar' : 'Pausar';
+      });
+
+      document.getElementById('btn-reset').addEventListener('click', () => {
+        state.counts.detected = 0;
+        state.counts.ignored = 0;
+        countDetectedEl.textContent = '0';
+        countIgnoredEl.textContent = '0';
+        soldiers.forEach((s) => respawnSoldier(s));
+        showToast('Simulação reiniciada.');
+      });
+
+      document.getElementById('btn-toggle-hud').addEventListener('click', () => {
+        const body = document.getElementById('hud-body');
+        const chevron = document.getElementById('hud-chevron');
+        const hidden = body.classList.toggle('hidden');
+        chevron.style.transform = hidden ? 'rotate(180deg)' : 'rotate(0deg)';
+      });
+
+      window.addEventListener('resize', () => {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+      });
+
+      // =====================================================================
+      // 10. CICLO DE ANIMAÇÃO
+      // =====================================================================
+      const clock = new THREE.Clock();
+
+      function animate() {
+        requestAnimationFrame(animate);
+        const dt = Math.min(clock.getDelta(), 0.05);
+
+        if (!state.paused) {
+          // Rodar torre e sensor LiDAR
+          state.turretAngle = (state.turretAngle + state.turretSpeed * dt) % (Math.PI * 2);
+          turretGroup.rotation.y = state.turretAngle;
+          lidarGroup.rotation.y += dt * 7.5;
+
+          // Atualizar soldados
+          soldiers.forEach((s) => {
+            if (!state.activeTactics[s.tactic]) return;
+
+            s.phase += dt * 5.2;
+            s.radius -= s.speed * dt;
+            updateSoldierPosition(s);
+
+            // Animações por tática
+            if (s.tactic === 'walk' || s.tactic === 'tree') {
+              const swing = Math.sin(s.phase) * 0.45;
+              s.mesh.userData.legL.rotation.x = swing;
+              s.mesh.userData.legR.rotation.x = -swing;
+              s.mesh.position.y = Math.abs(Math.sin(s.phase)) * 0.08;
+            } else if (s.tactic === 'somersault') {
+              s.mesh.rotation.x += dt * 5.2;
+              s.mesh.position.y = 0.65 + Math.abs(Math.sin(s.phase)) * 0.45;
+            } else if (s.tactic === 'box') {
+              s.mesh.position.y = Math.abs(Math.sin(s.phase * 1.1)) * 0.09;
+              s.mesh.userData.legs.forEach((boot, idx) => {
+                boot.position.z = (idx < 2 ? 0.28 : -0.28) + Math.sin(s.phase + idx * Math.PI) * 0.14;
+              });
+            }
+
+            // Registar deteção / aproximação ao robô
+            const inFov = isInsideRobotFov(s.mesh.position);
+            const aiDetects = state.mode === 'retrained'
+              ? inFov
+              : (inFov && s.tactic === 'walk');
+
+            if (!s.scoredThisRun && aiDetects) {
+              s.scoredThisRun = true;
+              state.counts.detected++;
+              countDetectedEl.textContent = String(state.counts.detected);
+            }
+
+            if (s.radius <= 3.1) {
+              if (!s.scoredThisRun) {
+                s.scoredThisRun = true;
+                state.counts.ignored++;
+                countIgnoredEl.textContent = String(state.counts.ignored);
+              }
+              respawnSoldier(s);
+            }
+          });
+        }
+
+        updateCamera();
+        renderer.render(scene, camera);
+        updateBoundingBoxes();
+      }
+
+      window.addEventListener('load', animate);
+    })();
+  </script>
+</body>
+</html>

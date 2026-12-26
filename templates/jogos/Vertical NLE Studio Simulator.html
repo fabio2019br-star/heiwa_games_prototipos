@@ -1,0 +1,1194 @@
+<!DOCTYPE html>
+<html lang="pt-PT" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Vertical NLE Studio — Simulador de Edição 9:16</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          },
+          colors: {
+            canvas: '#0e1015',
+            panel: '#161922',
+            panelAlt: '#1c202b',
+            line: '#262b38',
+            accent: '#38bdf8',
+            accentSoft: 'rgba(56, 189, 248, 0.16)',
+            clipVid: '#2563eb',
+            clipTxt: '#9333ea',
+            clipAud: '#0d9488',
+          },
+        },
+      },
+    };
+  </script>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      height: 100%;
+      margin: 0;
+      background-color: #0e1015;
+      color: #e5e7eb;
+      font-family: 'Inter', system-ui, sans-serif;
+      overflow: hidden;
+      user-select: none;
+    }
+    /* Custom slim scrollbars for NLE panels */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #0e1015; }
+    ::-webkit-scrollbar-thumb { background: #2b3140; border-radius: 9999px; }
+    ::-webkit-scrollbar-thumb:hover { background: #3f475c; }
+
+    /* Checkerboard for transparency/safe area */
+    .preview-bg {
+      background-image:
+        linear-gradient(45deg, #12151d 25%, transparent 25%),
+        linear-gradient(-45deg, #12151d 25%, transparent 25%),
+        linear-gradient(45deg, transparent 75%, #12151d 75%),
+        linear-gradient(-45deg, transparent 75%, #12151d 75%);
+      background-size: 16px 16px;
+      background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+    }
+
+    /* Timeline ruler & grid */
+    .timeline-clip {
+      transition: box-shadow 0.12s ease, border-color 0.12s ease;
+    }
+    .timeline-clip.selected {
+      box-shadow: 0 0 0 2px #f8fafc, 0 6px 18px rgba(0,0,0,0.45);
+      z-index: 20;
+    }
+    .trim-handle {
+      cursor: ew-resize;
+    }
+    .trim-handle:hover {
+      background: rgba(255,255,255,0.35);
+    }
+    input[type="range"] {
+      accent-color: #38bdf8;
+    }
+  </style>
+</head>
+<body class="flex flex-col h-screen w-screen overflow-hidden bg-canvas text-slate-100">
+
+  <!-- TOP HEADER BAR -->
+  <header class="h-11 shrink-0 bg-panel border-b border-line px-3 flex items-center justify-between gap-2 z-30">
+    <div class="flex items-center gap-2.5 min-w-0">
+      <div class="w-6 h-6 rounded-md bg-gradient-to-br from-sky-400 to-indigo-600 flex items-center justify-center shadow-sm">
+        <svg class="w-3.5 h-3.5 text-white" viewBox="0 0 24 24" fill="currentColor">
+          <path d="M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6zm5 3v6l5-3-5-3z"/>
+        </svg>
+      </div>
+      <div class="flex items-center gap-2 min-w-0">
+        <span class="font-semibold text-sm tracking-tight text-white truncate">Vertical NLE Studio</span>
+        <span class="hidden sm:inline-flex items-center px-1.5 py-0.5 text-[10px] font-mono rounded bg-panelAlt border border-line text-sky-400">9:16 • 30FPS</span>
+      </div>
+    </div>
+
+    <!-- Center Quick Transport Status -->
+    <div class="hidden md:flex items-center gap-3 text-xs font-mono text-slate-400">
+      <span id="timecodeDisplay" class="px-2 py-0.5 rounded bg-canvas border border-line text-sky-300">00:00.00</span>
+      <span id="durationDisplay" class="text-slate-500">/ 00:18.00</span>
+      <span id="snapBadge" class="px-1.5 py-0.5 rounded text-[10px] bg-sky-500/15 text-sky-300 border border-sky-500/30">SNAP</span>
+    </div>
+
+    <!-- Right Controls -->
+    <div class="flex items-center gap-1.5">
+      <button id="undoBtn" title="Desfazer (Ctrl/Cmd+Z)" class="px-2 py-1 rounded text-xs bg-panelAlt hover:bg-slate-700/70 border border-line text-slate-300 disabled:opacity-40 transition">
+        <span data-i18n="undo">Desfazer</span>
+      </button>
+      <button id="langToggleBtn" class="px-2 py-1 rounded text-xs font-mono bg-panelAlt hover:bg-slate-700/70 border border-line text-slate-200 transition">
+        PT / EN
+      </button>
+      <button id="exportBtn" class="px-3 py-1 rounded text-xs font-medium bg-sky-500 hover:bg-sky-400 text-slate-950 transition shadow-sm">
+        <span data-i18n="export">Exportar</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- MAIN WORKSPACE (Top Split: Media Bin | Preview Monitor | Inspector) -->
+  <main class="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
+
+    <!-- LEFT PANEL: MEDIA BIN & ASSETS -->
+    <section class="w-full lg:w-72 xl:w-80 shrink-0 bg-panel border-b lg:border-b-0 lg:border-r border-line flex flex-col max-h-44 lg:max-h-none overflow-hidden">
+      <div class="px-3 py-2 border-b border-line flex items-center justify-between">
+        <span class="text-xs font-semibold uppercase tracking-wider text-slate-300" data-i18n="mediaBin">Biblioteca de Mídia</span>
+        <label class="cursor-pointer inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] bg-panelAlt hover:bg-sky-500/20 border border-line hover:border-sky-500/40 text-sky-300 transition">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
+          <span data-i18n="upload">Importar</span>
+          <input id="fileUploadInput" type="file" accept="video/*,image/*,audio/*" multiple class="hidden" />
+        </label>
+      </div>
+
+      <!-- Dropzone hint + asset grid -->
+      <div id="mediaDropZone" class="flex-1 overflow-y-auto p-2.5 grid grid-cols-2 lg:grid-cols-2 gap-2 content-start">
+        <!-- Populated dynamically -->
+      </div>
+
+      <!-- Quick Add Text Overlay -->
+      <div class="p-2 border-t border-line bg-canvas/60 flex items-center gap-1.5">
+        <button id="addTextClipBtn" class="flex-1 py-1.5 px-2 rounded text-xs font-medium bg-purple-600/20 hover:bg-purple-600/35 border border-purple-500/40 text-purple-200 transition flex items-center justify-center gap-1.5">
+          <span>+</span>
+          <span data-i18n="addCaption">Adicionar Legenda</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- CENTER PANEL: 9:16 PREVIEW MONITOR -->
+    <section class="flex-1 min-h-0 bg-canvas flex flex-col items-center justify-between p-2 sm:p-3 overflow-hidden relative">
+      <!-- Monitor Top Bar -->
+      <div class="w-full max-w-md flex items-center justify-between text-[11px] text-slate-400 px-1 mb-1">
+        <div class="flex items-center gap-2">
+          <span class="font-medium text-slate-200" data-i18n="preview">Pré-visualização</span>
+          <button id="safeAreaBtn" class="px-1.5 py-0.5 rounded border border-line bg-panel text-[10px] hover:text-white transition" data-i18n="safeArea">Margens</button>
+        </div>
+        <div class="flex items-center gap-1 font-mono">
+          <button id="markInBtn" title="Marcar Entrada (I)" class="px-1.5 py-0.5 rounded bg-panel border border-line hover:border-sky-400 text-slate-300">I</button>
+          <button id="markOutBtn" title="Marcar Saída (O)" class="px-1.5 py-0.5 rounded bg-panel border border-line hover:border-sky-400 text-slate-300">O</button>
+        </div>
+      </div>
+
+      <!-- 9:16 Frame Container -->
+      <div class="flex-1 min-h-0 w-full flex items-center justify-center">
+        <div id="previewStage" class="relative h-full max-h-[540px] aspect-[9/16] rounded-xl overflow-hidden border border-line shadow-2xl preview-bg bg-black">
+          <canvas id="previewCanvas" class="w-full h-full block"></canvas>
+          <!-- Safe area overlay -->
+          <div id="safeAreaOverlay" class="hidden pointer-events-none absolute inset-0 border border-dashed border-sky-400/50">
+            <div class="absolute inset-x-4 top-12 bottom-20 border border-dotted border-amber-300/40 rounded-lg"></div>
+          </div>
+          <!-- Recording badge -->
+          <div id="recIndicator" class="hidden absolute top-2.5 left-2.5 px-2 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-mono font-semibold flex items-center gap-1.5 animate-pulse">
+            <span class="w-1.5 h-1.5 rounded-full bg-white"></span>REC
+          </div>
+        </div>
+      </div>
+
+      <!-- Transport Controls -->
+      <div class="mt-2 flex items-center gap-2">
+        <button id="jBtn" title="Retroceder / Velocidade (J)" class="px-2.5 py-1.5 rounded-lg bg-panel hover:bg-panelAlt border border-line text-xs font-mono text-slate-300">J</button>
+        <button id="playPauseBtn" title="Reproduzir / Pausar (Espaço)" class="px-4 py-1.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-xs flex items-center gap-1.5 shadow">
+          <svg id="playIcon" class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+          <svg id="pauseIcon" class="w-4 h-4 hidden" viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>
+          <span id="playLabel" data-i18n="play">Reproduzir</span>
+        </button>
+        <button id="kBtn" title="Pausar (K)" class="px-2.5 py-1.5 rounded-lg bg-panel hover:bg-panelAlt border border-line text-xs font-mono text-slate-300">K</button>
+        <button id="lBtn" title="Avançar / Velocidade (L)" class="px-2.5 py-1.5 rounded-lg bg-panel hover:bg-panelAlt border border-line text-xs font-mono text-slate-300">L</button>
+        <span id="speedBadge" class="text-[11px] font-mono text-sky-400 ml-1">1.0x</span>
+      </div>
+    </section>
+
+    <!-- RIGHT PANEL: INSPECTOR -->
+    <aside class="w-full lg:w-72 xl:w-80 shrink-0 bg-panel border-t lg:border-t-0 lg:border-l border-line flex flex-col max-h-48 lg:max-h-none overflow-hidden">
+      <div class="px-3 py-2 border-b border-line flex items-center justify-between">
+        <span class="text-xs font-semibold uppercase tracking-wider text-slate-300" data-i18n="inspector">Inspetor</span>
+        <span id="selectedClipLabel" class="text-[11px] font-mono text-slate-400 truncate max-w-[140px]">—</span>
+      </div>
+
+      <div id="inspectorBody" class="flex-1 overflow-y-auto p-3 space-y-3 text-xs">
+        <div id="inspectorEmpty" class="text-slate-500 text-center py-8" data-i18n="noClipSelected">
+          Selecione um clipe na linha do tempo para editar.
+        </div>
+
+        <div id="inspectorControls" class="hidden space-y-3">
+          <!-- Caption text (only for text clips) -->
+          <div id="captionGroup" class="hidden space-y-1">
+            <label class="block text-[11px] text-slate-400" data-i18n="captionText">Texto da Legenda</label>
+            <textarea id="propText" rows="2" class="w-full rounded bg-canvas border border-line px-2 py-1.5 text-xs text-white focus:outline-none focus:border-sky-400"></textarea>
+            <div class="grid grid-cols-2 gap-2 pt-1">
+              <div>
+                <label class="block text-[10px] text-slate-400" data-i18n="fontSize">Tamanho</label>
+                <input id="propFontSize" type="number" min="18" max="96" class="w-full rounded bg-canvas border border-line px-2 py-1 font-mono text-xs" />
+              </div>
+              <div>
+                <label class="block text-[10px] text-slate-400" data-i18n="textColor">Cor</label>
+                <input id="propColor" type="color" class="w-full h-7 rounded bg-canvas border border-line cursor-pointer" />
+              </div>
+            </div>
+          </div>
+
+          <!-- Transform -->
+          <div class="space-y-2 pt-1 border-t border-line/70">
+            <div class="text-[11px] font-semibold text-slate-300" data-i18n="transform">Transformação</div>
+            <div>
+              <div class="flex justify-between text-[11px] text-slate-400">
+                <span data-i18n="scale">Escala</span>
+                <span id="valScale" class="font-mono">100%</span>
+              </div>
+              <input id="propScale" type="range" min="0.2" max="2.5" step="0.02" class="w-full" />
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+              <div>
+                <div class="flex justify-between text-[10px] text-slate-400"><span>X</span><span id="valX" class="font-mono">0</span></div>
+                <input id="propX" type="range" min="-200" max="200" step="1" class="w-full" />
+              </div>
+              <div>
+                <div class="flex justify-between text-[10px] text-slate-400"><span>Y</span><span id="valY" class="font-mono">0</span></div>
+                <input id="propY" type="range" min="-300" max="300" step="1" class="w-full" />
+              </div>
+            </div>
+            <div>
+              <div class="flex justify-between text-[11px] text-slate-400">
+                <span data-i18n="rotation">Rotação</span>
+                <span id="valRot" class="font-mono">0°</span>
+              </div>
+              <input id="propRotation" type="range" min="-180" max="180" step="1" class="w-full" />
+            </div>
+          </div>
+
+          <!-- Opacity & Speed -->
+          <div class="space-y-2 pt-2 border-t border-line/70">
+            <div>
+              <div class="flex justify-between text-[11px] text-slate-400">
+                <span data-i18n="opacity">Opacidade</span>
+                <span id="valOpacity" class="font-mono">100%</span>
+              </div>
+              <input id="propOpacity" type="range" min="0" max="1" step="0.01" class="w-full" />
+            </div>
+            <div>
+              <div class="flex justify-between text-[11px] text-slate-400">
+                <span data-i18n="speed">Velocidade</span>
+                <span id="valSpeed" class="font-mono">1.0x</span>
+              </div>
+              <input id="propSpeed" type="range" min="0.25" max="3" step="0.05" class="w-full" />
+            </div>
+          </div>
+
+          <!-- Filter Preset -->
+          <div class="space-y-1 pt-2 border-t border-line/70">
+            <label class="block text-[11px] text-slate-400" data-i18n="filterPreset">Filtro de Cor</label>
+            <select id="propFilter" class="w-full rounded bg-canvas border border-line px-2 py-1.5 text-xs text-white focus:outline-none focus:border-sky-400">
+              <option value="none">Original</option>
+              <option value="contrast(1.25) saturate(1.35)">Vibrant Reel</option>
+              <option value="sepia(0.35) contrast(1.1) brightness(0.95)">Sunset Warm</option>
+              <option value="hue-rotate(25deg) saturate(1.6) contrast(1.15)">Neon Cyber</option>
+              <option value="grayscale(1) contrast(1.3)">Noir B&W</option>
+            </select>
+          </div>
+
+          <button id="deleteClipBtn" class="w-full py-1.5 rounded bg-rose-600/20 hover:bg-rose-600/35 border border-rose-500/40 text-rose-200 font-medium transition">
+            <span data-i18n="deleteClip">Eliminar Clipe (Del)</span>
+          </button>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <!-- BOTTOM: TIMELINE TOOLBAR & MULTI-TRACK TIMELINE -->
+  <section class="h-64 sm:h-72 shrink-0 bg-panel border-t border-line flex flex-col overflow-hidden">
+    <!-- Timeline Toolbar -->
+    <div class="h-9 shrink-0 bg-panelAlt border-b border-line px-3 flex items-center justify-between gap-2 text-xs">
+      <div class="flex items-center gap-1.5">
+        <button id="splitBtn" title="Dividir no Cursor (S)" class="px-2 py-1 rounded bg-panel hover:bg-slate-700 border border-line text-slate-200 flex items-center gap-1">
+          <svg class="w-3.5 h-3.5 text-sky-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14.121 14.121L19 19m-7-7l7-7m-7 7l-2.879 2.879M12 12L9.121 9.121"/></svg>
+          <span data-i18n="split">Dividir (S)</span>
+        </button>
+        <button id="snapToggleBtn" title="Encaixe Automático" class="px-2 py-1 rounded bg-sky-500/20 border border-sky-500/40 text-sky-300">
+          <span data-i18n="snap">Encaixe</span>
+        </button>
+        <button id="delToolbarBtn" title="Eliminar (Del)" class="px-2 py-1 rounded bg-panel hover:bg-rose-600/25 border border-line text-slate-300 hover:text-rose-200">
+          <span data-i18n="delete">Eliminar</span>
+        </button>
+      </div>
+
+      <div class="flex items-center gap-2">
+        <span class="text-[11px] text-slate-400 hidden sm:inline" data-i18n="zoom">Zoom</span>
+        <input id="zoomSlider" type="range" min="35" max="160" value="72" class="w-24 sm:w-32" />
+      </div>
+    </div>
+
+    <!-- Tracks Container -->
+    <div id="timelineScroll" class="flex-1 overflow-auto relative bg-canvas">
+      <div id="timelineInner" class="relative min-h-full" style="width: 1400px;">
+        <!-- Ruler -->
+        <div id="timelineRuler" class="sticky top-0 z-20 h-6 bg-panel border-b border-line flex items-end pl-20 select-none cursor-pointer">
+          <canvas id="rulerCanvas" class="h-full block"></canvas>
+        </div>
+
+        <!-- Tracks Rows -->
+        <div id="tracksContainer" class="relative">
+          <!-- Populated dynamically -->
+        </div>
+
+        <!-- Playhead Line -->
+        <div id="playhead" class="pointer-events-none absolute top-0 bottom-0 z-30 w-0.5 bg-sky-400 shadow-[0_0_8px_rgba(56,189,248,0.8)]" style="left: 80px;">
+          <div id="playheadKnob" class="pointer-events-auto cursor-ew-resize -ml-1.5 w-3.5 h-4 bg-sky-400 rounded-b-sm shadow"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- EXPORT / SIMULATION MODAL -->
+  <div id="exportModal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="w-full max-w-lg rounded-xl bg-panel border border-line shadow-2xl overflow-hidden">
+      <div class="px-4 py-3 border-b border-line flex items-center justify-between">
+        <h3 class="text-sm font-semibold text-white" data-i18n="exportTitle">Exportar & Simulação de Renderização</h3>
+        <button id="closeExportBtn" class="text-slate-400 hover:text-white text-lg leading-none">&times;</button>
+      </div>
+      <div class="p-4 space-y-3 text-xs">
+        <p class="text-slate-400" data-i18n="exportDesc">
+          Capture uma imagem do frame atual, grave uma pré-visualização WebM em tempo real ou exporte o projeto JSON.
+        </p>
+        <div class="flex flex-wrap gap-2">
+          <button id="captureFrameBtn" class="px-3 py-1.5 rounded bg-panelAlt hover:bg-slate-700 border border-line text-white font-medium">
+            <span data-i18n="captureFrame">Capturar Frame (PNG)</span>
+          </button>
+          <button id="recordWebmBtn" class="px-3 py-1.5 rounded bg-rose-600 hover:bg-rose-500 text-white font-medium">
+            <span data-i18n="recordPreview">Gravar Prévia (WebM)</span>
+          </button>
+          <button id="downloadJsonBtn" class="px-3 py-1.5 rounded bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold">
+            <span data-i18n="exportJson">Exportar JSON</span>
+          </button>
+        </div>
+        <div id="exportStatus" class="text-[11px] font-mono text-sky-300 min-h-[18px]"></div>
+        <textarea id="jsonPreviewArea" rows="7" readonly class="w-full rounded bg-canvas border border-line p-2 font-mono text-[11px] text-slate-300"></textarea>
+      </div>
+    </div>
+  </div>
+
+  <!-- TOAST MESSAGE -->
+  <div id="toast" class="hidden fixed bottom-72 left-1/2 -translate-x-1/2 z-50 px-3 py-1.5 rounded-lg bg-slate-900 border border-sky-500/50 text-xs text-sky-200 shadow-lg"></div>
+
+  <script>
+    // =========================================================================
+    // 1. I18N DICTIONARY (PT-PT default, EN toggle)
+    // =========================================================================
+    const I18N = {
+      pt: {
+        undo: 'Desfazer', export: 'Exportar', mediaBin: 'Biblioteca de Mídia',
+        upload: 'Importar', addCaption: 'Adicionar Legenda', preview: 'Pré-visualização',
+        safeArea: 'Margens', play: 'Reproduzir', pause: 'Pausar', inspector: 'Inspetor',
+        noClipSelected: 'Selecione um clipe na linha do tempo para editar.',
+        captionText: 'Texto da Legenda', fontSize: 'Tamanho', textColor: 'Cor',
+        transform: 'Transformação', scale: 'Escala', rotation: 'Rotação',
+        opacity: 'Opacidade', speed: 'Velocidade', filterPreset: 'Filtro de Cor',
+        deleteClip: 'Eliminar Clipe (Del)', split: 'Dividir (S)', snap: 'Encaixe',
+        delete: 'Eliminar', zoom: 'Zoom', exportTitle: 'Exportar & Simulação de Renderização',
+        exportDesc: 'Capture uma imagem do frame atual, grave uma pré-visualização WebM em tempo real ou exporte o projeto JSON.',
+        captureFrame: 'Capturar Frame (PNG)', recordPreview: 'Gravar Prévia (WebM)',
+        exportJson: 'Exportar JSON'
+      },
+      en: {
+        undo: 'Undo', export: 'Export', mediaBin: 'Media Bin',
+        upload: 'Upload', addCaption: 'Add Caption', preview: 'Preview',
+        safeArea: 'Safe Area', play: 'Play', pause: 'Pause', inspector: 'Inspector',
+        noClipSelected: 'Select a clip on the timeline to edit.',
+        captionText: 'Caption Text', fontSize: 'Font Size', textColor: 'Color',
+        transform: 'Transform', scale: 'Scale', rotation: 'Rotation',
+        opacity: 'Opacity', speed: 'Speed', filterPreset: 'Color Filter',
+        deleteClip: 'Delete Clip (Del)', split: 'Split (S)', snap: 'Snap',
+        delete: 'Delete', zoom: 'Zoom', exportTitle: 'Export & Render Simulation',
+        exportDesc: 'Capture the current frame, record a real-time WebM preview, or export the project JSON.',
+        captureFrame: 'Capture Frame (PNG)', recordPreview: 'Record Preview (WebM)',
+        exportJson: 'Export JSON'
+      }
+    };
+
+    let lang = 'pt';
+
+    function applyI18n() {
+      document.querySelectorAll('[data-i18n]').forEach(el => {
+        const key = el.getAttribute('data-i18n');
+        if (I18N[lang][key]) el.textContent = I18N[lang][key];
+      });
+      updatePlayButtonUI();
+    }
+
+    // =========================================================================
+    // 2. PROCEDURAL ASSETS & PROJECT STATE
+    // =========================================================================
+    const TRACK_HEADER_W = 80;
+    const FPS = 30;
+
+    const ASSETS = [
+      { id: 'sunset', name: 'Sunset Walk', type: 'video', duration: 6, color: '#f97316', accent: '#fde047' },
+      { id: 'neon', name: 'Neon Street', type: 'video', duration: 6, color: '#ec4899', accent: '#38bdf8' },
+      { id: 'studio', name: 'Studio Cut', type: 'video', duration: 6, color: '#6366f1', accent: '#a855f7' },
+      { id: 'travel', name: 'Travel Reel', type: 'video', duration: 6, color: '#10b981', accent: '#34d399' },
+      { id: 'beat', name: 'Audio Beat', type: 'audio', duration: 18, color: '#0d9488', accent: '#5eead4' }
+    ];
+
+    const TRACKS = [
+      { id: 'V2', label: 'V2', type: 'video', height: 48 },
+      { id: 'V1', label: 'V1', type: 'video', height: 54 },
+      { id: 'T1', label: 'TXT', type: 'text', height: 42 },
+      { id: 'A1', label: 'AUD', type: 'audio', height: 44 }
+    ];
+
+    const state = {
+      currentTime: 0,
+      isPlaying: false,
+      playbackRate: 1,
+      zoom: 72, // px per second
+      snapEnabled: true,
+      markIn: null,
+      markOut: null,
+      selectedClipId: null,
+      history: [],
+      clips: [
+        { id: 'c1', assetId: 'sunset', trackId: 'V1', start: 0, duration: 6, offset: 0, name: 'Sunset Walk', type: 'video', scale: 1, x: 0, y: 0, rotation: 0, opacity: 1, speed: 1, filter: 'none' },
+        { id: 'c2', assetId: 'neon', trackId: 'V1', start: 6, duration: 6, offset: 0, name: 'Neon Street', type: 'video', scale: 1, x: 0, y: 0, rotation: 0, opacity: 1, speed: 1, filter: 'contrast(1.25) saturate(1.35)' },
+        { id: 'c3', assetId: 'studio', trackId: 'V1', start: 12, duration: 6, offset: 0, name: 'Studio Cut', type: 'video', scale: 1, x: 0, y: 0, rotation: 0, opacity: 1, speed: 1, filter: 'none' },
+        { id: 'c4', assetId: 'travel', trackId: 'V2', start: 3, duration: 4.5, offset: 0, name: 'Travel Reel', type: 'video', scale: 0.72, x: 0, y: -110, rotation: 0, opacity: 0.95, speed: 1, filter: 'none' },
+        { id: 'c5', trackId: 'T1', start: 1, duration: 6.5, offset: 0, name: 'Legenda', type: 'text', text: 'Corte Vertical 9:16', fontSize: 42, color: '#ffffff', scale: 1, x: 0, y: 150, rotation: 0, opacity: 1, speed: 1, filter: 'none' },
+        { id: 'c6', assetId: 'beat', trackId: 'A1', start: 0, duration: 18, offset: 0, name: 'Audio Beat', type: 'audio', scale: 1, x: 0, y: 0, rotation: 0, opacity: 1, speed: 1, filter: 'none' }
+      ]
+    };
+
+    // Cache for user-uploaded HTMLVideoElement / HTMLImageElement / AudioBuffer
+    const mediaElements = {};
+
+    function showToast(msg) {
+      const t = document.getElementById('toast');
+      t.textContent = msg;
+      t.classList.remove('hidden');
+      clearTimeout(showToast._timer);
+      showToast._timer = setTimeout(() => t.classList.add('hidden'), 2000);
+    }
+
+    function pushHistory() {
+      state.history.push(JSON.stringify(state.clips));
+      if (state.history.length > 30) state.history.shift();
+      document.getElementById('undoBtn').disabled = state.history.length === 0;
+    }
+
+    function undo() {
+      if (!state.history.length) return;
+      state.clips = JSON.parse(state.history.pop());
+      state.selectedClipId = null;
+      document.getElementById('undoBtn').disabled = state.history.length === 0;
+      renderTimeline();
+      syncInspector();
+      showToast(lang === 'pt' ? 'Ação desfeita' : 'Undone');
+    }
+
+    function getProjectDuration() {
+      const maxEnd = state.clips.reduce((acc, c) => Math.max(acc, c.start + c.duration), 0);
+      return Math.max(18, maxEnd);
+    }
+
+    function formatTime(sec) {
+      const clamped = Math.max(0, sec);
+      const mins = Math.floor(clamped / 60);
+      const rem = clamped % 60;
+      return `${String(mins).padStart(2, '0')}:${rem.toFixed(2).padStart(5, '0')}`;
+    }
+
+    // =========================================================================
+    // 3. MEDIA BIN RENDERING & LOCAL FILE UPLOAD
+    // =========================================================================
+    function renderMediaBin() {
+      const grid = document.getElementById('mediaDropZone');
+      grid.innerHTML = '';
+
+      ASSETS.forEach(asset => {
+        const card = document.createElement('div');
+        card.className = 'group rounded-lg overflow-hidden border border-line bg-canvas hover:border-sky-400/70 cursor-pointer transition flex flex-col';
+        card.title = lang === 'pt' ? 'Clique para adicionar à linha do tempo' : 'Click to add to timeline';
+
+        const thumb = document.createElement('div');
+        thumb.className = 'h-16 w-full relative flex items-end p-1.5';
+        thumb.style.background = `linear-gradient(135deg, ${asset.color}cc, #0e1015 90%)`;
+        thumb.innerHTML = `
+          <span class="px-1.5 py-0.5 rounded bg-black/60 text-[10px] font-mono text-white">${asset.type.toUpperCase()}</span>
+          <span class="ml-auto text-[10px] font-mono text-white/80">${asset.duration.toFixed(1)}s</span>
+        `;
+
+        const label = document.createElement('div');
+        label.className = 'px-2 py-1.5 text-[11px] font-medium text-slate-200 truncate';
+        label.textContent = asset.name;
+
+        card.appendChild(thumb);
+        card.appendChild(label);
+
+        card.addEventListener('click', () => {
+          pushHistory();
+          const trackId = asset.type === 'audio' ? 'A1' : 'V1';
+          const trackClips = state.clips.filter(c => c.trackId === trackId);
+          const startPos = trackClips.reduce((m, c) => Math.max(m, c.start + c.duration), 0);
+          const newClip = {
+            id: 'c_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+            assetId: asset.id,
+            trackId,
+            start: Number(startPos.toFixed(2)),
+            duration: Math.min(asset.duration, 6),
+            offset: 0,
+            name: asset.name,
+            type: asset.type,
+            scale: 1,
+            x: 0,
+            y: 0,
+            rotation: 0,
+            opacity: 1,
+            speed: 1,
+            filter: 'none'
+          };
+          state.clips.push(newClip);
+          state.selectedClipId = newClip.id;
+          renderTimeline();
+          syncInspector();
+          showToast(`+ ${asset.name}`);
+        });
+
+        grid.appendChild(card);
+      });
+    }
+
+    document.getElementById('fileUploadInput').addEventListener('change', (e) => {
+      const files = Array.from(e.target.files || []);
+      files.forEach(file => {
+        const url = URL.createObjectURL(file);
+        const id = 'user_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+        let type = 'video';
+        if (file.type.startsWith('image/')) type = 'image';
+        else if (file.type.startsWith('audio/')) type = 'audio';
+
+        if (type === 'video') {
+          const vid = document.createElement('video');
+          vid.src = url;
+          vid.muted = true;
+          vid.preload = 'auto';
+          mediaElements[id] = vid;
+        } else if (type === 'image') {
+          const img = new Image();
+          img.src = url;
+          mediaElements[id] = img;
+        } else {
+          const aud = new Audio(url);
+          mediaElements[id] = aud;
+        }
+
+        ASSETS.unshift({
+          id,
+          name: file.name.replace(/\.[^/.]+$/, ''),
+          type,
+          duration: 6,
+          color: type === 'audio' ? '#0d9488' : '#3b82f6',
+          accent: '#e2e8f0'
+        });
+      });
+      renderMediaBin();
+      e.target.value = '';
+    });
+
+    document.getElementById('addTextClipBtn').addEventListener('click', () => {
+      pushHistory();
+      const clip = {
+        id: 't_' + Date.now(),
+        trackId: 'T1',
+        start: Number(state.currentTime.toFixed(2)),
+        duration: 4,
+        offset: 0,
+        name: 'Legenda',
+        type: 'text',
+        text: lang === 'pt' ? 'Nova Legenda' : 'New Caption',
+        fontSize: 40,
+        color: '#fde047',
+        scale: 1,
+        x: 0,
+        y: 120,
+        rotation: 0,
+        opacity: 1,
+        speed: 1,
+        filter: 'none'
+      };
+      state.clips.push(clip);
+      state.selectedClipId = clip.id;
+      renderTimeline();
+      syncInspector();
+    });
+
+    // =========================================================================
+    // 4. TIMELINE RENDERING, DRAG, TRIM, SNAP & PLAYHEAD
+    // =========================================================================
+    function snapTime(t, excludeId = null) {
+      if (!state.snapEnabled) return Math.max(0, t);
+      const threshold = 8 / state.zoom;
+      const targets = [0, state.currentTime];
+      state.clips.forEach(c => {
+        if (c.id === excludeId) return;
+        targets.push(c.start, c.start + c.duration);
+      });
+      for (const target of targets) {
+        if (Math.abs(t - target) < threshold) return target;
+      }
+      return Math.max(0, t);
+    }
+
+    function renderRuler() {
+      const dur = getProjectDuration() + 6;
+      const width = Math.max(900, dur * state.zoom);
+      const inner = document.getElementById('timelineInner');
+      inner.style.width = (TRACK_HEADER_W + width) + 'px';
+
+      const canvas = document.getElementById('rulerCanvas');
+      canvas.width = width;
+      canvas.height = 24;
+      const ctx = canvas.getContext('2d');
+      ctx.clearRect(0, 0, width, 24);
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = '10px JetBrains Mono, monospace';
+
+      const step = state.zoom < 55 ? 2 : 1;
+      for (let s = 0; s <= dur; s += step) {
+        const x = s * state.zoom;
+        ctx.strokeStyle = '#334155';
+        ctx.beginPath();
+        ctx.moveTo(x, 12);
+        ctx.lineTo(x, 24);
+        ctx.stroke();
+        ctx.fillText(`${s}s`, x + 3, 10);
+      }
+
+      // Mark In / Out indicators
+      if (state.markIn !== null) {
+        ctx.fillStyle = '#38bdf8';
+        ctx.fillRect(state.markIn * state.zoom, 0, 3, 24);
+      }
+      if (state.markOut !== null) {
+        ctx.fillStyle = '#f59e0b';
+        ctx.fillRect(state.markOut * state.zoom, 0, 3, 24);
+      }
+    }
+
+    function renderTimeline() {
+      renderRuler();
+      const container = document.getElementById('tracksContainer');
+      container.innerHTML = '';
+
+      TRACKS.forEach(track => {
+        const row = document.createElement('div');
+        row.className = 'flex border-b border-line/70 relative';
+        row.style.height = track.height + 'px';
+
+        const header = document.createElement('div');
+        header.className = 'sticky left-0 z-10 shrink-0 bg-panel border-r border-line flex items-center justify-center text-[11px] font-mono font-semibold text-slate-300';
+        header.style.width = TRACK_HEADER_W + 'px';
+        header.textContent = track.label;
+
+        const lane = document.createElement('div');
+        lane.className = 'flex-1 relative bg-canvas/70';
+        lane.dataset.trackId = track.id;
+
+        const trackClips = state.clips.filter(c => c.trackId === track.id);
+        trackClips.forEach(clip => {
+          const el = document.createElement('div');
+          const colorMap = {
+            video: track.id === 'V2' ? 'bg-indigo-600/85 border-indigo-400/60' : 'bg-blue-600/85 border-blue-400/60',
+            text: 'bg-purple-600/85 border-purple-400/60',
+            audio: 'bg-teal-600/85 border-teal-400/60'
+          };
+          el.className = `timeline-clip absolute top-1 bottom-1 rounded-md border overflow-hidden cursor-grab active:cursor-grabbing flex items-center ${colorMap[clip.type] || 'bg-slate-700'} ${clip.id === state.selectedClipId ? 'selected' : ''}`;
+          el.style.left = (clip.start * state.zoom) + 'px';
+          el.style.width = Math.max(20, clip.duration * state.zoom) + 'px';
+
+          // Left trim handle
+          const leftHandle = document.createElement('div');
+          leftHandle.className = 'trim-handle w-2 h-full shrink-0 bg-black/20';
+
+          // Clip label
+          const title = document.createElement('div');
+          title.className = 'flex-1 px-1.5 text-[11px] font-medium text-white truncate pointer-events-none';
+          title.textContent = clip.type === 'text' ? (clip.text || clip.name) : clip.name;
+
+          // Right trim handle
+          const rightHandle = document.createElement('div');
+          rightHandle.className = 'trim-handle w-2 h-full shrink-0 bg-black/20';
+
+          el.appendChild(leftHandle);
+          el.appendChild(title);
+          el.appendChild(rightHandle);
+
+          // Select & Drag / Trim
+          el.addEventListener('pointerdown', (e) => {
+            e.stopPropagation();
+            state.selectedClipId = clip.id;
+            syncInspector();
+            renderTimeline();
+
+            const isLeft = e.target === leftHandle;
+            const isRight = e.target === rightHandle;
+            const mode = isLeft ? 'trimL' : (isRight ? 'trimR' : 'move');
+            const startX = e.clientX;
+            const origStart = clip.start;
+            const origDur = clip.duration;
+            const origTrack = clip.trackId;
+            let committed = false;
+
+            const onMove = (ev) => {
+              const dx = ev.clientX - startX;
+              if (!committed && Math.abs(dx) > 3) {
+                pushHistory();
+                committed = true;
+              }
+              const dt = dx / state.zoom;
+              if (mode === 'move') {
+                clip.start = snapTime(origStart + dt, clip.id);
+                // Switch track if dragged vertically across rows
+                const laneEl = document.elementFromPoint(ev.clientX, ev.clientY)?.closest('[data-track-id]');
+                if (laneEl) {
+                  const targetTrack = laneEl.dataset.trackId;
+                  const targetType = TRACKS.find(t => t.id === targetTrack)?.type;
+                  if (targetType === clip.type || (clip.type === 'video' && targetType === 'video')) {
+                    clip.trackId = targetTrack;
+                  }
+                }
+              } else if (mode === 'trimR') {
+                const newEnd = snapTime(origStart + origDur + dt, clip.id);
+                clip.duration = Math.max(0.4, newEnd - clip.start);
+              } else if (mode === 'trimL') {
+                const newStart = Math.min(origStart + origDur - 0.4, snapTime(origStart + dt, clip.id));
+                clip.duration = origStart + origDur - newStart;
+                clip.start = newStart;
+              }
+              renderTimeline();
+            };
+
+            const onUp = () => {
+              window.removeEventListener('pointermove', onMove);
+              window.removeEventListener('pointerup', onUp);
+              if (!committed && clip.trackId !== origTrack) renderTimeline();
+            };
+
+            window.addEventListener('pointermove', onMove);
+            window.addEventListener('pointerup', onUp);
+          });
+
+          lane.appendChild(el);
+        });
+
+        row.appendChild(header);
+        row.appendChild(lane);
+        container.appendChild(row);
+      });
+
+      updatePlayheadPosition();
+    }
+
+    function updatePlayheadPosition() {
+      const ph = document.getElementById('playhead');
+      ph.style.left = (TRACK_HEADER_W + state.currentTime * state.zoom) + 'px';
+      document.getElementById('timecodeDisplay').textContent = formatTime(state.currentTime);
+      document.getElementById('durationDisplay').textContent = '/ ' + formatTime(getProjectDuration());
+    }
+
+    // Scrubbing on ruler or playhead
+    function seekFromClientX(clientX) {
+      const scroll = document.getElementById('timelineScroll');
+      const rect = scroll.getBoundingClientRect();
+      const x = clientX - rect.left + scroll.scrollLeft - TRACK_HEADER_W;
+      state.currentTime = Math.max(0, x / state.zoom);
+      updatePlayheadPosition();
+    }
+
+    document.getElementById('timelineRuler').addEventListener('pointerdown', (e) => {
+      seekFromClientX(e.clientX);
+      const onMove = (ev) => seekFromClientX(ev.clientX);
+      const onUp = () => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+      };
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+    });
+
+    // =========================================================================
+    // 5. INSPECTOR SYNC
+    // =========================================================================
+    function syncInspector() {
+      const clip = state.clips.find(c => c.id === state.selectedClipId);
+      const empty = document.getElementById('inspectorEmpty');
+      const controls = document.getElementById('inspectorControls');
+      const label = document.getElementById('selectedClipLabel');
+
+      if (!clip) {
+        empty.classList.remove('hidden');
+        controls.classList.add('hidden');
+        label.textContent = '—';
+        return;
+      }
+
+      empty.classList.add('hidden');
+      controls.classList.remove('hidden');
+      label.textContent = clip.name;
+
+      const capGroup = document.getElementById('captionGroup');
+      if (clip.type === 'text') {
+        capGroup.classList.remove('hidden');
+        document.getElementById('propText').value = clip.text || '';
+        document.getElementById('propFontSize').value = clip.fontSize || 40;
+        document.getElementById('propColor').value = clip.color || '#ffffff';
+      } else {
+        capGroup.classList.add('hidden');
+      }
+
+      document.getElementById('propScale').value = clip.scale ?? 1;
+      document.getElementById('valScale').textContent = Math.round((clip.scale ?? 1) * 100) + '%';
+
+      document.getElementById('propX').value = clip.x ?? 0;
+      document.getElementById('valX').textContent = clip.x ?? 0;
+
+      document.getElementById('propY').value = clip.y ?? 0;
+      document.getElementById('valY').textContent = clip.y ?? 0;
+
+      document.getElementById('propRotation').value = clip.rotation ?? 0;
+      document.getElementById('valRot').textContent = (clip.rotation ?? 0) + '°';
+
+      document.getElementById('propOpacity').value = clip.opacity ?? 1;
+      document.getElementById('valOpacity').textContent = Math.round((clip.opacity ?? 1) * 100) + '%';
+
+      document.getElementById('propSpeed').value = clip.speed ?? 1;
+      document.getElementById('valSpeed').textContent = (clip.speed ?? 1).toFixed(2) + 'x';
+
+      document.getElementById('propFilter').value = clip.filter || 'none';
+    }
+
+    function bindInspectorEvents() {
+      const bind = (id, fn) => {
+        document.getElementById(id).addEventListener('input', (e) => {
+          const clip = state.clips.find(c => c.id === state.selectedClipId);
+          if (!clip) return;
+          fn(clip, e.target.value);
+          syncInspector();
+        });
+      };
+
+      bind('propText', (c, v) => { c.text = v; renderTimeline(); });
+      bind('propFontSize', (c, v) => { c.fontSize = Number(v) || 36; });
+      bind('propColor', (c, v) => { c.color = v; });
+      bind('propScale', (c, v) => { c.scale = Number(v); });
+      bind('propX', (c, v) => { c.x = Number(v); });
+      bind('propY', (c, v) => { c.y = Number(v); });
+      bind('propRotation', (c, v) => { c.rotation = Number(v); });
+      bind('propOpacity', (c, v) => { c.opacity = Number(v); });
+      bind('propSpeed', (c, v) => { c.speed = Number(v); });
+      bind('propFilter', (c, v) => { c.filter = v; });
+    }
+
+    // =========================================================================
+    // 6. CANVAS 9:16 RENDERER & PLAYBACK LOOP
+    // =========================================================================
+    const previewCanvas = document.getElementById('previewCanvas');
+    previewCanvas.width = 540;
+    previewCanvas.height = 960;
+    const pCtx = previewCanvas.getContext('2d');
+
+    function drawProceduralClip(ctx, clip, localTime) {
+      const w = previewCanvas.width;
+      const h = previewCanvas.height;
+      const asset = ASSETS.find(a => a.id === clip.assetId);
+      const baseColor = asset?.color || '#2563eb';
+      const accent = asset?.accent || '#38bdf8';
+
+      const grad = ctx.createLinearGradient(0, 0, w, h);
+      grad.addColorStop(0, baseColor);
+      grad.addColorStop(0.55, '#111827');
+      grad.addColorStop(1, accent);
+      ctx.fillStyle = grad;
+      ctx.fillRect(-w / 2, -h / 2, w, h);
+
+      // Animated geometric motion for vertical reel feel
+      ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+      ctx.lineWidth = 3;
+      const rings = 4;
+      for (let i = 0; i < rings; i++) {
+        const r = ((localTime * 90 + i * 110) % 420) + 40;
+        ctx.beginPath();
+        ctx.arc(0, 0, r, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      ctx.fillStyle = 'rgba(255,255,255,0.85)';
+      ctx.font = '600 28px Inter, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(clip.name.toUpperCase(), 0, -24);
+      ctx.font = '500 18px JetBrains Mono, monospace';
+      ctx.fillStyle = 'rgba(255,255,255,0.65)';
+      ctx.fillText(`${localTime.toFixed(2)}s`, 0, 16);
+    }
+
+    function renderFrame() {
+      const w = previewCanvas.width;
+      const h = previewCanvas.height;
+      pCtx.clearRect(0, 0, w, h);
+      pCtx.fillStyle = '#090b10';
+      pCtx.fillRect(0, 0, w, h);
+
+      const renderOrder = ['V1', 'V2', 'T1'];
+      renderOrder.forEach(trackId => {
+        const activeClips = state.clips.filter(
+          c => c.trackId === trackId && state.currentTime >= c.start && state.currentTime <= c.start + c.duration
+        );
+
+        activeClips.forEach(clip => {
+          const localTime = (state.currentTime - clip.start) * (clip.speed || 1);
+          pCtx.save();
+          pCtx.globalAlpha = clip.opacity ?? 1;
+          pCtx.filter = clip.filter || 'none';
+          pCtx.translate(w / 2 + (clip.x || 0), h / 2 + (clip.y || 0));
+          pCtx.rotate(((clip.rotation || 0) * Math.PI) / 180);
+          pCtx.scale(clip.scale || 1, clip.scale || 1);
+
+          if (clip.type === 'text') {
+            pCtx.font = `700 ${clip.fontSize || 40}px Inter, sans-serif`;
+            pCtx.textAlign = 'center';
+            pCtx.textBaseline = 'middle';
+            pCtx.lineWidth = 8;
+            pCtx.strokeStyle = 'rgba(0,0,0,0.75)';
+            pCtx.strokeText(clip.text || '', 0, 0);
+            pCtx.fillStyle = clip.color || '#ffffff';
+            pCtx.fillText(clip.text || '', 0, 0);
+          } else {
+            const media = mediaElements[clip.assetId];
+            if (media && media.tagName === 'IMG' && media.complete) {
+              pCtx.drawImage(media, -w / 2, -h / 2, w, h);
+            } else if (media && media.tagName === 'VIDEO' && media.readyState >= 2) {
+              if (Math.abs(media.currentTime - localTime) > 0.25 && !state.isPlaying) {
+                media.currentTime = localTime % Math.max(1, media.duration || 6);
+              }
+              pCtx.drawImage(media, -w / 2, -h / 2, w, h);
+            } else {
+              drawProceduralClip(pCtx, clip, localTime);
+            }
+          }
+          pCtx.restore();
+        });
+      });
+    }
+
+    let lastFrameTs = null;
+    function tick(ts) {
+      if (lastFrameTs !== null && state.isPlaying) {
+        const dt = (ts - lastFrameTs) / 1000;
+        state.currentTime += dt * state.playbackRate;
+        const maxDur = state.markOut ?? getProjectDuration();
+        if (state.currentTime >= maxDur) {
+          state.currentTime = state.markIn ?? 0;
+          if (state.markOut === null) {
+            state.isPlaying = false;
+            updatePlayButtonUI();
+          }
+        }
+        updatePlayheadPosition();
+      }
+      lastFrameTs = ts;
+      renderFrame();
+      requestAnimationFrame(tick);
+    }
+
+    function updatePlayButtonUI() {
+      document.getElementById('playIcon').classList.toggle('hidden', state.isPlaying);
+      document.getElementById('pauseIcon').classList.toggle('hidden', !state.isPlaying);
+      document.getElementById('playLabel').textContent = state.isPlaying ? I18N[lang].pause : I18N[lang].play;
+      document.getElementById('speedBadge').textContent = state.playbackRate.toFixed(1) + 'x';
+    }
+
+    function togglePlay() {
+      state.isPlaying = !state.isPlaying;
+      if (state.isPlaying && state.playbackRate === 0) state.playbackRate = 1;
+      updatePlayButtonUI();
+    }
+
+    // =========================================================================
+    // 7. EDITING ACTIONS & KEYBOARD SHORTCUTS
+    // =========================================================================
+    function splitAtPlayhead() {
+      const t = state.currentTime;
+      const target = state.clips.find(c => t > c.start + 0.15 && t < c.start + c.duration - 0.15);
+      if (!target) {
+        showToast(lang === 'pt' ? 'Cursor fora de um clipe' : 'Playhead not over a clip');
+        return;
+      }
+      pushHistory();
+      const firstDur = t - target.start;
+      const secondClip = {
+        ...target,
+        id: 'c_' + Date.now() + '_split',
+        start: t,
+        duration: target.duration - firstDur,
+        offset: (target.offset || 0) + firstDur
+      };
+      target.duration = firstDur;
+      state.clips.push(secondClip);
+      state.selectedClipId = secondClip.id;
+      renderTimeline();
+      syncInspector();
+      showToast(lang === 'pt' ? 'Clipe dividido' : 'Clip split');
+    }
+
+    function deleteSelectedClip() {
+      if (!state.selectedClipId) return;
+      pushHistory();
+      state.clips = state.clips.filter(c => c.id !== state.selectedClipId);
+      state.selectedClipId = null;
+      renderTimeline();
+      syncInspector();
+    }
+
+    document.getElementById('playPauseBtn').addEventListener('click', togglePlay);
+    document.getElementById('jBtn').addEventListener('click', () => {
+      state.playbackRate = state.playbackRate > 0 ? -1 : state.playbackRate * 1.5;
+      state.isPlaying = true;
+      updatePlayButtonUI();
+    });
+    document.getElementById('kBtn').addEventListener('click', () => {
+      state.isPlaying = false;
+      state.playbackRate = 1;
+      updatePlayButtonUI();
+    });
+    document.getElementById('lBtn').addEventListener('click', () => {
+      state.playbackRate = state.playbackRate < 1 ? 1 : Math.min(3, state.playbackRate * 1.5);
+      state.isPlaying = true;
+      updatePlayButtonUI();
+    });
+
+    document.getElementById('splitBtn').addEventListener('click', splitAtPlayhead);
+    document.getElementById('deleteClipBtn').addEventListener('click', deleteSelectedClip);
+    document.getElementById('delToolbarBtn').addEventListener('click', deleteSelectedClip);
+    document.getElementById('undoBtn').addEventListener('click', undo);
+
+    document.getElementById('snapToggleBtn').addEventListener('click', (e) => {
+      state.snapEnabled = !state.snapEnabled;
+      e.currentTarget.classList.toggle('bg-sky-500/20', state.snapEnabled);
+      e.currentTarget.classList.toggle('text-sky-300', state.snapEnabled);
+      document.getElementById('snapBadge').classList.toggle('opacity-30', !state.snapEnabled);
+    });
+
+    document.getElementById('safeAreaBtn').addEventListener('click', () => {
+      document.getElementById('safeAreaOverlay').classList.toggle('hidden');
+    });
+
+    document.getElementById('markInBtn').addEventListener('click', () => {
+      state.markIn = Number(state.currentTime.toFixed(2));
+      renderRuler();
+      showToast('Mark In: ' + state.markIn + 's');
+    });
+    document.getElementById('markOutBtn').addEventListener('click', () => {
+      state.markOut = Number(state.currentTime.toFixed(2));
+      renderRuler();
+      showToast('Mark Out: ' + state.markOut + 's');
+    });
+
+    document.getElementById('zoomSlider').addEventListener('input', (e) => {
+      state.zoom = Number(e.target.value);
+      renderTimeline();
+    });
+
+    document.getElementById('langToggleBtn').addEventListener('click', () => {
+      lang = lang === 'pt' ? 'en' : 'pt';
+      applyI18n();
+      renderMediaBin();
+      syncInspector();
+    });
+
+    window.addEventListener('keydown', (e) => {
+      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) return;
+      if (e.code === 'Space') { e.preventDefault(); togglePlay(); }
+      else if (e.key.toLowerCase() === 'j') { document.getElementById('jBtn').click(); }
+      else if (e.key.toLowerCase() === 'k') { document.getElementById('kBtn').click(); }
+      else if (e.key.toLowerCase() === 'l') { document.getElementById('lBtn').click(); }
+      else if (e.key.toLowerCase() === 'i') { document.getElementById('markInBtn').click(); }
+      else if (e.key.toLowerCase() === 'o') { document.getElementById('markOutBtn').click(); }
+      else if (e.key.toLowerCase() === 's') { splitAtPlayhead(); }
+      else if (e.key === 'Delete' || e.key === 'Backspace') { deleteSelectedClip(); }
+      else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); }
+    });
+
+    // =========================================================================
+    // 8. EXPORT / SIMULATION MODAL
+    // =========================================================================
+    const exportModal = document.getElementById('exportModal');
+    const jsonArea = document.getElementById('jsonPreviewArea');
+    const exportStatus = document.getElementById('exportStatus');
+
+    document.getElementById('exportBtn').addEventListener('click', () => {
+      jsonArea.value = JSON.stringify({
+        aspectRatio: '9:16',
+        fps: FPS,
+        duration: getProjectDuration(),
+        clips: state.clips
+      }, null, 2);
+      exportStatus.textContent = '';
+      exportModal.classList.remove('hidden');
+    });
+
+    document.getElementById('closeExportBtn').addEventListener('click', () => {
+      exportModal.classList.add('hidden');
+    });
+
+    document.getElementById('captureFrameBtn').addEventListener('click', () => {
+      renderFrame();
+      const url = previewCanvas.toDataURL('image/png');
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `vertical-nle-frame-${state.currentTime.toFixed(2)}s.png`;
+      a.click();
+      exportStatus.textContent = lang === 'pt' ? 'Frame PNG descarregado.' : 'PNG frame downloaded.';
+    });
+
+    document.getElementById('downloadJsonBtn').addEventListener('click', () => {
+      const blob = new Blob([jsonArea.value], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'vertical-nle-project.json';
+      a.click();
+      URL.revokeObjectURL(url);
+      exportStatus.textContent = lang === 'pt' ? 'Projeto JSON exportado.' : 'Project JSON exported.';
+    });
+
+    document.getElementById('recordWebmBtn').addEventListener('click', () => {
+      if (!previewCanvas.captureStream || typeof MediaRecorder === 'undefined') {
+        exportStatus.textContent = 'MediaRecorder não suportado neste navegador.';
+        return;
+      }
+      try {
+        const stream = previewCanvas.captureStream(FPS);
+        const recorder = new MediaRecorder(stream, { mimeType: 'video/webm' });
+        const chunks = [];
+        recorder.ondataavailable = (ev) => { if (ev.data.size) chunks.push(ev.data); };
+        recorder.onstop = () => {
+          document.getElementById('recIndicator').classList.add('hidden');
+          const blob = new Blob(chunks, { type: 'video/webm' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = 'vertical-nle-preview.webm';
+          a.click();
+          URL.revokeObjectURL(url);
+          exportStatus.textContent = lang === 'pt' ? 'Gravação WebM concluída (4s).' : 'WebM recording finished (4s).';
+        };
+        recorder.start();
+        state.isPlaying = true;
+        updatePlayButtonUI();
+        document.getElementById('recIndicator').classList.remove('hidden');
+        exportStatus.textContent = lang === 'pt' ? 'A gravar pré-visualização...' : 'Recording preview...';
+        setTimeout(() => {
+          if (recorder.state !== 'inactive') recorder.stop();
+        }, 4000);
+      } catch (err) {
+        exportStatus.textContent = 'Erro: ' + err.message;
+      }
+    });
+
+    // =========================================================================
+    // 9. INIT
+    // =========================================================================
+    applyI18n();
+    renderMediaBin();
+    bindInspectorEvents();
+    renderTimeline();
+    syncInspector();
+    requestAnimationFrame(tick);
+  </script>
+</body>
+</html>

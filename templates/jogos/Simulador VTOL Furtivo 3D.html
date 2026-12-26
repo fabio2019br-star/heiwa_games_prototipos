@@ -1,0 +1,1096 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Simulador VTOL Furtivo 3D</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #0d1310;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: none;
+    }
+
+    #canvas-container {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    .glass-panel {
+      background: rgba(15, 22, 19, 0.72);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45);
+    }
+
+    .hud-card {
+      width: 132px;
+      height: 132px;
+      border-radius: 22px;
+      overflow: hidden;
+      position: relative;
+      border: 2px solid rgba(255, 255, 255, 0.75);
+      box-shadow: 0 14px 34px rgba(0, 0, 0, 0.52);
+    }
+
+    .signal-bar {
+      width: 4px;
+      border-radius: 2px;
+      transition: opacity 0.25s ease, transform 0.25s ease;
+    }
+  </style>
+</head>
+<body class="text-white antialiased">
+  <div id="canvas-container"></div>
+
+  <!-- HUD Superior Esquerdo Dinâmico -->
+  <div class="fixed top-4 left-4 z-20 flex flex-col gap-2">
+    <div id="hud-card" class="hud-card bg-[#e8ede6]">
+      <canvas id="hud-canvas" width="264" height="264" class="w-full h-full"></canvas>
+
+      <!-- Barras de sinal no canto superior direito do cartão -->
+      <div id="signal-bars" class="absolute top-2.5 right-2.5 flex items-end gap-[2.5px] px-2 py-1.5 rounded-lg bg-white/90 shadow-sm">
+        <span class="signal-bar h-1.5 bg-slate-900"></span>
+        <span class="signal-bar h-2.5 bg-slate-900"></span>
+        <span class="signal-bar h-3.5 bg-slate-900"></span>
+        <span class="signal-bar h-5 bg-slate-900"></span>
+      </div>
+    </div>
+
+    <!-- Indicador compacto de fase -->
+    <div class="glass-panel rounded-xl px-3 py-1.5 text-[11px] tracking-wide flex items-center justify-between gap-3">
+      <span id="phase-label" class="font-semibold text-emerald-300">01 Aproximação</span>
+      <span id="mode-badge" class="text-slate-300 font-medium">AUTO</span>
+    </div>
+  </div>
+
+  <!-- Barra Superior Direita Minimalista -->
+  <div class="fixed top-4 right-4 z-20 flex flex-wrap items-center justify-end gap-2 max-w-[62vw]">
+    <button id="btn-play-pause" class="glass-panel hover:bg-white/15 active:scale-95 transition px-3 py-2 rounded-xl text-xs font-medium flex items-center gap-1.5">
+      <span id="play-icon">⏸</span>
+      <span id="play-text">Pausar</span>
+    </button>
+    <button id="btn-wings" class="glass-panel hover:bg-white/15 active:scale-95 transition px-3 py-2 rounded-xl text-xs font-medium">
+      Alternar Asas
+    </button>
+    <button id="btn-camera" class="glass-panel hover:bg-white/15 active:scale-95 transition px-3 py-2 rounded-xl text-xs font-medium">
+      Câmara: Perseguição
+    </button>
+    <button id="btn-reset" class="glass-panel hover:bg-white/15 active:scale-95 transition px-3 py-2 rounded-xl text-xs font-medium">
+      Reiniciar
+    </button>
+  </div>
+
+  <!-- Controlos Inferiores Discretos -->
+  <div class="fixed bottom-4 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-2 w-[94vw] max-w-2xl">
+    <!-- Barra de progresso da missão -->
+    <div class="w-full glass-panel rounded-full h-2 overflow-hidden p-[2px]">
+      <div id="mission-progress" class="h-full rounded-full bg-gradient-to-r from-emerald-400 to-teal-200 transition-all duration-150" style="width: 0%;"></div>
+    </div>
+
+    <div class="w-full glass-panel rounded-2xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-200">
+      <div class="flex flex-wrap items-center gap-3">
+        <span><kbd class="px-1.5 py-0.5 rounded bg-white/10 font-mono text-[10px]">WASD / Setas</kbd> Guiar</span>
+        <span><kbd class="px-1.5 py-0.5 rounded bg-white/10 font-mono text-[10px]">Espaço</kbd> VTOL / Acoplar</span>
+        <span id="status-telemetry" class="text-emerald-300 font-mono">ALT 14.0m · VEL 28m/s</span>
+      </div>
+      <div class="flex items-center gap-1.5">
+        <button id="touch-vtol" class="px-2.5 py-1 rounded-lg bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 font-medium active:scale-95">
+          VTOL / Acoplar
+        </button>
+        <button id="touch-manual" class="px-2.5 py-1 rounded-lg bg-white/10 border border-white/15 font-medium active:scale-95">
+          Controlo Manual
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Cartão Subtil de Fim de Missão -->
+  <div id="end-card" class="fixed inset-0 z-30 hidden items-center justify-center bg-black/45 backdrop-blur-sm p-4">
+    <div class="glass-panel rounded-3xl p-6 max-w-sm w-full text-center flex flex-col items-center gap-4">
+      <div class="w-11 h-11 rounded-2xl bg-emerald-400/20 border border-emerald-300/40 flex items-center justify-center text-emerald-300 text-xl font-bold">
+        ✓
+      </div>
+      <div class="space-y-1">
+        <h2 class="text-lg font-semibold tracking-tight">Acoplagem Concluída</h2>
+        <p class="text-xs text-slate-300 leading-relaxed">
+          O drone VTOL furtivo concluiu a travessia florestal, destacou as asas e fixou-se no poste de observação.
+        </p>
+      </div>
+      <div class="flex items-center gap-2.5 w-full pt-1">
+        <button id="end-replay" class="flex-1 py-2.5 rounded-xl bg-emerald-400 text-slate-950 font-semibold text-xs hover:bg-emerald-300 transition">
+          Repetir Missão
+        </button>
+        <button id="end-freeflight" class="flex-1 py-2.5 rounded-xl bg-white/10 border border-white/20 text-white font-medium text-xs hover:bg-white/15 transition">
+          Explorar
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // =========================================================================
+      // 1. CONFIGURAÇÃO E ESTADO GLOBAL
+      // =========================================================================
+      const container = document.getElementById('canvas-container');
+      const hudCanvas = document.getElementById('hud-canvas');
+      const hudCtx = hudCanvas.getContext('2d');
+      const hudCard = document.getElementById('hud-card');
+      const signalBars = Array.from(document.querySelectorAll('#signal-bars .signal-bar'));
+
+      const PHASE_DEFS = [
+        { id: 1, name: '01 Aproximação', start: 0.0, end: 0.16, hud: 'map' },
+        { id: 2, name: '02 Destaque de Asas', start: 0.16, end: 0.50, hud: 'lidar' },
+        { id: 3, name: '03 Bunker Florestal', start: 0.50, end: 0.68, hud: 'lidar' },
+        { id: 4, name: '04 Subida VTOL', start: 0.68, end: 0.84, hud: 'map' },
+        { id: 5, name: '05 Acoplagem ao Poste', start: 0.84, end: 1.0, hud: 'perch' }
+      ];
+
+      const MISSION_DURATION = 27.0; // segundos
+
+      const state = {
+        elapsed: 0,
+        playing: true,
+        manualOverride: false,
+        wingsAttached: true,
+        wingsDetachedOnce: false,
+        latched: false,
+        completedShown: false,
+        cameraMode: 0, // 0: Perseguição, 1: Orbital, 2: Proximidade
+        keys: {},
+        pointerOrbit: { active: false, lastX: 0, lastY: 0, yaw: 0, pitch: 0.22 },
+        dronePos: new THREE.Vector3(0, 11.5, 92),
+        droneVel: new THREE.Vector3(0, 0, -24),
+        droneRot: new THREE.Euler(0, 0, 0, 'YXZ'),
+        fanSpin: 0,
+        trail: [],
+        leafParticles: []
+      };
+
+      // =========================================================================
+      // 2. TEXTURAS PROCEDURAIS (CANVAS)
+      // =========================================================================
+      function createBarkTexture() {
+        const c = document.createElement('canvas');
+        c.width = 256;
+        c.height = 512;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#4e4237';
+        ctx.fillRect(0, 0, 256, 512);
+        for (let i = 0; i < 420; i++) {
+          const x = Math.random() * 256;
+          const y = Math.random() * 512;
+          const w = 2 + Math.random() * 8;
+          const h = 24 + Math.random() * 90;
+          ctx.fillStyle = Math.random() > 0.5 ? 'rgba(30,24,18,0.55)' : 'rgba(118,103,87,0.35)';
+          ctx.fillRect(x, y, w, h);
+        }
+        const tex = new THREE.CanvasTexture(c);
+        tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+        tex.repeat.set(1, 3);
+        return tex;
+      }
+
+      function createGrassTexture() {
+        const c = document.createElement('canvas');
+        c.width = 512;
+        c.height = 512;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#3b4e27';
+        ctx.fillRect(0, 0, 512, 512);
+        for (let i = 0; i < 4500; i++) {
+          const x = Math.random() * 512;
+          const y = Math.random() * 512;
+          const g = 65 + Math.floor(Math.random() * 55);
+          ctx.fillStyle = `rgb(${Math.floor(g * 0.65)}, ${g}, ${Math.floor(g * 0.35)})`;
+          ctx.fillRect(x, y, 2, 7 + Math.random() * 10);
+        }
+        const tex = new THREE.CanvasTexture(c);
+        tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+        tex.repeat.set(36, 36);
+        return tex;
+      }
+
+      function createConcreteTexture() {
+        const c = document.createElement('canvas');
+        c.width = 256;
+        c.height = 256;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#8b8e84';
+        ctx.fillRect(0, 0, 256, 256);
+        for (let i = 0; i < 2200; i++) {
+          const v = 115 + Math.floor(Math.random() * 55);
+          ctx.fillStyle = `rgba(${v},${v},${v - 6},0.25)`;
+          ctx.fillRect(Math.random() * 256, Math.random() * 256, 3, 3);
+        }
+        // Manchas de musgo
+        for (let i = 0; i < 28; i++) {
+          const r = 8 + Math.random() * 24;
+          ctx.fillStyle = 'rgba(72, 92, 46, 0.24)';
+          ctx.beginPath();
+          ctx.arc(Math.random() * 256, Math.random() * 256, r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        const tex = new THREE.CanvasTexture(c);
+        tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+        tex.repeat.set(2, 2);
+        return tex;
+      }
+
+      function createFanGrilleTexture() {
+        const c = document.createElement('canvas');
+        c.width = 128;
+        c.height = 128;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#262b2d';
+        ctx.fillRect(0, 0, 128, 128);
+        ctx.strokeStyle = '#9aa3a8';
+        ctx.lineWidth = 4;
+        for (let y = 10; y < 128; y += 14) {
+          ctx.beginPath();
+          ctx.moveTo(8, y);
+          ctx.lineTo(120, y);
+          ctx.stroke();
+        }
+        ctx.beginPath();
+        ctx.arc(64, 64, 56, 0, Math.PI * 2);
+        ctx.lineWidth = 8;
+        ctx.strokeStyle = '#cfd6da';
+        ctx.stroke();
+        return new THREE.CanvasTexture(c);
+      }
+
+      // =========================================================================
+      // 3. CENA THREE.JS, ILUMINAÇÃO E NEVOEIRO
+      // =========================================================================
+      const scene = new THREE.Scene();
+      scene.background = new THREE.Color(0x9fb8c4);
+      scene.fog = new THREE.FogExp2(0x8ea69a, 0.0085);
+
+      const camera = new THREE.PerspectiveCamera(
+        60,
+        window.innerWidth / window.innerHeight,
+        0.1,
+        420
+      );
+
+      const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.08;
+      container.appendChild(renderer.domElement);
+
+      // Luzes
+      const hemiLight = new THREE.HemisphereLight(0xd9ece6, 0x3b4929, 0.95);
+      scene.add(hemiLight);
+
+      const dirLight = new THREE.DirectionalLight(0xfff4dc, 1.55);
+      dirLight.position.set(45, 78, 35);
+      dirLight.castShadow = true;
+      dirLight.shadow.mapSize.set(2048, 2048);
+      dirLight.shadow.camera.near = 10;
+      dirLight.shadow.camera.far = 260;
+      const d = 95;
+      dirLight.shadow.camera.left = -d;
+      dirLight.shadow.camera.right = d;
+      dirLight.shadow.camera.top = d;
+      dirLight.shadow.camera.bottom = -d;
+      dirLight.shadow.bias = -0.0005;
+      scene.add(dirLight);
+
+      // =========================================================================
+      // 4. TERRENO, FLORESTA, BUNKER E POSTE DE ACOPLAGEM
+      // =========================================================================
+      const grassTex = createGrassTexture();
+      const groundMat = new THREE.MeshStandardMaterial({
+        map: grassTex,
+        roughness: 0.92,
+        metalness: 0.02
+      });
+      const ground = new THREE.Mesh(new THREE.PlaneGeometry(460, 460), groundMat);
+      ground.rotation.x = -Math.PI / 2;
+      ground.receiveShadow = true;
+      scene.add(ground);
+
+      // Colinas distantes no horizonte para profundidade
+      const hillMat = new THREE.MeshStandardMaterial({ color: 0x364d36, roughness: 1 });
+      for (let i = 0; i < 14; i++) {
+        const angle = (i / 14) * Math.PI * 2;
+        const dist = 195 + (i % 3) * 28;
+        const hill = new THREE.Mesh(
+          new THREE.ConeGeometry(55 + (i % 4) * 18, 34 + (i % 3) * 14, 7),
+          hillMat
+        );
+        hill.position.set(Math.cos(angle) * dist, 14, Math.sin(angle) * dist);
+        scene.add(hill);
+      }
+
+      // Árvores procedurais
+      const barkTex = createBarkTexture();
+      const trunkMat = new THREE.MeshStandardMaterial({ map: barkTex, roughness: 0.95 });
+      const foliageMat = new THREE.MeshStandardMaterial({ color: 0x2c4c27, roughness: 0.85 });
+      const foliageLightMat = new THREE.MeshStandardMaterial({ color: 0x3c6332, roughness: 0.82 });
+
+      const treeData = [];
+      function addTree(x, z, radius, height, hasCrown = true) {
+        const trunk = new THREE.Mesh(
+          new THREE.CylinderGeometry(radius * 0.78, radius, height, 10),
+          trunkMat
+        );
+        trunk.position.set(x, height * 0.5, z);
+        trunk.castShadow = true;
+        trunk.receiveShadow = true;
+        scene.add(trunk);
+
+        if (hasCrown) {
+          const crown = new THREE.Mesh(
+            new THREE.DodecahedronGeometry(radius * 5.2, 1),
+            Math.random() > 0.5 ? foliageMat : foliageLightMat
+          );
+          crown.position.set(x, height + radius * 2.2, z);
+          crown.scale.set(1.1, 1.55, 1.1);
+          crown.castShadow = true;
+          scene.add(crown);
+        }
+        treeData.push({ x, z, radius, height });
+      }
+
+      // Corredor florestal com espaços livres para a trajetória
+      const rng = (seed) => {
+        let s = seed % 2147483647;
+        return () => (s = (s * 16807) % 2147483647) / 2147483647;
+      };
+      const rand = rng(42077);
+
+      const corridorPoints = [
+        { x: 0, z: 75, w: 18 },
+        { x: -3.5, z: 50, w: 11 },
+        { x: 3.5, z: 28, w: 11 },
+        { x: -2.5, z: 6, w: 12 },
+        { x: 0, z: -18, w: 16 },
+        { x: 0, z: -36, w: 14 }
+      ];
+
+      function nearCorridor(x, z) {
+        for (const p of corridorPoints) {
+          const dx = x - p.x;
+          const dz = z - p.z;
+          if (Math.hypot(dx, dz) < p.w) return true;
+        }
+        return false;
+      }
+
+      for (let i = 0; i < 230; i++) {
+        const x = (rand() - 0.5) * 185;
+        const z = -95 + rand() * 195;
+        if (nearCorridor(x, z)) continue;
+        // Evitar sobrepor bunker e poste
+        if (Math.hypot(x - 0, z - (-28)) < 16) continue;
+        if (Math.hypot(x - 1.5, z - (-44)) < 6) continue;
+
+        const r = 0.55 + rand() * 0.75;
+        const h = 18 + rand() * 16;
+        addTree(x, z, r, h, true);
+      }
+
+      // Bunker de betão na floresta (Fase 03)
+      const concreteTex = createConcreteTexture();
+      const bunkerMat = new THREE.MeshStandardMaterial({
+        map: concreteTex,
+        roughness: 0.9,
+        metalness: 0.05
+      });
+      const bunkerGroup = new THREE.Group();
+      bunkerGroup.position.set(0, 0, -28);
+
+      const bunkerBack = new THREE.Mesh(new THREE.BoxGeometry(15, 7.5, 9), bunkerMat);
+      bunkerBack.position.set(0, 3.75, -2.5);
+      bunkerBack.castShadow = true;
+      bunkerBack.receiveShadow = true;
+      bunkerGroup.add(bunkerBack);
+
+      const wallLeft = new THREE.Mesh(new THREE.BoxGeometry(2.6, 7.2, 11), bunkerMat);
+      wallLeft.position.set(-6.2, 3.6, 2.5);
+      wallLeft.rotation.y = 0.14;
+      wallLeft.castShadow = true;
+      bunkerGroup.add(wallLeft);
+
+      const wallRight = new THREE.Mesh(new THREE.BoxGeometry(2.6, 7.2, 11), bunkerMat);
+      wallRight.position.set(6.2, 3.6, 2.5);
+      wallRight.rotation.y = -0.14;
+      wallRight.castShadow = true;
+      bunkerGroup.add(wallRight);
+
+      const bunkerRoof = new THREE.Mesh(new THREE.BoxGeometry(16.5, 1.4, 12.5), bunkerMat);
+      bunkerRoof.position.set(0, 7.8, 0.5);
+      bunkerRoof.castShadow = true;
+      bunkerGroup.add(bunkerRoof);
+      scene.add(bunkerGroup);
+
+      // Poste / tronco alto de acoplagem (Fase 05)
+      const perchPos = new THREE.Vector3(1.5, 0, -44);
+      const perchHeight = 31.5;
+      const perchTrunk = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.78, 1.05, perchHeight, 14),
+        trunkMat
+      );
+      perchTrunk.position.set(perchPos.x, perchHeight * 0.5, perchPos.z);
+      perchTrunk.castShadow = true;
+      perchTrunk.receiveShadow = true;
+      scene.add(perchTrunk);
+
+      // Ramo curto característico no topo do poste
+      const branch = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.14, 0.28, 5.2, 8),
+        trunkMat
+      );
+      branch.position.set(perchPos.x + 2.1, perchHeight - 2.6, perchPos.z);
+      branch.rotation.z = -1.05;
+      branch.castShadow = true;
+      scene.add(branch);
+
+      const latchTargetY = perchHeight - 6.2;
+      const latchAnchorPos = new THREE.Vector3(perchPos.x, latchTargetY, perchPos.z + 0.85);
+
+      // =========================================================================
+      // 5. DRONE VTOL FURTIVO (FUSELAGEM, 4 VENTOINHAS, TUBO JET, ASAS DESTACÁVEIS)
+      // =========================================================================
+      const droneRoot = new THREE.Group();
+      scene.add(droneRoot);
+
+      const hullMat = new THREE.MeshStandardMaterial({
+        color: 0xf0f3f2,
+        roughness: 0.36,
+        metalness: 0.14
+      });
+      const darkMat = new THREE.MeshStandardMaterial({
+        color: 0x1e2426,
+        roughness: 0.65,
+        metalness: 0.35
+      });
+      const fanTex = createFanGrilleTexture();
+      const fanMat = new THREE.MeshStandardMaterial({
+        map: fanTex,
+        roughness: 0.5,
+        metalness: 0.3
+      });
+
+      // Corpo furtivo em delta
+      const fuselageGeo = new THREE.ConeGeometry(1.75, 6.2, 6);
+      fuselageGeo.rotateX(-Math.PI / 2);
+      fuselageGeo.scale(1.25, 0.36, 1.0);
+      const fuselage = new THREE.Mesh(fuselageGeo, hullMat);
+      fuselage.castShadow = true;
+      droneRoot.add(fuselage);
+
+      // Bocal de jato traseiro
+      const nozzle = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.56, 0.72, 1.45, 16),
+        darkMat
+      );
+      nozzle.rotation.x = Math.PI / 2;
+      nozzle.position.set(0, -0.05, 3.25);
+      nozzle.castShadow = true;
+      droneRoot.add(nozzle);
+
+      // Estabilizadores traseiros em V
+      const finGeo = new THREE.BoxGeometry(0.14, 1.35, 1.75);
+      const leftFin = new THREE.Mesh(finGeo, hullMat);
+      leftFin.position.set(-0.95, 0.42, 2.35);
+      leftFin.rotation.z = 0.45;
+      leftFin.castShadow = true;
+      droneRoot.add(leftFin);
+
+      const rightFin = new THREE.Mesh(finGeo, hullMat);
+      rightFin.position.set(0.95, 0.42, 2.35);
+      rightFin.rotation.z = -0.45;
+      rightFin.castShadow = true;
+      droneRoot.add(rightFin);
+
+      // 4 ventoinhas carenadas (ducted fans)
+      const fanDisks = [];
+      const fanOffsets = [
+        [-0.95, 0.24, -0.65],
+        [0.95, 0.24, -0.65],
+        [-0.95, 0.24, 1.15],
+        [0.95, 0.24, 1.15]
+      ];
+      fanOffsets.forEach(([x, y, z]) => {
+        const ring = new THREE.Mesh(new THREE.CylinderGeometry(0.76, 0.76, 0.22, 20), fanMat);
+        ring.position.set(x, y, z);
+        droneRoot.add(ring);
+        fanDisks.push(ring);
+      });
+
+      // Asas destacáveis (esquerda e direita) com física própria ao destacar
+      function createWing(side) {
+        const g = new THREE.Group();
+        const shape = new THREE.Shape();
+        shape.moveTo(0, -1.2);
+        shape.lineTo(side * 5.6, 0.65);
+        shape.lineTo(side * 5.4, 1.35);
+        shape.lineTo(0, 1.25);
+        shape.closePath();
+
+        const geo = new THREE.ExtrudeGeometry(shape, {
+          depth: 0.16,
+          bevelEnabled: true,
+          bevelThickness: 0.04,
+          bevelSize: 0.04,
+          bevelSegments: 2
+        });
+        geo.rotateX(Math.PI / 2);
+        const mesh = new THREE.Mesh(geo, hullMat);
+        mesh.position.set(side * 1.15, 0.08, 0.2);
+        mesh.castShadow = true;
+        g.add(mesh);
+        return {
+          group: g,
+          detached: false,
+          vel: new THREE.Vector3(),
+          angVel: new THREE.Vector3(),
+          side
+        };
+      }
+
+      const leftWing = createWing(-1);
+      const rightWing = createWing(1);
+      droneRoot.add(leftWing.group);
+      droneRoot.add(rightWing.group);
+
+      function detachWings() {
+        if (!state.wingsAttached) return;
+        state.wingsAttached = false;
+        state.wingsDetachedOnce = true;
+
+        [leftWing, rightWing].forEach((w) => {
+          if (w.detached) return;
+          w.detached = true;
+          const worldPos = new THREE.Vector3();
+          const worldQuat = new THREE.Quaternion();
+          w.group.getWorldPosition(worldPos);
+          w.group.getWorldQuaternion(worldQuat);
+
+          droneRoot.remove(w.group);
+          scene.add(w.group);
+          w.group.position.copy(worldPos);
+          w.group.quaternion.copy(worldQuat);
+
+          w.vel.set(w.side * 6.5, -2.5, state.droneVel.z * 0.35);
+          w.angVel.set(w.side * 1.4, w.side * 0.8, w.side * 2.2);
+        });
+      }
+
+      function attachWings() {
+        if (state.wingsAttached) return;
+        state.wingsAttached = true;
+
+        [leftWing, rightWing].forEach((w) => {
+          w.detached = false;
+          scene.remove(w.group);
+          droneRoot.add(w.group);
+          w.group.position.set(0, 0, 0);
+          w.group.rotation.set(0, 0, 0);
+        });
+      }
+
+      // Partículas de folhas para o efeito de passagem pela copa
+      const leafGeo = new THREE.PlaneGeometry(0.32, 0.22);
+      const leafMat = new THREE.MeshBasicMaterial({ color: 0x4c7c32, side: THREE.DoubleSide });
+      for (let i = 0; i < 42; i++) {
+        const m = new THREE.Mesh(leafGeo, leafMat);
+        m.visible = false;
+        scene.add(m);
+        state.leafParticles.push({
+          mesh: m,
+          vel: new THREE.Vector3(),
+          life: 0
+        });
+      }
+
+      function spawnLeaves(origin, count = 12) {
+        let spawned = 0;
+        for (const p of state.leafParticles) {
+          if (p.life <= 0) {
+            p.life = 0.7 + Math.random() * 0.6;
+            p.mesh.visible = true;
+            p.mesh.position.set(
+              origin.x + (Math.random() - 0.5) * 4,
+              origin.y + (Math.random() - 0.5) * 3,
+              origin.z + (Math.random() - 0.5) * 4
+            );
+            p.vel.set(
+              (Math.random() - 0.5) * 7,
+              -2.5 - Math.random() * 4,
+              (Math.random() - 0.5) * 7
+            );
+            spawned++;
+            if (spawned >= count) break;
+          }
+        }
+      }
+
+      // =========================================================================
+      // 6. TRAJETÓRIA DA MISSÃO (CORRESPONDENTE AO VÍDEO)
+      // =========================================================================
+      const missionCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(0, 11.5, 92),
+        new THREE.Vector3(0, 9.2, 64),
+        new THREE.Vector3(-3.2, 6.2, 46),
+        new THREE.Vector3(3.4, 5.4, 26),
+        new THREE.Vector3(-2.6, 5.8, 6),
+        new THREE.Vector3(0.4, 6.2, -13),
+        new THREE.Vector3(0.8, 8.2, -26),
+        new THREE.Vector3(1.4, 17.5, -35),
+        new THREE.Vector3(1.5, 27.5, -40.5),
+        latchAnchorPos.clone()
+      ]);
+
+      function getCurrentPhase(tNorm) {
+        for (const p of PHASE_DEFS) {
+          if (tNorm >= p.start && tNorm <= p.end) return p;
+        }
+        return PHASE_DEFS[PHASE_DEFS.length - 1];
+      }
+
+      function resetMission() {
+        state.elapsed = 0;
+        state.manualOverride = false;
+        state.latched = false;
+        state.completedShown = false;
+        state.trail = [];
+        attachWings();
+        state.dronePos.copy(missionCurve.getPoint(0));
+        state.droneVel.set(0, 0, -24);
+        state.droneRot.set(0, 0, 0);
+        document.getElementById('end-card').classList.add('hidden');
+        document.getElementById('end-card').classList.remove('flex');
+      }
+
+      resetMission();
+
+      // =========================================================================
+      // 7. HUD DINÂMICO SUPERIOR ESQUERDO (MAPA / LIDAR / ACOPLAGEM)
+      // =========================================================================
+      const lidarPoints = Array.from({ length: 140 }, () => ({
+        x: (Math.random() - 0.5) * 240,
+        y: (Math.random() - 0.5) * 240,
+        r: 1.2 + Math.random() * 2.2,
+        a: 0.35 + Math.random() * 0.65
+      }));
+
+      function drawHud(phase, tNorm) {
+        const w = hudCanvas.width;
+        const h = hudCanvas.height;
+        hudCtx.clearRect(0, 0, w, h);
+
+        if (phase.hud === 'map') {
+          hudCard.style.background = '#e6ece4';
+          hudCtx.fillStyle = '#edf1ea';
+          hudCtx.fillRect(0, 0, w, h);
+
+          // Mancha de floresta
+          hudCtx.fillStyle = '#8cb577';
+          hudCtx.beginPath();
+          hudCtx.ellipse(w * 0.5, h * 0.28, w * 0.68, h * 0.34, 0, 0, Math.PI * 2);
+          hudCtx.fill();
+
+          // Eixo de rota
+          hudCtx.strokeStyle = '#ffffff';
+          hudCtx.lineWidth = 16;
+          hudCtx.beginPath();
+          hudCtx.moveTo(w * 0.5, h);
+          hudCtx.lineTo(w * 0.5, 0);
+          hudCtx.stroke();
+
+          hudCtx.strokeStyle = '#2563eb';
+          hudCtx.lineWidth = 7;
+          hudCtx.beginPath();
+          hudCtx.moveTo(w * 0.5, h);
+          hudCtx.lineTo(w * 0.5, h * (1 - Math.min(1, tNorm * 1.15)));
+          hudCtx.stroke();
+
+          // Marcador do drone
+          const my = h * (0.72 - tNorm * 0.45);
+          hudCtx.fillStyle = 'rgba(37, 99, 235, 0.24)';
+          hudCtx.beginPath();
+          hudCtx.arc(w * 0.5, my, 24, 0, Math.PI * 2);
+          hudCtx.fill();
+
+          hudCtx.fillStyle = '#1d4ed8';
+          hudCtx.beginPath();
+          hudCtx.arc(w * 0.5, my, 10, 0, Math.PI * 2);
+          hudCtx.fill();
+          hudCtx.strokeStyle = '#ffffff';
+          hudCtx.lineWidth = 4;
+          hudCtx.stroke();
+
+          // Barras de sinal fortes
+          signalBars.forEach((b, i) => {
+            b.style.opacity = i < 4 ? '1' : '0.2';
+          });
+        } else if (phase.hud === 'lidar') {
+          hudCard.style.background = '#090e14';
+          hudCtx.fillStyle = '#090e14';
+          hudCtx.fillRect(0, 0, w, h);
+
+          // Nuvem de pontos LiDAR
+          for (const pt of lidarPoints) {
+            const px = ((pt.x + state.dronePos.x * 4 + w * 2) % w);
+            const py = ((pt.y + state.dronePos.z * 3 + h * 2) % h);
+            hudCtx.fillStyle = `rgba(226, 238, 248, ${pt.a})`;
+            hudCtx.beginPath();
+            hudCtx.arc(px, py, pt.r, 0, Math.PI * 2);
+            hudCtx.fill();
+          }
+
+          // Trajetória verde
+          hudCtx.strokeStyle = '#34d399';
+          hudCtx.lineWidth = 6;
+          hudCtx.beginPath();
+          hudCtx.moveTo(w * 0.5, h * 0.88);
+          hudCtx.quadraticCurveTo(
+            w * 0.5 + Math.sin(state.elapsed * 2.2) * 26,
+            h * 0.5,
+            w * 0.5 + Math.cos(state.elapsed * 1.6) * 14,
+            h * 0.16
+          );
+          hudCtx.stroke();
+
+          // Marcador do drone
+          hudCtx.fillStyle = '#ffffff';
+          hudCtx.beginPath();
+          hudCtx.arc(w * 0.5, h * 0.78, 8, 0, Math.PI * 2);
+          hudCtx.fill();
+
+          signalBars.forEach((b, i) => {
+            b.style.opacity = i < 2 ? '1' : '0.22';
+          });
+        } else {
+          // Localizador de acoplagem (perch)
+          hudCard.style.background = '#dce7d8';
+          hudCtx.fillStyle = '#dce7d8';
+          hudCtx.fillRect(0, 0, w, h);
+
+          hudCtx.strokeStyle = '#ef4444';
+          hudCtx.setLineDash([7, 6]);
+          hudCtx.lineWidth = 3;
+          hudCtx.beginPath();
+          hudCtx.arc(w * 0.5, h * 0.5, 68, 0, Math.PI * 2);
+          hudCtx.stroke();
+          hudCtx.setLineDash([]);
+
+          hudCtx.strokeStyle = '#f97316';
+          hudCtx.lineWidth = 4;
+          hudCtx.beginPath();
+          hudCtx.arc(w * 0.5, h * 0.5, 36, 0, Math.PI * 2);
+          hudCtx.stroke();
+
+          // Alvo vermelho
+          hudCtx.fillStyle = '#dc2626';
+          hudCtx.beginPath();
+          hudCtx.arc(w * 0.5, h * 0.36, 11, 0, Math.PI * 2);
+          hudCtx.fill();
+
+          // Drone azul
+          const dy = state.latched ? h * 0.36 : h * 0.68;
+          hudCtx.fillStyle = '#2563eb';
+          hudCtx.beginPath();
+          hudCtx.arc(w * 0.5, dy, 10, 0, Math.PI * 2);
+          hudCtx.fill();
+          hudCtx.strokeStyle = '#ffffff';
+          hudCtx.lineWidth = 3;
+          hudCtx.stroke();
+
+          signalBars.forEach((b, i) => {
+            b.style.opacity = i < 3 ? '1' : '0.22';
+          });
+        }
+      }
+
+      // =========================================================================
+      // 8. CONTROLOS INTERATIVOS (TECLADO, TOQUE E BOTÕES)
+      // =========================================================================
+      window.addEventListener('keydown', (e) => {
+        state.keys[e.code] = true;
+        if (e.code === 'Space') {
+          e.preventDefault();
+          toggleVtolOrLatch();
+        }
+      });
+      window.addEventListener('keyup', (e) => {
+        state.keys[e.code] = false;
+      });
+
+      function toggleVtolOrLatch() {
+        const distToPerch = state.dronePos.distanceTo(latchAnchorPos);
+        if (distToPerch < 9.5) {
+          state.latched = !state.latched;
+          if (state.latched) {
+            state.dronePos.copy(latchAnchorPos);
+            state.droneVel.set(0, 0, 0);
+          }
+        } else {
+          state.manualOverride = true;
+          if (state.wingsAttached) detachWings();
+          else attachWings();
+        }
+      }
+
+      document.getElementById('btn-play-pause').addEventListener('click', () => {
+        state.playing = !state.playing;
+        document.getElementById('play-icon').textContent = state.playing ? '⏸' : '▶';
+        document.getElementById('play-text').textContent = state.playing ? 'Pausar' : 'Retomar';
+      });
+
+      document.getElementById('btn-wings').addEventListener('click', () => {
+        state.manualOverride = true;
+        if (state.wingsAttached) detachWings();
+        else attachWings();
+      });
+
+      const camNames = ['Câmara: Perseguição', 'Câmara: Orbital', 'Câmara: Proximidade'];
+      document.getElementById('btn-camera').addEventListener('click', () => {
+        state.cameraMode = (state.cameraMode + 1) % camNames.length;
+        document.getElementById('btn-camera').textContent = camNames[state.cameraMode];
+      });
+
+      document.getElementById('btn-reset').addEventListener('click', resetMission);
+      document.getElementById('end-replay').addEventListener('click', resetMission);
+      document.getElementById('end-freeflight').addEventListener('click', () => {
+        state.manualOverride = true;
+        state.latched = false;
+        document.getElementById('end-card').classList.add('hidden');
+        document.getElementById('end-card').classList.remove('flex');
+      });
+
+      document.getElementById('touch-vtol').addEventListener('click', toggleVtolOrLatch);
+      document.getElementById('touch-manual').addEventListener('click', (e) => {
+        state.manualOverride = !state.manualOverride;
+        state.latched = false;
+        e.currentTarget.classList.toggle('bg-emerald-500/30', state.manualOverride);
+      });
+
+      // Órbita por arrasto em modo orbital ou rato
+      renderer.domElement.addEventListener('pointerdown', (e) => {
+        state.pointerOrbit.active = true;
+        state.pointerOrbit.lastX = e.clientX;
+        state.pointerOrbit.lastY = e.clientY;
+      });
+      window.addEventListener('pointermove', (e) => {
+        if (!state.pointerOrbit.active) return;
+        const dx = e.clientX - state.pointerOrbit.lastX;
+        const dy = e.clientY - state.pointerOrbit.lastY;
+        state.pointerOrbit.lastX = e.clientX;
+        state.pointerOrbit.lastY = e.clientY;
+        state.pointerOrbit.yaw -= dx * 0.006;
+        state.pointerOrbit.pitch = Math.max(-0.5, Math.min(1.2, state.pointerOrbit.pitch + dy * 0.006));
+      });
+      window.addEventListener('pointerup', () => {
+        state.pointerOrbit.active = false;
+      });
+
+      window.addEventListener('resize', () => {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+      });
+
+      // =========================================================================
+      // 9. ATUALIZAÇÃO FÍSICA E ANIMAÇÃO
+      // =========================================================================
+      const clock = new THREE.Clock();
+      const camCurrentPos = new THREE.Vector3(0, 16, 108);
+      const camCurrentLook = new THREE.Vector3(0, 10, 80);
+
+      function updateDrone(dt) {
+        if (state.playing && !state.latched) {
+          state.elapsed = Math.min(MISSION_DURATION, state.elapsed + dt);
+        }
+        const tNorm = state.elapsed / MISSION_DURATION;
+        const phase = getCurrentPhase(tNorm);
+
+        // Controlo manual se o utilizador usar WASD / Setas ou ativar manual
+        const moveX = (state.keys['KeyD'] || state.keys['ArrowRight'] ? 1 : 0) -
+                      (state.keys['KeyA'] || state.keys['ArrowLeft'] ? 1 : 0);
+        const moveZ = (state.keys['KeyW'] || state.keys['ArrowUp'] ? 1 : 0) -
+                      (state.keys['KeyS'] || state.keys['ArrowDown'] ? 1 : 0);
+
+        if (moveX !== 0 || moveZ !== 0) {
+          state.manualOverride = true;
+          state.latched = false;
+        }
+
+        if (!state.manualOverride && !state.latched) {
+          const targetPos = missionCurve.getPoint(tNorm);
+          const lookAhead = missionCurve.getPoint(Math.min(1, tNorm + 0.035));
+
+          const prevPos = state.dronePos.clone();
+          state.dronePos.lerp(targetPos, Math.min(1, dt * 6.5));
+          state.droneVel.copy(state.dronePos).sub(prevPos).divideScalar(Math.max(dt, 0.001));
+
+          // Destaque automático das asas ao entrar na floresta
+          if (tNorm >= 0.17 && state.wingsAttached && !state.wingsDetachedOnce) {
+            detachWings();
+          }
+
+          // Orientação suave
+          const dir = lookAhead.clone().sub(state.dronePos).normalize();
+          if (phase.id === 5) {
+            // Rotação vertical para acoplar no poste
+            const targetPitch = -Math.PI * 0.48;
+            droneRoot.rotation.x = THREE.MathUtils.lerp(droneRoot.rotation.x, targetPitch, dt * 6);
+            droneRoot.rotation.y = THREE.MathUtils.lerp(droneRoot.rotation.y, 0, dt * 6);
+            droneRoot.rotation.z = THREE.MathUtils.lerp(droneRoot.rotation.z, 0, dt * 6);
+          } else {
+            const desiredYaw = Math.atan2(-dir.x, -dir.z);
+            const desiredPitch = Math.asin(THREE.MathUtils.clamp(dir.y, -0.7, 0.7)) * 0.45;
+            const desiredRoll = THREE.MathUtils.clamp(-dir.x * 0.55, -0.55, 0.55);
+
+            droneRoot.rotation.y = THREE.MathUtils.lerp(droneRoot.rotation.y, desiredYaw, dt * 7);
+            droneRoot.rotation.x = THREE.MathUtils.lerp(droneRoot.rotation.x, desiredPitch, dt * 7);
+            droneRoot.rotation.z = THREE.MathUtils.lerp(droneRoot.rotation.z, desiredRoll, dt * 7);
+          }
+
+          // Partículas de folhas na subida pela copa
+          if (tNorm > 0.67 && tNorm < 0.84 && Math.random() < 0.55) {
+            spawnLeaves(state.dronePos, 3);
+          }
+
+          // Acoplagem final
+          if (tNorm >= 0.992) {
+            state.latched = true;
+            state.dronePos.copy(latchAnchorPos);
+            droneRoot.rotation.set(-Math.PI * 0.5, 0, 0);
+            if (!state.completedShown) {
+              state.completedShown = true;
+              const endCard = document.getElementById('end-card');
+              endCard.classList.remove('hidden');
+              endCard.classList.add('flex');
+            }
+          }
+        } else if (state.manualOverride && !state.latched) {
+          const speed = state.wingsAttached ? 24 : 15;
+          state.droneVel.x = THREE.MathUtils.lerp(state.droneVel.x, moveX * speed, dt * 4);
+          state.droneVel.z = THREE.MathUtils.lerp(state.droneVel.z, -moveZ * speed, dt * 4);
+          state.dronePos.addScaledVector(state.droneVel, dt);
+          state.dronePos.y = Math.max(2.2, Math.min(48, state.dronePos.y));
+
+          droneRoot.rotation.z = THREE.MathUtils.lerp(droneRoot.rotation.z, -moveX * 0.45, dt * 6);
+          droneRoot.rotation.x = THREE.MathUtils.lerp(droneRoot.rotation.x, moveZ * 0.18, dt * 6);
+        }
+
+        droneRoot.position.copy(state.dronePos);
+
+        // Rotação visual das ventoinhas
+        state.fanSpin += dt * (state.latched ? 4 : 38);
+        fanDisks.forEach((disk, idx) => {
+          disk.rotation.y = state.fanSpin * (idx % 2 === 0 ? 1 : -1);
+        });
+
+        // Física das asas destacadas
+        [leftWing, rightWing].forEach((w) => {
+          if (!w.detached) return;
+          w.vel.y -= 9.8 * dt;
+          w.vel.multiplyScalar(1 - dt * 0.35);
+          w.group.position.addScaledVector(w.vel, dt);
+          w.group.rotation.x += w.angVel.x * dt;
+          w.group.rotation.y += w.angVel.y * dt;
+          w.group.rotation.z += w.angVel.z * dt;
+          if (w.group.position.y < 0.25) {
+            w.group.position.y = 0.25;
+            w.vel.set(0, 0, 0);
+            w.angVel.multiplyScalar(0.85);
+          }
+        });
+
+        // Atualizar folhas
+        for (const p of state.leafParticles) {
+          if (p.life > 0) {
+            p.life -= dt;
+            p.vel.y -= 6.5 * dt;
+            p.mesh.position.addScaledVector(p.vel, dt);
+            p.mesh.rotation.x += dt * 7;
+            p.mesh.rotation.y += dt * 5;
+            if (p.life <= 0) p.mesh.visible = false;
+          }
+        }
+
+        // Câmara suave
+        const desiredCamPos = new THREE.Vector3();
+        if (state.cameraMode === 0) {
+          if (state.latched) {
+            desiredCamPos.set(state.dronePos.x + 6.5, state.dronePos.y - 2.5, state.dronePos.z + 11.5);
+          } else {
+            desiredCamPos.set(state.dronePos.x * 0.65, state.dronePos.y + 4.8, state.dronePos.z + 14.5);
+          }
+        } else if (state.cameraMode === 1) {
+          const r = 18;
+          desiredCamPos.set(
+            state.dronePos.x + Math.sin(state.pointerOrbit.yaw) * r,
+            state.dronePos.y + Math.sin(state.pointerOrbit.pitch) * r + 4,
+            state.dronePos.z + Math.cos(state.pointerOrbit.yaw) * r
+          );
+        } else {
+          desiredCamPos.set(state.dronePos.x + 4.2, state.dronePos.y + 1.6, state.dronePos.z + 6.5);
+        }
+
+        camCurrentPos.lerp(desiredCamPos, Math.min(1, dt * 5.2));
+        camCurrentLook.lerp(state.dronePos, Math.min(1, dt * 8.0));
+        camera.position.copy(camCurrentPos);
+        camera.lookAt(camCurrentLook);
+
+        // Atualizar UI
+        document.getElementById('phase-label').textContent = phase.name;
+        document.getElementById('mode-badge').textContent = state.latched
+          ? 'ACOPLADO'
+          : state.manualOverride
+          ? 'MANUAL'
+          : 'AUTO';
+        document.getElementById('mission-progress').style.width = `${(tNorm * 100).toFixed(1)}%`;
+
+        const speedKmh = Math.round(state.droneVel.length() * 3.6);
+        document.getElementById('status-telemetry').textContent =
+          `ALT ${state.dronePos.y.toFixed(1)}m · VEL ${speedKmh}km/h`;
+
+        drawHud(phase, tNorm);
+      }
+
+      function animate() {
+        requestAnimationFrame(animate);
+        const dt = Math.min(clock.getDelta(), 0.05);
+        updateDrone(dt);
+        renderer.render(scene, camera);
+      }
+
+      window.addEventListener('load', animate);
+    })();
+  </script>
+</body>
+</html>

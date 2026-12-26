@@ -1,0 +1,877 @@
+<!DOCTYPE html>
+<html lang="pt-PT" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dolphin VTOL 3D — Simulador de Voo & GCS</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Three.js r128 e OrbitControls via jsDelivr (sem importmaps) -->
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+    <!-- Google Fonts: Inter & JetBrains Mono -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                        mono: ['JetBrains Mono', 'monospace'],
+                    }
+                }
+            }
+        };
+    </script>
+    <style>
+        /* Sliders personalizados estilo estação de controlo (GCS) */
+        input[type="range"].gcs-slider {
+            -webkit-appearance: none;
+            appearance: none;
+            background: transparent;
+            cursor: pointer;
+            width: 100%;
+        }
+        input[type="range"].gcs-slider::-webkit-slider-runnable-track {
+            background: #1e293b;
+            height: 6px;
+            border-radius: 9999px;
+        }
+        input[type="range"].gcs-slider::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            margin-top: -5px;
+            height: 16px;
+            width: 16px;
+            border-radius: 50%;
+            border: 2px solid #f8fafc;
+            transition: transform 0.1s ease;
+        }
+        input[type="range"].gcs-slider:active::-webkit-slider-thumb {
+            transform: scale(1.18);
+        }
+        input[type="range"].slider-red::-webkit-slider-thumb { background-color: #ef4444; }
+        input[type="range"].slider-cyan::-webkit-slider-thumb { background-color: #06b6d4; }
+        input[type="range"].slider-emerald::-webkit-slider-thumb { background-color: #10b981; }
+        input[type="range"].slider-amber::-webkit-slider-thumb { background-color: #f59e0b; }
+
+        .mode-btn-active {
+            background: linear-gradient(135deg, rgba(239, 68, 68, 0.25) 0%, rgba(239, 68, 68, 0.08) 100%);
+            border-color: #ef4444;
+            color: #ffffff;
+            box-shadow: 0 0 14px rgba(239, 68, 68, 0.22);
+        }
+        .cam-btn-active {
+            background-color: rgba(6, 182, 212, 0.22);
+            border-color: #06b6d4;
+            color: #cffafe;
+        }
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+            outline: none;
+        }
+    </style>
+</head>
+<body class="bg-slate-950 text-slate-100 font-sans antialiased min-h-screen flex flex-col selection:bg-cyan-500 selection:text-slate-950">
+
+    <!-- Cabeçalho Superior GCS -->
+    <header class="border-b border-slate-800 bg-slate-900/95 backdrop-blur sticky top-0 z-30">
+        <div class="max-w-[1600px] mx-auto px-4 sm:px-6 py-2.5 flex items-center justify-between gap-4">
+            <div class="flex items-center gap-3">
+                <div class="w-9 h-9 rounded-lg bg-red-500/15 border border-red-500/40 flex items-center justify-center text-red-500 shrink-0">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M12 2L2 7l10 5 10-5-10-5z"/>
+                        <path d="M2 17l10 5 10-5"/>
+                        <path d="M2 12l10 5 10-5"/>
+                    </svg>
+                </div>
+                <div>
+                    <h1 class="text-sm sm:text-base font-bold tracking-wider uppercase flex items-center gap-2">
+                        DOLPHIN VTOL
+                        <span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-cyan-500/15 text-cyan-400 border border-cyan-500/30">3D SIM</span>
+                    </h1>
+                    <p class="text-[11px] text-slate-400 hidden sm:block">Estação de Controlo em Terra (GCS) • Tilt-Rotor de Asa Fixa</p>
+                </div>
+            </div>
+
+            <div class="flex items-center gap-3">
+                <div id="webgl-status" class="hidden md:flex items-center gap-2 text-[11px] font-mono text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-2.5 py-1 rounded-full">
+                    <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+                    <span>MOTOR 3D LEVE ATIVO</span>
+                </div>
+                <div class="flex items-center gap-2.5 bg-slate-950 border border-slate-800 px-3 py-1.5 rounded-lg">
+                    <span class="w-2 h-5 rounded-sm bg-red-500"></span>
+                    <div class="leading-tight">
+                        <span class="block text-[9px] uppercase text-slate-500 font-semibold tracking-wider">MODO ATIVO</span>
+                        <span id="header-mode-badge" class="font-mono text-xs sm:text-sm font-bold text-white">QHOVER</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </header>
+
+    <!-- Conteúdo Principal -->
+    <main class="flex-1 max-w-[1600px] w-full mx-auto px-3 sm:px-5 py-4 grid grid-cols-1 xl:grid-cols-12 gap-4">
+
+        <!-- Coluna Esquerda: Viewport 3D + Calculadora (8 cols) -->
+        <section class="xl:col-span-8 flex flex-col gap-4">
+
+            <!-- Viewport 3D -->
+            <div class="relative bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-2xl">
+                <!-- HUD Velocidade -->
+                <div class="absolute top-3 left-3 z-10 pointer-events-none">
+                    <div class="bg-slate-950/80 backdrop-blur border border-slate-700/70 rounded-xl px-3.5 py-2">
+                        <span class="block text-[10px] font-semibold uppercase tracking-widest text-slate-400">Velocidade no Ar</span>
+                        <div class="flex items-baseline gap-1.5">
+                            <span id="hud-speed-kmh" class="font-mono text-3xl sm:text-4xl font-bold text-white leading-none">0</span>
+                            <span class="text-xs font-mono text-slate-400">km/h</span>
+                        </div>
+                        <div class="text-[11px] font-mono text-cyan-400 mt-1">
+                            <span id="hud-speed-ms">0.0</span> m/s
+                            <span class="text-slate-600 mx-1">|</span>
+                            ALT: <span id="hud-alt-m" class="text-emerald-400">12.0</span> m
+                        </div>
+                    </div>
+                </div>
+
+                <!-- HUD Sustentação (Rotores vs Asa) -->
+                <div class="absolute top-3 right-3 z-10 pointer-events-none">
+                    <div class="bg-slate-950/80 backdrop-blur border border-slate-700/70 rounded-xl px-3.5 py-2 min-w-[165px] sm:min-w-[200px]">
+                        <div class="flex justify-between text-[10px] font-semibold uppercase tracking-wider mb-1">
+                            <span class="text-red-400">Rotores</span>
+                            <span class="text-cyan-400">Asa</span>
+                        </div>
+                        <div class="w-full h-2 bg-slate-800 rounded-full overflow-hidden flex">
+                            <div id="hud-lift-rotor-bar" class="bg-red-500 h-full transition-all duration-150" style="width: 100%"></div>
+                            <div id="hud-lift-wing-bar" class="bg-cyan-400 h-full transition-all duration-150" style="width: 0%"></div>
+                        </div>
+                        <div class="flex justify-between items-center text-[11px] font-mono mt-1">
+                            <span id="hud-lift-rotor-pct" class="text-red-400">100%</span>
+                            <span id="hud-lift-label" class="text-[9px] text-slate-300 tracking-wide">PAIRAR</span>
+                            <span id="hud-lift-wing-pct" class="text-cyan-400">0%</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Contentor WebGL -->
+                <div id="canvas-container" class="w-full h-[360px] sm:h-[460px] xl:h-[510px] cursor-grab active:cursor-grabbing bg-[#060a14] flex items-center justify-center">
+                    <div id="webgl-fallback" class="hidden text-center p-6 max-w-md">
+                        <p class="text-red-400 font-bold text-sm uppercase tracking-wider mb-2">WebGL Indisponível</p>
+                        <p class="text-slate-300 text-xs leading-relaxed">
+                            Não foi possível inicializar o renderizador 3D neste navegador ou dispositivo. Ative a aceleração de hardware ou utilize um navegador moderno compatível com WebGL.
+                        </p>
+                    </div>
+                </div>
+
+                <!-- Barra de Telemetria em Tempo Real + Vistas Rápidas -->
+                <div class="bg-slate-900 border-t border-slate-800 px-3 sm:px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
+                    <div class="flex items-center gap-1.5 flex-wrap">
+                        <span class="text-[10px] uppercase tracking-wider font-semibold text-slate-500 mr-1 hidden sm:inline">Câmara:</span>
+                        <button type="button" data-cam="perspective" class="cam-btn cam-btn-active text-[11px] font-medium px-2.5 py-1.5 rounded-lg border border-slate-700 bg-slate-800 text-slate-300 hover:border-cyan-500/60 transition-colors">Perspetiva</button>
+                        <button type="button" data-cam="side" class="cam-btn text-[11px] font-medium px-2.5 py-1.5 rounded-lg border border-slate-700 bg-slate-800 text-slate-300 hover:border-cyan-500/60 transition-colors">Lateral</button>
+                        <button type="button" data-cam="top" class="cam-btn text-[11px] font-medium px-2.5 py-1.5 rounded-lg border border-slate-700 bg-slate-800 text-slate-300 hover:border-cyan-500/60 transition-colors">Topo</button>
+                        <button type="button" data-cam="front" class="cam-btn text-[11px] font-medium px-2.5 py-1.5 rounded-lg border border-slate-700 bg-slate-800 text-slate-300 hover:border-cyan-500/60 transition-colors">Frontal</button>
+                    </div>
+
+                    <div class="flex items-center gap-3 text-xs font-mono">
+                        <span class="text-slate-400">ESQ: <strong id="tel-tilt-left" class="text-white">0°</strong></span>
+                        <span class="text-slate-700">|</span>
+                        <span class="text-slate-400">DIR: <strong id="tel-tilt-right" class="text-white">0°</strong></span>
+                        <span class="text-slate-700 hidden sm:inline">|</span>
+                        <span id="tel-yaw-badge" class="hidden sm:inline text-[10px] px-2 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700">YAW NEUTRO</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Calculadora de Autonomia & Alcance -->
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 shadow-xl">
+                <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+                    <div>
+                        <h2 class="text-sm font-bold uppercase tracking-wider text-white">Calculadora de Autonomia &amp; Alcance</h2>
+                        <p class="text-[11px] text-slate-400 mt-0.5">Referência do vídeo: 7,0 kg • ar calmo • 61 km/h → <span class="font-mono text-slate-200">6h 38min</span> e <span class="font-mono text-slate-200">405 km</span> num sentido.</p>
+                    </div>
+                    <span id="calc-status-badge" class="text-[11px] font-mono px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+                        Eficiência Ótima
+                    </span>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-4">
+                    <div class="bg-slate-950 border border-slate-800 rounded-xl p-3">
+                        <span class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-0.5">Autonomia Estimada</span>
+                        <span id="calc-endurance" class="font-mono text-2xl sm:text-3xl font-bold text-white">6h 38m</span>
+                    </div>
+                    <div class="bg-slate-950 border border-slate-800 rounded-xl p-3">
+                        <span class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-0.5">Alcance num Sentido</span>
+                        <div class="flex items-baseline gap-1">
+                            <span id="calc-range" class="font-mono text-2xl sm:text-3xl font-bold text-red-400">405</span>
+                            <span class="text-xs font-mono text-slate-400">km</span>
+                        </div>
+                    </div>
+                    <div class="bg-slate-950 border border-slate-800 rounded-xl p-3">
+                        <span class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-0.5">Potência Estimada</span>
+                        <div class="flex items-baseline gap-1">
+                            <span id="calc-power" class="font-mono text-2xl sm:text-3xl font-bold text-cyan-400">185</span>
+                            <span class="text-xs font-mono text-slate-400">W</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+                    <div>
+                        <div class="flex justify-between mb-1.5">
+                            <span class="text-slate-300">Massa (kg)</span>
+                            <span id="val-weight" class="font-mono text-emerald-400 font-semibold">7.0 kg</span>
+                        </div>
+                        <input type="range" id="param-weight" min="4.0" max="12.0" step="0.1" value="7.0" class="gcs-slider slider-emerald">
+                    </div>
+                    <div>
+                        <div class="flex justify-between mb-1.5">
+                            <span class="text-slate-300">Vento (+ Cauda / - Frontal)</span>
+                            <span id="val-wind" class="font-mono text-emerald-400 font-semibold">0 km/h</span>
+                        </div>
+                        <input type="range" id="param-wind" min="-35" max="35" step="1" value="0" class="gcs-slider slider-emerald">
+                    </div>
+                    <div>
+                        <div class="flex justify-between mb-1.5">
+                            <span class="text-slate-300">Velocidade de Cruzeiro</span>
+                            <span id="val-cruise" class="font-mono text-emerald-400 font-semibold">61 km/h</span>
+                        </div>
+                        <input type="range" id="param-cruise" min="40" max="100" step="1" value="61" class="gcs-slider slider-emerald">
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- Coluna Direita: Modos e Controlos RadioMaster Pocket (4 cols) -->
+        <aside class="xl:col-span-4 flex flex-col gap-4">
+
+            <!-- Modos de Voo -->
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 shadow-xl">
+                <h2 class="text-xs font-bold uppercase tracking-widest text-slate-400 mb-3">Modo de Voo</h2>
+                <div class="grid grid-cols-3 gap-2">
+                    <button type="button" data-mode="QHOVER" class="mode-btn mode-btn-active flex flex-col items-center justify-center p-3 rounded-xl border border-slate-700 bg-slate-950 text-slate-300 transition-colors hover:border-slate-500">
+                        <span class="font-mono text-xs sm:text-sm font-bold">QHOVER</span>
+                        <span class="text-[10px] text-slate-400 mt-0.5">Pairar</span>
+                    </button>
+                    <button type="button" data-mode="FBWA" class="mode-btn flex flex-col items-center justify-center p-3 rounded-xl border border-slate-700 bg-slate-950 text-slate-300 transition-colors hover:border-slate-500">
+                        <span class="font-mono text-xs sm:text-sm font-bold">FBWA</span>
+                        <span class="text-[10px] text-slate-400 mt-0.5">Transição</span>
+                    </button>
+                    <button type="button" data-mode="GUIDED" class="mode-btn flex flex-col items-center justify-center p-3 rounded-xl border border-slate-700 bg-slate-950 text-slate-300 transition-colors hover:border-slate-500">
+                        <span class="font-mono text-xs sm:text-sm font-bold">GUIDED</span>
+                        <span class="text-[10px] text-slate-400 mt-0.5">Cruzeiro</span>
+                    </button>
+                </div>
+                <p id="mode-description" class="text-xs text-slate-400 mt-3 leading-relaxed bg-slate-950/70 border border-slate-800 rounded-lg p-3">
+                    Em pairar (0°), o controlo de <strong>Guinada (Yaw)</strong> inclina os rotores esquerdos e direitos em sentidos opostos (guinada vetorial diferencial).
+                </p>
+            </div>
+
+            <!-- Controlos Estilo RadioMaster Pocket -->
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 shadow-xl flex-1 flex flex-col gap-4">
+                <div class="flex items-center justify-between">
+                    <div>
+                        <h2 class="text-xs font-bold uppercase tracking-widest text-white">RadioMaster Pocket</h2>
+                        <span class="text-[10px] font-mono text-slate-500">MANÍPULOS VIRTUAIS</span>
+                    </div>
+                    <button type="button" id="btn-reset" class="text-[11px] font-semibold px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-colors">
+                        Repor
+                    </button>
+                </div>
+
+                <!-- Acelerador (Throttle) -->
+                <div class="bg-slate-950/70 border border-slate-800 rounded-xl p-3.5">
+                    <div class="flex justify-between text-xs mb-2">
+                        <span class="text-slate-200 font-medium">Acelerador (Throttle)</span>
+                        <span id="val-throttle" class="font-mono text-amber-400 font-semibold">50%</span>
+                    </div>
+                    <input type="range" id="ctrl-throttle" min="0" max="100" value="50" class="gcs-slider slider-amber">
+                    <div class="flex justify-between text-[10px] font-mono text-slate-500 mt-1">
+                        <span>0%</span>
+                        <span>ALTITUDE</span>
+                        <span>100%</span>
+                    </div>
+                </div>
+
+                <!-- Guinada (Yaw Vetorial) -->
+                <div class="bg-slate-950/70 border border-slate-800 rounded-xl p-3.5">
+                    <div class="flex justify-between text-xs mb-2">
+                        <span class="text-slate-200 font-medium">Guinada (Yaw / Vetorial)</span>
+                        <span id="val-yaw" class="font-mono text-red-400 font-semibold">0°</span>
+                    </div>
+                    <input type="range" id="ctrl-yaw" min="-100" max="100" value="0" class="gcs-slider slider-red">
+                    <div class="flex justify-between text-[10px] font-mono text-slate-500 mt-1">
+                        <span>ESQ (-26°)</span>
+                        <span>NEUTRO</span>
+                        <span>DIR (+26°)</span>
+                    </div>
+                </div>
+
+                <!-- Inclinação / Transição -->
+                <div class="bg-slate-950/70 border border-slate-800 rounded-xl p-3.5">
+                    <div class="flex justify-between text-xs mb-2">
+                        <span class="text-slate-200 font-medium">Inclinação / Transição</span>
+                        <span id="val-tilt-ctrl" class="font-mono text-cyan-400 font-semibold">0°</span>
+                    </div>
+                    <input type="range" id="ctrl-tilt" min="0" max="90" value="0" class="gcs-slider slider-cyan">
+                    <div class="flex justify-between text-[10px] font-mono text-slate-500 mt-1">
+                        <span>0° (Pairar)</span>
+                        <span>12 m/s</span>
+                        <span>90° (Cruzeiro)</span>
+                    </div>
+                </div>
+
+                <div class="mt-auto text-[11px] text-slate-400 bg-slate-950/60 border border-slate-800/80 rounded-lg p-3">
+                    Arraste para rodar a câmara 3D e utilize o scroll (ou pinça) para aproximar os rotores basculantes.
+                </div>
+            </div>
+        </aside>
+
+    </main>
+
+    <script>
+        (function () {
+            'use strict';
+
+            // =================================================================
+            // ESTADO DA SIMULAÇÃO
+            // =================================================================
+            const state = {
+                mode: 'QHOVER',       // 'QHOVER' | 'FBWA' | 'GUIDED'
+                throttle: 50,         // 0..100 %
+                yawInput: 0,          // -100..100
+                tiltInputDeg: 0,      // 0..90 °
+
+                // Parâmetros da calculadora
+                weightKg: 7.0,
+                windKmh: 0,
+                cruiseKmh: 61,
+
+                // Estados dinâmicos suavizados
+                currentSpeedMs: 0,
+                currentAltM: 12.0,
+                tiltLeftDeg: 0,
+                tiltRightDeg: 0,
+                droneYawVisual: 0
+            };
+
+            const MODE_TEXT = {
+                QHOVER: 'Em pairar (0°), o controlo de <strong>Guinada (Yaw)</strong> inclina os rotores esquerdos e direitos em sentidos opostos (guinada vetorial diferencial).',
+                FBWA: 'Transição ativa: os 4 motores inclinam-se em conjunto para a frente até aos <strong>12 m/s (43 km/h)</strong>, transferindo a sustentação para a asa fixa.',
+                GUIDED: 'Cruzeiro eficiente estabelecido a <strong>61 km/h</strong>. Os rotores mantêm-se horizontais (90°) e a asa fixa assegura toda a sustentação.'
+            };
+
+            // Referências DOM
+            const container = document.getElementById('canvas-container');
+            const fallbackEl = document.getElementById('webgl-fallback');
+            const statusEl = document.getElementById('webgl-status');
+            const elHeaderMode = document.getElementById('header-mode-badge');
+            const elModeDesc = document.getElementById('mode-description');
+            const elHudSpeedKmh = document.getElementById('hud-speed-kmh');
+            const elHudSpeedMs = document.getElementById('hud-speed-ms');
+            const elHudAltM = document.getElementById('hud-alt-m');
+            const elRotorBar = document.getElementById('hud-lift-rotor-bar');
+            const elWingBar = document.getElementById('hud-lift-wing-bar');
+            const elRotorPct = document.getElementById('hud-lift-rotor-pct');
+            const elWingPct = document.getElementById('hud-lift-wing-pct');
+            const elLiftLabel = document.getElementById('hud-lift-label');
+            const elTelTiltL = document.getElementById('tel-tilt-left');
+            const elTelTiltR = document.getElementById('tel-tilt-right');
+            const elTelYawBadge = document.getElementById('tel-yaw-badge');
+
+            // =================================================================
+            // CALCULADORA DE AUTONOMIA & ALCANCE
+            // =================================================================
+            function updateCalculator() {
+                const refWeight = 7.0;
+                const refCruise = 61.0;
+                const refHours = 6 + (38 / 60); // 6h 38min
+                const refPowerW = 185;
+                const refEnergyWh = refPowerW * refHours;
+
+                const weightFactor = Math.pow(state.weightKg / refWeight, 1.5);
+                const speedRatio = state.cruiseKmh / refCruise;
+                const speedFactor = 0.45 * (1 / Math.max(0.5, speedRatio)) + 0.55 * Math.pow(speedRatio, 2.2);
+
+                const powerW = refPowerW * weightFactor * speedFactor;
+                const hours = refEnergyWh / powerW;
+                const groundSpeedKmh = Math.max(0, state.cruiseKmh + state.windKmh);
+                const rangeKm = groundSpeedKmh * hours;
+
+                const totalMin = Math.max(0, Math.round(hours * 60));
+                const h = Math.floor(totalMin / 60);
+                const m = totalMin % 60;
+
+                document.getElementById('calc-endurance').textContent = `${h}h ${m.toString().padStart(2, '0')}m`;
+                document.getElementById('calc-range').textContent = Math.round(rangeKm).toString();
+                document.getElementById('calc-power').textContent = Math.round(powerW).toString();
+
+                const badge = document.getElementById('calc-status-badge');
+                if (powerW <= 200) {
+                    badge.textContent = 'Eficiência Ótima';
+                    badge.className = 'text-[11px] font-mono px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30';
+                } else if (powerW <= 275) {
+                    badge.textContent = 'Consumo Moderado';
+                    badge.className = 'text-[11px] font-mono px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-400 border border-amber-500/30';
+                } else {
+                    badge.textContent = 'Alto Consumo';
+                    badge.className = 'text-[11px] font-mono px-2.5 py-1 rounded-full bg-red-500/15 text-red-400 border border-red-500/30';
+                }
+            }
+
+            // =================================================================
+            // INICIALIZAÇÃO SEGURA DO THREE.JS (COM TRY/CATCH)
+            // =================================================================
+            let scene, camera, renderer, controls;
+            let droneGroup, gridHelper, airLines;
+            const rotorAssemblies = [];
+            let camTargetPos = null;
+            let webglOk = false;
+
+            const STREAM_COUNT = 36; // <= 60 partículas leves
+
+            try {
+                if (typeof THREE === 'undefined') {
+                    throw new Error('Biblioteca Three.js não carregada.');
+                }
+
+                scene = new THREE.Scene();
+                scene.background = new THREE.Color(0x060a14);
+                scene.fog = new THREE.Fog(0x060a14, 18, 68);
+
+                const width = Math.max(container.clientWidth, 300);
+                const height = Math.max(container.clientHeight, 300);
+
+                camera = new THREE.PerspectiveCamera(42, width / height, 0.1, 120);
+                camera.position.set(7.2, 3.8, 8.2);
+
+                renderer = new THREE.WebGLRenderer({
+                    antialias: true,
+                    powerPreference: 'default'
+                });
+                renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+                renderer.setSize(width, height);
+                renderer.shadowMap.enabled = false; // Sem sombras pesadas para fluidez máxima
+                container.appendChild(renderer.domElement);
+
+                if (typeof THREE.OrbitControls !== 'undefined') {
+                    controls = new THREE.OrbitControls(camera, renderer.domElement);
+                    controls.enableDamping = true;
+                    controls.dampingFactor = 0.07;
+                    controls.minDistance = 3.2;
+                    controls.maxDistance = 22;
+                    controls.target.set(0, 1.0, 0);
+                }
+
+                // Iluminação leve (Hemisfério + Direcional)
+                const hemiLight = new THREE.HemisphereLight(0xe2e8f0, 0x0f172a, 1.15);
+                scene.add(hemiLight);
+
+                const dirLight = new THREE.DirectionalLight(0xffffff, 1.1);
+                dirLight.position.set(6, 12, 8);
+                scene.add(dirLight);
+
+                const backLight = new THREE.DirectionalLight(0x06b6d4, 0.55);
+                backLight.position.set(-8, 4, -8);
+                scene.add(backLight);
+
+                // Grelha de solo leve
+                gridHelper = new THREE.GridHelper(64, 32, 0x06b6d4, 0x1e293b);
+                gridHelper.position.y = -1.8;
+                scene.add(gridHelper);
+
+                // Linhas suaves de fluxo de ar (LineSegments leves)
+                const linePositions = new Float32Array(STREAM_COUNT * 2 * 3);
+                for (let i = 0; i < STREAM_COUNT; i++) {
+                    const x = (Math.random() - 0.5) * 26;
+                    const y = Math.random() * 7 - 0.8;
+                    const z = (Math.random() - 0.5) * 32;
+                    const idx = i * 6;
+                    linePositions[idx] = x;
+                    linePositions[idx + 1] = y;
+                    linePositions[idx + 2] = z;
+                    linePositions[idx + 3] = x;
+                    linePositions[idx + 4] = y;
+                    linePositions[idx + 5] = z + 1.4;
+                }
+                const lineGeo = new THREE.BufferGeometry();
+                lineGeo.setAttribute('position', new THREE.BufferAttribute(linePositions, 3));
+                const lineMat = new THREE.LineBasicMaterial({
+                    color: 0x38bdf8,
+                    transparent: true,
+                    opacity: 0.3
+                });
+                airLines = new THREE.LineSegments(lineGeo, lineMat);
+                scene.add(airLines);
+
+                // Construção do modelo 3D leve do Dolphin VTOL
+                droneGroup = new THREE.Group();
+                droneGroup.position.y = 1.0;
+                scene.add(droneGroup);
+
+                const matWhite = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.4, metalness: 0.1 });
+                const matDark = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.5, metalness: 0.35 });
+                const matRed = new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.35, metalness: 0.2 });
+                const matCyan = new THREE.MeshStandardMaterial({ color: 0x06b6d4, emissive: 0x0891b2, emissiveIntensity: 0.35 });
+
+                // Fuselagem aerodinâmica (-Z é a frente)
+                const bodyGeo = new THREE.SphereGeometry(0.58, 16, 12);
+                bodyGeo.scale(0.86, 0.72, 3.5);
+                const fuselage = new THREE.Mesh(bodyGeo, matWhite);
+                droneGroup.add(fuselage);
+
+                // Nariz vermelho
+                const noseGeo = new THREE.ConeGeometry(0.3, 0.6, 12);
+                noseGeo.rotateX(-Math.PI / 2);
+                const nose = new THREE.Mesh(noseGeo, matRed);
+                nose.position.set(0, -0.02, -2.1);
+                droneGroup.add(nose);
+
+                // Cúpula superior escura
+                const canopyGeo = new THREE.SphereGeometry(0.4, 14, 10);
+                canopyGeo.scale(0.75, 0.45, 1.85);
+                const canopy = new THREE.Mesh(canopyGeo, matDark);
+                canopy.position.set(0, 0.27, -0.45);
+                droneGroup.add(canopy);
+
+                // Gimbal frontal
+                const gimbal = new THREE.Mesh(new THREE.SphereGeometry(0.22, 12, 10), matDark);
+                gimbal.position.set(0, -0.42, -1.3);
+                droneGroup.add(gimbal);
+
+                const lensGeo = new THREE.CylinderGeometry(0.09, 0.09, 0.14, 10);
+                lensGeo.rotateX(Math.PI / 2);
+                const lens = new THREE.Mesh(lensGeo, matCyan);
+                lens.position.set(0, -0.42, -1.48);
+                droneGroup.add(lens);
+
+                // Asa principal com diedro subtil
+                const halfWingGeo = new THREE.BoxGeometry(3.4, 0.12, 1.2);
+                const wingL = new THREE.Mesh(halfWingGeo, matWhite);
+                wingL.position.set(-1.75, 0.16, -0.15);
+                wingL.rotation.z = -0.04;
+                const wingR = new THREE.Mesh(halfWingGeo, matWhite);
+                wingR.position.set(1.75, 0.16, -0.15);
+                wingR.rotation.z = 0.04;
+                droneGroup.add(wingL, wingR);
+
+                // Pontas vermelhas das asas
+                const tipGeo = new THREE.BoxGeometry(0.42, 0.13, 1.22);
+                const tipL = new THREE.Mesh(tipGeo, matRed);
+                tipL.position.set(-3.3, 0.22, -0.15);
+                const tipR = new THREE.Mesh(tipGeo, matRed);
+                tipR.position.set(3.3, 0.22, -0.15);
+                droneGroup.add(tipL, tipR);
+
+                // Cauda em V
+                const vTailGeo = new THREE.BoxGeometry(1.65, 0.08, 0.62);
+                const vTailL = new THREE.Mesh(vTailGeo, matWhite);
+                vTailL.position.set(-0.6, 0.46, 1.95);
+                vTailL.rotation.z = -0.58;
+                const vTailR = new THREE.Mesh(vTailGeo, matWhite);
+                vTailR.position.set(0.6, 0.46, 1.95);
+                vTailR.rotation.z = 0.58;
+                droneGroup.add(vTailL, vTailR);
+
+                // Longarinas (booms) de carbono
+                const boomGeo = new THREE.BoxGeometry(0.15, 0.15, 2.9);
+                const boomL = new THREE.Mesh(boomGeo, matDark);
+                boomL.position.set(-1.8, 0.04, -0.15);
+                const boomR = new THREE.Mesh(boomGeo, matDark);
+                boomR.position.set(1.8, 0.04, -0.15);
+                droneGroup.add(boomL, boomR);
+
+                // 4 Conjuntos de Rotores Basculantes
+                const motorGeo = new THREE.CylinderGeometry(0.21, 0.21, 0.32, 12);
+                const ringGeo = new THREE.CylinderGeometry(0.22, 0.22, 0.09, 12);
+                const hubGeo = new THREE.CylinderGeometry(0.07, 0.1, 0.14, 10);
+                const bladeGeo = new THREE.BoxGeometry(1.7, 0.025, 0.13);
+                const blurGeo = new THREE.CylinderGeometry(0.85, 0.85, 0.01, 16);
+                const blurMat = new THREE.MeshBasicMaterial({
+                    color: 0xe2e8f0,
+                    transparent: true,
+                    opacity: 0.12,
+                    depthWrite: false
+                });
+
+                function createRotor(x, y, z, side) {
+                    const pivot = new THREE.Group();
+                    pivot.position.set(x, y, z);
+
+                    const motor = new THREE.Mesh(motorGeo, matDark);
+                    motor.position.y = 0.17;
+                    pivot.add(motor);
+
+                    const ring = new THREE.Mesh(ringGeo, matRed);
+                    ring.position.y = 0.21;
+                    pivot.add(ring);
+
+                    const hub = new THREE.Mesh(hubGeo, matRed);
+                    hub.position.y = 0.39;
+                    pivot.add(hub);
+
+                    const propGroup = new THREE.Group();
+                    propGroup.position.y = 0.39;
+
+                    const blade = new THREE.Mesh(bladeGeo, matDark);
+                    propGroup.add(blade);
+
+                    const blur = new THREE.Mesh(blurGeo, blurMat);
+                    propGroup.add(blur);
+
+                    pivot.add(propGroup);
+                    droneGroup.add(pivot);
+                    rotorAssemblies.push({ pivot, propGroup, side });
+                }
+
+                createRotor(-1.8, 0.08, -1.5, 'left');
+                createRotor(1.8, 0.08, -1.5, 'right');
+                createRotor(-1.8, 0.08, 1.2, 'left');
+                createRotor(1.8, 0.08, 1.2, 'right');
+
+                webglOk = true;
+            } catch (err) {
+                console.error('Erro ao inicializar WebGL/Three.js:', err);
+                if (fallbackEl) fallbackEl.classList.remove('hidden');
+                if (statusEl) {
+                    statusEl.innerHTML = '<span class="w-2 h-2 rounded-full bg-red-400"></span><span>WEBGL INDISPONÍVEL</span>';
+                    statusEl.className = 'hidden md:flex items-center gap-2 text-[11px] font-mono text-red-400 bg-red-500/10 border border-red-500/20 px-2.5 py-1 rounded-full';
+                }
+            }
+
+            // =================================================================
+            // LOOP PRINCIPAL DE ANIMAÇÃO (COM DELTA LIMITADO)
+            // =================================================================
+            let lastTime = performance.now();
+
+            function animate(now) {
+                requestAnimationFrame(animate);
+                const delta = Math.min((now - lastTime) / 1000, 0.05);
+                lastTime = now;
+
+                // Determinar valores alvo consoante o modo
+                let desiredTiltL = state.tiltInputDeg;
+                let desiredTiltR = state.tiltInputDeg;
+                let desiredSpeedMs = (state.tiltInputDeg / 90) * (state.cruiseKmh / 3.6);
+                let desiredAltM = 6 + (state.throttle / 100) * 55;
+
+                if (state.mode === 'QHOVER') {
+                    const yawAngle = (state.yawInput / 100) * 26;
+                    desiredTiltL = yawAngle;
+                    desiredTiltR = -yawAngle;
+                    desiredSpeedMs = Math.max(0, (state.tiltInputDeg / 90) * 4.5);
+                } else if (state.mode === 'FBWA') {
+                    const ratio = state.tiltInputDeg / 90;
+                    desiredSpeedMs = ratio * 12.0; // Transição até 12 m/s
+                } else if (state.mode === 'GUIDED') {
+                    desiredTiltL = 90;
+                    desiredTiltR = 90;
+                    desiredSpeedMs = state.cruiseKmh / 3.6;
+                    desiredAltM = 65 + (state.throttle / 100) * 45;
+                }
+
+                // Interpolação suave dependente de delta
+                const lerpRate = Math.min(1, delta * 5.0);
+                state.tiltLeftDeg += (desiredTiltL - state.tiltLeftDeg) * lerpRate;
+                state.tiltRightDeg += (desiredTiltR - state.tiltRightDeg) * lerpRate;
+                state.currentSpeedMs += (desiredSpeedMs - state.currentSpeedMs) * lerpRate;
+                state.currentAltM += (desiredAltM - state.currentAltM) * (lerpRate * 0.5);
+
+                // Atualizar cena 3D se WebGL estiver disponível
+                if (webglOk) {
+                    const spinSpeed = (16 + state.throttle * 0.28 + state.currentSpeedMs * 1.4) * delta;
+                    for (let i = 0; i < rotorAssemblies.length; i++) {
+                        const r = rotorAssemblies[i];
+                        const deg = r.side === 'left' ? state.tiltLeftDeg : state.tiltRightDeg;
+                        r.pivot.rotation.x = -(deg * Math.PI) / 180;
+                        r.propGroup.rotation.y += spinSpeed * (r.side === 'left' ? 1 : -1);
+                    }
+
+                    // Flutuação suave em pairar
+                    const hoverAmp = state.currentSpeedMs < 5 ? 0.12 : 0.03;
+                    droneGroup.position.y = 1.0 + Math.sin(now * 0.0025) * hoverAmp;
+
+                    // Efeito visual de guinada em QHOVER
+                    if (state.mode === 'QHOVER') {
+                        state.droneYawVisual -= (state.yawInput / 100) * delta * 0.85;
+                    } else {
+                        state.droneYawVisual += (0 - state.droneYawVisual) * lerpRate;
+                    }
+                    droneGroup.rotation.y = state.droneYawVisual;
+
+                    // Deslocamento da grelha e linhas de ar
+                    const moveZ = state.currentSpeedMs * delta * 2.2;
+                    if (moveZ > 0.001) {
+                        gridHelper.position.z = (gridHelper.position.z + moveZ) % 2;
+
+                        const pos = airLines.geometry.attributes.position;
+                        for (let i = 0; i < STREAM_COUNT; i++) {
+                            const idx = i * 6;
+                            let z1 = pos.array[idx + 2] + moveZ * 2.5;
+                            if (z1 > 16) z1 = -16;
+                            pos.array[idx + 2] = z1;
+                            pos.array[idx + 5] = z1 + 1.4;
+                        }
+                        pos.needsUpdate = true;
+                    }
+
+                    if (camTargetPos) {
+                        camera.position.lerp(camTargetPos, Math.min(1, delta * 5.0));
+                        if (camera.position.distanceTo(camTargetPos) < 0.08) {
+                            camTargetPos = null;
+                        }
+                    }
+
+                    if (controls) controls.update();
+                    renderer.render(scene, camera);
+                }
+
+                // Atualizar HUD e Telemetria
+                const speedKmh = state.currentSpeedMs * 3.6;
+                elHudSpeedKmh.textContent = Math.round(speedKmh).toString();
+                elHudSpeedMs.textContent = state.currentSpeedMs.toFixed(1);
+                elHudAltM.textContent = state.currentAltM.toFixed(1);
+
+                const wingPct = Math.round(Math.min(1, state.currentSpeedMs / 12.0) * 100);
+                const rotorPct = 100 - wingPct;
+                elRotorBar.style.width = `${rotorPct}%`;
+                elWingBar.style.width = `${wingPct}%`;
+                elRotorPct.textContent = `${rotorPct}%`;
+                elWingPct.textContent = `${wingPct}%`;
+                elLiftLabel.textContent = wingPct < 15 ? 'PAIRAR' : (wingPct < 90 ? 'TRANSIÇÃO' : 'ASA ATIVA');
+
+                elTelTiltL.textContent = `${Math.round(state.tiltLeftDeg)}°`;
+                elTelTiltR.textContent = `${Math.round(state.tiltRightDeg)}°`;
+
+                if (state.mode === 'QHOVER' && Math.abs(state.yawInput) > 5) {
+                    elTelYawBadge.textContent = state.yawInput > 0 ? 'YAW DIR. (VETORIAL)' : 'YAW ESQ. (VETORIAL)';
+                    elTelYawBadge.className = 'hidden sm:inline text-[10px] px-2 py-0.5 rounded bg-red-500/20 text-red-400 border border-red-500/40';
+                } else {
+                    elTelYawBadge.textContent = 'YAW NEUTRO';
+                    elTelYawBadge.className = 'hidden sm:inline text-[10px] px-2 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700';
+                }
+            }
+
+            // =================================================================
+            // EVENTOS DA INTERFACE
+            // =================================================================
+            function initEvents() {
+                window.addEventListener('resize', () => {
+                    if (!webglOk) return;
+                    const w = Math.max(container.clientWidth, 300);
+                    const h = Math.max(container.clientHeight, 300);
+                    camera.aspect = w / h;
+                    camera.updateProjectionMatrix();
+                    renderer.setSize(w, h);
+                });
+
+                const ctrlThrottle = document.getElementById('ctrl-throttle');
+                const ctrlYaw = document.getElementById('ctrl-yaw');
+                const ctrlTilt = document.getElementById('ctrl-tilt');
+
+                // Modos de voo
+                document.querySelectorAll('.mode-btn').forEach(btn => {
+                    btn.addEventListener('click', () => {
+                        const mode = btn.getAttribute('data-mode');
+                        state.mode = mode;
+                        elHeaderMode.textContent = mode;
+                        elModeDesc.innerHTML = MODE_TEXT[mode];
+
+                        document.querySelectorAll('.mode-btn').forEach(b => b.classList.remove('mode-btn-active'));
+                        btn.classList.add('mode-btn-active');
+
+                        if (mode === 'QHOVER') {
+                            state.tiltInputDeg = 0;
+                            ctrlTilt.value = 0;
+                            document.getElementById('val-tilt-ctrl').textContent = '0°';
+                        } else if (mode === 'FBWA') {
+                            state.tiltInputDeg = 60;
+                            ctrlTilt.value = 60;
+                            document.getElementById('val-tilt-ctrl').textContent = '60°';
+                        } else if (mode === 'GUIDED') {
+                            state.tiltInputDeg = 90;
+                            ctrlTilt.value = 90;
+                            document.getElementById('val-tilt-ctrl').textContent = '90°';
+                        }
+                    });
+                });
+
+                // Botões de câmara
+                if (webglOk) {
+                    const presets = {
+                        perspective: new THREE.Vector3(7.2, 3.8, 8.2),
+                        side: new THREE.Vector3(9.2, 1.4, 0),
+                        top: new THREE.Vector3(0, 12.0, 0.4),
+                        front: new THREE.Vector3(0, 1.8, -9.2)
+                    };
+                    document.querySelectorAll('.cam-btn').forEach(btn => {
+                        btn.addEventListener('click', () => {
+                            const view = btn.getAttribute('data-cam');
+                            camTargetPos = presets[view].clone();
+                            if (controls) controls.target.set(0, 1.0, 0);
+                            document.querySelectorAll('.cam-btn').forEach(b => b.classList.remove('cam-btn-active'));
+                            btn.classList.add('cam-btn-active');
+                        });
+                    });
+                }
+
+                // Sliders RadioMaster Pocket
+                ctrlThrottle.addEventListener('input', e => {
+                    state.throttle = Number(e.target.value);
+                    document.getElementById('val-throttle').textContent = `${state.throttle}%`;
+                });
+                ctrlYaw.addEventListener('input', e => {
+                    state.yawInput = Number(e.target.value);
+                    document.getElementById('val-yaw').textContent = `${Math.round(state.yawInput * 0.26)}°`;
+                });
+                ctrlTilt.addEventListener('input', e => {
+                    state.tiltInputDeg = Number(e.target.value);
+                    document.getElementById('val-tilt-ctrl').textContent = `${state.tiltInputDeg}°`;
+                });
+
+                // Botão Repor
+                document.getElementById('btn-reset').addEventListener('click', () => {
+                    state.throttle = 50;
+                    state.yawInput = 0;
+                    state.tiltInputDeg = state.mode === 'GUIDED' ? 90 : (state.mode === 'FBWA' ? 60 : 0);
+                    state.droneYawVisual = 0;
+                    ctrlThrottle.value = state.throttle;
+                    ctrlYaw.value = 0;
+                    ctrlTilt.value = state.tiltInputDeg;
+                    document.getElementById('val-throttle').textContent = `${state.throttle}%`;
+                    document.getElementById('val-yaw').textContent = '0°';
+                    document.getElementById('val-tilt-ctrl').textContent = `${state.tiltInputDeg}°`;
+                });
+
+                // Parâmetros da calculadora
+                document.getElementById('param-weight').addEventListener('input', e => {
+                    state.weightKg = Number(e.target.value);
+                    document.getElementById('val-weight').textContent = `${state.weightKg.toFixed(1)} kg`;
+                    updateCalculator();
+                });
+                document.getElementById('param-wind').addEventListener('input', e => {
+                    state.windKmh = Number(e.target.value);
+                    const sign = state.windKmh > 0 ? '+' : '';
+                    document.getElementById('val-wind').textContent = `${sign}${state.windKmh} km/h`;
+                    updateCalculator();
+                });
+                document.getElementById('param-cruise').addEventListener('input', e => {
+                    state.cruiseKmh = Number(e.target.value);
+                    document.getElementById('val-cruise').textContent = `${state.cruiseKmh} km/h`;
+                    updateCalculator();
+                });
+            }
+
+            // Arranque imediato e seguro
+            initEvents();
+            updateCalculator();
+            requestAnimationFrame(animate);
+        })();
+    </script>
+</body>
+</html>

@@ -1,0 +1,757 @@
+<!DOCTYPE html>
+<html lang="pt-PT" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Editor de Vídeo NLE — Protótipo</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    /* Configuração base e tema escuro inspirado em NLEs modernos */
+    :root {
+      color-scheme: dark;
+    }
+    body {
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      background-color: #0d0f12;
+      color: #e5e7eb;
+      overflow-x: hidden;
+    }
+
+    /* Barras de rolagem discretas */
+    ::-webkit-scrollbar {
+      width: 8px;
+      height: 8px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #12151a;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #2b313c;
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #3d4554;
+    }
+
+    /* Grelha sutil da linha do tempo */
+    .timeline-grid {
+      background-image: linear-gradient(to right, rgba(255, 255, 255, 0.05) 1px, transparent 1px);
+      background-size: 60px 100%;
+    }
+
+    /* Forma de onda simulada para faixa de áudio */
+    .waveform-bg {
+      background-image: repeating-linear-gradient(
+        to right,
+        rgba(96, 165, 250, 0.65) 0px,
+        rgba(96, 165, 250, 0.65) 2px,
+        transparent 2px,
+        transparent 6px
+      );
+    }
+
+    /* Agulha (Playhead) */
+    .playhead-line {
+      box-shadow: 0 0 0 1px rgba(248, 113, 113, 0.35);
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col bg-[#0d0f12] text-gray-100 select-none">
+  <!-- Barra superior -->
+  <header class="h-12 px-3 sm:px-4 bg-[#14171d] border-b border-white/10 flex items-center justify-between gap-2 shrink-0">
+    <div class="flex items-center gap-2.5 min-w-0">
+      <div class="w-7 h-7 rounded-lg bg-gradient-to-br from-indigo-500 to-cyan-400 flex items-center justify-center text-[#0d0f12] font-bold text-xs shrink-0">
+        NLE
+      </div>
+      <div class="truncate">
+        <span class="text-sm font-semibold tracking-tight text-white">StudioCut Web</span>
+        <span class="hidden sm:inline text-xs text-gray-400 ml-2">Protótipo NLE 9:16</span>
+      </div>
+    </div>
+
+    <div class="flex items-center gap-2">
+      <label class="cursor-pointer inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 active:scale-[0.99] text-white text-xs font-medium transition">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
+        </svg>
+        <span>Carregar vídeo</span>
+        <input id="videoInput" type="file" accept="video/*" class="hidden" />
+      </label>
+
+      <button id="resetDemoBtn" type="button" class="px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-xs text-gray-300 transition">
+        Repor
+      </button>
+    </div>
+  </header>
+
+  <!-- Notificação / Mensagem (substitui alert/confirm) -->
+  <div id="toastBanner" class="hidden fixed top-14 right-4 z-50 max-w-sm px-4 py-2.5 rounded-xl bg-[#1b2029] border border-indigo-400/40 text-xs text-gray-100 shadow-xl"></div>
+
+  <!-- Área principal superior: Biblioteca | Pré-visualização | Inspetor -->
+  <main class="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-2 p-2 min-h-[420px]">
+    <!-- Painel superior esquerdo: Biblioteca / Mídia -->
+    <section class="lg:col-span-3 bg-[#14171d] border border-white/10 rounded-xl flex flex-col overflow-hidden">
+      <div class="px-3 py-2.5 border-b border-white/10 flex items-center justify-between">
+        <h2 class="text-xs font-semibold uppercase tracking-wider text-gray-300">Mídia e Biblioteca</h2>
+        <span id="mediaCount" class="text-[11px] text-gray-400">4 itens</span>
+      </div>
+
+      <div id="mediaGrid" class="p-2.5 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-2 gap-2 overflow-y-auto flex-1 content-start">
+        <!-- Miniaturas preenchidas via JS -->
+      </div>
+    </section>
+
+    <!-- Monitor central: Pré-visualização vertical (9:16) -->
+    <section class="lg:col-span-6 bg-[#14171d] border border-white/10 rounded-xl flex flex-col items-center justify-between p-3 gap-2.5">
+      <div class="w-full flex items-center justify-between text-xs text-gray-400">
+        <span class="font-medium text-gray-200">Pré-visualização</span>
+        <span id="timecodeDisplay" class="font-mono text-indigo-300 bg-indigo-500/10 border border-indigo-400/20 px-2 py-0.5 rounded-md">00:00.0 / 00:30.0</span>
+      </div>
+
+      <!-- Moldura vertical 9:16 -->
+      <div class="relative w-full max-w-[250px] sm:max-w-[280px] aspect-[9/16] rounded-xl overflow-hidden bg-black border border-white/15 shadow-2xl flex items-center justify-center">
+        <video id="previewVideo" class="w-full h-full object-cover hidden" playsinline preload="metadata"></video>
+
+        <!-- Estado simulado quando não há vídeo carregado -->
+        <div id="placeholderStage" class="w-full h-full flex flex-col items-center justify-center p-4 text-center bg-gradient-to-b from-[#1e2430] via-[#13171f] to-[#0b0d11]">
+          <div id="stageBadge" class="px-2.5 py-1 rounded-full bg-white/10 text-[11px] text-indigo-200 mb-2">
+            Clipe 01 • Cena Vertical
+          </div>
+          <p id="stageTitle" class="text-sm font-semibold text-white">Sem vídeo local carregado</p>
+          <p class="text-[11px] text-gray-400 mt-1">Carregue um ficheiro MP4/WebM ou clique num clipe da biblioteca.</p>
+        </div>
+
+        <!-- Legenda sobreposta simulada -->
+        <div id="captionOverlay" class="pointer-events-none absolute bottom-7 inset-x-3 text-center">
+          <span class="inline-block px-2.5 py-1 rounded-md bg-black/75 text-white text-xs font-medium backdrop-blur-sm">
+            Legenda de exemplo • 9:16
+          </span>
+        </div>
+      </div>
+
+      <!-- Controlos de reprodução -->
+      <div class="w-full flex flex-wrap items-center justify-center gap-2">
+        <button id="stepBackBtn" type="button" class="p-2.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-gray-200 transition" title="Recuar 1s">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 14l-4-4m0 0l4-4m-4 4h8a4 4 0 110 8h-1" />
+          </svg>
+        </button>
+
+        <button id="playPauseBtn" type="button" class="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition">
+          <svg id="playIcon" class="w-4 h-4" fill="currentColor" viewBox="0 0 24 24">
+            <path d="M8 5v14l11-7z" />
+          </svg>
+          <svg id="pauseIcon" class="w-4 h-4 hidden" fill="currentColor" viewBox="0 0 24 24">
+            <path d="M6 5h4v14H6zm8 0h4v14h-4z" />
+          </svg>
+          <span id="playLabel">Reproduzir</span>
+        </button>
+
+        <button id="splitBtn" type="button" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/40 text-amber-200 text-xs font-semibold transition" title="Cortar clipe na agulha">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M14.121 14.121L19 19m-7-7l7-7m-7 7l-2.879 2.879M12 12L9.121 9.121m0 5.758a3 3 0 10-4.243 4.243 3 3 0 004.243-4.243zm0-5.758a3 3 0 10-4.243-4.243 3 3 0 004.243 4.243z" />
+          </svg>
+          <span>Cortar</span>
+        </button>
+
+        <button id="deleteClipBtn" type="button" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/35 text-rose-200 text-xs font-medium transition" title="Remover clipe selecionado">
+          <span>Eliminar</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- Painel direito: Inspetor / Propriedades -->
+    <aside class="lg:col-span-3 bg-[#14171d] border border-white/10 rounded-xl flex flex-col overflow-hidden">
+      <div class="px-3 py-2.5 border-b border-white/10 flex items-center justify-between">
+        <h2 class="text-xs font-semibold uppercase tracking-wider text-gray-300">Inspetor</h2>
+        <span id="selectedClipBadge" class="text-[11px] text-indigo-300 truncate max-w-[130px]">Nenhum</span>
+      </div>
+
+      <div class="p-3 space-y-4 overflow-y-auto flex-1 text-xs">
+        <div>
+          <label class="block text-gray-400 mb-1">Nome do clipe</label>
+          <input id="clipNameInput" type="text" class="w-full px-2.5 py-2 rounded-lg bg-[#0d0f12] border border-white/10 text-gray-100 focus:outline-none focus:border-indigo-500" placeholder="Selecione um clipe" />
+        </div>
+
+        <div>
+          <div class="flex justify-between text-gray-400 mb-1">
+            <label for="scaleRange">Escala</label>
+            <span id="scaleValue" class="font-mono text-gray-200">100%</span>
+          </div>
+          <input id="scaleRange" type="range" min="60" max="150" value="100" class="w-full accent-indigo-500" />
+        </div>
+
+        <div>
+          <div class="flex justify-between text-gray-400 mb-1">
+            <label for="opacityRange">Opacidade</label>
+            <span id="opacityValue" class="font-mono text-gray-200">100%</span>
+          </div>
+          <input id="opacityRange" type="range" min="10" max="100" value="100" class="w-full accent-indigo-500" />
+        </div>
+
+        <div>
+          <div class="flex justify-between text-gray-400 mb-1">
+            <label for="volumeRange">Volume de áudio</label>
+            <span id="volumeValue" class="font-mono text-gray-200">80%</span>
+          </div>
+          <input id="volumeRange" type="range" min="0" max="100" value="80" class="w-full accent-cyan-400" />
+        </div>
+
+        <div>
+          <label for="captionInput" class="block text-gray-400 mb-1">Legenda sobreposta</label>
+          <input id="captionInput" type="text" value="Legenda de exemplo • 9:16" class="w-full px-2.5 py-2 rounded-lg bg-[#0d0f12] border border-white/10 text-gray-100 focus:outline-none focus:border-indigo-500" />
+        </div>
+
+        <div class="pt-2 border-t border-white/10 text-[11px] text-gray-400 space-y-1">
+          <p><strong class="text-gray-200">Dica:</strong> Arraste a agulha vermelha na linha do tempo para navegar.</p>
+          <p><strong class="text-gray-200">Corte:</strong> Posicione a agulha sobre um clipe e clique em <em>Cortar</em>.</p>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <!-- Linha do tempo (Timeline) inferior -->
+  <section class="bg-[#14171d] border-t border-white/10 flex flex-col shrink-0">
+    <!-- Barra de ferramentas da timeline -->
+    <div class="px-3 py-2 border-b border-white/10 flex flex-wrap items-center justify-between gap-2 text-xs">
+      <div class="flex items-center gap-2">
+        <span class="font-semibold text-gray-200">Linha do Tempo</span>
+        <span class="text-gray-500">|</span>
+        <span class="text-gray-400">Faixas: Vídeo Principal, Sobreposição, Áudio</span>
+      </div>
+
+      <div class="flex items-center gap-2">
+        <label class="text-gray-400" for="zoomRange">Zoom</label>
+        <input id="zoomRange" type="range" min="12" max="40" value="22" class="w-24 accent-indigo-500" />
+      </div>
+    </div>
+
+    <!-- Contentor rolável das faixas -->
+    <div id="timelineScroll" class="relative overflow-x-auto overflow-y-hidden bg-[#0f1217]">
+      <div id="timelineCanvas" class="relative min-h-[220px] timeline-grid" style="width: 900px;">
+        <!-- Régua de tempo -->
+        <div id="timeRuler" class="h-7 border-b border-white/10 bg-[#14171d]/90 relative text-[10px] font-mono text-gray-400"></div>
+
+        <!-- Faixas -->
+        <div id="tracksContainer" class="divide-y divide-white/5">
+          <!-- Faixa V1 -->
+          <div class="h-16 relative flex items-center" data-track="v1">
+            <div class="sticky left-0 z-20 w-24 shrink-0 h-full bg-[#161a22]/95 border-r border-white/10 flex items-center px-2.5 text-[11px] font-semibold text-indigo-300">
+              V1 • Vídeo
+            </div>
+            <div id="track-v1" class="relative flex-1 h-full"></div>
+          </div>
+
+          <!-- Faixa V2 -->
+          <div class="h-14 relative flex items-center" data-track="v2">
+            <div class="sticky left-0 z-20 w-24 shrink-0 h-full bg-[#161a22]/95 border-r border-white/10 flex items-center px-2.5 text-[11px] font-semibold text-amber-300">
+              V2 • Legenda
+            </div>
+            <div id="track-v2" class="relative flex-1 h-full"></div>
+          </div>
+
+          <!-- Faixa A1 -->
+          <div class="h-16 relative flex items-center" data-track="a1">
+            <div class="sticky left-0 z-20 w-24 shrink-0 h-full bg-[#161a22]/95 border-r border-white/10 flex items-center px-2.5 text-[11px] font-semibold text-cyan-300">
+              A1 • Áudio
+            </div>
+            <div id="track-a1" class="relative flex-1 h-full"></div>
+          </div>
+        </div>
+
+        <!-- Agulha (Playhead) arrastável -->
+        <div id="playhead" class="playhead-line absolute top-0 bottom-0 z-30 w-0.5 bg-rose-500 cursor-ew-resize" style="left: 96px;">
+          <div id="playheadHandle" class="w-3.5 h-4 -ml-[6px] rounded-b bg-rose-500 shadow flex items-center justify-center">
+            <div class="w-1.5 h-0.5 bg-white/80 rounded"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <script>
+    /**
+     * Estado central do protótipo NLE
+     * pxPerSec controla o zoom horizontal da linha do tempo.
+     */
+    const state = {
+      duration: 30,
+      currentTime: 0,
+      pxPerSec: 22,
+      trackHeaderWidth: 96,
+      isPlaying: false,
+      selectedClipId: 'c1',
+      localVideoUrl: null,
+      localVideoName: null,
+      clips: [
+        { id: 'c1', track: 'v1', name: 'Intro Vertical', start: 0, duration: 11, color: 'from-indigo-600/85 to-indigo-500/80', scale: 100, opacity: 100, volume: 80, isLocal: false },
+        { id: 'c2', track: 'v1', name: 'Plano Médio', start: 11, duration: 10, color: 'from-violet-600/85 to-purple-500/80', scale: 100, opacity: 100, volume: 80, isLocal: false },
+        { id: 'c3', track: 'v1', name: 'Encerramento', start: 21, duration: 9, color: 'from-sky-600/85 to-blue-500/80', scale: 100, opacity: 100, volume: 80, isLocal: false },
+        { id: 'c4', track: 'v2', name: 'Título 01', start: 1.5, duration: 8, color: 'from-amber-600/85 to-yellow-500/80', scale: 100, opacity: 100, volume: 80, isLocal: false },
+        { id: 'c5', track: 'v2', name: 'CTA Final', start: 21.5, duration: 7.5, color: 'from-amber-600/85 to-orange-500/80', scale: 100, opacity: 100, volume: 80, isLocal: false },
+        { id: 'c6', track: 'a1', name: 'Batida Lo-Fi', start: 0, duration: 30, color: 'from-cyan-700/85 to-teal-600/80', scale: 100, opacity: 100, volume: 80, isLocal: false, isAudio: true }
+      ],
+      mediaLibrary: [
+        { id: 'm1', name: 'Intro Vertical', duration: 11, tag: '9:16', grad: 'from-indigo-600 to-cyan-500' },
+        { id: 'm2', name: 'Plano Médio', duration: 10, tag: '9:16', grad: 'from-violet-600 to-fuchsia-500' },
+        { id: 'm3', name: 'Encerramento', duration: 9, tag: '9:16', grad: 'from-sky-600 to-blue-400' },
+        { id: 'm4', name: 'Batida Lo-Fi', duration: 30, tag: 'ÁUDIO', grad: 'from-emerald-600 to-cyan-500' }
+      ]
+    };
+
+    // Referências DOM
+    const els = {
+      videoInput: document.getElementById('videoInput'),
+      resetDemoBtn: document.getElementById('resetDemoBtn'),
+      toastBanner: document.getElementById('toastBanner'),
+      mediaGrid: document.getElementById('mediaGrid'),
+      mediaCount: document.getElementById('mediaCount'),
+      previewVideo: document.getElementById('previewVideo'),
+      placeholderStage: document.getElementById('placeholderStage'),
+      stageBadge: document.getElementById('stageBadge'),
+      stageTitle: document.getElementById('stageTitle'),
+      captionOverlay: document.getElementById('captionOverlay'),
+      timecodeDisplay: document.getElementById('timecodeDisplay'),
+      playPauseBtn: document.getElementById('playPauseBtn'),
+      playIcon: document.getElementById('playIcon'),
+      pauseIcon: document.getElementById('pauseIcon'),
+      playLabel: document.getElementById('playLabel'),
+      stepBackBtn: document.getElementById('stepBackBtn'),
+      splitBtn: document.getElementById('splitBtn'),
+      deleteClipBtn: document.getElementById('deleteClipBtn'),
+      selectedClipBadge: document.getElementById('selectedClipBadge'),
+      clipNameInput: document.getElementById('clipNameInput'),
+      scaleRange: document.getElementById('scaleRange'),
+      scaleValue: document.getElementById('scaleValue'),
+      opacityRange: document.getElementById('opacityRange'),
+      opacityValue: document.getElementById('opacityValue'),
+      volumeRange: document.getElementById('volumeRange'),
+      volumeValue: document.getElementById('volumeValue'),
+      captionInput: document.getElementById('captionInput'),
+      zoomRange: document.getElementById('zoomRange'),
+      timelineCanvas: document.getElementById('timelineCanvas'),
+      timeRuler: document.getElementById('timeRuler'),
+      trackV1: document.getElementById('track-v1'),
+      trackV2: document.getElementById('track-v2'),
+      trackA1: document.getElementById('track-a1'),
+      playhead: document.getElementById('playhead')
+    };
+
+    let toastTimer = null;
+    let rafId = null;
+    let lastFrameTs = null;
+    let isDraggingPlayhead = false;
+
+    function showToast(message) {
+      els.toastBanner.textContent = message;
+      els.toastBanner.classList.remove('hidden');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        els.toastBanner.classList.add('hidden');
+      }, 3200);
+    }
+
+    function formatTime(sec) {
+      const safe = Math.max(0, sec);
+      const mins = Math.floor(safe / 60);
+      const rem = (safe % 60).toFixed(1).padStart(4, '0');
+      return `${String(mins).padStart(2, '0')}:${rem}`;
+    }
+
+    function getSelectedClip() {
+      return state.clips.find((c) => c.id === state.selectedClipId) || null;
+    }
+
+    // Renderiza biblioteca de mídia com miniaturas
+    function renderMediaLibrary() {
+      els.mediaCount.textContent = `${state.mediaLibrary.length} itens`;
+      els.mediaGrid.innerHTML = '';
+
+      state.mediaLibrary.forEach((item) => {
+        const card = document.createElement('button');
+        card.type = 'button';
+        card.className = 'group text-left rounded-lg overflow-hidden bg-[#0d0f12] border border-white/10 hover:border-indigo-400/60 transition flex flex-col';
+        card.innerHTML = `
+          <div class="h-16 w-full bg-gradient-to-br ${item.grad} relative flex items-end p-1.5">
+            <span class="px-1.5 py-0.5 rounded bg-black/65 text-[10px] font-mono text-white">${item.tag}</span>
+          </div>
+          <div class="p-1.5">
+            <p class="text-[11px] font-medium text-gray-200 truncate">${item.name}</p>
+            <p class="text-[10px] text-gray-400">${item.duration.toFixed(1)}s</p>
+          </div>
+        `;
+        card.addEventListener('click', () => {
+          const targetTrack = item.tag === 'ÁUDIO' ? 'a1' : 'v1';
+          const newClip = {
+            id: 'c_' + Date.now() + '_' + Math.random().toString(36).slice(2, 5),
+            track: targetTrack,
+            name: item.name,
+            start: Math.min(state.currentTime, Math.max(0, state.duration - 4)),
+            duration: Math.min(item.duration, 8),
+            color: targetTrack === 'a1' ? 'from-cyan-700/85 to-teal-600/80' : 'from-indigo-600/85 to-sky-500/80',
+            scale: 100,
+            opacity: 100,
+            volume: 80,
+            isLocal: Boolean(item.isLocal),
+            isAudio: targetTrack === 'a1'
+          };
+          state.clips.push(newClip);
+          state.selectedClipId = newClip.id;
+          syncInspector();
+          renderTimeline();
+          showToast(`Adicionado "${item.name}" à faixa ${targetTrack.toUpperCase()}.`);
+        });
+        els.mediaGrid.appendChild(card);
+      });
+    }
+
+    // Renderiza régua de tempo e faixas
+    function renderTimeline() {
+      const totalWidth = state.trackHeaderWidth + state.duration * state.pxPerSec + 120;
+      els.timelineCanvas.style.width = `${totalWidth}px`;
+
+      // Régua
+      els.timeRuler.innerHTML = '';
+      const step = state.pxPerSec < 18 ? 5 : 2;
+      for (let t = 0; t <= state.duration; t += step) {
+        const marker = document.createElement('div');
+        marker.className = 'absolute top-0 bottom-0 border-l border-white/15 pl-1 flex items-center';
+        marker.style.left = `${state.trackHeaderWidth + t * state.pxPerSec}px`;
+        marker.textContent = `${t}s`;
+        els.timeRuler.appendChild(marker);
+      }
+
+      // Limpar faixas
+      els.trackV1.innerHTML = '';
+      els.trackV2.innerHTML = '';
+      els.trackA1.innerHTML = '';
+
+      state.clips.forEach((clip) => {
+        const el = document.createElement('div');
+        const isSelected = clip.id === state.selectedClipId;
+        el.className = `absolute top-1.5 bottom-1.5 rounded-lg bg-gradient-to-r ${clip.color} border px-2 py-1 cursor-pointer overflow-hidden transition flex flex-col justify-between ${
+          isSelected ? 'border-white ring-2 ring-indigo-300/60 z-10' : 'border-white/20 hover:border-white/50'
+        }`;
+        el.style.left = `${clip.start * state.pxPerSec}px`;
+        el.style.width = `${Math.max(28, clip.duration * state.pxPerSec)}px`;
+
+        el.innerHTML = `
+          <div class="flex items-center justify-between gap-1">
+            <span class="text-[11px] font-semibold text-white truncate">${clip.name}</span>
+            <span class="text-[9px] font-mono text-white/80 shrink-0">${clip.duration.toFixed(1)}s</span>
+          </div>
+          ${clip.isAudio ? '<div class="h-3 w-full waveform-bg opacity-85 rounded-sm"></div>' : ''}
+        `;
+
+        el.addEventListener('click', (e) => {
+          e.stopPropagation();
+          state.selectedClipId = clip.id;
+          syncInspector();
+          renderTimeline();
+        });
+
+        if (clip.track === 'v1') els.trackV1.appendChild(el);
+        else if (clip.track === 'v2') els.trackV2.appendChild(el);
+        else els.trackA1.appendChild(el);
+      });
+
+      updatePlayheadPosition();
+    }
+
+    function updatePlayheadPosition() {
+      const x = state.trackHeaderWidth + state.currentTime * state.pxPerSec;
+      els.playhead.style.left = `${x}px`;
+      els.timecodeDisplay.textContent = `${formatTime(state.currentTime)} / ${formatTime(state.duration)}`;
+      applyPreviewTransforms();
+    }
+
+    function applyPreviewTransforms() {
+      const clip = getSelectedClip();
+      const scale = clip ? clip.scale / 100 : 1;
+      const opacity = clip ? clip.opacity / 100 : 1;
+      const volume = clip ? clip.volume / 100 : 0.8;
+
+      if (state.localVideoUrl) {
+        els.previewVideo.style.transform = `scale(${scale})`;
+        els.previewVideo.style.opacity = String(opacity);
+        els.previewVideo.volume = Math.min(1, Math.max(0, volume));
+      } else {
+        els.placeholderStage.style.transform = `scale(${scale})`;
+        els.placeholderStage.style.opacity = String(opacity);
+        if (clip) {
+          els.stageBadge.textContent = `${clip.track.toUpperCase()} • ${clip.duration.toFixed(1)}s`;
+          els.stageTitle.textContent = clip.name;
+        }
+      }
+    }
+
+    function syncInspector() {
+      const clip = getSelectedClip();
+      if (!clip) {
+        els.selectedClipBadge.textContent = 'Nenhum';
+        els.clipNameInput.value = '';
+        return;
+      }
+      els.selectedClipBadge.textContent = clip.name;
+      els.clipNameInput.value = clip.name;
+      els.scaleRange.value = clip.scale;
+      els.scaleValue.textContent = `${clip.scale}%`;
+      els.opacityRange.value = clip.opacity;
+      els.opacityValue.textContent = `${clip.opacity}%`;
+      els.volumeRange.value = clip.volume;
+      els.volumeValue.textContent = `${clip.volume}%`;
+    }
+
+    // Reprodução
+    function setPlaying(play) {
+      state.isPlaying = play;
+      els.playIcon.classList.toggle('hidden', play);
+      els.pauseIcon.classList.toggle('hidden', !play);
+      els.playLabel.textContent = play ? 'Pausar' : 'Reproduzir';
+
+      if (state.localVideoUrl) {
+        if (play) {
+          els.previewVideo.currentTime = Math.min(state.currentTime, els.previewVideo.duration || state.duration);
+          els.previewVideo.play().catch(() => {});
+        } else {
+          els.previewVideo.pause();
+        }
+      }
+
+      if (play) {
+        lastFrameTs = performance.now();
+        rafId = requestAnimationFrame(loopPlayback);
+      } else if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+    }
+
+    function loopPlayback(now) {
+      if (!state.isPlaying) return;
+      const dt = (now - lastFrameTs) / 1000;
+      lastFrameTs = now;
+
+      state.currentTime += dt;
+      if (state.currentTime >= state.duration) {
+        state.currentTime = state.duration;
+        setPlaying(false);
+      }
+      updatePlayheadPosition();
+
+      if (state.isPlaying) {
+        rafId = requestAnimationFrame(loopPlayback);
+      }
+    }
+
+    // Corte (split) simples na posição da agulha
+    function splitAtPlayhead() {
+      const t = state.currentTime;
+      const candidate = state.clips.find(
+        (c) => c.id === state.selectedClipId && t > c.start + 0.3 && t < c.start + c.duration - 0.3
+      ) || state.clips.find((c) => t > c.start + 0.3 && t < c.start + c.duration - 0.3);
+
+      if (!candidate) {
+        showToast('Posicione a agulha dentro de um clipe para efectuar o corte.');
+        return;
+      }
+
+      const firstDur = Number((t - candidate.start).toFixed(2));
+      const secondDur = Number((candidate.duration - firstDur).toFixed(2));
+      const secondClip = {
+        ...candidate,
+        id: 'c_' + Date.now(),
+        name: `${candidate.name} (Parte 2)`,
+        start: Number(t.toFixed(2)),
+        duration: secondDur
+      };
+
+      candidate.duration = firstDur;
+      state.clips.push(secondClip);
+      state.selectedClipId = secondClip.id;
+      syncInspector();
+      renderTimeline();
+      showToast(`Clipe "${candidate.name}" cortado em ${t.toFixed(1)}s.`);
+    }
+
+    // Eventos da agulha arrastável
+    function clientXToTime(clientX) {
+      const rect = els.timelineCanvas.getBoundingClientRect();
+      const rawX = clientX - rect.left - state.trackHeaderWidth;
+      return Math.max(0, Math.min(state.duration, rawX / state.pxPerSec));
+    }
+
+    els.playhead.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      isDraggingPlayhead = true;
+      setPlaying(false);
+    });
+
+    window.addEventListener('mousemove', (e) => {
+      if (!isDraggingPlayhead) return;
+      state.currentTime = clientXToTime(e.clientX);
+      updatePlayheadPosition();
+    });
+
+    window.addEventListener('mouseup', () => {
+      isDraggingPlayhead = false;
+    });
+
+    // Suporte tátil para arrastar a agulha em dispositivos móveis
+    els.playhead.addEventListener('touchstart', (e) => {
+      e.preventDefault();
+      isDraggingPlayhead = true;
+      setPlaying(false);
+    }, { passive: false });
+
+    window.addEventListener('touchmove', (e) => {
+      if (!isDraggingPlayhead || !e.touches.length) return;
+      state.currentTime = clientXToTime(e.touches[0].clientX);
+      updatePlayheadPosition();
+    }, { passive: false });
+
+    window.addEventListener('touchend', () => {
+      isDraggingPlayhead = false;
+    });
+
+    // Clique na régua para saltar no tempo
+    els.timeRuler.addEventListener('click', (e) => {
+      setPlaying(false);
+      state.currentTime = clientXToTime(e.clientX);
+      updatePlayheadPosition();
+    });
+
+    // Botões de controlo
+    els.playPauseBtn.addEventListener('click', () => setPlaying(!state.isPlaying));
+    els.stepBackBtn.addEventListener('click', () => {
+      setPlaying(false);
+      state.currentTime = Math.max(0, state.currentTime - 1);
+      updatePlayheadPosition();
+    });
+    els.splitBtn.addEventListener('click', splitAtPlayhead);
+
+    els.deleteClipBtn.addEventListener('click', () => {
+      if (!state.selectedClipId) return;
+      const idx = state.clips.findIndex((c) => c.id === state.selectedClipId);
+      if (idx === -1) return;
+      const removed = state.clips.splice(idx, 1)[0];
+      state.selectedClipId = state.clips[0]?.id || null;
+      syncInspector();
+      renderTimeline();
+      showToast(`Removido "${removed.name}".`);
+    });
+
+    // Inspetor
+    els.clipNameInput.addEventListener('input', (e) => {
+      const clip = getSelectedClip();
+      if (!clip) return;
+      clip.name = e.target.value || 'Sem título';
+      els.selectedClipBadge.textContent = clip.name;
+      renderTimeline();
+    });
+
+    els.scaleRange.addEventListener('input', (e) => {
+      const clip = getSelectedClip();
+      const val = Number(e.target.value);
+      els.scaleValue.textContent = `${val}%`;
+      if (clip) clip.scale = val;
+      applyPreviewTransforms();
+    });
+
+    els.opacityRange.addEventListener('input', (e) => {
+      const clip = getSelectedClip();
+      const val = Number(e.target.value);
+      els.opacityValue.textContent = `${val}%`;
+      if (clip) clip.opacity = val;
+      applyPreviewTransforms();
+    });
+
+    els.volumeRange.addEventListener('input', (e) => {
+      const clip = getSelectedClip();
+      const val = Number(e.target.value);
+      els.volumeValue.textContent = `${val}%`;
+      if (clip) clip.volume = val;
+      applyPreviewTransforms();
+    });
+
+    els.captionInput.addEventListener('input', (e) => {
+      els.captionOverlay.firstElementChild.textContent = e.target.value || ' ';
+    });
+
+    els.zoomRange.addEventListener('input', (e) => {
+      state.pxPerSec = Number(e.target.value);
+      renderTimeline();
+    });
+
+    // Carregar ficheiro de vídeo local
+    els.videoInput.addEventListener('change', (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+
+      try {
+        if (state.localVideoUrl) {
+          URL.revokeObjectURL(state.localVideoUrl);
+        }
+        const url = URL.createObjectURL(file);
+        state.localVideoUrl = url;
+        state.localVideoName = file.name;
+
+        els.previewVideo.src = url;
+        els.previewVideo.classList.remove('hidden');
+        els.placeholderStage.classList.add('hidden');
+
+        els.previewVideo.onloadedmetadata = () => {
+          const vidDur = Number.isFinite(els.previewVideo.duration) ? els.previewVideo.duration : 30;
+          state.duration = Math.max(10, Math.min(120, Math.ceil(vidDur)));
+
+          const mainClip = state.clips.find((c) => c.track === 'v1');
+          if (mainClip) {
+            mainClip.name = file.name;
+            mainClip.duration = Math.min(state.duration, vidDur);
+            state.selectedClipId = mainClip.id;
+          }
+
+          state.mediaLibrary.unshift({
+            id: 'local_' + Date.now(),
+            name: file.name,
+            duration: vidDur,
+            tag: 'LOCAL',
+            grad: 'from-rose-600 to-indigo-600',
+            isLocal: true
+          });
+
+          syncInspector();
+          renderMediaLibrary();
+          renderTimeline();
+          showToast(`Vídeo "${file.name}" carregado com sucesso.`);
+        };
+      } catch (err) {
+        showToast('Não foi possível abrir o ficheiro de vídeo.');
+      }
+    });
+
+    // Repor estado inicial
+    els.resetDemoBtn.addEventListener('click', () => {
+      setPlaying(false);
+      if (state.localVideoUrl) {
+        URL.revokeObjectURL(state.localVideoUrl);
+        state.localVideoUrl = null;
+      }
+      els.previewVideo.removeAttribute('src');
+      els.previewVideo.classList.add('hidden');
+      els.placeholderStage.classList.remove('hidden');
+      state.currentTime = 0;
+      state.duration = 30;
+      window.location.reload();
+    });
+
+    // Inicialização
+    renderMediaLibrary();
+    syncInspector();
+    renderTimeline();
+  </script>
+</body>
+</html>

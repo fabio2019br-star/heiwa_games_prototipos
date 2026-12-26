@@ -1,0 +1,1385 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Simulador 3D UGV de Combate a Incêndios</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #080d13;
+      --panel: rgba(11, 17, 24, 0.88);
+      --border: rgba(148, 163, 184, 0.24);
+      --text: #eef5fa;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --amber: #f59e0b;
+      --danger: #ef4444;
+      --ok: #22c55e;
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--text);
+      font-family: Inter, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      user-select: none;
+      touch-action: none;
+    }
+
+    .mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+
+    .viewport {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: linear-gradient(180deg, #131c26 0%, #273544 48%, #15191e 100%);
+    }
+
+    canvas#mainCanvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      cursor: grab;
+    }
+
+    canvas#mainCanvas:active {
+      cursor: grabbing;
+    }
+
+    /* Barra superior */
+    .topbar {
+      position: absolute;
+      top: 10px;
+      left: 10px;
+      right: 10px;
+      z-index: 20;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      pointer-events: none;
+    }
+
+    .topbar > * {
+      pointer-events: auto;
+    }
+
+    .pill-group {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      padding: 4px;
+      border-radius: 12px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      backdrop-filter: blur(8px);
+    }
+
+    button {
+      font: inherit;
+      color: inherit;
+      background: rgba(30, 41, 59, 0.72);
+      border: 1px solid rgba(148, 163, 184, 0.25);
+      border-radius: 8px;
+      padding: 6px 10px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.14s ease, border-color 0.14s ease, transform 0.08s ease;
+    }
+
+    button:active {
+      transform: scale(0.97);
+    }
+
+    button.active {
+      background: rgba(56, 189, 248, 0.24);
+      border-color: rgba(56, 189, 248, 0.72);
+      color: #e0f2fe;
+    }
+
+    .telemetry-strip {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding: 6px 11px;
+      border-radius: 12px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      font-size: 11px;
+      backdrop-filter: blur(8px);
+    }
+
+    .telemetry-strip span strong {
+      color: #7dd3fc;
+    }
+
+    /* Consola portátil em sobreposição */
+    .console-hud {
+      position: absolute;
+      left: 50%;
+      bottom: 10px;
+      transform: translateX(-50%);
+      z-index: 25;
+      width: min(1000px, calc(100% - 16px));
+      border-radius: 20px;
+      padding: 10px 14px 12px;
+      background: linear-gradient(180deg, rgba(20, 26, 34, 0.94), rgba(9, 13, 19, 0.96));
+      border: 1.5px solid rgba(148, 163, 184, 0.34);
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.58);
+      backdrop-filter: blur(10px);
+      transition: transform 0.22s ease;
+    }
+
+    .console-hud.minimized {
+      transform: translate(-50%, calc(100% - 34px));
+    }
+
+    .antennas {
+      position: absolute;
+      top: -24px;
+      left: 30px;
+      right: 30px;
+      display: flex;
+      justify-content: space-between;
+      pointer-events: none;
+    }
+
+    .antenna {
+      width: 7px;
+      height: 26px;
+      border-radius: 4px 4px 0 0;
+      background: linear-gradient(180deg, #334155, #0f172a);
+      border: 1px solid rgba(148, 163, 184, 0.35);
+      position: relative;
+    }
+
+    .antenna::after {
+      content: "";
+      position: absolute;
+      bottom: -3px;
+      left: -2px;
+      width: 9px;
+      height: 5px;
+      background: var(--amber);
+      border-radius: 2px;
+    }
+
+    .console-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 8px;
+      font-size: 11px;
+    }
+
+    .console-grid {
+      display: grid;
+      grid-template-columns: 114px minmax(195px, 1.25fr) minmax(220px, 1.25fr) 114px;
+      gap: 10px;
+      align-items: center;
+    }
+
+    .stick-box {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .stick-pad {
+      position: relative;
+      width: 90px;
+      height: 90px;
+      border-radius: 999px;
+      background: radial-gradient(circle, rgba(30, 41, 59, 0.92), rgba(15, 23, 42, 0.96));
+      border: 1.5px solid rgba(148, 163, 184, 0.35);
+      touch-action: none;
+    }
+
+    .stick-knob {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: 34px;
+      height: 34px;
+      margin: -17px 0 0 -17px;
+      border-radius: 999px;
+      background: radial-gradient(circle at 35% 30%, #64748b, #1e293b);
+      border: 2px solid var(--accent);
+      box-shadow: 0 0 12px rgba(56, 189, 248, 0.42);
+      pointer-events: none;
+    }
+
+    .stick-lbl {
+      font-size: 10px;
+      color: var(--muted);
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+    }
+
+    .fpv-screen {
+      position: relative;
+      height: 112px;
+      border-radius: 12px;
+      overflow: hidden;
+      border: 2px solid rgba(56, 189, 248, 0.45);
+      background: #060b10;
+    }
+
+    canvas#fpvCanvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    .fpv-tag {
+      position: absolute;
+      top: 5px;
+      left: 7px;
+      font-size: 10px;
+      padding: 2px 6px;
+      border-radius: 5px;
+      background: rgba(2, 6, 23, 0.72);
+      color: #7dd3fc;
+      pointer-events: none;
+    }
+
+    .controls-panel {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .slider-line {
+      display: grid;
+      grid-template-columns: 68px 1fr 58px;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+    }
+
+    input[type="range"] {
+      width: 100%;
+      accent-color: var(--accent);
+      cursor: pointer;
+    }
+
+    .action-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .btn-fire {
+      background: rgba(14, 165, 233, 0.25);
+      border-color: rgba(56, 189, 248, 0.75);
+      color: #e0f2fe;
+    }
+
+    .btn-fire.firing {
+      background: rgba(56, 189, 248, 0.58);
+      box-shadow: 0 0 14px rgba(56, 189, 248, 0.65);
+    }
+
+    .btn-stop {
+      background: rgba(239, 68, 68, 0.28);
+      border-color: rgba(248, 113, 113, 0.85);
+      color: #fecaca;
+    }
+
+    .btn-stop.estop-active {
+      background: #dc2626;
+      color: #ffffff;
+      box-shadow: 0 0 16px rgba(239, 68, 68, 0.8);
+    }
+
+    .status-toast {
+      position: absolute;
+      top: 58px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 22;
+      padding: 5px 14px;
+      border-radius: 999px;
+      background: rgba(15, 23, 42, 0.9);
+      border: 1px solid rgba(251, 191, 36, 0.6);
+      color: #fde68a;
+      font-size: 12px;
+      font-weight: 600;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s ease;
+    }
+
+    .status-toast.show {
+      opacity: 1;
+    }
+
+    @media (max-width: 820px) {
+      .console-grid {
+        grid-template-columns: 1fr 1fr;
+      }
+      .fpv-screen {
+        grid-column: span 2;
+        height: 88px;
+      }
+      .controls-panel {
+        grid-column: span 2;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="viewport">
+    <canvas id="mainCanvas"></canvas>
+
+    <div class="topbar">
+      <div class="pill-group" role="group" aria-label="Câmaras 3D">
+        <button class="cam-btn active" data-cam="follow">1 · Seguir UGV</button>
+        <button class="cam-btn" data-cam="free">2 · Livre</button>
+        <button class="cam-btn" data-cam="top">3 · Vista Aérea</button>
+        <button class="cam-btn" data-cam="fpv">4 · FPV/Canhão</button>
+      </div>
+
+      <div class="telemetry-strip mono">
+        <span>VEL: <strong id="tVel">0.0 m/s</strong></span>
+        <span>BAT: <strong id="tBat">96%</strong></span>
+        <span>ÁGUA: <strong id="tWater">100%</strong></span>
+        <span>FOCOS: <strong id="tFires">5</strong></span>
+        <span>EXTINTOS: <strong id="tExt">0</strong></span>
+        <span>FPS: <strong id="tFps">60</strong></span>
+      </div>
+
+      <div class="pill-group">
+        <button id="btnAudio" class="mono active">ÁUDIO: ON</button>
+        <button id="btnAddFire">Novo Foco</button>
+        <button id="btnReset">Reset (R)</button>
+      </div>
+    </div>
+
+    <div id="statusToast" class="status-toast">SISTEMA PRONTO</div>
+
+    <!-- Consola portátil em sobreposição -->
+    <section id="consoleHud" class="console-hud" aria-label="Consola de comando UGV">
+      <div class="antennas" aria-hidden="true">
+        <div class="antenna"></div>
+        <div class="antenna"></div>
+      </div>
+
+      <div class="console-top">
+        <div class="mono" style="color:#bae6fd;font-weight:700;">
+          CONSOLA TÁTICA UGV-W4 · ARMAZÉM INDUSTRIAL · ENLACE 5.8 GHz
+        </div>
+        <div style="display:flex;gap:6px;align-items:center;">
+          <span id="estopBadge" class="mono" style="color:#4ade80;font-weight:700;">SISTEMA PRONTO</span>
+          <button id="btnMinimizeConsole" style="padding:3px 8px;font-size:11px;">Minimizar</button>
+        </div>
+      </div>
+
+      <div class="console-grid">
+        <!-- Joystick esquerdo: locomoção -->
+        <div class="stick-box">
+          <div id="stickDrive" class="stick-pad" title="Condução (WASD / Setas)">
+            <div id="knobDrive" class="stick-knob"></div>
+          </div>
+          <div class="stick-lbl">Lagartas (WASD)</div>
+        </div>
+
+        <!-- Pré-visualização FPV -->
+        <div class="fpv-screen">
+          <canvas id="fpvCanvas"></canvas>
+          <div class="fpv-tag mono">FPV · MONITOR ÁGUA</div>
+        </div>
+
+        <!-- Controlos hidráulicos e canhão -->
+        <div class="controls-panel">
+          <div class="slider-line mono">
+            <span>Fluxo</span>
+            <input id="slFlow" type="range" min="400" max="2400" step="100" value="1500" />
+            <span id="valFlow">1500 L/m</span>
+          </div>
+          <div class="slider-line mono">
+            <span>Pressão</span>
+            <input id="slPress" type="range" min="4" max="16" step="0.5" value="11.0" />
+            <span id="valPress">11.0 bar</span>
+          </div>
+          <div class="slider-line mono">
+            <span>Elevação</span>
+            <input id="slPitch" type="range" min="-12" max="42" step="1" value="10" />
+            <span id="valPitch">+10°</span>
+          </div>
+          <div class="slider-line mono">
+            <span>Rotação</span>
+            <input id="slYaw" type="range" min="-95" max="95" step="1" value="0" />
+            <span id="valYaw">0°</span>
+          </div>
+
+          <div class="action-row">
+            <button id="btnSpray" class="btn-fire">Disparar (Espaço)</button>
+            <button id="btnNozzle" class="active">Modo: Jato Sólido</button>
+            <button id="btnRefill">Reabastecer</button>
+            <button id="btnEstop" class="btn-stop">STOP</button>
+          </div>
+        </div>
+
+        <!-- Joystick direito: canhão -->
+        <div class="stick-box">
+          <div id="stickTurret" class="stick-pad" title="Canhão Yaw/Pitch (Q/E)">
+            <div id="knobTurret" class="stick-knob"></div>
+          </div>
+          <div class="stick-lbl">Canhão (Q/E)</div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // =====================================================================
+      // 1. Áudio Web Audio Sintetizado (desbloqueado após gesto do utilizador)
+      // =====================================================================
+      const SoundFX = {
+        enabled: true,
+        ctx: null,
+        sprayGain: null,
+        sprayFilter: null,
+        motorOsc: null,
+        motorGain: null,
+        unlock() {
+          if (!this.enabled) return null;
+          try {
+            if (!this.ctx) {
+              const AC = window.AudioContext || window.webkitAudioContext;
+              if (!AC) return null;
+              this.ctx = new AC();
+
+              const bufLen = this.ctx.sampleRate * 1.5;
+              const buf = this.ctx.createBuffer(1, bufLen, this.ctx.sampleRate);
+              const ch = buf.getChannelData(0);
+              for (let i = 0; i < bufLen; i++) ch[i] = Math.random() * 2 - 1;
+
+              const src = this.ctx.createBufferSource();
+              src.buffer = buf;
+              src.loop = true;
+
+              this.sprayFilter = this.ctx.createBiquadFilter();
+              this.sprayFilter.type = 'bandpass';
+              this.sprayFilter.frequency.value = 1200;
+              this.sprayFilter.Q.value = 0.85;
+
+              this.sprayGain = this.ctx.createGain();
+              this.sprayGain.gain.value = 0.0001;
+
+              src.connect(this.sprayFilter);
+              this.sprayFilter.connect(this.sprayGain);
+              this.sprayGain.connect(this.ctx.destination);
+              src.start();
+
+              this.motorOsc = this.ctx.createOscillator();
+              this.motorOsc.type = 'triangle';
+              this.motorOsc.frequency.value = 56;
+              this.motorGain = this.ctx.createGain();
+              this.motorGain.gain.value = 0.0001;
+              this.motorOsc.connect(this.motorGain);
+              this.motorGain.connect(this.ctx.destination);
+              this.motorOsc.start();
+            }
+            if (this.ctx.state === 'suspended') {
+              this.ctx.resume().catch(function () {});
+            }
+            return this.ctx;
+          } catch (_) {
+            return null;
+          }
+        },
+        update(speedNorm, spraying, isMist) {
+          if (!this.ctx || !this.enabled) return;
+          const now = this.ctx.currentTime;
+          if (this.motorOsc && this.motorGain) {
+            this.motorOsc.frequency.setTargetAtTime(54 + speedNorm * 68, now, 0.08);
+            this.motorGain.gain.setTargetAtTime(0.002 + speedNorm * 0.03, now, 0.08);
+          }
+          if (this.sprayGain && this.sprayFilter) {
+            this.sprayFilter.frequency.setTargetAtTime(isMist ? 2650 : 1180, now, 0.08);
+            this.sprayGain.gain.setTargetAtTime(spraying ? 0.075 : 0.0001, now, 0.06);
+          }
+        },
+        beep(freq, dur) {
+          const ctx = this.unlock();
+          if (!ctx) return;
+          try {
+            const now = ctx.currentTime;
+            const osc = ctx.createOscillator();
+            const g = ctx.createGain();
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(freq, now);
+            g.gain.setValueAtTime(0.001, now);
+            g.gain.exponentialRampToValueAtTime(0.05, now + 0.01);
+            g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+            osc.connect(g);
+            g.connect(ctx.destination);
+            osc.start(now);
+            osc.stop(now + dur + 0.02);
+          } catch (_) {}
+        }
+      };
+
+      // =====================================================================
+      // 2. Cenário Industrial / Armazém 3D e Estado
+      // =====================================================================
+      const WAREHOUSE_BOXES = [
+        // Paredes perimetrais do armazém
+        { x: 0, z: -26, w: 54, d: 1.4, h: 10.5, color: '#334155', stroke: '#0f172a' },
+        { x: 0, z: 26, w: 54, d: 1.4, h: 10.5, color: '#334155', stroke: '#0f172a' },
+        { x: -26, z: 0, w: 1.4, d: 52, h: 10.5, color: '#3b495c', stroke: '#0f172a' },
+        { x: 26, z: 0, w: 1.4, d: 52, h: 10.5, color: '#3b495c', stroke: '#0f172a' },
+        // Pilares estruturais
+        { x: -12, z: -12, w: 1.8, d: 1.8, h: 10.0, color: '#475569', stroke: '#0f172a' },
+        { x: 12, z: -12, w: 1.8, d: 1.8, h: 10.0, color: '#475569', stroke: '#0f172a' },
+        { x: -12, z: 12, w: 1.8, d: 1.8, h: 10.0, color: '#475569', stroke: '#0f172a' },
+        { x: 12, z: 12, w: 1.8, d: 1.8, h: 10.0, color: '#475569', stroke: '#0f172a' },
+        // Contentores industriais
+        { x: -17, z: -4, w: 7.5, d: 4.5, h: 3.6, color: '#0369a1', stroke: '#082f49' },
+        { x: 16, z: -7, w: 8.0, d: 4.8, h: 3.8, color: '#b45309', stroke: '#451a03' },
+        { x: -4, z: -17, w: 9.0, d: 4.2, h: 3.4, color: '#475569', stroke: '#0f172a' },
+        { x: 15, z: 11, w: 6.8, d: 4.2, h: 3.1, color: '#0f766e', stroke: '#042f2e' }
+      ];
+
+      function createInitialFires() {
+        return [
+          { id: 1, x: -5.5, z: -5.0, radius: 3.2, intensity: 1.0, alive: true },
+          { id: 2, x: 6.5, z: -7.5, radius: 3.0, intensity: 0.95, alive: true },
+          { id: 3, x: -11.0, z: 4.5, radius: 2.7, intensity: 0.9, alive: true },
+          { id: 4, x: 8.5, z: 3.5, radius: 2.6, intensity: 0.85, alive: true },
+          { id: 5, x: 0.5, z: -12.5, radius: 3.1, intensity: 1.0, alive: true }
+        ];
+      }
+
+      const state = {
+        camMode: 'follow', // 'follow' | 'free' | 'top' | 'fpv'
+        estop: false,
+        sprayHeld: false,
+        nozzleMode: 'jet', // 'jet' | 'mist'
+        flow: 1500,
+        pressure: 11.0,
+        water: 100,
+        battery: 96,
+        extinguished: 0,
+        time: 0,
+        fps: 60,
+
+        x: 0,
+        z: 14,
+        heading: 0, // 0 => +Z, PI => -Z (vamos usar +Z como frente da câmara de seguimento)
+        speed: 0,
+        lidarAngle: 0,
+
+        turretYaw: 0,
+        turretPitch: 0.18,
+
+        orbitYaw: 0.65,
+        orbitPitch: 0.42,
+        orbitDist: 25,
+        orbitTarget: { x: 0, y: 1.5, z: 0 },
+
+        fires: [],
+        waterParticles: [],
+        smokeParticles: []
+      };
+
+      let toastTimer = null;
+      function showToast(msg) {
+        const el = document.getElementById('statusToast');
+        el.textContent = msg;
+        el.classList.add('show');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => el.classList.remove('show'), 1800);
+      }
+
+      function resetSim() {
+        state.estop = false;
+        state.sprayHeld = false;
+        state.x = 0;
+        state.z = 14;
+        state.heading = Math.PI; // virado para o interior do armazém (-Z)
+        state.speed = 0;
+        state.turretYaw = 0;
+        state.turretPitch = 0.18;
+        state.water = 100;
+        state.battery = 96;
+        state.extinguished = 0;
+        state.waterParticles = [];
+        state.smokeParticles = [];
+        state.fires = createInitialFires();
+        syncSprayBtn();
+        syncEstopUI();
+        showToast('Simulação reiniciada');
+      }
+
+      function addRandomFire() {
+        const fx = -19 + Math.random() * 38;
+        const fz = -19 + Math.random() * 38;
+        state.fires.push({
+          id: Date.now() + Math.random(),
+          x: fx,
+          z: fz,
+          radius: 2.5 + Math.random() * 1.1,
+          intensity: 0.9 + Math.random() * 0.2,
+          alive: true
+        });
+        SoundFX.beep(520, 0.12);
+        showToast('Novo foco de incêndio adicionado');
+      }
+
+      // =====================================================================
+      // 3. Motor 3D Próprio em Canvas 2D (Projeção Perspetiva + Z-Sort)
+      // =====================================================================
+      const mainCanvas = document.getElementById('mainCanvas');
+      const ctx = mainCanvas.getContext('2d');
+      const fpvCanvas = document.getElementById('fpvCanvas');
+      const fpvCtx = fpvCanvas.getContext('2d');
+
+      let viewW = 1280;
+      let viewH = 720;
+
+      function resizeAll() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        viewW = Math.max(320, window.innerWidth);
+        viewH = Math.max(240, window.innerHeight);
+        mainCanvas.width = Math.round(viewW * dpr);
+        mainCanvas.height = Math.round(viewH * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+        const rect = fpvCanvas.getBoundingClientRect();
+        const fw = Math.max(120, rect.width || 220);
+        const fh = Math.max(70, rect.height || 105);
+        fpvCanvas.width = Math.round(fw * dpr);
+        fpvCanvas.height = Math.round(fh * dpr);
+        fpvCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+      window.addEventListener('resize', resizeAll);
+
+      function getTurretWorld() {
+        const sh = Math.sin(state.heading);
+        const ch = Math.cos(state.heading);
+        const ox = state.x + sh * 0.45;
+        const oy = 1.62;
+        const oz = state.z + ch * 0.45;
+
+        const worldYaw = state.heading + state.turretYaw;
+        const cp = Math.cos(state.turretPitch);
+        const dir = {
+          x: Math.sin(worldYaw) * cp,
+          y: Math.sin(state.turretPitch),
+          z: Math.cos(worldYaw) * cp
+        };
+        const muzzle = {
+          x: ox + dir.x * 1.45,
+          y: oy + dir.y * 1.45,
+          z: oz + dir.z * 1.45
+        };
+        return { origin: { x: ox, y: oy, z: oz }, muzzle, dir, worldYaw };
+      }
+
+      function computeCamera(mode) {
+        const turret = getTurretWorld();
+        let eye, target, fovFactor = 0.92;
+
+        if (mode === 'follow') {
+          target = { x: state.x, y: 1.35, z: state.z };
+          eye = {
+            x: state.x - Math.sin(state.heading) * 11.5,
+            y: 5.4,
+            z: state.z - Math.cos(state.heading) * 11.5
+          };
+        } else if (mode === 'fpv') {
+          eye = {
+            x: turret.muzzle.x + turret.dir.x * 0.15,
+            y: turret.muzzle.y + 0.18,
+            z: turret.muzzle.z + turret.dir.z * 0.15
+          };
+          target = {
+            x: eye.x + turret.dir.x * 18,
+            y: eye.y + turret.dir.y * 18,
+            z: eye.z + turret.dir.z * 18
+          };
+          fovFactor = 0.78;
+        } else if (mode === 'top') {
+          target = { x: state.x * 0.25, y: 0, z: state.z * 0.25 };
+          eye = { x: state.x * 0.25 + 0.01, y: 54, z: state.z * 0.25 + 0.01 };
+        } else {
+          target = state.orbitTarget;
+          const cp = Math.cos(state.orbitPitch);
+          eye = {
+            x: target.x + Math.sin(state.orbitYaw) * cp * state.orbitDist,
+            y: target.y + Math.sin(state.orbitPitch) * state.orbitDist,
+            z: target.z + Math.cos(state.orbitYaw) * cp * state.orbitDist
+          };
+        }
+
+        const fx = target.x - eye.x;
+        const fy = target.y - eye.y;
+        const fz = target.z - eye.z;
+        const fl = Math.hypot(fx, fy, fz) || 1;
+        const forward = { x: fx / fl, y: fy / fl, z: fz / fl };
+
+        // World-up cross product: right = worldUp(0,1,0) x forward = (forward.z, 0, -forward.x)
+        const rx = forward.z;
+        const rz = -forward.x;
+        const rl = Math.hypot(rx, rz) || 1;
+        const right = { x: rx / rl, y: 0, z: rz / rl };
+
+        // True camera up: up = forward x right (keeps +Y pointing upward on screen)
+        const up = {
+          x: forward.y * right.z - forward.z * right.y,
+          y: forward.z * right.x - forward.x * right.z,
+          z: forward.x * right.y - forward.y * right.x
+        };
+
+        return { eye, forward, right, up, fovFactor };
+      }
+
+      function projectPoint(p, cam, w, h) {
+        const dx = p.x - cam.eye.x;
+        const dy = p.y - cam.eye.y;
+        const dz = p.z - cam.eye.z;
+        const cx = dx * cam.right.x + dy * cam.right.y + dz * cam.right.z;
+        const cy = dx * cam.up.x + dy * cam.up.y + dz * cam.up.z;
+        const cz = dx * cam.forward.x + dy * cam.forward.y + dz * cam.forward.z;
+        if (cz <= 0.35) return null;
+        const scale = Math.min(w, h) * cam.fovFactor;
+        return {
+          x: w * 0.5 + (cx / cz) * scale,
+          y: h * 0.5 - (cy / cz) * scale,
+          z: cz
+        };
+      }
+
+      function rotY(pt, angle, ox, oz) {
+        const c = Math.cos(angle);
+        const s = Math.sin(angle);
+        const dx = pt.x - ox;
+        const dz = pt.z - oz;
+        return {
+          x: ox + dx * c + dz * s,
+          y: pt.y,
+          z: oz - dx * s + dz * c
+        };
+      }
+
+      function pushBoxFaces(list, cx, cy, cz, w, h, d, yaw, fill, stroke) {
+        const hw = w * 0.5, hd = d * 0.5;
+        const local = [
+          { x: cx - hw, y: cy, z: cz - hd },
+          { x: cx + hw, y: cy, z: cz - hd },
+          { x: cx + hw, y: cy, z: cz + hd },
+          { x: cx - hw, y: cy, z: cz + hd },
+          { x: cx - hw, y: cy + h, z: cz - hd },
+          { x: cx + hw, y: cy + h, z: cz - hd },
+          { x: cx + hw, y: cy + h, z: cz + hd },
+          { x: cx - hw, y: cy + h, z: cz + hd }
+        ];
+        const verts = yaw ? local.map(v => rotY(v, yaw, cx, cz)) : local;
+        const faces = [
+          [4, 5, 6, 7],
+          [0, 1, 5, 4],
+          [1, 2, 6, 5],
+          [3, 0, 4, 7],
+          [2, 3, 7, 6]
+        ];
+        for (const f of faces) {
+          const pts = f.map(i => verts[i]);
+          const depth = (pts[0].z + pts[1].z + pts[2].z + pts[3].z) * 0.25;
+          list.push({ type: 'poly', pts, fill, stroke, depth });
+        }
+      }
+
+      function renderViewport(targetCtx, w, h, cam, isFpv) {
+        targetCtx.clearRect(0, 0, w, h);
+
+        const skyGrad = targetCtx.createLinearGradient(0, 0, 0, h * 0.56);
+        skyGrad.addColorStop(0, '#121b24');
+        skyGrad.addColorStop(1, '#334252');
+        targetCtx.fillStyle = skyGrad;
+        targetCtx.fillRect(0, 0, w, h * 0.56);
+
+        const floorGrad = targetCtx.createLinearGradient(0, h * 0.45, 0, h);
+        floorGrad.addColorStop(0, '#252c33');
+        floorGrad.addColorStop(1, '#111519');
+        targetCtx.fillStyle = floorGrad;
+        targetCtx.fillRect(0, h * 0.45, w, h * 0.55);
+
+        const list = [];
+
+        // Grelha industrial
+        for (let x = -24; x <= 24; x += 4) {
+          list.push({
+            type: 'line',
+            a: { x, y: 0.01, z: -24 },
+            b: { x, y: 0.01, z: 24 },
+            color: x % 12 === 0 ? 'rgba(148,163,184,0.26)' : 'rgba(148,163,184,0.11)',
+            lw: 1
+          });
+        }
+        for (let z = -24; z <= 24; z += 4) {
+          list.push({
+            type: 'line',
+            a: { x: -24, y: 0.01, z },
+            b: { x: 24, y: 0.01, z },
+            color: z % 12 === 0 ? 'rgba(148,163,184,0.26)' : 'rgba(148,163,184,0.11)',
+            lw: 1
+          });
+        }
+
+        // Paredes, pilares e contentores
+        for (const box of WAREHOUSE_BOXES) {
+          pushBoxFaces(list, box.x, 0, box.z, box.w, box.h, box.d, 0, box.color, box.stroke);
+        }
+
+        // UGV articulado
+        const sideOffset = 1.02;
+        const lx = state.x - Math.cos(state.heading) * sideOffset;
+        const lz = state.z + Math.sin(state.heading) * sideOffset;
+        const rx = state.x + Math.cos(state.heading) * sideOffset;
+        const rz = state.z - Math.sin(state.heading) * sideOffset;
+
+        pushBoxFaces(list, lx, 0.05, lz, 0.56, 0.78, 2.75, state.heading, '#1e242b', '#090d11');
+        pushBoxFaces(list, rx, 0.05, rz, 0.56, 0.78, 2.75, state.heading, '#1e242b', '#090d11');
+        pushBoxFaces(list, state.x, 0.52, state.z, 1.72, 0.66, 2.55, state.heading, '#f1f5f9', '#64748b');
+        pushBoxFaces(list, state.x, 1.16, state.z, 1.38, 0.24, 1.75, state.heading, '#e2e8f0', '#64748b');
+
+        // LiDAR rotativo
+        pushBoxFaces(
+          list,
+          state.x + Math.sin(state.heading) * 0.72,
+          1.4,
+          state.z + Math.cos(state.heading) * 0.72,
+          0.34, 0.24, 0.34,
+          state.heading + state.lidarAngle,
+          '#0f172a',
+          '#38bdf8'
+        );
+
+        // Antenas duplas
+        const antL = rotY({ x: state.x - 0.62, y: 1.3, z: state.z - 1.05 }, state.heading, state.x, state.z);
+        const antR = rotY({ x: state.x + 0.62, y: 1.3, z: state.z - 1.05 }, state.heading, state.x, state.z);
+        list.push({ type: 'line', a: antL, b: { x: antL.x, y: 3.1, z: antL.z }, color: '#0f172a', lw: 3 });
+        list.push({ type: 'line', a: antR, b: { x: antR.x, y: 3.1, z: antR.z }, color: '#0f172a', lw: 3 });
+
+        // Faróis e estroboscópios
+        const strobeBlue = Math.sin(state.time * 13) > 0 ? '#38bdf8' : '#0c4a6e';
+        const strobeRed = Math.sin(state.time * 13 + Math.PI) > 0 ? '#ef4444' : '#7f1d1d';
+        const hlL = rotY({ x: state.x - 0.45, y: 0.85, z: state.z + 1.32 }, state.heading, state.x, state.z);
+        const hlR = rotY({ x: state.x + 0.45, y: 0.85, z: state.z + 1.32 }, state.heading, state.x, state.z);
+        const stL = rotY({ x: state.x - 0.9, y: 1.15, z: state.z + 0.3 }, state.heading, state.x, state.z);
+        const stR = rotY({ x: state.x + 0.9, y: 1.15, z: state.z + 0.3 }, state.heading, state.x, state.z);
+        list.push({ type: 'dot', p: hlL, color: '#fef9c3', r: 6.5 });
+        list.push({ type: 'dot', p: hlR, color: '#fef9c3', r: 6.5 });
+        list.push({ type: 'dot', p: stL, color: strobeBlue, r: 5.5 });
+        list.push({ type: 'dot', p: stR, color: strobeRed, r: 5.5 });
+
+        // Canhão / monitor de água
+        const turret = getTurretWorld();
+        pushBoxFaces(list, turret.origin.x, 1.4, turret.origin.z, 0.58, 0.34, 0.58, turret.worldYaw, '#e2e8f0', '#334155');
+        list.push({ type: 'line', a: turret.origin, b: turret.muzzle, color: '#f8fafc', lw: 10 });
+        list.push({ type: 'dot', p: turret.muzzle, color: '#0f172a', r: 6 });
+
+        // Focos de incêndio
+        for (const f of state.fires) {
+          if (!f.alive) continue;
+          const flicker = 0.82 + Math.sin(state.time * 14 + f.id) * 0.18;
+          list.push({
+            type: 'fire',
+            p: { x: f.x, y: f.radius * 0.55 * flicker, z: f.z },
+            r: f.radius * 14 * f.intensity
+          });
+        }
+
+        // Fumo e água
+        for (const s of state.smokeParticles) {
+          list.push({ type: 'smoke', p: s.pos, r: s.size, alpha: s.alpha });
+        }
+        for (const wp of state.waterParticles) {
+          list.push({
+            type: 'water',
+            p: wp.pos,
+            r: wp.size,
+            color: wp.mist ? 'rgba(186, 230, 253, 0.55)' : 'rgba(125, 211, 252, 0.9)'
+          });
+        }
+
+        const projected = [];
+        for (const item of list) {
+          if (item.type === 'poly') {
+            const pts = item.pts.map(pt => projectPoint(pt, cam, w, h));
+            if (pts.some(v => !v)) continue;
+            projected.push({ kind: 'poly', pts, item, z: pts.reduce((a, b) => a + b.z, 0) / pts.length });
+          } else if (item.type === 'line') {
+            const pa = projectPoint(item.a, cam, w, h);
+            const pb = projectPoint(item.b, cam, w, h);
+            if (!pa || !pb) continue;
+            projected.push({ kind: 'line', pa, pb, item, z: (pa.z + pb.z) * 0.5 });
+          } else {
+            const p = projectPoint(item.p, cam, w, h);
+            if (!p) continue;
+            projected.push({ kind: 'sprite', p, item, z: p.z });
+          }
+        }
+        projected.sort((a, b) => b.z - a.z);
+
+        for (const el of projected) {
+          if (el.kind === 'poly') {
+            targetCtx.beginPath();
+            targetCtx.moveTo(el.pts[0].x, el.pts[0].y);
+            for (let i = 1; i < el.pts.length; i++) targetCtx.lineTo(el.pts[i].x, el.pts[i].y);
+            targetCtx.closePath();
+            targetCtx.fillStyle = el.item.fill;
+            targetCtx.fill();
+            if (el.item.stroke) {
+              targetCtx.strokeStyle = el.item.stroke;
+              targetCtx.lineWidth = 1;
+              targetCtx.stroke();
+            }
+          } else if (el.kind === 'line') {
+            targetCtx.strokeStyle = el.item.color;
+            targetCtx.lineWidth = Math.max(1, el.item.lw * (10 / Math.max(4, el.z)));
+            targetCtx.beginPath();
+            targetCtx.moveTo(el.pa.x, el.pa.y);
+            targetCtx.lineTo(el.pb.x, el.pb.y);
+            targetCtx.stroke();
+          } else {
+            const { item, p } = el;
+            const rad = Math.max(2, (item.r * 9) / Math.max(3, p.z));
+            if (item.type === 'fire') {
+              const g = targetCtx.createRadialGradient(p.x, p.y, 1, p.x, p.y, rad * 1.4);
+              g.addColorStop(0, 'rgba(254, 240, 138, 0.96)');
+              g.addColorStop(0.45, 'rgba(249, 115, 22, 0.85)');
+              g.addColorStop(1, 'rgba(220, 38, 38, 0)');
+              targetCtx.fillStyle = g;
+              targetCtx.beginPath();
+              targetCtx.arc(p.x, p.y, rad * 1.4, 0, Math.PI * 2);
+              targetCtx.fill();
+            } else if (item.type === 'smoke') {
+              targetCtx.fillStyle = `rgba(100, 116, 139, ${item.alpha})`;
+              targetCtx.beginPath();
+              targetCtx.arc(p.x, p.y, rad, 0, Math.PI * 2);
+              targetCtx.fill();
+            } else if (item.type === 'water') {
+              targetCtx.fillStyle = item.color;
+              targetCtx.beginPath();
+              targetCtx.arc(p.x, p.y, rad * 0.65, 0, Math.PI * 2);
+              targetCtx.fill();
+            } else {
+              targetCtx.fillStyle = item.color;
+              targetCtx.beginPath();
+              targetCtx.arc(p.x, p.y, Math.max(2.5, item.r * (8 / Math.max(4, p.z))), 0, Math.PI * 2);
+              targetCtx.fill();
+            }
+          }
+        }
+
+        if (isFpv) {
+          targetCtx.strokeStyle = 'rgba(56, 189, 248, 0.85)';
+          targetCtx.lineWidth = 1.4;
+          targetCtx.beginPath();
+          targetCtx.moveTo(w * 0.5 - 14, h * 0.5);
+          targetCtx.lineTo(w * 0.5 + 14, h * 0.5);
+          targetCtx.moveTo(w * 0.5, h * 0.5 - 14);
+          targetCtx.lineTo(w * 0.5, h * 0.5 + 14);
+          targetCtx.stroke();
+        }
+      }
+
+      // =====================================================================
+      // 4. Controlos (Teclado + Joysticks Táteis + Órbita 3D)
+      // =====================================================================
+      const keys = Object.create(null);
+      function setCamMode(mode) {
+        state.camMode = mode;
+        document.querySelectorAll('.cam-btn').forEach(b => {
+          b.classList.toggle('active', b.dataset.cam === mode);
+        });
+      }
+
+      window.addEventListener('keydown', (e) => {
+        const k = e.key.toLowerCase();
+        keys[k] = true;
+        if (k === '1') setCamMode('follow');
+        else if (k === '2') setCamMode('free');
+        else if (k === '3') setCamMode('top');
+        else if (k === '4') setCamMode('fpv');
+        else if (k === ' ') {
+          e.preventDefault();
+          SoundFX.unlock();
+          state.sprayHeld = true;
+          syncSprayBtn();
+        } else if (k === 'r') {
+          resetSim();
+        }
+      });
+      window.addEventListener('keyup', (e) => {
+        const k = e.key.toLowerCase();
+        keys[k] = false;
+        if (k === ' ') {
+          state.sprayHeld = false;
+          syncSprayBtn();
+        }
+      });
+
+      function bindStick(padId, knobId) {
+        const pad = document.getElementById(padId);
+        const knob = document.getElementById(knobId);
+        let active = false;
+        const vec = { x: 0, y: 0 };
+
+        function updateFromPointer(cx, cy) {
+          const rect = pad.getBoundingClientRect();
+          const ox = rect.left + rect.width * 0.5;
+          const oy = rect.top + rect.height * 0.5;
+          const maxR = rect.width * 0.38;
+          let dx = cx - ox;
+          let dy = cy - oy;
+          const len = Math.hypot(dx, dy);
+          if (len > maxR) { dx = (dx / len) * maxR; dy = (dy / len) * maxR; }
+          knob.style.transform = `translate(${dx}px, ${dy}px)`;
+          vec.x = dx / maxR;
+          vec.y = dy / maxR;
+        }
+
+        pad.addEventListener('pointerdown', (e) => {
+          e.stopPropagation();
+          SoundFX.unlock();
+          active = true;
+          pad.setPointerCapture(e.pointerId);
+          updateFromPointer(e.clientX, e.clientY);
+        });
+        pad.addEventListener('pointermove', (e) => { if (active) updateFromPointer(e.clientX, e.clientY); });
+        function release() {
+          active = false;
+          vec.x = 0;
+          vec.y = 0;
+          knob.style.transform = 'translate(0, 0)';
+        }
+        pad.addEventListener('pointerup', release);
+        pad.addEventListener('pointercancel', release);
+        return vec;
+      }
+
+      const driveStick = bindStick('stickDrive', 'knobDrive');
+      const turretStick = bindStick('stickTurret', 'knobTurret');
+
+      let orbitDrag = false;
+      let lastPt = { x: 0, y: 0 };
+      mainCanvas.addEventListener('pointerdown', (e) => {
+        SoundFX.unlock();
+        orbitDrag = true;
+        lastPt = { x: e.clientX, y: e.clientY };
+        mainCanvas.setPointerCapture(e.pointerId);
+      });
+      mainCanvas.addEventListener('pointermove', (e) => {
+        if (!orbitDrag) return;
+        const dx = e.clientX - lastPt.x;
+        const dy = e.clientY - lastPt.y;
+        lastPt = { x: e.clientX, y: e.clientY };
+        if (state.camMode !== 'free') setCamMode('free');
+        state.orbitYaw -= dx * 0.008;
+        state.orbitPitch = Math.max(0.12, Math.min(1.38, state.orbitPitch + dy * 0.008));
+      });
+      mainCanvas.addEventListener('pointerup', () => { orbitDrag = false; });
+      mainCanvas.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        state.orbitDist = Math.max(8, Math.min(48, state.orbitDist + e.deltaY * 0.02));
+      }, { passive: false });
+
+      // =====================================================================
+      // 5. UI e Sincronização
+      // =====================================================================
+      function syncSprayBtn() {
+        document.getElementById('btnSpray').classList.toggle('firing', state.sprayHeld);
+      }
+
+      function syncEstopUI() {
+        const btn = document.getElementById('btnEstop');
+        const badge = document.getElementById('estopBadge');
+        btn.classList.toggle('estop-active', state.estop);
+        badge.textContent = state.estop ? 'STOP ATIVO' : 'SISTEMA PRONTO';
+        badge.style.color = state.estop ? '#f87171' : '#4ade80';
+      }
+
+      function bindUI() {
+        document.querySelectorAll('.cam-btn').forEach(btn => {
+          btn.addEventListener('click', () => {
+            SoundFX.unlock();
+            setCamMode(btn.dataset.cam);
+          });
+        });
+
+        const slFlow = document.getElementById('slFlow');
+        const slPress = document.getElementById('slPress');
+        const slPitch = document.getElementById('slPitch');
+        const slYaw = document.getElementById('slYaw');
+
+        slFlow.addEventListener('input', () => {
+          state.flow = +slFlow.value;
+          document.getElementById('valFlow').textContent = state.flow + ' L/m';
+        });
+        slPress.addEventListener('input', () => {
+          state.pressure = +slPress.value;
+          document.getElementById('valPress').textContent = state.pressure.toFixed(1) + ' bar';
+        });
+        slPitch.addEventListener('input', () => {
+          const deg = +slPitch.value;
+          state.turretPitch = (deg * Math.PI) / 180;
+          document.getElementById('valPitch').textContent = (deg >= 0 ? '+' : '') + deg + '°';
+        });
+        slYaw.addEventListener('input', () => {
+          const deg = +slYaw.value;
+          state.turretYaw = (deg * Math.PI) / 180;
+          document.getElementById('valYaw').textContent = deg + '°';
+        });
+
+        const btnSpray = document.getElementById('btnSpray');
+        btnSpray.addEventListener('pointerdown', () => { SoundFX.unlock(); state.sprayHeld = true; syncSprayBtn(); });
+        window.addEventListener('pointerup', () => { if (state.sprayHeld) { state.sprayHeld = false; syncSprayBtn(); } });
+
+        const btnNozzle = document.getElementById('btnNozzle');
+        btnNozzle.addEventListener('click', () => {
+          SoundFX.unlock();
+          state.nozzleMode = state.nozzleMode === 'jet' ? 'mist' : 'jet';
+          btnNozzle.textContent = state.nozzleMode === 'jet' ? 'Modo: Jato Sólido' : 'Modo: Neblina';
+          SoundFX.beep(state.nozzleMode === 'jet' ? 620 : 880, 0.08);
+        });
+
+        document.getElementById('btnRefill').addEventListener('click', () => {
+          SoundFX.unlock();
+          state.water = 100;
+          state.battery = Math.min(100, state.battery + 15);
+          SoundFX.beep(760, 0.12);
+          showToast('Depósito reabastecido (100%)');
+        });
+
+        document.getElementById('btnEstop').addEventListener('click', () => {
+          SoundFX.unlock();
+          state.estop = !state.estop;
+          if (state.estop) state.sprayHeld = false;
+          syncSprayBtn();
+          syncEstopUI();
+          SoundFX.beep(state.estop ? 240 : 660, 0.22);
+          showToast(state.estop ? 'PARAGEM DE EMERGÊNCIA ATIVA' : 'Paragem de emergência libertada');
+        });
+
+        const btnAudio = document.getElementById('btnAudio');
+        btnAudio.addEventListener('click', () => {
+          SoundFX.enabled = !SoundFX.enabled;
+          btnAudio.textContent = SoundFX.enabled ? 'ÁUDIO: ON' : 'ÁUDIO: OFF';
+          btnAudio.classList.toggle('active', SoundFX.enabled);
+          if (SoundFX.enabled) {
+            SoundFX.unlock();
+            SoundFX.beep(700, 0.09);
+          }
+        });
+
+        document.getElementById('btnAddFire').addEventListener('click', () => { SoundFX.unlock(); addRandomFire(); });
+        document.getElementById('btnReset').addEventListener('click', () => { SoundFX.unlock(); resetSim(); });
+
+        const consoleHud = document.getElementById('consoleHud');
+        const btnMin = document.getElementById('btnMinimizeConsole');
+        btnMin.addEventListener('click', () => {
+          consoleHud.classList.toggle('minimized');
+          btnMin.textContent = consoleHud.classList.contains('minimized') ? 'Expandir' : 'Minimizar';
+        });
+      }
+
+      // =====================================================================
+      // 6. Loop Principal com dt Limitado
+      // =====================================================================
+      let prevTime = performance.now();
+      let hudTimer = 0;
+
+      function loop(now) {
+        const dt = Math.min((now - prevTime) / 1000, 0.05);
+        prevTime = now;
+        if (dt > 0) state.fps = state.fps * 0.9 + (1 / dt) * 0.1;
+
+        state.time += dt;
+        state.lidarAngle += dt * 4.5;
+
+        let throttle = -driveStick.y;
+        let steer = driveStick.x;
+        if (keys['w'] || keys['arrowup']) throttle += 1;
+        if (keys['s'] || keys['arrowdown']) throttle -= 1;
+        if (keys['a'] || keys['arrowleft']) steer -= 1;
+        if (keys['d'] || keys['arrowright']) steer += 1;
+        throttle = Math.max(-1, Math.min(1, throttle));
+        steer = Math.max(-1, Math.min(1, steer));
+
+        let turretYawDelta = turretStick.x;
+        let turretPitchDelta = -turretStick.y;
+        if (keys['q']) turretYawDelta -= 1;
+        if (keys['e']) turretYawDelta += 1;
+
+        if (!state.estop) {
+          const targetSpeed = throttle * 7.5;
+          state.speed += (targetSpeed - state.speed) * Math.min(1, dt * 6);
+          state.heading -= steer * dt * 1.48 * (throttle >= -0.1 ? 1 : -1);
+
+          const nextX = state.x + Math.sin(state.heading) * state.speed * dt;
+          const nextZ = state.z + Math.cos(state.heading) * state.speed * dt;
+          const clampedX = Math.max(-23.5, Math.min(23.5, nextX));
+          const clampedZ = Math.max(-23.5, Math.min(23.5, nextZ));
+
+          let blocked = false;
+          for (const box of WAREHOUSE_BOXES) {
+            if (box.w > 40 || box.d > 40) continue; // paredes já cobertas pelo clamp
+            if (
+              Math.abs(clampedX - box.x) < box.w * 0.5 + 1.4 &&
+              Math.abs(clampedZ - box.z) < box.d * 0.5 + 1.4
+            ) {
+              blocked = true;
+              break;
+            }
+          }
+          if (!blocked) {
+            state.x = clampedX;
+            state.z = clampedZ;
+          } else {
+            state.speed = 0;
+          }
+
+          state.battery = Math.max(0, state.battery - (Math.abs(state.speed) * 0.025 + 0.008) * dt);
+
+          if (Math.abs(turretYawDelta) > 0.05 || Math.abs(turretPitchDelta) > 0.05) {
+            state.turretYaw = Math.max(-1.65, Math.min(1.65, state.turretYaw + turretYawDelta * dt * 1.25));
+            state.turretPitch = Math.max(-0.2, Math.min(0.73, state.turretPitch + turretPitchDelta * dt * 0.9));
+            const yDeg = Math.round((state.turretYaw * 180) / Math.PI);
+            const pDeg = Math.round((state.turretPitch * 180) / Math.PI);
+            document.getElementById('slYaw').value = yDeg;
+            document.getElementById('valYaw').textContent = yDeg + '°';
+            document.getElementById('slPitch').value = pDeg;
+            document.getElementById('valPitch').textContent = (pDeg >= 0 ? '+' : '') + pDeg + '°';
+          }
+        } else {
+          state.speed *= 0.85;
+        }
+
+        const isMist = state.nozzleMode === 'mist';
+        const spraying = !state.estop && state.sprayHeld && state.water > 0.1;
+        const turret = getTurretWorld();
+
+        if (spraying) {
+          state.water = Math.max(0, state.water - (state.flow / 1500) * dt * 3.6);
+          const count = isMist ? 7 : 5;
+          const velBase = (isMist ? 11.5 : 18.5) + (state.pressure / 16) * 10;
+
+          for (let i = 0; i < count; i++) {
+            const spread = isMist ? 0.25 : 0.045;
+            state.waterParticles.push({
+              pos: { x: turret.muzzle.x, y: turret.muzzle.y, z: turret.muzzle.z },
+              vel: {
+                x: turret.dir.x * velBase + (Math.random() - 0.5) * spread * velBase,
+                y: turret.dir.y * velBase + (Math.random() - 0.5) * spread * velBase,
+                z: turret.dir.z * velBase + (Math.random() - 0.5) * spread * velBase
+              },
+              size: isMist ? 4.6 : 3.2,
+              mist: isMist,
+              life: isMist ? 0.9 : 1.15
+            });
+          }
+        }
+
+        const power = (state.flow / 1500) * (state.pressure / 11) * (isMist ? 1.28 : 1.0);
+        for (let i = state.waterParticles.length - 1; i >= 0; i--) {
+          const wp = state.waterParticles[i];
+          wp.pos.x += wp.vel.x * dt;
+          wp.pos.y += wp.vel.y * dt;
+          wp.pos.z += wp.vel.z * dt;
+          wp.vel.y -= 9.8 * dt;
+          wp.life -= dt;
+
+          if (wp.pos.y <= 0.3) {
+            for (const f of state.fires) {
+              if (!f.alive) continue;
+              const d = Math.hypot(wp.pos.x - f.x, wp.pos.z - f.z);
+              if (d < f.radius + (isMist ? 1.9 : 0.9)) {
+                f.intensity -= dt * 0.65 * power;
+                if (f.intensity <= 0.05) {
+                  f.alive = false;
+                  state.extinguished += 1;
+                  SoundFX.beep(980, 0.14);
+                  showToast('Foco extinto com sucesso');
+                }
+              }
+            }
+          }
+          if (wp.life <= 0 || wp.pos.y < 0) state.waterParticles.splice(i, 1);
+        }
+
+        for (const f of state.fires) {
+          if (f.alive && Math.random() < dt * 7.5 * f.intensity) {
+            state.smokeParticles.push({
+              pos: { x: f.x + (Math.random() - 0.5) * 1.4, y: 1.5, z: f.z + (Math.random() - 0.5) * 1.4 },
+              vy: 1.8 + Math.random() * 1.4,
+              size: 7 + Math.random() * 7,
+              alpha: 0.42,
+              life: 2.4
+            });
+          }
+        }
+        for (let i = state.smokeParticles.length - 1; i >= 0; i--) {
+          const s = state.smokeParticles[i];
+          s.pos.y += s.vy * dt;
+          s.size += dt * 4.5;
+          s.life -= dt;
+          s.alpha = Math.max(0, (s.life / 2.4) * 0.42);
+          if (s.life <= 0) state.smokeParticles.splice(i, 1);
+        }
+
+        SoundFX.update(Math.min(1, Math.abs(state.speed) / 7.5), spraying, isMist);
+
+        renderViewport(ctx, viewW, viewH, computeCamera(state.camMode), state.camMode === 'fpv');
+
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const fw = fpvCanvas.width / dpr;
+        const fh = fpvCanvas.height / dpr;
+        renderViewport(fpvCtx, fw, fh, computeCamera('fpv'), true);
+
+        hudTimer += dt;
+        if (hudTimer >= 0.14) {
+          hudTimer = 0;
+          document.getElementById('tVel').textContent = Math.abs(state.speed).toFixed(1) + ' m/s';
+          document.getElementById('tBat').textContent = Math.round(state.battery) + '%';
+          document.getElementById('tWater').textContent = Math.round(state.water) + '%';
+          document.getElementById('tFires').textContent = String(state.fires.filter(f => f.alive).length);
+          document.getElementById('tExt').textContent = String(state.extinguished);
+          document.getElementById('tFps').textContent = String(Math.round(state.fps));
+        }
+
+        requestAnimationFrame(loop);
+      }
+
+      resizeAll();
+      bindUI();
+      resetSim();
+      requestAnimationFrame(loop);
+    })();
+  </script>
+</body>
+</html>

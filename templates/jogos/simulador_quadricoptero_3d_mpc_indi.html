@@ -1,0 +1,630 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Simulador 3D de Quadricóptero em Corrida — MPC + INDI</title>
+  <style>
+    :root {
+      --bg: #070b16;
+      --panel: rgba(15, 23, 46, 0.9);
+      --panel-2: #182342;
+      --text: #eef2ff;
+      --muted: #9fb0d9;
+      --accent: #38bdf8;
+      --accent-2: #34d399;
+      --warn: #fbbf24;
+      --danger: #fb7185;
+      --border: rgba(255, 255, 255, 0.12);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      overflow: hidden;
+    }
+    #scene {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      display: block;
+    }
+    .hud-top {
+      position: fixed;
+      top: 14px;
+      left: 14px;
+      right: 14px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      justify-content: space-between;
+      align-items: center;
+      pointer-events: none;
+      z-index: 10;
+    }
+    .title-box {
+      background: var(--panel);
+      backdrop-filter: blur(10px);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px 16px;
+      pointer-events: auto;
+    }
+    .title-box h1 {
+      margin: 0;
+      font-size: 1.05rem;
+    }
+    .title-box p {
+      margin: 2px 0 0;
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+    .metrics {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      pointer-events: auto;
+    }
+    .metric {
+      background: var(--panel);
+      backdrop-filter: blur(10px);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 8px 12px;
+      min-width: 104px;
+    }
+    .metric .k {
+      font-size: 0.68rem;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+    .metric .v {
+      font-size: 1.05rem;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+    }
+    .sidebar {
+      position: fixed;
+      top: 84px;
+      left: 14px;
+      width: 292px;
+      max-height: calc(100vh - 102px);
+      overflow-y: auto;
+      background: var(--panel);
+      backdrop-filter: blur(12px);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 14px;
+      z-index: 10;
+    }
+    .sidebar h2 {
+      margin: 0 0 10px;
+      font-size: 0.82rem;
+      color: var(--accent);
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+    }
+    .group { margin-bottom: 11px; }
+    .group label {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.8rem;
+      color: var(--muted);
+      margin-bottom: 4px;
+    }
+    .group label span {
+      color: var(--text);
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+    }
+    select, input[type="range"] { width: 100%; }
+    select {
+      background: var(--panel-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 7px 8px;
+      font-size: 0.84rem;
+    }
+    .btns {
+      display: flex;
+      gap: 8px;
+      margin-top: 10px;
+    }
+    button {
+      flex: 1;
+      border: 0;
+      border-radius: 9px;
+      padding: 8px 10px;
+      font-weight: 600;
+      cursor: pointer;
+      font-size: 0.84rem;
+    }
+    .btn-primary { background: var(--accent); color: #05111e; }
+    .btn-secondary {
+      background: var(--panel-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+    .legend {
+      margin-top: 12px;
+      font-size: 0.76rem;
+      color: var(--muted);
+      display: grid;
+      gap: 4px;
+    }
+    .dot {
+      display: inline-block;
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      margin-right: 6px;
+    }
+    .hint {
+      margin-top: 10px;
+      font-size: 0.73rem;
+      color: var(--muted);
+      border-top: 1px solid var(--border);
+      padding-top: 8px;
+    }
+    .err-banner {
+      position: fixed;
+      bottom: 16px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(127, 29, 29, 0.92);
+      color: #fee2e2;
+      border: 1px solid rgba(254, 202, 202, 0.35);
+      padding: 10px 16px;
+      border-radius: 10px;
+      font-size: 0.84rem;
+      display: none;
+      z-index: 20;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="scene"></canvas>
+
+  <div class="hud-top">
+    <div class="title-box">
+      <h1>Simulador 3D de Quadricóptero — MPC + INDI</h1>
+      <p>Circuito 3D com portões, perturbação de bateria descentrada, rotor drag e câmara alternável</p>
+    </div>
+    <div class="metrics">
+      <div class="metric"><div class="k">Erro RMSE</div><div class="v" id="rmseVal">0.00 m</div></div>
+      <div class="metric"><div class="k">Erro Máx</div><div class="v" id="maxErrVal">0.00 m</div></div>
+      <div class="metric"><div class="k">Binário Pert.</div><div class="v" id="distVal">0.00 Nm</div></div>
+      <div class="metric"><div class="k">Saturação</div><div class="v" id="satVal">0%</div></div>
+    </div>
+  </div>
+
+  <aside class="sidebar">
+    <h2>Controlo &amp; Física</h2>
+
+    <div class="group">
+      <label for="controller">Arquitetura de controlo</label>
+      <select id="controller">
+        <option value="mpc_only">MPC / Flatness puro</option>
+        <option value="mpc_pid">MPC + PID de taxa (integral)</option>
+        <option value="mpc_model">MPC + Modelo melhorado (drag)</option>
+        <option value="mpc_indi" selected>MPC + INDI (~300 Hz)</option>
+        <option value="mpc_model_indi">Modelo melhorado + INDI</option>
+      </select>
+    </div>
+
+    <div class="group">
+      <label for="cameraMode">Câmara</label>
+      <select id="cameraMode">
+        <option value="chase" selected>Perseguição (3.ª pessoa)</option>
+        <option value="fpv">FPV (a bordo do drone)</option>
+        <option value="orbit">Órbita livre (arrastar/zoom)</option>
+        <option value="top">Vista superior</option>
+      </select>
+    </div>
+
+    <div class="group">
+      <label for="offset">Desvio da bateria <span id="offsetVal">0.40</span></label>
+      <input id="offset" type="range" min="0" max="1" step="0.02" value="0.40" />
+    </div>
+
+    <div class="group">
+      <label for="drag">Rotor drag <span id="dragVal">0.35</span></label>
+      <input id="drag" type="range" min="0" max="1" step="0.05" value="0.35" />
+    </div>
+
+    <div class="group">
+      <label for="noise">Ruído do giroscópio <span id="noiseVal">0.14</span></label>
+      <input id="noise" type="range" min="0" max="0.6" step="0.02" value="0.14" />
+    </div>
+
+    <div class="group">
+      <label for="speed">Velocidade da pista <span id="speedVal">1.00x</span></label>
+      <input id="speed" type="range" min="0.6" max="1.6" step="0.05" value="1.0" />
+    </div>
+
+    <div class="btns">
+      <button class="btn-primary" id="toggleBtn">Pausar</button>
+      <button class="btn-secondary" id="resetBtn">Reiniciar</button>
+    </div>
+
+    <div class="legend">
+      <div><i class="dot" style="background:#94a3b8;"></i>Trajetória de referência</div>
+      <div><i class="dot" style="background:#38bdf8;"></i>Rasto real (3D)</div>
+      <div><i class="dot" style="background:#34d399;"></i>Quadricóptero + rotores</div>
+      <div><i class="dot" style="background:#fbbf24;"></i>Portões de corrida</div>
+    </div>
+
+    <div class="hint">
+      No modo <strong>Órbita livre</strong>: arraste com o botão esquerdo para rodar e use a roda do rato para zoom.
+    </div>
+  </aside>
+
+  <div class="err-banner" id="errBanner"></div>
+
+  <script type="module">
+    import * as THREE from 'https://unpkg.com/three@0.169.0/build/three.module.js';
+
+    const canvas = document.getElementById('scene');
+    const errBanner = document.getElementById('errBanner');
+
+    const el = {
+      controller: document.getElementById('controller'),
+      cameraMode: document.getElementById('cameraMode'),
+      offset: document.getElementById('offset'),
+      drag: document.getElementById('drag'),
+      noise: document.getElementById('noise'),
+      speed: document.getElementById('speed'),
+      offsetVal: document.getElementById('offsetVal'),
+      dragVal: document.getElementById('dragVal'),
+      noiseVal: document.getElementById('noiseVal'),
+      speedVal: document.getElementById('speedVal'),
+      toggleBtn: document.getElementById('toggleBtn'),
+      resetBtn: document.getElementById('resetBtn'),
+      rmseVal: document.getElementById('rmseVal'),
+      maxErrVal: document.getElementById('maxErrVal'),
+      distVal: document.getElementById('distVal'),
+      satVal: document.getElementById('satVal'),
+    };
+
+    function syncLabels() {
+      el.offsetVal.textContent = Number(el.offset.value).toFixed(2);
+      el.dragVal.textContent = Number(el.drag.value).toFixed(2);
+      el.noiseVal.textContent = Number(el.noise.value).toFixed(2);
+      el.speedVal.textContent = Number(el.speed.value).toFixed(2) + 'x';
+    }
+
+    // Cena Three.js
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.shadowMap.enabled = true;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x070b16);
+    scene.fog = new THREE.FogExp2(0x070b16, 0.022);
+
+    const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 200);
+
+    // Iluminação
+    scene.add(new THREE.AmbientLight(0x9bb4e8, 0.75));
+    const dirLight = new THREE.DirectionalLight(0xffffff, 1.5);
+    dirLight.position.set(12, 22, 14);
+    dirLight.castShadow = true;
+    scene.add(dirLight);
+
+    // Chão e grelha
+    const grid = new THREE.GridHelper(60, 60, 0x254073, 0x111d38);
+    scene.add(grid);
+
+    // Curva 3D de referência (circuito com elevação e curvas apertadas)
+    function refCurve3D(s) {
+      const x = 11 * Math.sin(s);
+      const z = 7.2 * Math.sin(2 * s) * 0.85;
+      const y = 3.2 + 1.45 * Math.sin(s * 2 + 0.4) + 0.65 * Math.cos(s);
+      return new THREE.Vector3(x, y, z);
+    }
+
+    const refPoints = [];
+    for (let i = 0; i <= 260; i++) {
+      refPoints.push(refCurve3D((i / 260) * Math.PI * 2));
+    }
+    const refGeo = new THREE.BufferGeometry().setFromPoints(refPoints);
+    const refLine = new THREE.LineLoop(
+      refGeo,
+      new THREE.LineBasicMaterial({ color: 0x94a3b8 })
+    );
+    scene.add(refLine);
+
+    // Portões de corrida ao longo do circuito
+    const gateAngles = [0, 0.9, 1.85, 2.8, 3.75, 4.7, 5.55];
+    gateAngles.forEach((s) => {
+      const p = refCurve3D(s);
+      const pNext = refCurve3D(s + 0.05);
+      const tangent = pNext.clone().sub(p).normalize();
+
+      const gate = new THREE.Group();
+      gate.position.copy(p);
+      gate.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), tangent);
+
+      const ringGeo = new THREE.TorusGeometry(1.75, 0.09, 12, 36);
+      const ringMat = new THREE.MeshStandardMaterial({
+        color: 0xfbbf24,
+        emissive: 0x5c3b00,
+        roughness: 0.35,
+      });
+      const ring = new THREE.Mesh(ringGeo, ringMat);
+      gate.add(ring);
+      scene.add(gate);
+    });
+
+    // Quadricóptero 3D
+    const drone = new THREE.Group();
+    const body = new THREE.Mesh(
+      new THREE.BoxGeometry(0.65, 0.24, 0.65),
+      new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.5, roughness: 0.3 })
+    );
+    drone.add(body);
+
+    const armMat = new THREE.MeshStandardMaterial({ color: 0x34d399, roughness: 0.4 });
+    const arm1 = new THREE.Mesh(new THREE.BoxGeometry(1.85, 0.08, 0.14), armMat);
+    arm1.rotation.y = Math.PI / 4;
+    const arm2 = new THREE.Mesh(new THREE.BoxGeometry(1.85, 0.08, 0.14), armMat);
+    arm2.rotation.y = -Math.PI / 4;
+    drone.add(arm1, arm2);
+
+    // Bateria (visualmente deslocada conforme slider)
+    const batteryMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(0.45, 0.22, 0.32),
+      new THREE.MeshStandardMaterial({ color: 0xfb7185, roughness: 0.4 })
+    );
+    drone.add(batteryMesh);
+
+    const rotors = [];
+    const rotorOffsets = [
+      [0.65, 0.14, 0.65],
+      [-0.65, 0.14, 0.65],
+      [0.65, 0.14, -0.65],
+      [-0.65, 0.14, -0.65],
+    ];
+    rotorOffsets.forEach(([rx, ry, rz]) => {
+      const disc = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.36, 0.36, 0.03, 18),
+        new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.55 })
+      );
+      disc.position.set(rx, ry, rz);
+      drone.add(disc);
+      rotors.push(disc);
+    });
+    scene.add(drone);
+
+    // Rasto real 3D
+    const maxTrail = 420;
+    const trailPositions = new Float32Array(maxTrail * 3);
+    const trailGeo = new THREE.BufferGeometry();
+    trailGeo.setAttribute('position', new THREE.BufferAttribute(trailPositions, 3));
+    const trailLine = new THREE.Line(
+      trailGeo,
+      new THREE.LineBasicMaterial({ color: 0x38bdf8 })
+    );
+    trailLine.frustumCulled = false;
+    scene.add(trailLine);
+
+    // Órbita livre com rato
+    let orbitYaw = 0.7;
+    let orbitPitch = 0.55;
+    let orbitDist = 26;
+    let isDragging = false;
+    let lastMouse = { x: 0, y: 0 };
+
+    canvas.addEventListener('pointerdown', (e) => {
+      isDragging = true;
+      lastMouse = { x: e.clientX, y: e.clientY };
+    });
+    window.addEventListener('pointerup', () => (isDragging = false));
+    window.addEventListener('pointermove', (e) => {
+      if (!isDragging || el.cameraMode.value !== 'orbit') return;
+      const dx = e.clientX - lastMouse.x;
+      const dy = e.clientY - lastMouse.y;
+      lastMouse = { x: e.clientX, y: e.clientY };
+      orbitYaw -= dx * 0.008;
+      orbitPitch = Math.max(0.12, Math.min(1.42, orbitPitch + dy * 0.008));
+    });
+    canvas.addEventListener('wheel', (e) => {
+      if (el.cameraMode.value !== 'orbit') return;
+      orbitDist = Math.max(6, Math.min(60, orbitDist + e.deltaY * 0.02));
+    }, { passive: true });
+
+    // Estado da simulação
+    let running = true;
+    let state, trail, stats;
+
+    function resetSim() {
+      const p0 = refCurve3D(0);
+      state = {
+        t: 0,
+        s: 0,
+        pos: p0.clone(),
+        vel: new THREE.Vector3(),
+        yaw: 0.6,
+        yawRate: 0,
+        pitchVis: 0,
+        rollVis: 0,
+        integral: 0,
+        indiComp: 0,
+        prevGyroRate: 0,
+        prevCmdRate: 0,
+        lastDist: 0,
+        lastSat: 0,
+      };
+      trail = [];
+      stats = { sqErrSum: 0, count: 0, maxErr: 0 };
+    }
+
+    el.resetBtn.addEventListener('click', resetSim);
+    el.controller.addEventListener('change', resetSim);
+    el.toggleBtn.addEventListener('click', () => {
+      running = !running;
+      el.toggleBtn.textContent = running ? 'Pausar' : 'Retomar';
+    });
+    [el.offset, el.drag, el.noise, el.speed].forEach((i) => i.addEventListener('input', syncLabels));
+
+    function stepPhysics() {
+      const dt = 1 / 120;
+      const subSteps = 4;
+      const ctrl = el.controller.value;
+      const offset = Number(el.offset.value);
+      const dragGain = Number(el.drag.value);
+      const noiseGain = Number(el.noise.value);
+      const speedMult = Number(el.speed.value);
+
+      for (let k = 0; k < subSteps; k++) {
+        state.t += dt;
+        const ds = (0.58 * speedMult) / (1 + 0.35 * Math.abs(Math.cos(2 * state.s)));
+        state.s = (state.s + ds * dt) % (Math.PI * 2);
+
+        const refNow = refCurve3D(state.s);
+        const refNext = refCurve3D((state.s + 0.25) % (Math.PI * 2));
+        const deltaRef = refNext.clone().sub(refNow);
+        const desiredYaw = Math.atan2(deltaRef.x, deltaRef.z);
+
+        const errVec = refNow.clone().sub(state.pos);
+        const err = errVec.length();
+
+        const kp = 5.2;
+        const kd = 3.0;
+        const accelCmd = errVec.multiplyScalar(kp)
+          .addScaledVector(state.vel, -kd)
+          .addScaledVector(deltaRef, 6.2 * speedMult);
+
+        const dragFactor = (ctrl === 'mpc_model' || ctrl === 'mpc_model_indi') ? dragGain * 0.22 : dragGain;
+        const accelDrag = state.vel.clone().multiplyScalar(-dragFactor * 1.35);
+
+        const thrustMag = accelCmd.length() + 9.8;
+        const distTorque = offset * 2.2 * (0.45 + 0.12 * thrustMag) * Math.sin(state.t * 1.35 + 0.5);
+        state.lastDist = distTorque;
+
+        const yawErr = Math.atan2(Math.sin(desiredYaw - state.yaw), Math.cos(desiredYaw - state.yaw));
+        const rateCmd = 3.8 * yawErr;
+
+        const gyroNoise = (Math.random() - 0.5) * 2 * noiseGain * 2.2;
+        const gyroRate = state.yawRate + gyroNoise;
+        const gyroAccel = (gyroRate - state.prevGyroRate) / dt;
+        state.prevGyroRate = gyroRate;
+
+        let torqueCmd = 4.8 * (rateCmd - gyroRate);
+        if (ctrl === 'mpc_pid') {
+          state.integral = Math.max(-2.6, Math.min(2.6, state.integral + (rateCmd - gyroRate) * dt * 2.4));
+          torqueCmd += state.integral;
+        } else if (ctrl === 'mpc_indi' || ctrl === 'mpc_model_indi') {
+          const alpha = 0.15;
+          const estDist = (gyroAccel - state.prevCmdRate) * 0.22;
+          state.indiComp = (1 - alpha) * state.indiComp + alpha * estDist;
+          torqueCmd += -state.indiComp * 1.7;
+        }
+
+        const maxTorque = 6.8;
+        const satRatio = Math.min(1, Math.abs(torqueCmd) / maxTorque);
+        state.lastSat = Math.max(state.lastSat * 0.96, satRatio * 100);
+        const appliedTorque = Math.max(-maxTorque, Math.min(maxTorque, torqueCmd));
+        state.prevCmdRate = appliedTorque;
+
+        state.vel.addScaledVector(accelCmd.add(accelDrag), dt);
+        state.pos.addScaledVector(state.vel, dt);
+        state.pos.y = Math.max(0.45, state.pos.y);
+
+        state.yawRate += (appliedTorque + distTorque - 0.65 * state.yawRate) * dt;
+        state.yaw = Math.atan2(Math.sin(state.yaw + state.yawRate * dt), Math.cos(state.yaw + state.yawRate * dt));
+
+        // Inclinação visual proporcional à aceleração
+        const targetPitch = Math.max(-0.45, Math.min(0.45, -state.vel.length() * 0.025));
+        const targetRoll = Math.max(-0.5, Math.min(0.5, -state.yawRate * 0.12));
+        state.pitchVis += (targetPitch - state.pitchVis) * 0.12;
+        state.rollVis += (targetRoll - state.rollVis) * 0.12;
+
+        stats.sqErrSum += err * err;
+        stats.count += 1;
+        stats.maxErr = Math.max(stats.maxErr, err);
+
+        if (k === subSteps - 1) {
+          trail.push(state.pos.clone());
+          if (trail.length > maxTrail) trail.shift();
+        }
+      }
+    }
+
+    function updateVisuals() {
+      drone.position.copy(state.pos);
+      drone.rotation.set(state.pitchVis, state.yaw, state.rollVis);
+      batteryMesh.position.set(Number(el.offset.value) * 0.45, -0.18, 0);
+
+      rotors.forEach((r, idx) => {
+        r.rotation.y += (idx % 2 === 0 ? 1 : -1) * 0.65;
+      });
+
+      const posAttr = trailGeo.getAttribute('position');
+      for (let i = 0; i < maxTrail; i++) {
+        const pt = trail[Math.min(i, Math.max(0, trail.length - 1))] || state.pos;
+        posAttr.setXYZ(i, pt.x, pt.y, pt.z);
+      }
+      posAttr.needsUpdate = true;
+      trailGeo.setDrawRange(0, trail.length);
+
+      // Câmaras
+      const mode = el.cameraMode.value;
+      if (mode === 'chase') {
+        const back = new THREE.Vector3(-Math.sin(state.yaw) * 6.5, 3.2, -Math.cos(state.yaw) * 6.5);
+        const desiredCam = state.pos.clone().add(back);
+        camera.position.lerp(desiredCam, 0.09);
+        camera.lookAt(state.pos.clone().add(new THREE.Vector3(0, 0.5, 0)));
+      } else if (mode === 'fpv') {
+        const fwd = new THREE.Vector3(Math.sin(state.yaw) * 0.55, 0.25, Math.cos(state.yaw) * 0.55);
+        camera.position.copy(state.pos).add(fwd);
+        const look = state.pos.clone().add(new THREE.Vector3(Math.sin(state.yaw) * 8, 0.1, Math.cos(state.yaw) * 8));
+        camera.lookAt(look);
+      } else if (mode === 'top') {
+        camera.position.lerp(new THREE.Vector3(0, 29, 0.01), 0.08);
+        camera.lookAt(0, 0, 0);
+      } else {
+        const x = orbitDist * Math.sin(orbitYaw) * Math.cos(orbitPitch);
+        const y = orbitDist * Math.sin(orbitPitch);
+        const z = orbitDist * Math.cos(orbitYaw) * Math.cos(orbitPitch);
+        camera.position.set(x, y, z);
+        camera.lookAt(0, 2.5, 0);
+      }
+
+      const rmse = Math.sqrt(stats.sqErrSum / Math.max(1, stats.count));
+      el.rmseVal.textContent = rmse.toFixed(2) + ' m';
+      el.maxErrVal.textContent = stats.maxErr.toFixed(2) + ' m';
+      el.distVal.textContent = state.lastDist.toFixed(2) + ' Nm';
+      el.satVal.textContent = Math.round(state.lastSat) + '%';
+    }
+
+    function animate() {
+      try {
+        if (running) stepPhysics();
+        updateVisuals();
+        renderer.render(scene, camera);
+      } catch (err) {
+        errBanner.style.display = 'block';
+        errBanner.textContent = 'Erro ao renderizar 3D: ' + err.message;
+      }
+      requestAnimationFrame(animate);
+    }
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    syncLabels();
+    resetSim();
+    animate();
+  </script>
+</body>
+</html>

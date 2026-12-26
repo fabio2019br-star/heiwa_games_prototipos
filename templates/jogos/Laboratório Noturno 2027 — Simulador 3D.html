@@ -1,0 +1,1258 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>2027 Late Nights Lab 3D — Simulador Científico</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <style>
+    :root {
+      --bg-0: #060508;
+      --bg-1: #0d0910;
+      --bg-2: #171019;
+      --ink-0: #f4ece6;
+      --ink-1: #c7b6ab;
+      --ink-2: #8c786e;
+      --amber: #ff9d3b;
+      --crimson: #ff4838;
+      --cyan: #67d4e6;
+      --line: rgba(255, 157, 59, 0.18);
+      --line-strong: rgba(255, 72, 56, 0.45);
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+      --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background:
+        radial-gradient(circle at 18% 12%, rgba(255, 72, 56, 0.12), transparent 44%),
+        radial-gradient(circle at 85% 88%, rgba(255, 157, 59, 0.10), transparent 46%),
+        var(--bg-0);
+      color: var(--ink-0);
+      font-family: var(--sans);
+    }
+
+    .scene-shell {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+    }
+
+    #three-host {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      cursor: grab;
+      touch-action: none;
+    }
+    #three-host.dragging { cursor: grabbing; }
+
+    /* Subtle night-study vignette & grid tint */
+    .vignette {
+      pointer-events: none;
+      position: absolute;
+      inset: 0;
+      background:
+        radial-gradient(circle at center, transparent 58%, rgba(4, 3, 6, 0.72) 100%),
+        linear-gradient(180deg, rgba(6, 5, 8, 0.55) 0%, transparent 18%, transparent 80%, rgba(6, 5, 8, 0.75) 100%);
+      z-index: 1;
+    }
+
+    /* Offline fallback banner (non-blocking) */
+    #offline-notice {
+      display: none;
+      position: absolute;
+      top: 64px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 30;
+      padding: 8px 14px;
+      border-radius: 999px;
+      background: rgba(28, 12, 14, 0.92);
+      border: 1px solid var(--line-strong);
+      color: #ffd6ce;
+      font-family: var(--mono);
+      font-size: 0.74rem;
+      backdrop-filter: blur(8px);
+      white-space: nowrap;
+    }
+
+    /* Top compact overlay bar */
+    .top-hud {
+      position: absolute;
+      top: 10px;
+      left: 10px;
+      right: 10px;
+      z-index: 10;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      pointer-events: none;
+    }
+
+    .hud-group {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      pointer-events: auto;
+    }
+
+    .glass-panel {
+      background: rgba(11, 8, 14, 0.78);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      backdrop-filter: blur(10px);
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+    }
+
+    .brand-pill {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 12px;
+      font-family: var(--mono);
+      font-size: 0.78rem;
+    }
+
+    .pulse-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--crimson);
+      box-shadow: 0 0 12px var(--crimson);
+      flex: 0 0 auto;
+    }
+
+    .brand-sub {
+      color: var(--amber);
+      font-size: 0.7rem;
+      opacity: 0.9;
+    }
+
+    .btn {
+      font-family: var(--mono);
+      font-size: 0.73rem;
+      padding: 7px 10px;
+      border-radius: 9px;
+      border: 1px solid var(--line);
+      background: rgba(23, 16, 25, 0.85);
+      color: var(--ink-0);
+      cursor: pointer;
+      transition: border-color 0.14s, background 0.14s, color 0.14s;
+    }
+
+    .btn:hover {
+      border-color: var(--amber);
+      background: rgba(255, 157, 59, 0.14);
+    }
+
+    .btn[aria-selected="true"], .btn.active {
+      border-color: var(--crimson);
+      background: rgba(255, 72, 56, 0.22);
+      color: #ffe2dc;
+    }
+
+    /* Collapsible inspector rail */
+    .inspector {
+      position: absolute;
+      top: 58px;
+      right: 10px;
+      width: 288px;
+      max-height: calc(100vh - 142px);
+      overflow-y: auto;
+      z-index: 10;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .inspector.collapsed .inspector-body { display: none; }
+
+    .inspector-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-family: var(--mono);
+      font-size: 0.73rem;
+      color: var(--amber);
+    }
+
+    .inspector-body {
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+
+    .formula-box {
+      font-family: var(--mono);
+      font-size: 0.69rem;
+      line-height: 1.45;
+      color: var(--ink-1);
+      padding: 8px;
+      border-radius: 8px;
+      background: rgba(5, 4, 8, 0.75);
+      border: 1px solid rgba(255, 255, 255, 0.06);
+      white-space: pre-wrap;
+    }
+
+    .preset-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+    }
+
+    .slider-item {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+
+    .slider-meta {
+      display: flex;
+      justify-content: space-between;
+      font-family: var(--mono);
+      font-size: 0.71rem;
+      color: var(--ink-1);
+    }
+    .slider-meta span:last-child { color: var(--amber); }
+
+    input[type="range"] {
+      width: 100%;
+      accent-color: var(--crimson);
+      cursor: pointer;
+    }
+
+    .desc-text {
+      margin: 0;
+      font-size: 0.74rem;
+      line-height: 1.4;
+      color: var(--ink-2);
+    }
+
+    /* Bottom compact HUD strip */
+    .bottom-hud {
+      position: absolute;
+      left: 10px;
+      right: 10px;
+      bottom: 10px;
+      z-index: 10;
+      padding: 8px 12px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .hud-metrics {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 12px;
+      font-family: var(--mono);
+      font-size: 0.73rem;
+      color: var(--ink-1);
+    }
+    .hud-metrics strong { color: var(--amber); }
+
+    .spark-wrap {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-family: var(--mono);
+      font-size: 0.7rem;
+      color: var(--ink-2);
+    }
+
+    #spark-canvas {
+      width: 148px;
+      height: 32px;
+      border-radius: 6px;
+      border: 1px solid var(--line);
+      background: rgba(5, 4, 8, 0.8);
+      display: block;
+    }
+
+    /* Mobile & landscape adaptations */
+    @media (max-width: 760px) {
+      .brand-sub { display: none; }
+      .inspector {
+        top: auto;
+        bottom: 66px;
+        right: 10px;
+        left: 10px;
+        width: auto;
+        max-height: 36vh;
+      }
+      #spark-canvas { width: 106px; height: 28px; }
+    }
+
+    @media (max-height: 500px) and (orientation: landscape) {
+      .top-hud { top: 6px; left: 8px; right: 8px; }
+      .bottom-hud { bottom: 6px; left: 8px; right: 8px; padding: 5px 10px; }
+      .inspector {
+        top: 48px;
+        bottom: 52px;
+        right: 8px;
+        left: auto;
+        width: 248px;
+        max-height: none;
+        padding: 8px;
+      }
+      .brand-sub, #spark-canvas { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="scene-shell">
+    <div id="three-host" aria-label="Cena 3D interativa"></div>
+    <div class="vignette"></div>
+    <div id="offline-notice">Three.js CDN indisponível — modo de contingência 2D ativo</div>
+
+    <!-- Top HUD -->
+    <header class="top-hud">
+      <div class="hud-group glass-panel brand-pill">
+        <span class="pulse-dot" aria-hidden="true"></span>
+        <span id="ui-brand">2027 Lab 3D</span>
+        <span class="brand-sub">“late nights finally pay off”</span>
+      </div>
+
+      <div class="hud-group glass-panel" style="padding:4px;" role="tablist" aria-label="Modos 3D">
+        <button class="btn" role="tab" id="mode-1" data-mode="gs" aria-selected="true">1 · Gray-Scott 3D</button>
+        <button class="btn" role="tab" id="mode-2" data-mode="sv" aria-selected="false">2 · NUTS 3D</button>
+        <button class="btn" role="tab" id="mode-3" data-mode="wave" aria-selected="false">3 · d'Alembert 3D</button>
+      </div>
+
+      <div class="hud-group">
+        <button class="btn glass-panel" id="btn-lang" type="button">PT-PT</button>
+        <button class="btn glass-panel" id="btn-inspector" type="button" aria-expanded="true">Inspector</button>
+      </div>
+    </header>
+
+    <!-- Collapsible Inspector -->
+    <aside class="glass-panel inspector" id="inspector">
+      <div class="inspector-head">
+        <span id="ui-insp-title">Parâmetros 3D</span>
+        <span id="ui-fps">-- FPS</span>
+      </div>
+      <div class="inspector-body">
+        <div class="formula-box" id="formula-box"></div>
+        <div class="preset-row" id="preset-row"></div>
+        <div id="sliders-host"></div>
+        <p class="desc-text" id="mode-desc"></p>
+      </div>
+    </aside>
+
+    <!-- Bottom Compact HUD Strip -->
+    <footer class="glass-panel bottom-hud">
+      <div class="hud-metrics">
+        <span><span id="ui-cd-label">2027</span>: <strong id="cd-val">--d --h</strong></span>
+        <span><span id="ui-payoff-label">Payoff</span>: <strong id="payoff-val">1.00x</strong></span>
+        <span id="ui-hint" style="color:var(--ink-2)">Arraste: órbita · Clique: impulso</span>
+      </div>
+
+      <div class="spark-wrap">
+        <canvas id="spark-canvas" width="148" height="32"></canvas>
+        <button class="btn" id="btn-synth" type="button" aria-pressed="false">Synth: OFF</button>
+        <button class="btn" id="btn-cam" type="button">Reset Cam</button>
+        <button class="btn" id="btn-pause" type="button">Space · Pause</button>
+      </div>
+    </footer>
+  </div>
+
+  <script>
+    (() => {
+      'use strict';
+
+      const COPY = {
+        'pt-PT': {
+          brand: '2027 Lab 3D',
+          inspTitle: 'Parâmetros 3D',
+          cdLabel: 'Até 2027',
+          payoffLabel: 'Retorno',
+          hint: 'Arrastar: órbita · Clique: impulso · 1/2/3/Space',
+          synthOff: 'Synth: DESL',
+          synthOn: 'Synth: LIG',
+          resetCam: 'Repor Câm.',
+          pause: 'Space · Pausa',
+          resume: 'Space · Retomar',
+          inspectorHide: 'Ocultar',
+          inspectorShow: 'Inspector',
+          feed: 'Alimentação (f)',
+          kill: 'Decaimento (k)',
+          phi: 'Persistência (φ)',
+          sigma: 'Volatilidade (σ)',
+          speed: 'Velocidade (c)',
+          damping: 'Amortecimento (γ)',
+          presets: {
+            mitosis: 'Mitose',
+            coral: 'Coral',
+            maze: 'Labirinto',
+            calm: 'Calmo',
+            clustered: 'Clusters',
+            turbulent: 'Turbulento',
+            packet: 'Pacote',
+            standing: 'Estacionária',
+            dual: 'Duplo Pulso'
+          },
+          desc: {
+            gs: 'Malha 3D de reação-difusão Gray-Scott com núcleo instanciado. Clique na superfície para injetar reagente V.',
+            sv: 'Faixas de credibilidade 3D (95% e 50% CI), tubo da mediana a posteriori e curva de volatilidade verdadeira.',
+            wave: 'Superfície 3D da equação de d\'Alembert sobre grelha carmesim com reflexão nas fronteiras.'
+          }
+        },
+        'pt-BR': {
+          brand: '2027 Lab 3D',
+          inspTitle: 'Parâmetros 3D',
+          cdLabel: 'Até 2027',
+          payoffLabel: 'Payoff',
+          hint: 'Arrastar: órbita · Clique: impulso · 1/2/3/Space',
+          synthOff: 'Synth: OFF',
+          synthOn: 'Synth: ON',
+          resetCam: 'Reset Cam',
+          pause: 'Space · Pause',
+          resume: 'Space · Retomar',
+          inspectorHide: 'Ocultar',
+          inspectorShow: 'Inspector',
+          feed: 'Feed (f)',
+          kill: 'Kill (k)',
+          phi: 'Persistência (φ)',
+          sigma: 'Volatilidade (σ)',
+          speed: 'Velocidade (c)',
+          damping: 'Amortecimento (γ)',
+          presets: {
+            mitosis: 'Mitose',
+            coral: 'Coral',
+            maze: 'Labirinto',
+            calm: 'Calmo',
+            clustered: 'Clusters',
+            turbulent: 'Turbulento',
+            packet: 'Pacote',
+            standing: 'Estacionária',
+            dual: 'Duplo Pulso'
+          },
+          desc: {
+            gs: 'Malha 3D de reação-difusão Gray-Scott com núcleo instanciado. Clique na superfície para injetar reagente V.',
+            sv: 'Faixas de credibilidade 3D (95% e 50% CI), tubo da mediana a posteriori e curva de volatilidade verdadeira.',
+            wave: 'Superfície 3D da equação de d\'Alembert sobre grade carmesim com reflexão nas fronteiras.'
+          }
+        }
+      };
+
+      const state = {
+        lang: 'pt-PT',
+        mode: 'gs',
+        paused: false,
+        synth: false,
+        inspectorOpen: true,
+        // Gray-Scott 3D heightfield
+        gs: {
+          w: 64,
+          h: 64,
+          feed: 0.055,
+          kill: 0.062,
+          u: null,
+          v: null,
+          uNext: null,
+          vNext: null
+        },
+        // NUTS Posterior 3D
+        sv: {
+          T: 64,
+          phi: 0.92,
+          sigma: 0.28,
+          seed: 2027,
+          truth: [],
+          median: [],
+          ci50Lo: [],
+          ci50Hi: [],
+          ci95Lo: [],
+          ci95Hi: []
+        },
+        // d'Alembert Wave 3D
+        wave: {
+          w: 64,
+          h: 64,
+          c: 1.25,
+          damping: 0.004,
+          u: null,
+          uPrev: null,
+          uNext: null
+        }
+      };
+
+      // =========================================================================
+      // Web Audio API Ambient Synth
+      // =========================================================================
+      let audioCtx = null;
+      let masterGain = null;
+      let oscA = null;
+      let oscB = null;
+
+      function toggleSynth() {
+        state.synth = !state.synth;
+        const btn = document.getElementById('btn-synth');
+        btn.setAttribute('aria-pressed', String(state.synth));
+        btn.classList.toggle('active', state.synth);
+        btn.textContent = state.synth ? COPY[state.lang].synthOn : COPY[state.lang].synthOff;
+
+        try {
+          if (!audioCtx) {
+            const AC = window.AudioContext || window.webkitAudioContext;
+            if (!AC) return;
+            audioCtx = new AC();
+            masterGain = audioCtx.createGain();
+            masterGain.gain.value = 0.0001;
+            const filter = audioCtx.createBiquadFilter();
+            filter.type = 'lowpass';
+            filter.frequency.value = 420;
+
+            oscA = audioCtx.createOscillator();
+            oscA.type = 'sine';
+            oscA.frequency.value = 73.42; // D2
+
+            oscB = audioCtx.createOscillator();
+            oscB.type = 'triangle';
+            oscB.frequency.value = 110.0; // A2
+
+            oscA.connect(filter);
+            oscB.connect(filter);
+            filter.connect(masterGain);
+            masterGain.connect(audioCtx.destination);
+            oscA.start();
+            oscB.start();
+          }
+          if (audioCtx.state === 'suspended') audioCtx.resume();
+          const now = audioCtx.currentTime;
+          masterGain.gain.cancelScheduledValues(now);
+          masterGain.gain.setTargetAtTime(state.synth ? 0.045 : 0.0001, now, 0.25);
+        } catch (_) {}
+      }
+
+      function triggerImpulseTone(freq = 280) {
+        if (!state.synth || !audioCtx) return;
+        try {
+          const osc = audioCtx.createOscillator();
+          const g = audioCtx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+          osc.frequency.exponentialRampToValueAtTime(freq * 0.5, audioCtx.currentTime + 0.14);
+          g.gain.setValueAtTime(0.03, audioCtx.currentTime);
+          g.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + 0.15);
+          osc.connect(g);
+          g.connect(audioCtx.destination);
+          osc.start();
+          osc.stop(audioCtx.currentTime + 0.16);
+        } catch (_) {}
+      }
+
+      // =========================================================================
+      // Deterministic PRNG & Math Helpers
+      // =========================================================================
+      function mulberry32(seed) {
+        let t = seed >>> 0;
+        return () => {
+          t += 0x6d2b79f5;
+          let r = Math.imul(t ^ (t >>> 15), 1 | t);
+          r ^= r + Math.imul(r ^ (r >>> 7), 61 | r);
+          return ((r ^ (r >>> 14)) >>> 0) / 4294967296;
+        };
+      }
+
+      function randn(rng) {
+        const u = Math.max(1e-7, rng());
+        const v = rng();
+        return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+      }
+
+      // =========================================================================
+      // Simulation Kernels
+      // =========================================================================
+      function initGS(preset = 'maze') {
+        const gs = state.gs;
+        const n = gs.w * gs.h;
+        gs.u = new Float32Array(n).fill(1);
+        gs.v = new Float32Array(n).fill(0);
+        gs.uNext = new Float32Array(n);
+        gs.vNext = new Float32Array(n);
+
+        const rng = mulberry32(preset === 'mitosis' ? 11 : preset === 'coral' ? 29 : 77);
+        const count = preset === 'mitosis' ? 2 : preset === 'coral' ? 7 : 4;
+        for (let i = 0; i < count; i++) {
+          const cx = Math.floor((0.25 + rng() * 0.5) * gs.w);
+          const cy = Math.floor((0.25 + rng() * 0.5) * gs.h);
+          injectGS(cx, cy, preset === 'coral' ? 3 : 5);
+        }
+      }
+
+      function injectGS(cx, cy, radius = 4) {
+        const gs = state.gs;
+        for (let dy = -radius; dy <= radius; dy++) {
+          for (let dx = -radius; dx <= radius; dx++) {
+            if (dx * dx + dy * dy > radius * radius) continue;
+            const x = (cx + dx + gs.w) % gs.w;
+            const y = (cy + dy + gs.h) % gs.h;
+            const idx = y * gs.w + x;
+            gs.v[idx] = 1;
+            gs.u[idx] = 0.25;
+          }
+        }
+      }
+
+      function stepGS() {
+        const gs = state.gs;
+        const { w, h, feed, kill, u, v, uNext, vNext } = gs;
+        const Du = 0.18;
+        const Dv = 0.082;
+        for (let y = 0; y < h; y++) {
+          const ym = (y - 1 + h) % h;
+          const yp = (y + 1) % h;
+          for (let x = 0; x < w; x++) {
+            const xm = (x - 1 + w) % w;
+            const xp = (x + 1) % w;
+            const i = y * w + x;
+            const uVal = u[i];
+            const vVal = v[i];
+            const lapU = u[y * w + xm] + u[y * w + xp] + u[ym * w + x] + u[yp * w + x] - 4 * uVal;
+            const lapV = v[y * w + xm] + v[y * w + xp] + v[ym * w + x] + v[yp * w + x] - 4 * vVal;
+            const uvv = uVal * vVal * vVal;
+            uNext[i] = Math.max(0, Math.min(1, uVal + Du * lapU - uvv + feed * (1 - uVal)));
+            vNext[i] = Math.max(0, Math.min(1, vVal + Dv * lapV + uvv - (kill + feed) * vVal));
+          }
+        }
+        gs.u = uNext; gs.v = vNext; gs.uNext = u; gs.vNext = v;
+      }
+
+      function computeSV(mode = 'clustered') {
+        const sv = state.sv;
+        const rng = mulberry32(sv.seed);
+        const T = sv.T;
+        sv.truth = []; sv.median = [];
+        sv.ci50Lo = []; sv.ci50Hi = [];
+        sv.ci95Lo = []; sv.ci95Hi = [];
+
+        let h = mode === 'calm' ? -0.35 : mode === 'turbulent' ? 0.45 : 0.0;
+        for (let t = 0; t < T; t++) {
+          const shock = randn(rng) * sv.sigma * (mode === 'clustered' ? 1.25 : 1.0);
+          h = sv.phi * h + shock;
+          const draws = [];
+          for (let s = 0; s < 48; s++) {
+            draws.push(h * 0.9 + randn(rng) * sv.sigma * 0.55);
+          }
+          draws.sort((a, b) => a - b);
+          sv.truth.push(h);
+          sv.median.push(draws[24]);
+          sv.ci50Lo.push(draws[12]);
+          sv.ci50Hi.push(draws[36]);
+          sv.ci95Lo.push(draws[1]);
+          sv.ci95Hi.push(draws[46]);
+        }
+      }
+
+      function initWave(mode = 'packet') {
+        const wv = state.wave;
+        const n = wv.w * wv.h;
+        wv.u = new Float32Array(n);
+        wv.uPrev = new Float32Array(n);
+        wv.uNext = new Float32Array(n);
+
+        if (mode === 'standing') {
+          for (let y = 0; y < wv.h; y++) {
+            for (let x = 0; x < wv.w; x++) {
+              const nx = x / (wv.w - 1);
+              const ny = y / (wv.h - 1);
+              const val = Math.sin(Math.PI * 2 * nx) * Math.sin(Math.PI * 2 * ny) * 1.4;
+              wv.u[y * wv.w + x] = val;
+              wv.uPrev[y * wv.w + x] = val;
+            }
+          }
+        } else if (mode === 'dual') {
+          injectWave(Math.floor(wv.w * 0.3), Math.floor(wv.h * 0.5), 2.2);
+          injectWave(Math.floor(wv.w * 0.7), Math.floor(wv.h * 0.5), -2.2);
+        } else {
+          injectWave(Math.floor(wv.w * 0.5), Math.floor(wv.h * 0.5), 2.6);
+        }
+      }
+
+      function injectWave(cx, cy, amp = 2.0) {
+        const wv = state.wave;
+        const rad = 5;
+        for (let dy = -rad; dy <= rad; dy++) {
+          for (let dx = -rad; dx <= rad; dx++) {
+            const x = cx + dx;
+            const y = cy + dy;
+            if (x > 0 && x < wv.w - 1 && y > 0 && y < wv.h - 1) {
+              const env = Math.exp(-(dx * dx + dy * dy) / 10);
+              wv.u[y * wv.w + x] += amp * env;
+            }
+          }
+        }
+      }
+
+      function stepWave() {
+        const wv = state.wave;
+        const { w, h, c, damping, u, uPrev, uNext } = wv;
+        const r2 = Math.min(0.24, (c * 0.22) ** 2);
+        for (let y = 1; y < h - 1; y++) {
+          for (let x = 1; x < w - 1; x++) {
+            const i = y * w + x;
+            const lap = u[i - 1] + u[i + 1] + u[i - w] + u[i + w] - 4 * u[i];
+            uNext[i] = (2 * u[i] - (1 - damping) * uPrev[i] + r2 * lap) / (1 + damping * 0.25);
+          }
+        }
+        wv.uPrev = u; wv.u = uNext; wv.uNext = uPrev;
+      }
+
+      // =========================================================================
+      // Three.js Scene Setup (with offline fallback)
+      // =========================================================================
+      const host = document.getElementById('three-host');
+      const hasThree = typeof window.THREE !== 'undefined';
+      let renderer, scene, camera;
+      let gsGroup, gsPlane, gsInstanced;
+      let svGroup;
+      let waveGroup, wavePlane;
+
+      const orbit = {
+        theta: 0.55,
+        phi: 0.92,
+        radius: 17.5,
+        target: new (hasThree ? THREE.Vector3 : Object)(0, 0.4, 0),
+        dragging: false,
+        lastX: 0,
+        lastY: 0
+      };
+
+      function resetCamera() {
+        orbit.theta = 0.55;
+        orbit.phi = 0.92;
+        orbit.radius = 17.5;
+        updateCamera();
+      }
+
+      function updateCamera() {
+        if (!hasThree || !camera) return;
+        const s = Math.sin(orbit.phi);
+        camera.position.set(
+          orbit.radius * s * Math.sin(orbit.theta),
+          orbit.radius * Math.cos(orbit.phi),
+          orbit.radius * s * Math.cos(orbit.theta)
+        );
+        camera.lookAt(0, 0.3, 0);
+      }
+
+      function buildGS3D() {
+        gsGroup = new THREE.Group();
+        const { w, h } = state.gs;
+        const geo = new THREE.PlaneGeometry(12, 12, w - 1, h - 1);
+        geo.rotateX(-Math.PI / 2);
+        const colors = new Float32Array(w * h * 3);
+        geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+        const mat = new THREE.MeshStandardMaterial({
+          vertexColors: true,
+          roughness: 0.38,
+          metalness: 0.25,
+          side: THREE.DoubleSide
+        });
+        gsPlane = new THREE.Mesh(geo, mat);
+        gsGroup.add(gsPlane);
+
+        // Instanced particle core above peaks
+        const coreCount = 240;
+        const coreGeo = new THREE.OctahedronGeometry(0.11, 0);
+        const coreMat = new THREE.MeshBasicMaterial({ color: 0xff9d3b });
+        gsInstanced = new THREE.InstancedMesh(coreGeo, coreMat, coreCount);
+        gsGroup.add(gsInstanced);
+
+        scene.add(gsGroup);
+      }
+
+      function buildSV3D() {
+        svGroup = new THREE.Group();
+        const T = state.sv.T;
+
+        const makeBandGeo = (loArr, hiArr, widthZ) => {
+          const positions = [];
+          const indices = [];
+          for (let t = 0; t < T; t++) {
+            const x = (t / (T - 1) - 0.5) * 14;
+            const yLo = loArr[t] * 2.2;
+            const yHi = hiArr[t] * 2.2;
+            positions.push(x, yHi, -widthZ);
+            positions.push(x, yLo, -widthZ);
+            positions.push(x, yHi, widthZ);
+            positions.push(x, yLo, widthZ);
+          }
+          for (let t = 0; t < T - 1; t++) {
+            const b = t * 4;
+            const n = (t + 1) * 4;
+            // Top ribbon
+            indices.push(b, n, b + 2, b + 2, n, n + 2);
+            // Bottom ribbon
+            indices.push(b + 1, b + 3, n + 1, b + 3, n + 3, n + 1);
+          }
+          const g = new THREE.BufferGeometry();
+          g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+          g.setIndex(indices);
+          g.computeVertexNormals();
+          return g;
+        };
+
+        const band95 = new THREE.Mesh(
+          makeBandGeo(state.sv.ci95Lo, state.sv.ci95Hi, 2.2),
+          new THREE.MeshBasicMaterial({
+            color: 0x67d4e6,
+            transparent: true,
+            opacity: 0.18,
+            side: THREE.DoubleSide,
+            depthWrite: false
+          })
+        );
+        svGroup.add(band95);
+
+        const band50 = new THREE.Mesh(
+          makeBandGeo(state.sv.ci50Lo, state.sv.ci50Hi, 1.15),
+          new THREE.MeshBasicMaterial({
+            color: 0xff9d3b,
+            transparent: true,
+            opacity: 0.30,
+            side: THREE.DoubleSide,
+            depthWrite: false
+          })
+        );
+        svGroup.add(band50);
+
+        // Median tube
+        const medPts = state.sv.median.map((v, t) => new THREE.Vector3((t / (T - 1) - 0.5) * 14, v * 2.2, 0));
+        const medCurve = new THREE.CatmullRomCurve3(medPts);
+        const medTube = new THREE.Mesh(
+          new THREE.TubeGeometry(medCurve, T, 0.11, 8, false),
+          new THREE.MeshStandardMaterial({ color: 0xf4ece6, emissive: 0x523828, roughness: 0.3 })
+        );
+        svGroup.add(medTube);
+
+        // True volatility line
+        const truePts = state.sv.truth.map((v, t) => new THREE.Vector3((t / (T - 1) - 0.5) * 14, v * 2.2, 0.45));
+        const trueLine = new THREE.Line(
+          new THREE.BufferGeometry().setFromPoints(truePts),
+          new THREE.LineBasicMaterial({ color: 0xff4838 })
+        );
+        svGroup.add(trueLine);
+
+        scene.add(svGroup);
+      }
+
+      function buildWave3D() {
+        waveGroup = new THREE.Group();
+        const { w, h } = state.wave;
+        const geo = new THREE.PlaneGeometry(13, 13, w - 1, h - 1);
+        geo.rotateX(-Math.PI / 2);
+        const mat = new THREE.MeshStandardMaterial({
+          color: 0xff4838,
+          emissive: 0x3b0d0a,
+          wireframe: false,
+          roughness: 0.32,
+          metalness: 0.35,
+          side: THREE.DoubleSide
+        });
+        wavePlane = new THREE.Mesh(geo, mat);
+        waveGroup.add(wavePlane);
+
+        const wire = new THREE.LineSegments(
+          new THREE.WireframeGeometry(new THREE.PlaneGeometry(13, 13, 16, 16)).rotateX(-Math.PI / 2),
+          new THREE.LineBasicMaterial({ color: 0xff9d3b, transparent: true, opacity: 0.22 })
+        );
+        wire.position.y = -1.6;
+        waveGroup.add(wire);
+
+        scene.add(waveGroup);
+      }
+
+      function rebuildSVGroup() {
+        if (!hasThree || !svGroup) return;
+        scene.remove(svGroup);
+        buildSV3D();
+        svGroup.visible = state.mode === 'sv';
+      }
+
+      function sync3DGeometry() {
+        if (!hasThree) return;
+        if (state.mode === 'gs' && gsPlane) {
+          const { w, h, u, v } = state.gs;
+          const pos = gsPlane.geometry.attributes.position;
+          const col = gsPlane.geometry.attributes.color;
+          const dummy = new THREE.Object3D();
+          let pIdx = 0;
+
+          for (let i = 0; i < w * h; i++) {
+            const val = Math.max(0, Math.min(1, u[i] - v[i] * 1.4));
+            const t = 1 - val;
+            pos.setY(i, t * 3.4 - 0.6);
+            col.setXYZ(i, 0.08 + t * 0.92, 0.05 + t * t * 0.56, 0.08 + t * t * t * 0.25);
+
+            if (t > 0.55 && pIdx < gsInstanced.count) {
+              const x = pos.getX(i);
+              const z = pos.getZ(i);
+              dummy.position.set(x, t * 3.4 - 0.3, z);
+              dummy.scale.setScalar(0.5 + t);
+              dummy.updateMatrix();
+              gsInstanced.setMatrixAt(pIdx++, dummy.matrix);
+            }
+          }
+          for (let k = pIdx; k < gsInstanced.count; k++) {
+            dummy.scale.setScalar(0.0001);
+            dummy.updateMatrix();
+            gsInstanced.setMatrixAt(k, dummy.matrix);
+          }
+          pos.needsUpdate = true;
+          col.needsUpdate = true;
+          gsPlane.geometry.computeVertexNormals();
+          gsInstanced.instanceMatrix.needsUpdate = true;
+        } else if (state.mode === 'wave' && wavePlane) {
+          const { w, h, u } = state.wave;
+          const pos = wavePlane.geometry.attributes.position;
+          for (let i = 0; i < w * h; i++) {
+            pos.setY(i, u[i] * 1.35);
+          }
+          pos.needsUpdate = true;
+          wavePlane.geometry.computeVertexNormals();
+        }
+      }
+
+      if (hasThree) {
+        scene = new THREE.Scene();
+        scene.fog = new THREE.FogExp2(0x060508, 0.032);
+        camera = new THREE.PerspectiveCamera(45, host.clientWidth / Math.max(1, host.clientHeight), 0.1, 120);
+        updateCamera();
+
+        renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        renderer.setSize(host.clientWidth, host.clientHeight);
+        host.appendChild(renderer.domElement);
+
+        scene.add(new THREE.AmbientLight(0xffd7ba, 0.65));
+        const keyLight = new THREE.DirectionalLight(0xff9d3b, 1.35);
+        keyLight.position.set(10, 16, 12);
+        scene.add(keyLight);
+        const rimLight = new THREE.DirectionalLight(0xff4838, 0.85);
+        rimLight.position.set(-12, 6, -10);
+        scene.add(rimLight);
+
+        const grid = new THREE.GridHelper(24, 24, 0xff4838, 0x261519);
+        grid.position.y = -1.8;
+        scene.add(grid);
+
+        initGS('maze');
+        computeSV('clustered');
+        initWave('packet');
+
+        buildGS3D();
+        buildSV3D();
+        buildWave3D();
+        svGroup.visible = false;
+        waveGroup.visible = false;
+      } else {
+        document.getElementById('offline-notice').style.display = 'block';
+        initGS('maze');
+        computeSV('clustered');
+        initWave('packet');
+      }
+
+      // =========================================================================
+      // Raycasting & Orbit Controls
+      // =========================================================================
+      const raycaster = hasThree ? new THREE.Raycaster() : null;
+      const pointerNDC = new (hasThree ? THREE.Vector2 : Object)(0, 0);
+      let downX = 0, downY = 0;
+
+      host.addEventListener('pointerdown', (e) => {
+        orbit.dragging = true;
+        orbit.lastX = downX = e.clientX;
+        orbit.lastY = downY = e.clientY;
+        host.classList.add('dragging');
+      });
+
+      window.addEventListener('pointermove', (e) => {
+        if (!orbit.dragging) return;
+        const dx = e.clientX - orbit.lastX;
+        const dy = e.clientY - orbit.lastY;
+        orbit.lastX = e.clientX;
+        orbit.lastY = e.clientY;
+        orbit.theta -= dx * 0.008;
+        orbit.phi = Math.max(0.22, Math.min(1.45, orbit.phi - dy * 0.008));
+        updateCamera();
+      });
+
+      window.addEventListener('pointerup', (e) => {
+        if (!orbit.dragging) return;
+        orbit.dragging = false;
+        host.classList.remove('dragging');
+        const moved = Math.hypot(e.clientX - downX, e.clientY - downY);
+        if (moved < 6 && hasThree) {
+          const rect = host.getBoundingClientRect();
+          pointerNDC.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+          pointerNDC.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+          raycaster.setFromCamera(pointerNDC, camera);
+          const planeMesh = state.mode === 'gs' ? gsPlane : state.mode === 'wave' ? wavePlane : null;
+          if (planeMesh) {
+            const hits = raycaster.intersectObject(planeMesh, false);
+            if (hits.length) {
+              const p = hits[0].point;
+              if (state.mode === 'gs') {
+                const gx = Math.floor(((p.x / 12) + 0.5) * state.gs.w);
+                const gy = Math.floor(((p.z / 12) + 0.5) * state.gs.h);
+                injectGS(gx, gy, 4);
+              } else {
+                const wx = Math.floor(((p.x / 13) + 0.5) * state.wave.w);
+                const wy = Math.floor(((p.z / 13) + 0.5) * state.wave.h);
+                injectWave(wx, wy, 2.4);
+              }
+              triggerImpulseTone(260 + Math.abs(p.x) * 24);
+            }
+          } else if (state.mode === 'sv') {
+            state.sv.seed += 11;
+            computeSV();
+            rebuildSVGroup();
+            triggerImpulseTone(320);
+          }
+        }
+      });
+
+      host.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        orbit.radius = Math.max(8, Math.min(34, orbit.radius + e.deltaY * 0.012));
+        updateCamera();
+      }, { passive: false });
+
+      // =========================================================================
+      // UI, Modes, Payoff Sparkline & Shortcuts
+      // =========================================================================
+      function setMode(mode) {
+        state.mode = mode;
+        const map = { gs: 'mode-1', sv: 'mode-2', wave: 'mode-3' };
+        Object.entries(map).forEach(([k, id]) => {
+          document.getElementById(id).setAttribute('aria-selected', String(k === mode));
+        });
+        if (hasThree) {
+          gsGroup.visible = mode === 'gs';
+          svGroup.visible = mode === 'sv';
+          waveGroup.visible = mode === 'wave';
+        }
+        renderInspector();
+      }
+
+      function renderInspector() {
+        const c = COPY[state.lang];
+        const formulaBox = document.getElementById('formula-box');
+        const presetRow = document.getElementById('preset-row');
+        const slidersHost = document.getElementById('sliders-host');
+        const descEl = document.getElementById('mode-desc');
+
+        presetRow.innerHTML = '';
+        slidersHost.innerHTML = '';
+
+        const addSlider = (label, min, max, step, val, cb) => {
+          const item = document.createElement('div');
+          item.className = 'slider-item';
+          const meta = document.createElement('div');
+          meta.className = 'slider-meta';
+          const l = document.createElement('span'); l.textContent = label;
+          const v = document.createElement('span'); v.textContent = Number(val).toFixed(step < 0.01 ? 3 : 2);
+          meta.append(l, v);
+          const inp = document.createElement('input');
+          inp.type = 'range'; inp.min = min; inp.max = max; inp.step = step; inp.value = val;
+          inp.addEventListener('input', () => {
+            const num = parseFloat(inp.value);
+            v.textContent = num.toFixed(step < 0.01 ? 3 : 2);
+            cb(num);
+          });
+          item.append(meta, inp);
+          slidersHost.appendChild(item);
+        };
+
+        const addPreset = (label, fn) => {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'btn';
+          b.textContent = label;
+          b.addEventListener('click', fn);
+          presetRow.appendChild(b);
+        };
+
+        if (state.mode === 'gs') {
+          formulaBox.textContent = `∂u/∂t = D_u∇²u − uv² + f(1−u)\nf=${state.gs.feed.toFixed(3)} · k=${state.gs.kill.toFixed(3)}`;
+          descEl.textContent = c.desc.gs;
+          addPreset(c.presets.mitosis, () => { state.gs.feed = 0.036; state.gs.kill = 0.065; initGS('mitosis'); renderInspector(); });
+          addPreset(c.presets.coral, () => { state.gs.feed = 0.060; state.gs.kill = 0.062; initGS('coral'); renderInspector(); });
+          addPreset(c.presets.maze, () => { state.gs.feed = 0.055; state.gs.kill = 0.062; initGS('maze'); renderInspector(); });
+          addSlider(c.feed, 0.015, 0.082, 0.001, state.gs.feed, (v) => { state.gs.feed = v; });
+          addSlider(c.kill, 0.045, 0.070, 0.001, state.gs.kill, (v) => { state.gs.kill = v; });
+        } else if (state.mode === 'sv') {
+          formulaBox.textContent = `h_t = φh_{t-1} + ση_t · 95%/50% CI\nφ=${state.sv.phi.toFixed(2)} · σ=${state.sv.sigma.toFixed(2)}`;
+          descEl.textContent = c.desc.sv;
+          addPreset(c.presets.calm, () => { state.sv.phi = 0.85; state.sv.sigma = 0.16; state.sv.seed += 5; computeSV('calm'); rebuildSVGroup(); renderInspector(); });
+          addPreset(c.presets.clustered, () => { state.sv.phi = 0.96; state.sv.sigma = 0.30; state.sv.seed += 5; computeSV('clustered'); rebuildSVGroup(); renderInspector(); });
+          addPreset(c.presets.turbulent, () => { state.sv.phi = 0.90; state.sv.sigma = 0.48; state.sv.seed += 5; computeSV('turbulent'); rebuildSVGroup(); renderInspector(); });
+          addSlider(c.phi, 0.55, 0.99, 0.01, state.sv.phi, (v) => { state.sv.phi = v; computeSV(); rebuildSVGroup(); });
+          addSlider(c.sigma, 0.08, 0.60, 0.02, state.sv.sigma, (v) => { state.sv.sigma = v; computeSV(); rebuildSVGroup(); });
+        } else {
+          formulaBox.textContent = `u(x,t) = ½[g(x−ct)+g(x+ct)] + ∫\nc=${state.wave.c.toFixed(2)} · γ=${state.wave.damping.toFixed(3)}`;
+          descEl.textContent = c.desc.wave;
+          addPreset(c.presets.packet, () => { initWave('packet'); });
+          addPreset(c.presets.standing, () => { initWave('standing'); });
+          addPreset(c.presets.dual, () => { initWave('dual'); });
+          addSlider(c.speed, 0.6, 2.2, 0.05, state.wave.c, (v) => { state.wave.c = v; });
+          addSlider(c.damping, 0.0, 0.025, 0.001, state.wave.damping, (v) => { state.wave.damping = v; });
+        }
+      }
+
+      function applyLang() {
+        const c = COPY[state.lang];
+        document.documentElement.lang = state.lang;
+        document.getElementById('ui-brand').textContent = c.brand;
+        document.getElementById('ui-insp-title').textContent = c.inspTitle;
+        document.getElementById('ui-cd-label').textContent = c.cdLabel;
+        document.getElementById('ui-payoff-label').textContent = c.payoffLabel;
+        document.getElementById('ui-hint').textContent = c.hint;
+        document.getElementById('btn-lang').textContent = state.lang;
+        document.getElementById('btn-cam').textContent = c.resetCam;
+        document.getElementById('btn-pause').textContent = state.paused ? c.resume : c.pause;
+        document.getElementById('btn-synth').textContent = state.synth ? c.synthOn : c.synthOff;
+        document.getElementById('btn-inspector').textContent = state.inspectorOpen ? c.inspectorHide : c.inspectorShow;
+        renderInspector();
+        updateCountdown();
+      }
+
+      function updateCountdown() {
+        const diff = new Date(Date.UTC(2027, 0, 1)) - new Date();
+        const el = document.getElementById('cd-val');
+        if (diff <= 0) { el.textContent = '2027'; return; }
+        const mins = Math.floor(diff / 60000);
+        const days = Math.floor(mins / 1440);
+        const hrs = Math.floor((mins % 1440) / 60);
+        el.textContent = `${days}d ${String(hrs).padStart(2, '0')}h`;
+      }
+
+      function renderSparkline(timeSec) {
+        const canvas = document.getElementById('spark-canvas');
+        const ctx = canvas.getContext('2d');
+        const w = canvas.width, h = canvas.height;
+        ctx.clearRect(0, 0, w, h);
+
+        const rate = 0.011 + 0.004 * Math.sin(timeSec * 0.4) + 0.003;
+        const mult = Math.pow(1 + rate, 12);
+        document.getElementById('payoff-val').textContent = mult.toFixed(2) + 'x';
+
+        ctx.strokeStyle = 'rgba(255, 157, 59, 0.25)';
+        ctx.beginPath(); ctx.moveTo(0, h - 4); ctx.lineTo(w, 6); ctx.stroke();
+
+        ctx.strokeStyle = '#ff4838';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        for (let x = 0; x < w; x++) {
+          const t = x / (w - 1);
+          const yVal = Math.pow(1 + rate * 18, t * 2.2) - 1;
+          const y = h - 4 - Math.min(h - 8, yVal * 4.2);
+          if (x === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+      }
+
+      // Bindings
+      document.getElementById('mode-1').addEventListener('click', () => setMode('gs'));
+      document.getElementById('mode-2').addEventListener('click', () => setMode('sv'));
+      document.getElementById('mode-3').addEventListener('click', () => setMode('wave'));
+
+      document.getElementById('btn-lang').addEventListener('click', () => {
+        state.lang = state.lang === 'pt-PT' ? 'pt-BR' : 'pt-PT';
+        applyLang();
+      });
+
+      document.getElementById('btn-inspector').addEventListener('click', () => {
+        state.inspectorOpen = !state.inspectorOpen;
+        document.getElementById('inspector').classList.toggle('collapsed', !state.inspectorOpen);
+        document.getElementById('btn-inspector').textContent =
+          state.inspectorOpen ? COPY[state.lang].inspectorHide : COPY[state.lang].inspectorShow;
+      });
+
+      document.getElementById('btn-synth').addEventListener('click', toggleSynth);
+      document.getElementById('btn-cam').addEventListener('click', resetCamera);
+      document.getElementById('btn-pause').addEventListener('click', () => {
+        state.paused = !state.paused;
+        document.getElementById('btn-pause').textContent =
+          state.paused ? COPY[state.lang].resume : COPY[state.lang].pause;
+      });
+
+      window.addEventListener('keydown', (e) => {
+        if (e.target && ['INPUT', 'TEXTAREA'].includes(e.target.tagName)) return;
+        if (e.key === '1') setMode('gs');
+        else if (e.key === '2') setMode('sv');
+        else if (e.key === '3') setMode('wave');
+        else if (e.code === 'Space') {
+          e.preventDefault();
+          state.paused = !state.paused;
+          document.getElementById('btn-pause').textContent =
+            state.paused ? COPY[state.lang].resume : COPY[state.lang].pause;
+        }
+      });
+
+      window.addEventListener('resize', () => {
+        if (!hasThree || !renderer || !camera) return;
+        camera.aspect = host.clientWidth / Math.max(1, host.clientHeight);
+        camera.updateProjectionMatrix();
+        renderer.setSize(host.clientWidth, host.clientHeight);
+      });
+
+      applyLang();
+      setInterval(updateCountdown, 30000);
+
+      // Main loop
+      let last = performance.now();
+      let fpsAcc = 0, fpsCount = 0;
+
+      function animate(now) {
+        requestAnimationFrame(animate);
+        const dt = Math.min(0.05, (now - last) / 1000);
+        last = now;
+        fpsAcc += dt; fpsCount++;
+        if (fpsAcc >= 0.6) {
+          document.getElementById('ui-fps').textContent = `${Math.round(fpsCount / fpsAcc)} FPS`;
+          fpsAcc = 0; fpsCount = 0;
+        }
+
+        if (!state.paused) {
+          if (state.mode === 'gs') {
+            for (let i = 0; i < 6; i++) stepGS();
+          } else if (state.mode === 'wave') {
+            stepWave(); stepWave();
+          }
+        }
+
+        if (hasThree) {
+          sync3DGeometry();
+          if (!state.paused && state.mode === 'sv') {
+            svGroup.rotation.y = Math.sin(now * 0.00035) * 0.25;
+          }
+          renderer.render(scene, camera);
+        }
+        renderSparkline(now * 0.001);
+      }
+
+      requestAnimationFrame(animate);
+    })();
+  </script>
+</body>
+</html>

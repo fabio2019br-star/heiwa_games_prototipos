@@ -1,0 +1,1027 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <title>Estação 18 — Simulador 3D UHV (2 AM)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap');
+
+    :root {
+      color-scheme: dark;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      background-color: #070a0f;
+      color: #e2e8f0;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      overflow-x: hidden;
+    }
+
+    .mono {
+      font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+
+    /* Subtle POV camera shake for 2 AM chaos */
+    @keyframes povShake {
+      0% { transform: translate(0px, 0px) rotate(0deg); }
+      20% { transform: translate(-2px, 1.5px) rotate(-0.25deg); }
+      40% { transform: translate(2.5px, -1px) rotate(0.3deg); }
+      60% { transform: translate(-1.5px, -2px) rotate(-0.2deg); }
+      80% { transform: translate(2px, 2px) rotate(0.25deg); }
+      100% { transform: translate(0px, 0px) rotate(0deg); }
+    }
+
+    .pov-shake {
+      animation: povShake 0.28s infinite;
+    }
+
+    /* Custom slim scrollbar for alarm logs */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: rgba(15, 23, 42, 0.5);
+    }
+    ::-webkit-scrollbar-thumb {
+      background: rgba(100, 116, 139, 0.5);
+      border-radius: 9999px;
+    }
+
+    canvas#simCanvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+    }
+
+    .joystick-zone {
+      touch-action: none;
+    }
+  </style>
+</head>
+<body class="bg-[#070a0f] text-slate-100 flex flex-col h-screen overflow-hidden select-none">
+
+  <!-- Top Industrial HUD Bar -->
+  <header class="bg-slate-950/90 backdrop-blur border-b border-slate-800/90 px-3 py-2 flex flex-wrap items-center justify-between gap-2 z-30">
+    <div class="flex items-center gap-2.5 min-w-0">
+      <div class="flex items-center gap-2">
+        <span id="statusDot" class="w-2.5 h-2.5 rounded-full bg-amber-400 shadow-[0_0_10px_#fbbf24] animate-pulse"></span>
+        <h1 id="titleText" class="text-sm sm:text-base font-bold tracking-tight text-slate-100 truncate">
+          ESTAÇÃO 18 · 3D UHV 2:00 AM
+        </h1>
+      </div>
+
+      <!-- Camera Presets -->
+      <div class="hidden md:flex items-center bg-slate-900/90 border border-slate-800 rounded-lg p-0.5 gap-0.5">
+        <button data-preset="control" type="button" class="preset-btn px-2 py-1 rounded-md text-[11px] font-semibold bg-cyan-500/20 text-cyan-300 border border-cyan-500/40">Controle</button>
+        <button data-preset="window" type="button" class="preset-btn px-2 py-1 rounded-md text-[11px] font-semibold text-slate-400 hover:text-slate-200 border border-transparent">Vidro</button>
+        <button data-preset="hall" type="button" class="preset-btn px-2 py-1 rounded-md text-[11px] font-semibold text-slate-400 hover:text-slate-200 border border-transparent">Linha 18</button>
+        <button data-preset="chamber" type="button" class="preset-btn px-2 py-1 rounded-md text-[11px] font-semibold text-slate-400 hover:text-slate-200 border border-transparent">Câmara UHV</button>
+      </div>
+    </div>
+
+    <!-- Telemetry & Toggles -->
+    <div class="flex flex-wrap items-center gap-1.5 sm:gap-2 text-xs">
+      <div class="bg-slate-900/90 border border-slate-800 rounded-lg px-2 py-1 flex items-center gap-1.5 mono">
+        <span class="text-slate-400">UHV</span>
+        <span id="hudPressure" class="text-cyan-300 font-semibold">4.2e-10 mbar</span>
+      </div>
+      <div class="bg-slate-900/90 border border-slate-800 rounded-lg px-2 py-1 flex items-center gap-1.5 mono">
+        <span class="text-slate-400">TURBO</span>
+        <span id="hudTurbo" class="text-emerald-300 font-semibold">48.0k RPM</span>
+      </div>
+      <div class="bg-slate-900/90 border border-slate-800 rounded-lg px-2 py-1 flex items-center gap-1.5 mono">
+        <span class="text-slate-400">BEAM</span>
+        <span id="hudBeam" class="text-amber-300 font-semibold">248.5 mA</span>
+      </div>
+      <div class="bg-slate-900/90 border border-slate-800 rounded-lg px-2 py-1 flex items-center gap-1.5 mono">
+        <span id="hudTemp" class="text-orange-300 font-semibold">296.4 K</span>
+      </div>
+
+      <button id="btnNavMode" type="button" class="px-2 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-cyan-300 font-semibold transition">
+        Orbit
+      </button>
+      <button id="btnAudio" type="button" class="px-2 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 transition">
+        <span id="audioIcon">🔊</span>
+      </button>
+      <button id="btnLang" type="button" class="px-2 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-cyan-300 font-semibold mono transition">
+        PT/EN
+      </button>
+      <button id="btnToggleHud" type="button" class="px-2.5 py-1 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-500/40 text-cyan-200 font-semibold transition">
+        HUD
+      </button>
+    </div>
+  </header>
+
+  <!-- Main 3D Viewport -->
+  <main class="relative flex-1 min-h-0 overflow-hidden bg-[#070a0f]">
+    <div id="canvasWrapper" class="w-full h-full relative pov-shake">
+      <canvas id="simCanvas"></canvas>
+    </div>
+
+    <!-- Mobile / Compact Camera Presets Strip -->
+    <div class="md:hidden absolute top-2.5 left-2.5 z-20 flex flex-wrap gap-1">
+      <button data-preset="control" type="button" class="preset-btn px-2 py-1 rounded bg-slate-950/90 border border-cyan-500/40 text-cyan-300 text-[10px] font-semibold">Controle</button>
+      <button data-preset="window" type="button" class="preset-btn px-2 py-1 rounded bg-slate-950/90 border border-slate-700 text-slate-300 text-[10px] font-semibold">Vidro</button>
+      <button data-preset="hall" type="button" class="preset-btn px-2 py-1 rounded bg-slate-950/90 border border-slate-700 text-slate-300 text-[10px] font-semibold">Linha 18</button>
+      <button data-preset="chamber" type="button" class="preset-btn px-2 py-1 rounded bg-slate-950/90 border border-slate-700 text-slate-300 text-[10px] font-semibold">Câmara</button>
+    </div>
+
+    <!-- Toast Banner -->
+    <div id="toastBanner" class="hidden absolute top-12 md:top-3 left-1/2 -translate-x-1/2 z-30 max-w-sm bg-slate-950/95 border border-cyan-500/50 text-cyan-200 rounded-lg px-3 py-2 text-xs shadow-xl"></div>
+
+    <!-- Touch Joystick for Mobile Landscape / Walk Mode -->
+    <div id="touchJoystick" class="joystick-zone absolute bottom-20 left-4 z-20 w-24 h-24 rounded-full bg-slate-950/70 border border-slate-700/80 backdrop-blur flex items-center justify-center md:hidden">
+      <div id="joystickKnob" class="w-10 h-10 rounded-full bg-cyan-400/40 border border-cyan-300/80"></div>
+    </div>
+
+    <!-- Collapsible Floating Remediation & Faults HUD -->
+    <aside id="floatingHud" class="absolute top-3 right-3 bottom-16 z-20 w-72 sm:w-80 bg-slate-950/90 backdrop-blur-md border border-slate-800/90 rounded-xl shadow-2xl flex flex-col overflow-hidden transition-all">
+      <div class="px-3 py-2 border-b border-slate-800 flex items-center justify-between">
+        <div class="flex items-center gap-2 text-xs font-semibold text-slate-200">
+          <span id="lblControls">Controles & Falhas</span>
+          <span id="faultCount" class="mono text-[10px] px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/40">0</span>
+        </div>
+        <span id="shiftClock" class="mono text-[11px] text-amber-300">02:00:00</span>
+      </div>
+
+      <!-- Active Fault Badges -->
+      <div id="faultList" class="px-3 py-2 border-b border-slate-800/80 flex flex-wrap gap-1 min-h-[34px]"></div>
+
+      <!-- Remediation Buttons -->
+      <div class="p-3 grid grid-cols-2 gap-1.5 border-b border-slate-800/80 text-xs">
+        <button id="actRebootPc" type="button" class="px-2.5 py-2 rounded-lg font-semibold bg-slate-800 hover:bg-slate-700 border border-slate-600/70 text-slate-100 transition">Reboot PC</button>
+        <button id="actSealFlange" type="button" class="px-2.5 py-2 rounded-lg font-semibold bg-slate-800 hover:bg-slate-700 border border-slate-600/70 text-slate-100 transition">Seal Flange</button>
+        <button id="actSpinTurbo" type="button" class="px-2.5 py-2 rounded-lg font-semibold bg-slate-800 hover:bg-slate-700 border border-slate-600/70 text-slate-100 transition">Spin Turbo</button>
+        <button id="actAlignBeam" type="button" class="px-2.5 py-2 rounded-lg font-semibold bg-slate-800 hover:bg-slate-700 border border-slate-600/70 text-slate-100 transition">Align Beam</button>
+        <button id="actResetEstop" type="button" class="px-2.5 py-2 rounded-lg font-semibold bg-amber-600/25 hover:bg-amber-600/35 border border-amber-500/50 text-amber-200 transition">Reset E-Stop</button>
+        <button id="actChaos" type="button" class="px-2.5 py-2 rounded-lg font-bold bg-rose-600/90 hover:bg-rose-500 border border-rose-400/60 text-white transition">⚡ Chaos</button>
+      </div>
+
+      <!-- Alarm Log -->
+      <div class="flex-1 flex flex-col min-h-0 p-3">
+        <div class="flex items-center justify-between mb-1.5">
+          <span id="lblLogs" class="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Log de Alarmes</span>
+          <button id="btnClearLogs" type="button" class="text-[10px] text-slate-400 hover:text-slate-200">Limpar</button>
+        </div>
+        <div id="alarmLog" class="flex-1 overflow-y-auto space-y-1 mono text-[10px] pr-1"></div>
+      </div>
+    </aside>
+
+    <!-- Compact Bottom Hint -->
+    <div class="absolute bottom-2.5 left-1/2 -translate-x-1/2 z-20 bg-slate-950/80 backdrop-blur border border-slate-800/80 rounded-full px-3.5 py-1 text-[11px] text-slate-300 pointer-events-none whitespace-nowrap">
+      <span id="navHint">Arraste p/ girar · WASD p/ andar · Clique em câmeras/E-Stop</span>
+    </div>
+  </main>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // =======================================================================
+      // 1. Localization (PT default, EN toggle)
+      // =======================================================================
+      const I18N = {
+        pt: {
+          title: 'ESTAÇÃO 18 · 3D UHV 2:00 AM',
+          controls: 'Controles & Falhas',
+          logs: 'Log de Alarmes',
+          clear: 'Limpar',
+          rebootPc: 'Reboot PC',
+          sealFlange: 'Seal Flange',
+          spinTurbo: 'Spin Turbo',
+          alignBeam: 'Align Beam',
+          resetEstop: 'Reset E-Stop',
+          chaos: '⚡ Caos',
+          orbit: 'Orbit',
+          walk: 'WASD',
+          noFaults: 'Sem falhas críticas',
+          navHint: 'Arraste p/ girar · WASD p/ andar · Clique em câmeras/E-Stop',
+          faults: {
+            bsod: 'BSOD DAQ',
+            leak: 'Vazamento UHV',
+            turboTrip: 'Turbo Trip',
+            beamTrip: 'Beam Trip',
+            estop: 'E-Stop Ativo'
+          },
+          presets: {
+            control: 'Controle',
+            window: 'Vidro',
+            hall: 'Linha 18',
+            chamber: 'Câmara UHV'
+          },
+          msgs: {
+            reboot: 'Reiniciando PC DAQ (BSOD limpo)...',
+            seal: 'Flange CF/KF selado — vácuo recuperando.',
+            turbo: 'Bomba turbo acelerando para 48.5k RPM.',
+            beam: 'Alinhamento de feixe restaurado.',
+            estop: 'Botão de emergência E-Stop rearmado.',
+            chaos: '2:00 AM! Falhas simultâneas na Estação 18.'
+          }
+        },
+        en: {
+          title: 'STATION 18 · 3D UHV 2:00 AM',
+          controls: 'Controls & Faults',
+          logs: 'Alarm Log',
+          clear: 'Clear',
+          rebootPc: 'Reboot PC',
+          sealFlange: 'Seal Flange',
+          spinTurbo: 'Spin Turbo',
+          alignBeam: 'Align Beam',
+          resetEstop: 'Reset E-Stop',
+          chaos: '⚡ Chaos',
+          orbit: 'Orbit',
+          walk: 'WASD',
+          noFaults: 'No critical faults',
+          navHint: 'Drag to look · WASD to walk · Click monitors/E-Stop',
+          faults: {
+            bsod: 'DAQ BSOD',
+            leak: 'Vacuum Leak',
+            turboTrip: 'Turbo Trip',
+            beamTrip: 'Beam Trip',
+            estop: 'E-Stop Active'
+          },
+          presets: {
+            control: 'Control',
+            window: 'Window',
+            hall: 'Hall 18',
+            chamber: 'UHV Chamber'
+          },
+          msgs: {
+            reboot: 'Rebooting DAQ PC (BSOD cleared)...',
+            seal: 'CF/KF flange sealed — vacuum recovering.',
+            turbo: 'Turbo pump spinning up to 48.5k RPM.',
+            beam: 'Beamline alignment restored.',
+            estop: 'Emergency stop E-Stop reset.',
+            chaos: '2:00 AM! Multi-fault cascade on Station 18.'
+          }
+        }
+      };
+
+      // =======================================================================
+      // 2. Synthesized Web Audio Engine
+      // =======================================================================
+      const AudioEngine = {
+        ctx: null,
+        muted: false,
+        humOsc: null,
+        humGain: null,
+        init() {
+          if (this.ctx) return;
+          try {
+            const AudioCtx = window.AudioContext || window.webkitAudioContext;
+            this.ctx = new AudioCtx();
+            this.humOsc = this.ctx.createOscillator();
+            this.humGain = this.ctx.createGain();
+            this.humOsc.type = 'sawtooth';
+            this.humOsc.frequency.value = 60;
+            this.humGain.gain.value = 0.012;
+            this.humOsc.connect(this.humGain);
+            this.humGain.connect(this.ctx.destination);
+            this.humOsc.start();
+          } catch (_) {}
+        },
+        setMuted(mute) {
+          this.muted = mute;
+          if (this.humGain && this.ctx) {
+            this.humGain.gain.setTargetAtTime(mute ? 0 : 0.012, this.ctx.currentTime, 0.08);
+          }
+        },
+        updateHum(rpm, faultCount) {
+          if (!this.ctx || !this.humOsc || !this.humGain || this.muted) return;
+          this.humOsc.frequency.setTargetAtTime(52 + (rpm / 50000) * 65, this.ctx.currentTime, 0.15);
+          this.humGain.gain.setTargetAtTime(Math.min(0.032, 0.007 + faultCount * 0.005), this.ctx.currentTime, 0.15);
+        },
+        beep(freq, dur, type, vol) {
+          if (this.muted) return;
+          this.init();
+          if (!this.ctx) return;
+          try {
+            const osc = this.ctx.createOscillator();
+            const gain = this.ctx.createGain();
+            osc.type = type || 'sine';
+            osc.frequency.value = freq || 660;
+            gain.gain.setValueAtTime(vol || 0.04, this.ctx.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.0001, this.ctx.currentTime + (dur || 0.12));
+            osc.connect(gain);
+            gain.connect(this.ctx.destination);
+            osc.start();
+            osc.stop(this.ctx.currentTime + (dur || 0.12));
+          } catch (_) {}
+        },
+        alarm() {
+          this.beep(880, 0.11, 'square', 0.03);
+          setTimeout(() => this.beep(560, 0.14, 'square', 0.025), 120);
+        },
+        success() {
+          this.beep(520, 0.08, 'triangle', 0.035);
+          setTimeout(() => this.beep(780, 0.12, 'triangle', 0.035), 85);
+        }
+      };
+
+      // =======================================================================
+      // 3. Simulation State
+      // =======================================================================
+      const state = {
+        lang: 'pt',
+        navMode: 'orbit', // 'orbit' | 'walk'
+        hudOpen: true,
+        shiftSeconds: 2 * 3600,
+        pressureMbar: 4.2e-10,
+        turboRpm: 48000,
+        beamCurrent: 248.5,
+        temperature: 296.4,
+        faults: {
+          bsod: true,
+          leak: true,
+          turboTrip: false,
+          beamTrip: false,
+          estop: false
+        },
+        history: Array.from({ length: 48 }, (_, i) => -9.4 + Math.sin(i * 0.25) * 0.15),
+        logs: [],
+        time: 0,
+        toastTimer: null
+      };
+
+      function t() { return I18N[state.lang]; }
+
+      function formatClock(sec) {
+        const s = Math.floor(sec) % 86400;
+        return [Math.floor(s / 3600), Math.floor((s % 3600) / 60), s % 60]
+          .map((n) => String(n).padStart(2, '0'))
+          .join(':');
+      }
+
+      function showToast(msg, warn) {
+        const el = document.getElementById('toastBanner');
+        el.textContent = msg;
+        el.className = `absolute top-12 md:top-3 left-1/2 -translate-x-1/2 z-30 max-w-sm backdrop-blur rounded-lg px-3 py-2 text-xs shadow-xl border ${
+          warn ? 'bg-rose-950/95 border-rose-500/60 text-rose-200' : 'bg-slate-950/95 border-cyan-500/50 text-cyan-200'
+        }`;
+        clearTimeout(state.toastTimer);
+        state.toastTimer = setTimeout(() => el.classList.add('hidden'), 3000);
+      }
+
+      function addLog(msg, sev) {
+        state.logs.unshift({ time: formatClock(state.shiftSeconds), msg, sev: sev || 'info' });
+        if (state.logs.length > 50) state.logs.pop();
+        const container = document.getElementById('alarmLog');
+        container.innerHTML = state.logs
+          .map((item) => {
+            const cls =
+              item.sev === 'crit'
+                ? 'text-rose-300 border-rose-500/30 bg-rose-950/30'
+                : item.sev === 'warn'
+                ? 'text-amber-300 border-amber-500/30 bg-amber-950/25'
+                : 'text-cyan-200 border-slate-800 bg-slate-900/60';
+            return `<div class="border rounded px-2 py-1 ${cls}"><span class="text-slate-400 mr-1">[${item.time}]</span>${item.msg}</div>`;
+          })
+          .join('');
+      }
+
+      // =======================================================================
+      // 4. Three.js Scene & Procedural Textures
+      // =======================================================================
+      const canvas = document.getElementById('simCanvas');
+      const wrapper = document.getElementById('canvasWrapper');
+      const hasThree = typeof THREE !== 'undefined';
+
+      let scene, camera, renderer;
+      let turboRotor, beamMesh, beamLight, estopCap, chairGroup, cameraTarget;
+      let monitorCanvas1, monitorCtx1, monitorTex1;
+      let monitorCanvas2, monitorCtx2, monitorTex2;
+      let monitorCanvas3, monitorCtx3, monitorTex3;
+      const pickables = [];
+
+      const PRESETS = {
+        control: { pos: [0, 1.9, 4.6], target: [0, 1.45, -1.2] },
+        window:  { pos: [2.8, 2.0, -0.3], target: [0, 1.9, -6.5] },
+        hall:    { pos: [5.5, 2.3, -9.5], target: [-1.5, 1.7, -14.5] },
+        chamber: { pos: [1.8, 1.95, -12.6], target: [0, 1.9, -15.5] }
+      };
+
+      const camAnim = { active: false, pos: new THREE.Vector3(), target: new THREE.Vector3() };
+      const orbitState = { yaw: 0, pitch: 0.06, radius: 5.2, target: new THREE.Vector3(0, 1.45, -1.2), dragging: false, lastX: 0, lastY: 0 };
+      const walkState = { pos: new THREE.Vector3(0, 1.75, 4.2), yaw: 0, pitch: 0, keys: {}, joyX: 0, joyY: 0 };
+
+      function makeTextTexture(text, bg, fg, sub) {
+        const c = document.createElement('canvas');
+        c.width = 256;
+        c.height = 128;
+        const g = c.getContext('2d');
+        g.fillStyle = bg || '#1e293b';
+        g.fillRect(0, 0, c.width, c.height);
+        g.fillStyle = fg || '#f8fafc';
+        g.font = 'bold 48px JetBrains Mono, monospace';
+        g.textAlign = 'center';
+        g.textBaseline = 'middle';
+        g.fillText(text, 128, sub ? 52 : 64);
+        if (sub) {
+          g.font = 'bold 18px Inter, sans-serif';
+          g.fillStyle = '#cbd5e1';
+          g.fillText(sub, 128, 98);
+        }
+        return new THREE.CanvasTexture(c);
+      }
+
+      function initThree() {
+        if (!hasThree) return;
+        scene = new THREE.Scene();
+        scene.background = new THREE.Color('#070b12');
+        scene.fog = new THREE.FogExp2('#070b12', 0.022);
+
+        camera = new THREE.PerspectiveCamera(62, 1, 0.1, 120);
+        camera.position.copy(walkState.pos);
+        cameraTarget = new THREE.Vector3(0, 1.45, -1.2);
+
+        renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+        // Lighting
+        scene.add(new THREE.AmbientLight('#94a3b8', 0.65));
+        const dirLight = new THREE.DirectionalLight('#e2e8f0', 1.15);
+        dirLight.position.set(6, 11, 5);
+        dirLight.castShadow = true;
+        scene.add(dirLight);
+
+        const ctrlLight = new THREE.PointLight('#38bdf8', 1.2, 14);
+        ctrlLight.position.set(0, 3.1, 0.5);
+        scene.add(ctrlLight);
+
+        const hallLight = new THREE.PointLight('#f59e0b', 1.5, 22);
+        hallLight.position.set(0, 4.4, -14);
+        scene.add(hallLight);
+
+        beamLight = new THREE.PointLight('#22d3ee', 2.2, 10);
+        beamLight.position.set(0, 2.0, -15.2);
+        scene.add(beamLight);
+
+        // Materials
+        const floorMat = new THREE.MeshStandardMaterial({ color: '#1a222d', roughness: 0.85, metalness: 0.15 });
+        const wallMat = new THREE.MeshStandardMaterial({ color: '#273142', roughness: 0.8, metalness: 0.1 });
+        const steelMat = new THREE.MeshStandardMaterial({ color: '#94a3b8', roughness: 0.3, metalness: 0.85 });
+        const darkSteelMat = new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.45, metalness: 0.7 });
+        const yellowMat = new THREE.MeshStandardMaterial({ color: '#eab308', roughness: 0.4, metalness: 0.35 });
+        const redMat = new THREE.MeshStandardMaterial({ color: '#dc2626', roughness: 0.45, metalness: 0.2 });
+
+        // 1. CONTROL ROOM FLOOR & WALLS
+        const roomFloor = new THREE.Mesh(new THREE.BoxGeometry(11, 0.2, 9.5), floorMat);
+        roomFloor.position.set(0, -0.1, 1.2);
+        roomFloor.receiveShadow = true;
+        scene.add(roomFloor);
+
+        const backWallLeft = new THREE.Mesh(new THREE.BoxGeometry(3.4, 4.2, 0.25), wallMat);
+        backWallLeft.position.set(-3.8, 2.1, -3.4);
+        scene.add(backWallLeft);
+
+        const backWallRight = new THREE.Mesh(new THREE.BoxGeometry(3.4, 4.2, 0.25), wallMat);
+        backWallRight.position.set(3.8, 2.1, -3.4);
+        scene.add(backWallRight);
+
+        const headerWall = new THREE.Mesh(new THREE.BoxGeometry(4.4, 1.2, 0.25), wallMat);
+        headerWall.position.set(0, 3.6, -3.4);
+        scene.add(headerWall);
+
+        // Observation Glass Window into Beamline 18 Hall
+        const glassMat = new THREE.MeshPhysicalMaterial({
+          color: '#bae6fd',
+          transparent: true,
+          opacity: 0.18,
+          roughness: 0.08,
+          metalness: 0.1
+        });
+        const glassPane = new THREE.Mesh(new THREE.BoxGeometry(4.2, 1.85, 0.06), glassMat);
+        glassPane.position.set(0, 2.1, -3.4);
+        scene.add(glassPane);
+
+        // Desk & Rolling Office Chair
+        const desk = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.1, 1.15), new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.5 }));
+        desk.position.set(0, 0.85, -1.55);
+        desk.castShadow = true;
+        scene.add(desk);
+
+        chairGroup = new THREE.Group();
+        const seat = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.1, 0.52), darkSteelMat);
+        seat.position.set(0, 0.55, 0);
+        const back = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.62, 0.09), darkSteelMat);
+        back.position.set(0, 0.9, -0.24);
+        const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.5, 10), steelMat);
+        stem.position.set(0, 0.28, 0);
+        chairGroup.add(seat, back, stem);
+        chairGroup.position.set(-0.35, 0, -0.65);
+        scene.add(chairGroup);
+
+        // Multi-Monitor Live Canvas Textures
+        monitorCanvas1 = document.createElement('canvas'); monitorCanvas1.width = 512; monitorCanvas1.height = 256;
+        monitorCtx1 = monitorCanvas1.getContext('2d'); monitorTex1 = new THREE.CanvasTexture(monitorCanvas1);
+
+        monitorCanvas2 = document.createElement('canvas'); monitorCanvas2.width = 512; monitorCanvas2.height = 256;
+        monitorCtx2 = monitorCanvas2.getContext('2d'); monitorTex2 = new THREE.CanvasTexture(monitorCanvas2);
+
+        monitorCanvas3 = document.createElement('canvas'); monitorCanvas3.width = 512; monitorCanvas3.height = 256;
+        monitorCtx3 = monitorCanvas3.getContext('2d'); monitorTex3 = new THREE.CanvasTexture(monitorCanvas3);
+
+        function addMonitor(x, y, z, rotY, tex, action) {
+          const bezel = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.68, 0.07), darkSteelMat);
+          bezel.position.set(x, y, z);
+          bezel.rotation.y = rotY;
+          const screen = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 0.6), new THREE.MeshBasicMaterial({ map: tex }));
+          screen.position.set(x, y, z + 0.04);
+          screen.rotation.y = rotY;
+          screen.userData = { action };
+          scene.add(bezel, screen);
+          pickables.push(screen);
+        }
+
+        addMonitor(-1.18, 1.32, -1.78, 0.2, monitorTex1, () => rebootPc());
+        addMonitor(0, 1.34, -1.86, 0, monitorTex2, () => sealFlange());
+        addMonitor(1.18, 1.32, -1.78, -0.2, monitorTex3, () => alignBeam());
+
+        // Laptop on desk
+        const laptopBase = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.03, 0.3), steelMat);
+        laptopBase.position.set(1.55, 0.92, -1.35);
+        scene.add(laptopBase);
+
+        // Wall-mounted red BRANDFILT fire blanket
+        const brandfilt = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.68, 0.08), redMat);
+        brandfilt.position.set(-3.3, 2.15, -3.22);
+        scene.add(brandfilt);
+
+        // Yellow/Red Emergency Stop Button (clickable)
+        const estopPlate = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.26, 0.08), yellowMat);
+        estopPlate.position.set(-2.65, 1.55, -3.22);
+        estopCap = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, 0.09, 16), redMat);
+        estopCap.rotation.x = Math.PI / 2;
+        estopCap.position.set(-2.65, 1.55, -3.14);
+        estopCap.userData = { action: () => toggleEstop() };
+        scene.add(estopPlate, estopCap);
+        pickables.push(estopCap);
+
+        // 2. BEAMLINE 18 HALL
+        const hallFloor = new THREE.Mesh(new THREE.BoxGeometry(16, 0.2, 24), floorMat);
+        hallFloor.position.set(0, -0.1, -15.5);
+        hallFloor.receiveShadow = true;
+        scene.add(hallFloor);
+
+        // Overhead pipes & cable trays
+        for (let p = -1; p <= 1; p++) {
+          const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 22, 12), steelMat);
+          pipe.rotation.x = Math.PI / 2;
+          pipe.position.set(p * 1.6, 4.45, -14.5);
+          scene.add(pipe);
+        }
+
+        // Large Door marked "18"
+        const doorTex = makeTextTexture('18', '#e2e8f0', '#0f172a', 'BEAMLINE');
+        const door18 = new THREE.Mesh(new THREE.BoxGeometry(2.4, 2.8, 0.22), new THREE.MeshStandardMaterial({ map: doorTex }));
+        door18.position.set(-6.5, 1.4, -14.5);
+        door18.rotation.y = Math.PI / 2;
+        scene.add(door18);
+
+        // Yellow Tool Cart
+        const cart = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.95, 1.35), yellowMat);
+        cart.position.set(3.4, 0.48, -11.8);
+        scene.add(cart);
+
+        // Gas Cylinder on Hand Truck
+        const cyl = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 1.45, 16), new THREE.MeshStandardMaterial({ color: '#15803d', metalness: 0.6, roughness: 0.35 }));
+        cyl.position.set(4.5, 0.75, -10.5);
+        scene.add(cyl);
+
+        // Pallet & Racks
+        const pallet = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.18, 1.2), new THREE.MeshStandardMaterial({ color: '#92400e', roughness: 0.9 }));
+        pallet.position.set(5.4, 0.1, -13.6);
+        const rack = new THREE.Mesh(new THREE.BoxGeometry(0.9, 2.2, 1.8), darkSteelMat);
+        rack.position.set(-5.6, 1.1, -18.5);
+        scene.add(pallet, rack);
+
+        // Overhead Status Display in Hall
+        const hallDispTex = makeTextTexture('UHV 18', '#064e3b', '#6ee7b7', 'ONLINE');
+        const hallDisp = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 0.75), new THREE.MeshBasicMaterial({ map: hallDispTex }));
+        hallDisp.position.set(0, 4.1, -18.8);
+        scene.add(hallDisp);
+
+        // 3. UHV ENDSTATION & SAMPLE STAGE
+        const chamber = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.15, 1.9, 28), steelMat);
+        chamber.rotation.z = Math.PI / 2;
+        chamber.position.set(0, 1.9, -15.5);
+        chamber.castShadow = true;
+        scene.add(chamber);
+
+        // Viewport & glowing/pulsing beam axis
+        const viewport = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.25, 24), new THREE.MeshStandardMaterial({ color: '#38bdf8', emissive: '#0284c7', emissiveIntensity: 0.8 }));
+        viewport.rotation.x = Math.PI / 2;
+        viewport.position.set(0, 1.9, -14.32);
+        scene.add(viewport);
+
+        beamMesh = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.045, 0.045, 14, 12),
+          new THREE.MeshBasicMaterial({ color: '#22d3ee', transparent: true, opacity: 0.75 })
+        );
+        beamMesh.rotation.x = Math.PI / 2;
+        beamMesh.position.set(0, 1.9, -15.5);
+        scene.add(beamMesh);
+
+        // Sample Manipulator + Turbo Rotor
+        const manip = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 1.3, 14), darkSteelMat);
+        manip.position.set(0, 3.3, -15.5);
+        scene.add(manip);
+
+        turboRotor = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.08, 0.12), new THREE.MeshStandardMaterial({ color: '#34d399', metalness: 0.9, roughness: 0.2 }));
+        turboRotor.position.set(-1.95, 1.35, -15.2);
+        scene.add(turboRotor);
+
+        // Yellow Crane Column, Red Parts Bin, Power Supply
+        const craneCol = new THREE.Mesh(new THREE.BoxGeometry(0.48, 5.2, 0.48), yellowMat);
+        craneCol.position.set(3.2, 2.6, -16.5);
+        const partsBin = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.42, 0.55), redMat);
+        partsBin.position.set(1.6, 0.22, -14.2);
+        const psu = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.6, 0.9), darkSteelMat);
+        psu.position.set(-2.5, 0.8, -16.8);
+        scene.add(craneCol, partsBin, psu);
+      }
+
+      function updateMonitorTextures() {
+        if (!hasThree || !monitorCtx1) return;
+
+        // Monitor 1: BSOD / Telemetry
+        if (state.faults.bsod) {
+          monitorCtx1.fillStyle = '#0f5cc0';
+          monitorCtx1.fillRect(0, 0, 512, 256);
+          monitorCtx1.fillStyle = '#fff';
+          monitorCtx1.font = 'bold 54px Inter, sans-serif';
+          monitorCtx1.fillText(':(', 28, 78);
+          monitorCtx1.font = '24px JetBrains Mono, monospace';
+          monitorCtx1.fillText('DAQ_BSOD_2AM', 28, 134);
+          monitorCtx1.fillText('CLICK TO REBOOT', 28, 194);
+        } else {
+          monitorCtx1.fillStyle = '#071422';
+          monitorCtx1.fillRect(0, 0, 512, 256);
+          monitorCtx1.fillStyle = '#34d399';
+          monitorCtx1.font = 'bold 28px JetBrains Mono, monospace';
+          monitorCtx1.fillText('DAQ STREAM OK', 24, 62);
+          monitorCtx1.fillStyle = '#cbd5e1';
+          monitorCtx1.font = '22px JetBrains Mono, monospace';
+          monitorCtx1.fillText(`TURBO: ${(state.turboRpm / 1000).toFixed(1)}k RPM`, 24, 126);
+          monitorCtx1.fillText(`TEMP:  ${state.temperature.toFixed(1)} K`, 24, 174);
+        }
+        monitorTex1.needsUpdate = true;
+
+        // Monitor 2: UHV Pressure Plot
+        monitorCtx2.fillStyle = '#07101a';
+        monitorCtx2.fillRect(0, 0, 512, 256);
+        monitorCtx2.strokeStyle = state.faults.leak ? '#fb7185' : '#22d3ee';
+        monitorCtx2.lineWidth = 4;
+        monitorCtx2.beginPath();
+        state.history.forEach((v, i) => {
+          const x = 16 + (i / (state.history.length - 1)) * 480;
+          const norm = Math.max(0, Math.min(1, (v - -11.5) / 8));
+          const y = 220 - norm * 170;
+          if (i === 0) monitorCtx2.moveTo(x, y); else monitorCtx2.lineTo(x, y);
+        });
+        monitorCtx2.stroke();
+        monitorCtx2.fillStyle = '#e2e8f0';
+        monitorCtx2.font = '20px JetBrains Mono, monospace';
+        monitorCtx2.fillText(`UHV: ${state.pressureMbar.toExponential(1)} mbar`, 20, 36);
+        monitorTex2.needsUpdate = true;
+
+        // Monitor 3: Beam / Interlock
+        monitorCtx3.fillStyle = '#0b111c';
+        monitorCtx3.fillRect(0, 0, 512, 256);
+        monitorCtx3.fillStyle = state.faults.estop || state.faults.beamTrip ? '#fb7185' : '#fbbf24';
+        monitorCtx3.font = 'bold 28px JetBrains Mono, monospace';
+        monitorCtx3.fillText(state.faults.estop ? 'E-STOP TRIP' : state.faults.beamTrip ? 'BEAM TRIP' : 'BEAM LOCKED', 24, 72);
+        monitorCtx3.fillStyle = '#e2e8f0';
+        monitorCtx3.font = '24px JetBrains Mono, monospace';
+        monitorCtx3.fillText(`RING: ${state.beamCurrent.toFixed(1)} mA`, 24, 142);
+        monitorTex3.needsUpdate = true;
+      }
+
+      // =======================================================================
+      // 5. Remediation Actions & UI Sync
+      // =======================================================================
+      function rebootPc() {
+        AudioEngine.init();
+        state.faults.bsod = false;
+        AudioEngine.success();
+        addLog(t().msgs.reboot, 'info');
+        showToast(t().msgs.reboot);
+      }
+      function sealFlange() {
+        AudioEngine.init();
+        state.faults.leak = false;
+        AudioEngine.success();
+        addLog(t().msgs.seal, 'info');
+        showToast(t().msgs.seal);
+      }
+      function spinTurbo() {
+        AudioEngine.init();
+        state.faults.turboTrip = false;
+        AudioEngine.success();
+        addLog(t().msgs.turbo, 'info');
+        showToast(t().msgs.turbo);
+      }
+      function alignBeam() {
+        AudioEngine.init();
+        state.faults.beamTrip = false;
+        AudioEngine.success();
+        addLog(t().msgs.beam, 'info');
+        showToast(t().msgs.beam);
+      }
+      function toggleEstop() {
+        AudioEngine.init();
+        state.faults.estop = !state.faults.estop;
+        if (!state.faults.estop) {
+          AudioEngine.success();
+          addLog(t().msgs.estop, 'info');
+          showToast(t().msgs.estop);
+        } else {
+          AudioEngine.alarm();
+          addLog(t().faults.estop, 'crit');
+          showToast(t().faults.estop, true);
+        }
+      }
+      function triggerChaos() {
+        AudioEngine.init();
+        ['bsod', 'leak', 'turboTrip', 'beamTrip', 'estop'].forEach((k) => {
+          if (Math.random() < 0.65) state.faults[k] = true;
+        });
+        AudioEngine.alarm();
+        addLog(t().msgs.chaos, 'crit');
+        showToast(t().msgs.chaos, true);
+      }
+
+      function applyPreset(name) {
+        const p = PRESETS[name];
+        if (!p) return;
+        camAnim.pos.set(...p.pos);
+        camAnim.target.set(...p.target);
+        camAnim.active = true;
+        walkState.pos.set(...p.pos);
+        orbitState.target.set(...p.target);
+        document.querySelectorAll('.preset-btn').forEach((btn) => {
+          const active = btn.dataset.preset === name;
+          btn.className = `preset-btn px-2 py-1 rounded text-[10px] md:text-[11px] font-semibold border ${
+            active ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40' : 'bg-slate-950/90 text-slate-400 border-slate-700'
+          }`;
+        });
+      }
+
+      function applyLanguage() {
+        const tr = t();
+        document.getElementById('titleText').textContent = tr.title;
+        document.getElementById('lblControls').textContent = tr.controls;
+        document.getElementById('lblLogs').textContent = tr.logs;
+        document.getElementById('btnClearLogs').textContent = tr.clear;
+        document.getElementById('actRebootPc').textContent = tr.rebootPc;
+        document.getElementById('actSealFlange').textContent = tr.sealFlange;
+        document.getElementById('actSpinTurbo').textContent = tr.spinTurbo;
+        document.getElementById('actAlignBeam').textContent = tr.alignBeam;
+        document.getElementById('actResetEstop').textContent = tr.resetEstop;
+        document.getElementById('actChaos').textContent = tr.chaos;
+        document.getElementById('navHint').textContent = tr.navHint;
+        document.getElementById('btnNavMode').textContent = state.navMode === 'orbit' ? tr.orbit : tr.walk;
+      }
+
+      function updateHUD() {
+        const tr = t();
+        document.getElementById('shiftClock').textContent = formatClock(state.shiftSeconds);
+        document.getElementById('hudPressure').textContent = `${state.pressureMbar.toExponential(1)} mbar`;
+        document.getElementById('hudTurbo').textContent = `${(state.turboRpm / 1000).toFixed(1)}k RPM`;
+        document.getElementById('hudBeam').textContent = `${state.beamCurrent.toFixed(1)} mA`;
+        document.getElementById('hudTemp').textContent = `${state.temperature.toFixed(1)} K`;
+
+        const active = Object.keys(state.faults).filter((k) => state.faults[k]);
+        document.getElementById('faultCount').textContent = String(active.length);
+        document.getElementById('faultList').innerHTML = active.length
+          ? active.map((k) => `<span class="text-[10px] px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-200 border border-rose-500/40">${tr.faults[k]}</span>`).join('')
+          : `<span class="text-[11px] text-emerald-400/80">${tr.noFaults}</span>`;
+
+        const shake = active.includes('estop') || active.includes('leak');
+        wrapper.classList.toggle('pov-shake', shake);
+      }
+
+      // =======================================================================
+      // 6. Physics Step & Render Loop
+      // =======================================================================
+      function stepSim(dt) {
+        state.time += dt;
+        state.shiftSeconds += dt;
+
+        const targetRpm = state.faults.turboTrip || state.faults.estop ? 0 : state.faults.leak ? 36000 : 48500;
+        state.turboRpm += (targetRpm - state.turboRpm) * dt * 0.6;
+
+        const targetLog = state.faults.leak ? -6.3 : state.turboRpm < 12000 ? -6.8 : -9.38;
+        const curLog = Math.log10(Math.max(1e-12, state.pressureMbar));
+        const nextLog = curLog + (targetLog - curLog) * dt * 0.35 + (Math.random() - 0.5) * 0.03;
+        state.pressureMbar = Math.pow(10, nextLog);
+
+        const targetBeam = state.faults.estop || state.faults.beamTrip ? 0 : 248.5 + Math.sin(state.time * 0.7) * 1.2;
+        state.beamCurrent += (targetBeam - state.beamCurrent) * dt * 1.8;
+
+        const targetTemp = state.faults.turboTrip ? 318.0 : 296.4;
+        state.temperature += (targetTemp - state.temperature) * dt * 0.25;
+
+        if (Math.floor((state.time - dt) * 3) !== Math.floor(state.time * 3)) {
+          state.history.push(nextLog);
+          if (state.history.length > 48) state.history.shift();
+        }
+
+        const activeCount = Object.values(state.faults).filter(Boolean).length;
+        AudioEngine.updateHum(state.turboRpm, activeCount);
+        updateHUD();
+
+        if (!hasThree) return;
+
+        // WASD / Joystick movement
+        const speed = 3.6 * dt;
+        const forward = new THREE.Vector3(-Math.sin(walkState.yaw), 0, -Math.cos(walkState.yaw));
+        const right = new THREE.Vector3(Math.cos(walkState.yaw), 0, -Math.sin(walkState.yaw));
+        let moveZ = walkState.joyY;
+        let moveX = walkState.joyX;
+        if (walkState.keys['KeyW'] || walkState.keys['ArrowUp']) moveZ += 1;
+        if (walkState.keys['KeyS'] || walkState.keys['ArrowDown']) moveZ -= 1;
+        if (walkState.keys['KeyD'] || walkState.keys['ArrowRight']) moveX += 1;
+        if (walkState.keys['KeyA'] || walkState.keys['ArrowLeft']) moveX -= 1;
+
+        if (moveX || moveZ) {
+          camAnim.active = false;
+          walkState.pos.addScaledVector(forward, moveZ * speed);
+          walkState.pos.addScaledVector(right, moveX * speed);
+          orbitState.target.addScaledVector(forward, moveZ * speed);
+          orbitState.target.addScaledVector(right, moveX * speed);
+        }
+
+        if (camAnim.active) {
+          camera.position.lerp(camAnim.pos, Math.min(1, dt * 4.5));
+          cameraTarget.lerp(camAnim.target, Math.min(1, dt * 4.5));
+          camera.lookAt(cameraTarget);
+          if (camera.position.distanceTo(camAnim.pos) < 0.04) camAnim.active = false;
+        } else if (state.navMode === 'orbit') {
+          const cx = orbitState.target.x + Math.sin(orbitState.yaw) * Math.cos(orbitState.pitch) * orbitState.radius;
+          const cy = orbitState.target.y + Math.sin(orbitState.pitch) * orbitState.radius;
+          const cz = orbitState.target.z + Math.cos(orbitState.yaw) * Math.cos(orbitState.pitch) * orbitState.radius;
+          camera.position.lerp(new THREE.Vector3(cx, cy, cz), Math.min(1, dt * 8));
+          camera.lookAt(orbitState.target);
+        } else {
+          camera.position.copy(walkState.pos);
+          const dir = new THREE.Vector3(
+            -Math.sin(walkState.yaw) * Math.cos(walkState.pitch),
+            Math.sin(walkState.pitch),
+            -Math.cos(walkState.yaw) * Math.cos(walkState.pitch)
+          );
+          camera.lookAt(camera.position.clone().add(dir));
+        }
+
+        // Animate 3D apparatus
+        if (turboRotor) turboRotor.rotation.y += dt * (state.turboRpm / 1800);
+        if (beamMesh) {
+          beamMesh.visible = state.beamCurrent > 5;
+          const pulse = 0.85 + Math.sin(state.time * 9) * 0.2;
+          beamMesh.scale.set(pulse, 1, pulse);
+        }
+        if (beamLight) beamLight.intensity = state.beamCurrent > 5 ? 2.2 : 0.2;
+        if (estopCap) estopCap.position.z = state.faults.estop ? -3.19 : -3.12;
+        if (chairGroup) chairGroup.rotation.y = Math.sin(state.time * 0.5) * 0.12;
+
+        updateMonitorTextures();
+        renderer.render(scene, camera);
+      }
+
+      function resize() {
+        const rect = wrapper.getBoundingClientRect();
+        if (!hasThree || !renderer) return;
+        camera.aspect = Math.max(1, rect.width) / Math.max(1, rect.height);
+        camera.updateProjectionMatrix();
+        renderer.setSize(rect.width, rect.height, false);
+      }
+
+      // =======================================================================
+      // 7. Events & Startup
+      // =======================================================================
+      const raycaster = hasThree ? new THREE.Raycaster() : null;
+      canvas.addEventListener('pointerdown', (e) => {
+        orbitState.dragging = true;
+        orbitState.lastX = e.clientX;
+        orbitState.lastY = e.clientY;
+        camAnim.active = false;
+      });
+      window.addEventListener('pointerup', (e) => {
+        const moved = Math.hypot(e.clientX - orbitState.lastX, e.clientY - orbitState.lastY);
+        orbitState.dragging = false;
+        if (moved < 6 && hasThree && e.target === canvas) {
+          const rect = canvas.getBoundingClientRect();
+          const ndc = new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
+          raycaster.setFromCamera(ndc, camera);
+          const hits = raycaster.intersectObjects(pickables, false);
+          if (hits.length && hits[0].object.userData.action) hits[0].object.userData.action();
+        }
+      });
+      window.addEventListener('pointermove', (e) => {
+        if (!orbitState.dragging) return;
+        const dx = e.clientX - orbitState.lastX;
+        const dy = e.clientY - orbitState.lastY;
+        orbitState.lastX = e.clientX;
+        orbitState.lastY = e.clientY;
+        if (state.navMode === 'orbit') {
+          orbitState.yaw -= dx * 0.006;
+          orbitState.pitch = Math.max(-0.55, Math.min(0.85, orbitState.pitch + dy * 0.006));
+        } else {
+          walkState.yaw -= dx * 0.005;
+          walkState.pitch = Math.max(-0.9, Math.min(0.9, walkState.pitch - dy * 0.005));
+        }
+      });
+      canvas.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        orbitState.radius = Math.max(1.8, Math.min(14, orbitState.radius + e.deltaY * 0.005));
+      }, { passive: false });
+
+      window.addEventListener('keydown', (e) => { walkState.keys[e.code] = true; });
+      window.addEventListener('keyup', (e) => { walkState.keys[e.code] = false; });
+
+      // Touch Joystick
+      const joyZone = document.getElementById('touchJoystick');
+      const joyKnob = document.getElementById('joystickKnob');
+      let joyActive = false;
+      joyZone.addEventListener('touchstart', (e) => { joyActive = true; e.preventDefault(); }, { passive: false });
+      joyZone.addEventListener('touchmove', (e) => {
+        if (!joyActive) return;
+        const r = joyZone.getBoundingClientRect();
+        const touch = e.touches[0];
+        const dx = Math.max(-34, Math.min(34, touch.clientX - (r.left + r.width / 2)));
+        const dy = Math.max(-34, Math.min(34, touch.clientY - (r.top + r.height / 2)));
+        joyKnob.style.transform = `translate(${dx}px, ${dy}px)`;
+        walkState.joyX = dx / 34;
+        walkState.joyY = -dy / 34;
+      }, { passive: false });
+      const resetJoy = () => {
+        joyActive = false;
+        joyKnob.style.transform = 'translate(0px, 0px)';
+        walkState.joyX = 0;
+        walkState.joyY = 0;
+      };
+      joyZone.addEventListener('touchend', resetJoy);
+      joyZone.addEventListener('touchcancel', resetJoy);
+
+      document.querySelectorAll('.preset-btn').forEach((btn) => {
+        btn.addEventListener('click', () => applyPreset(btn.dataset.preset));
+      });
+      document.getElementById('btnNavMode').addEventListener('click', () => {
+        state.navMode = state.navMode === 'orbit' ? 'walk' : 'orbit';
+        applyLanguage();
+      });
+      document.getElementById('btnToggleHud').addEventListener('click', () => {
+        state.hudOpen = !state.hudOpen;
+        document.getElementById('floatingHud').classList.toggle('hidden', !state.hudOpen);
+      });
+      document.getElementById('btnAudio').addEventListener('click', () => {
+        AudioEngine.init();
+        const muted = !AudioEngine.muted;
+        AudioEngine.setMuted(muted);
+        document.getElementById('audioIcon').textContent = muted ? '🔇' : '🔊';
+      });
+      document.getElementById('btnLang').addEventListener('click', () => {
+        state.lang = state.lang === 'pt' ? 'en' : 'pt';
+        applyLanguage();
+        updateHUD();
+      });
+      document.getElementById('btnClearLogs').addEventListener('click', () => {
+        state.logs = [];
+        document.getElementById('alarmLog').innerHTML = '';
+      });
+
+      document.getElementById('actRebootPc').addEventListener('click', rebootPc);
+      document.getElementById('actSealFlange').addEventListener('click', sealFlange);
+      document.getElementById('actSpinTurbo').addEventListener('click', spinTurbo);
+      document.getElementById('actAlignBeam').addEventListener('click', alignBeam);
+      document.getElementById('actResetEstop').addEventListener('click', toggleEstop);
+      document.getElementById('actChaos').addEventListener('click', triggerChaos);
+
+      window.addEventListener('resize', resize);
+
+      initThree();
+      applyLanguage();
+      resize();
+      addLog('02:00 — BSOD DAQ & Pico UHV na Estação 18.', 'crit');
+
+      let last = performance.now();
+      function loop(now) {
+        const dt = Math.min(0.1, (now - last) / 1000);
+        last = now;
+        stepSim(dt);
+        requestAnimationFrame(loop);
+      }
+      requestAnimationFrame(loop);
+    })();
+  </script>
+</body>
+</html>
