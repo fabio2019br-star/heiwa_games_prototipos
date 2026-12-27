@@ -1,0 +1,1027 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Simulação 3D - Baloiço de Praia Cinematográfico</title>
+    <!-- Tailwind CSS para UI moderna e responsiva -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts: Inter -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+    <!-- Three.js -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <!-- OrbitControls -->
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        body, html {
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            font-family: 'Inter', sans-serif;
+            background-color: #0b0d17;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        #canvas-container {
+            position: fixed;
+            inset: 0;
+            width: 100vw;
+            height: 100vh;
+            z-index: 1;
+        }
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+
+        /* Estilo do Viewfinder (Modo Bastidores / Edição Humana) */
+        .font-mono-tech {
+            font-family: 'JetBrains Mono', monospace;
+        }
+        .viewfinder-overlay {
+            position: fixed;
+            inset: 0;
+            z-index: 10;
+            pointer-events: none;
+            transition: opacity 0.4s ease;
+        }
+        .rec-dot {
+            animation: blink 1.2s infinite;
+        }
+        @keyframes blink {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.2; }
+        }
+        /* Barras cinematográficas (Letterbox) */
+        .letterbox-bar {
+            position: fixed;
+            left: 0;
+            width: 100%;
+            background: rgba(0, 0, 0, 0.88);
+            z-index: 9;
+            pointer-events: none;
+            transition: height 0.5s cubic-bezier(0.22, 1, 0.36, 1);
+        }
+
+        /* Glassmorphism personalizado para o painel de controlo */
+        .glass-panel {
+            background: rgba(15, 23, 42, 0.55);
+            backdrop-filter: blur(14px);
+            -webkit-backdrop-filter: blur(14px);
+            border: 1px solid rgba(255, 255, 255, 0.14);
+            box-shadow: 0 20px 40px -15px rgba(0, 0, 0, 0.5);
+        }
+        /* Estilo do slider */
+        input[type=range] {
+            -webkit-appearance: none;
+            appearance: none;
+            background: rgba(255, 255, 255, 0.2);
+            height: 5px;
+            border-radius: 999px;
+            outline: none;
+        }
+        input[type=range]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 15px;
+            height: 15px;
+            border-radius: 50%;
+            background: #fbbf24;
+            cursor: pointer;
+            box-shadow: 0 0 10px rgba(251, 191, 36, 0.7);
+            transition: transform 0.15s ease;
+        }
+        input[type=range]::-webkit-slider-thumb:hover {
+            transform: scale(1.2);
+        }
+        /* Vinheta subtil cinematográfica */
+        .vignette {
+            position: fixed;
+            inset: 0;
+            pointer-events: none;
+            z-index: 8;
+            background: radial-gradient(circle, rgba(0,0,0,0) 55%, rgba(0,0,0,0.45) 100%);
+        }
+    </style>
+</head>
+<body class="text-white">
+
+    <!-- Contentor WebGL Three.js -->
+    <div id="canvas-container"></div>
+
+    <!-- Vinheta cinematográfica -->
+    <div class="vignette"></div>
+
+    <!-- Barras de Letterbox para o modo Cinematográfico -->
+    <div id="letterbox-top" class="letterbox-bar top-0" style="height: 7vh;"></div>
+    <div id="letterbox-bottom" class="letterbox-bar bottom-0" style="height: 7vh;"></div>
+
+    <!-- Overlay Viewfinder (Visível no modo Bastidores) -->
+    <div id="viewfinder" class="viewfinder-overlay opacity-0 p-4 sm:p-8 flex flex-col justify-between">
+        <!-- Cantos da mira da câmara -->
+        <div class="fixed top-6 left-6 w-8 h-8 border-t-2 border-l-2 border-white/75 rounded-tl-sm"></div>
+        <div class="fixed top-6 right-6 w-8 h-8 border-t-2 border-r-2 border-white/75 rounded-tr-sm"></div>
+        <div class="fixed bottom-6 left-6 w-8 h-8 border-b-2 border-l-2 border-white/75 rounded-bl-sm"></div>
+        <div class="fixed bottom-6 right-6 w-8 h-8 border-b-2 border-r-2 border-white/75 rounded-br-sm"></div>
+
+        <!-- Cruz central (Crosshair) -->
+        <div class="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 flex items-center justify-center opacity-50">
+            <div class="w-6 h-[1px] bg-white"></div>
+            <div class="h-6 w-[1px] bg-white absolute"></div>
+        </div>
+
+        <!-- Informações superiores da câmara -->
+        <div class="flex justify-between items-start px-4 pt-2 font-mono-tech text-xs sm:text-sm tracking-wider drop-shadow-md">
+            <div class="flex items-center gap-2 bg-black/35 px-3 py-1.5 rounded-full backdrop-blur-sm">
+                <span class="w-2.5 h-2.5 rounded-full bg-red-500 rec-dot"></span>
+                <span class="font-semibold text-white">REC</span>
+                <span id="vf-timecode" class="text-white/90 ml-2">00:00:00:00</span>
+            </div>
+            <div class="flex items-center gap-3 bg-black/35 px-3 py-1.5 rounded-full backdrop-blur-sm">
+                <span>RAW 4K</span>
+                <span class="text-amber-400 font-semibold">24 FPS</span>
+                <span class="hidden sm:inline">STAB: OFF</span>
+                <div class="flex items-center gap-1 ml-1">
+                    <div class="w-5 h-2.5 border border-white/80 rounded-sm p-[1px] flex">
+                        <div class="w-3/4 h-full bg-emerald-400 rounded-[1px]"></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Informações inferiores da câmara -->
+        <div class="flex justify-between items-end px-4 pb-20 sm:pb-6 font-mono-tech text-xs tracking-wider drop-shadow-md">
+            <div class="bg-black/35 px-3 py-1.5 rounded-full backdrop-blur-sm">
+                <span class="text-amber-300 font-semibold">BASTIDORES:</span> EDIÇÃO HUMANA (CÂMARA NA MÃO)
+            </div>
+            <div class="flex gap-3 sm:gap-5 bg-black/35 px-3 py-1.5 rounded-full backdrop-blur-sm">
+                <span>ISO <strong class="text-white">400</strong></span>
+                <span>SHUTTER <strong class="text-white">1/50</strong></span>
+                <span>F <strong class="text-white">1.8</strong></span>
+                <span class="hidden sm:inline">WB <strong class="text-white">5600K</strong></span>
+            </div>
+        </div>
+    </div>
+
+    <!-- Cabeçalho / Título subtil no topo -->
+    <div id="header-badge" class="fixed top-4 left-1/2 -translate-x-1/2 z-20 transition-opacity duration-300 pointer-events-none">
+        <div class="glass-panel px-4 py-1.5 rounded-full flex items-center gap-2 text-xs sm:text-sm font-medium tracking-wide">
+            <span class="w-2 h-2 rounded-full bg-amber-400 shadow-[0_0_8px_#fbbf24]"></span>
+            <span class="text-white/95">Baloiço de Praia 3D</span>
+            <span class="text-white/40">|</span>
+            <span id="current-mode-label" class="text-amber-300">Cinematográfico</span>
+        </div>
+    </div>
+
+    <!-- Painel de Controlo Semitransparente -->
+    <div class="fixed bottom-4 left-1/2 -translate-x-1/2 z-30 w-[94%] max-w-4xl">
+        <div class="glass-panel rounded-2xl p-3 sm:p-4 flex flex-col gap-3">
+            
+            <!-- Linha Superior: Modos de Câmara + Play/Pause -->
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <!-- Botões de Modo de Câmara -->
+                <div class="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                    <button id="btn-cam-cine" onclick="setCameraMode('cinematic')" class="cam-btn px-3 py-2 rounded-xl text-xs sm:text-sm font-medium transition-all bg-amber-500 text-slate-950 shadow-lg shadow-amber-500/25">
+                        Cinematográfico
+                    </button>
+                    <button id="btn-cam-bts" onclick="setCameraMode('bts')" class="cam-btn px-3 py-2 rounded-xl text-xs sm:text-sm font-medium transition-all bg-white/10 hover:bg-white/20 text-white">
+                        Bastidores (Edição Humana)
+                    </button>
+                    <button id="btn-cam-free" onclick="setCameraMode('free')" class="cam-btn px-3 py-2 rounded-xl text-xs sm:text-sm font-medium transition-all bg-white/10 hover:bg-white/20 text-white">
+                        Livre (Órbita)
+                    </button>
+                </div>
+
+                <!-- Ações rápidas: Play/Pause e Câmara na mão -->
+                <div class="flex items-center gap-2 ml-auto">
+                    <button id="btn-handheld" onclick="toggleHandheld()" class="px-3 py-2 rounded-xl text-xs sm:text-sm font-medium transition-all bg-amber-500/20 border border-amber-400/50 text-amber-300 flex items-center gap-1.5" title="Ativar/desativar ligeiro abanar de câmara na mão">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
+                        </svg>
+                        <span class="hidden sm:inline">Câmara na Mão</span>
+                    </button>
+
+                    <button id="btn-play" onclick="togglePlay()" class="px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all bg-white text-slate-900 hover:bg-amber-300 flex items-center gap-1.5 shadow-md">
+                        <svg id="icon-pause" xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" fill="currentColor" viewBox="0 0 24 24">
+                            <path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/>
+                        </svg>
+                        <svg id="icon-play" xmlns="http://www.w3.org/2000/svg" class="w-4 h-4 hidden" fill="currentColor" viewBox="0 0 24 24">
+                            <path d="M8 5v14l11-7z"/>
+                        </svg>
+                        <span id="play-text">Pausar</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Divisória subtil -->
+            <div class="w-full h-[1px] bg-white/10"></div>
+
+            <!-- Linha Inferior: Intensidade do Baloiço + Hora do Dia -->
+            <div class="flex flex-wrap items-center justify-between gap-4">
+                <!-- Sliders de Intensidade do Baloiço -->
+                <div class="flex items-center gap-3 flex-1 min-w-[200px]">
+                    <span class="text-xs text-white/75 font-medium whitespace-nowrap">Intensidade do Baloiço</span>
+                    <input id="slider-swing" type="range" min="0.1" max="1.6" step="0.05" value="0.85" class="w-full max-w-[180px]" oninput="updateSwingIntensity(this.value)">
+                    <span id="val-swing" class="text-xs font-mono-tech text-amber-300 w-9 text-right">85%</span>
+                </div>
+
+                <!-- Seletor de Hora do Dia -->
+                <div class="flex items-center gap-1.5 ml-auto">
+                    <span class="text-xs text-white/70 mr-1 hidden md:inline">Ambiente:</span>
+                    <button id="btn-time-day" onclick="setTimeOfDay('day')" class="time-btn px-2.5 py-1.5 rounded-lg text-xs font-medium transition-all bg-white/10 hover:bg-white/20 text-white">
+                        Dia
+                    </button>
+                    <button id="btn-time-sunset" onclick="setTimeOfDay('sunset')" class="time-btn px-2.5 py-1.5 rounded-lg text-xs font-medium transition-all bg-orange-500/80 text-white shadow-sm">
+                        Pôr do Sol
+                    </button>
+                    <button id="btn-time-night" onclick="setTimeOfDay('night')" class="time-btn px-2.5 py-1.5 rounded-lg text-xs font-medium transition-all bg-white/10 hover:bg-white/20 text-white">
+                        Noite
+                    </button>
+                </div>
+            </div>
+
+        </div>
+    </div>
+
+    <script>
+        // ==========================================
+        // VARIÁVEIS GLOBAIS E ESTADO DA SIMULAÇÃO
+        // ==========================================
+        let scene, camera, renderer, controls;
+        let clock = new THREE.Clock();
+        let simTime = 0;
+        let isPlaying = true;
+        let cameraMode = 'cinematic'; // 'cinematic' | 'bts' | 'free'
+        let handheldEnabled = true;
+        let timeOfDay = 'sunset'; // 'day' | 'sunset' | 'night'
+        let swingIntensity = 0.85; // Escala de amplitude e ligeira influência na velocidade
+
+        // Objetos principais da cena para animação
+        let swingPivot;
+        let waterMesh, waterGeo, waterOriginalPositions;
+        let skyMat, sunMesh, sunLight, hemiLight, fillLight, moonGlow;
+        let palmLeaves = [];
+        let btsCameraOperator; // Silhueta simbólica do operador de câmara no modo livre/contexto
+        let starsGroup;
+        let legLeftPivot, legRightPivot, hairMesh;
+
+        // Paletas de cores para cada hora do dia
+        const ENV_PRESETS = {
+            day: {
+                topColor: new THREE.Color(0x0284c7),
+                midColor: new THREE.Color(0x38bdf8),
+                bottomColor: new THREE.Color(0xe0f2fe),
+                sunColor: new THREE.Color(0xfffbeb),
+                sunPos: new THREE.Vector3(-18, 22, -55),
+                sunLightColor: 0xffffff,
+                sunLightInt: 2.2,
+                hemiSky: 0xbae6fd,
+                hemiGround: 0xd9b382,
+                hemiInt: 1.0,
+                fogColor: 0xcbeafe,
+                fogDensity: 0.009,
+                waterColor: 0x0ea5e9,
+                starsOpacity: 0.0
+            },
+            sunset: {
+                topColor: new THREE.Color(0x2e1065),
+                midColor: new THREE.Color(0xc2410c),
+                bottomColor: new THREE.Color(0xfbbf24),
+                sunColor: new THREE.Color(0xfde047),
+                sunPos: new THREE.Vector3(0, 5.2, -58),
+                sunLightColor: 0xffa755,
+                sunLightInt: 2.5,
+                hemiSky: 0xf472b6,
+                hemiGround: 0x451a03,
+                hemiInt: 0.85,
+                fogColor: 0xd97742,
+                fogDensity: 0.011,
+                waterColor: 0x1e293b,
+                starsOpacity: 0.15
+            },
+            night: {
+                topColor: new THREE.Color(0x020617),
+                midColor: new THREE.Color(0x0f172a),
+                bottomColor: new THREE.Color(0x1e3a5f),
+                sunColor: new THREE.Color(0xe2e8f0),
+                sunPos: new THREE.Vector3(12, 16, -55),
+                sunLightColor: 0x93c5fd,
+                sunLightInt: 1.1,
+                hemiSky: 0x1e3a8a,
+                hemiGround: 0x0f172a,
+                hemiInt: 0.45,
+                fogColor: 0x0f172a,
+                fogDensity: 0.013,
+                waterColor: 0x081426,
+                starsOpacity: 0.95
+            }
+        };
+
+        // ==========================================
+        // INICIALIZAÇÃO
+        // ==========================================
+        window.onload = function () {
+            initScene();
+            createSkyAndLighting();
+            createBeachAndOcean();
+            createSwingStructure();
+            createPalmTrees();
+            createStars();
+            createBTSProp();
+            
+            setTimeOfDay('sunset');
+            setCameraMode('cinematic');
+
+            window.addEventListener('resize', onWindowResize);
+            animate();
+        };
+
+        function initScene() {
+            const container = document.getElementById('canvas-container');
+            scene = new THREE.Scene();
+            scene.fog = new THREE.FogExp2(ENV_PRESETS.sunset.fogColor, ENV_PRESETS.sunset.fogDensity);
+
+            camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 300);
+            camera.position.set(0, 3.2, 9.5);
+
+            renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            renderer.shadowMap.enabled = true;
+            renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+            renderer.toneMapping = THREE.ACESFilmicToneMapping;
+            renderer.toneMappingExposure = 1.08;
+            container.appendChild(renderer.domElement);
+
+            // OrbitControls para o modo "Livre (Órbita)"
+            controls = new THREE.OrbitControls(camera, renderer.domElement);
+            controls.enableDamping = true;
+            controls.dampingFactor = 0.06;
+            controls.maxPolarAngle = Math.PI / 2 - 0.04; // Evita atravessar o chão
+            controls.minDistance = 2.5;
+            controls.maxDistance = 30;
+            controls.target.set(0, 2.3, 0);
+            controls.enabled = false;
+        }
+
+        // ==========================================
+        // CÉU EM GRADIENTE, SOL E ILUMINAÇÃO
+        // ==========================================
+        function createSkyAndLighting() {
+            // Shader personalizado para céu em gradiente suave (3 cores)
+            const skyGeo = new THREE.SphereGeometry(120, 32, 24);
+            skyMat = new THREE.ShaderMaterial({
+                side: THREE.BackSide,
+                depthWrite: false,
+                uniforms: {
+                    topColor: { value: ENV_PRESETS.sunset.topColor.clone() },
+                    midColor: { value: ENV_PRESETS.sunset.midColor.clone() },
+                    bottomColor: { value: ENV_PRESETS.sunset.bottomColor.clone() }
+                },
+                vertexShader: `
+                    varying vec3 vWorldPosition;
+                    void main() {
+                        vec4 worldPosition = modelMatrix * vec4(position, 1.0);
+                        vWorldPosition = worldPosition.xyz;
+                        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+                    }
+                `,
+                fragmentShader: `
+                    uniform vec3 topColor;
+                    uniform vec3 midColor;
+                    uniform vec3 bottomColor;
+                    varying vec3 vWorldPosition;
+                    void main() {
+                        float h = normalize(vWorldPosition).y;
+                        float t1 = smoothstep(-0.08, 0.22, h);
+                        float t2 = smoothstep(0.18, 0.72, h);
+                        vec3 col = mix(bottomColor, midColor, t1);
+                        col = mix(col, topColor, t2);
+                        gl_FragColor = vec4(col, 1.0);
+                    }
+                `
+            });
+            const skyMesh = new THREE.Mesh(skyGeo, skyMat);
+            scene.add(skyMesh);
+
+            // Sol / Lua no horizonte
+            const sunGeo = new THREE.SphereGeometry(4.2, 32, 32);
+            const sunMat = new THREE.MeshBasicMaterial({ color: ENV_PRESETS.sunset.sunColor });
+            sunMesh = new THREE.Mesh(sunGeo, sunMat);
+            sunMesh.position.copy(ENV_PRESETS.sunset.sunPos);
+            scene.add(sunMesh);
+
+            // Halo brilhante à volta do Sol/Lua
+            const glowGeo = new THREE.PlaneGeometry(24, 24);
+            const glowCanvas = document.createElement('canvas');
+            glowCanvas.width = 128;
+            glowCanvas.height = 128;
+            const gCtx = glowCanvas.getContext('2d');
+            const grad = gCtx.createRadialGradient(64, 64, 4, 64, 64, 64);
+            grad.addColorStop(0, 'rgba(255, 220, 130, 0.85)');
+            grad.addColorStop(0.35, 'rgba(255, 140, 60, 0.32)');
+            grad.addColorStop(1, 'rgba(255, 100, 30, 0)');
+            gCtx.fillStyle = grad;
+            gCtx.fillRect(0, 0, 128, 128);
+            const glowTex = new THREE.CanvasTexture(glowCanvas);
+            const glowMat = new THREE.MeshBasicMaterial({
+                map: glowTex,
+                transparent: true,
+                depthWrite: false,
+                blending: THREE.AdditiveBlending
+            });
+            moonGlow = new THREE.Mesh(glowGeo, glowMat);
+            moonGlow.position.copy(sunMesh.position).add(new THREE.Vector3(0, 0, 1));
+            scene.add(moonGlow);
+
+            // Luz direcional principal (Sol/Lua)
+            sunLight = new THREE.DirectionalLight(ENV_PRESETS.sunset.sunLightColor, ENV_PRESETS.sunset.sunLightInt);
+            sunLight.position.set(0, 12, -25);
+            sunLight.castShadow = true;
+            sunLight.shadow.mapSize.width = 2048;
+            sunLight.shadow.mapSize.height = 2048;
+            sunLight.shadow.camera.near = 2;
+            sunLight.shadow.camera.far = 70;
+            const d = 18;
+            sunLight.shadow.camera.left = -d;
+            sunLight.shadow.camera.right = d;
+            sunLight.shadow.camera.top = d;
+            sunLight.shadow.camera.bottom = -d;
+            sunLight.shadow.bias = -0.0005;
+            scene.add(sunLight);
+
+            // Luz hemisférica para ambiente suave
+            hemiLight = new THREE.HemisphereLight(ENV_PRESETS.sunset.hemiSky, ENV_PRESETS.sunset.hemiGround, ENV_PRESETS.sunset.hemiInt);
+            scene.add(hemiLight);
+
+            // Luz de preenchimento frontal (Rim/Fill) para destacar a silhueta e o baloiço
+            fillLight = new THREE.DirectionalLight(0xffedd5, 0.65);
+            fillLight.position.set(8, 6, 14);
+            scene.add(fillLight);
+        }
+
+        // Estrelas para o modo Noite e entardecer
+        function createStars() {
+            starsGroup = new THREE.Group();
+            const starGeo = new THREE.BufferGeometry();
+            const count = 700;
+            const positions = new Float32Array(count * 3);
+            for (let i = 0; i < count; i++) {
+                const r = 85 + Math.random() * 20;
+                const theta = Math.random() * Math.PI * 2;
+                const phi = Math.random() * (Math.PI / 2.2);
+                positions[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+                positions[i * 3 + 1] = r * Math.cos(phi) + 4;
+                positions[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
+            }
+            starGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+            const starMat = new THREE.PointsMaterial({
+                color: 0xffffff,
+                size: 0.45,
+                transparent: true,
+                opacity: 0.15,
+                depthWrite: false
+            });
+            const stars = new THREE.Points(starGeo, starMat);
+            starsGroup.add(stars);
+            scene.add(starsGroup);
+        }
+
+        // ==========================================
+        // PRAIA (AREIA COM RELEVO) E OCEANO ANIMADO
+        // ==========================================
+        function createBeachAndOcean() {
+            // Areia da praia com dunas/ondulações suaves
+            const sandGeo = new THREE.PlaneGeometry(110, 60, 72, 48);
+            sandGeo.rotateX(-Math.PI / 2);
+            const pos = sandGeo.attributes.position;
+            for (let i = 0; i < pos.count; i++) {
+                const x = pos.getX(i);
+                const z = pos.getZ(i);
+                // Relevo suave subindo para trás da praia (+Z) e descendo até ao mar (-Z)
+                let h = Math.sin(x * 0.12) * 0.18 + Math.cos(z * 0.18) * 0.14;
+                if (z > -2) {
+                    h += (z + 2) * 0.045;
+                } else {
+                    h += (z + 2) * 0.18;
+                }
+                pos.setY(i, h);
+            }
+            sandGeo.computeVertexNormals();
+
+            const sandMat = new THREE.MeshStandardMaterial({
+                color: 0xdab88b,
+                roughness: 0.92,
+                metalness: 0.02
+            });
+            const sandMesh = new THREE.Mesh(sandGeo, sandMat);
+            sandMesh.position.set(0, 0, 12);
+            sandMesh.receiveShadow = true;
+            scene.add(sandMesh);
+
+            // Oceano animado
+            waterGeo = new THREE.PlaneGeometry(160, 110, 80, 56);
+            waterGeo.rotateX(-Math.PI / 2);
+            waterOriginalPositions = waterGeo.attributes.position.array.slice();
+
+            const waterMat = new THREE.MeshStandardMaterial({
+                color: ENV_PRESETS.sunset.waterColor,
+                roughness: 0.16,
+                metalness: 0.65,
+                flatShading: false
+            });
+            waterMesh = new THREE.Mesh(waterGeo, waterMat);
+            waterMesh.position.set(0, -0.35, -52);
+            waterMesh.receiveShadow = true;
+            scene.add(waterMesh);
+
+            // Pequena linha de espuma perto da água
+            const foamGeo = new THREE.PlaneGeometry(120, 1.8, 40, 2);
+            foamGeo.rotateX(-Math.PI / 2);
+            const foamMat = new THREE.MeshBasicMaterial({
+                color: 0xffffff,
+                transparent: true,
+                opacity: 0.25,
+                depthWrite: false
+            });
+            const foam = new THREE.Mesh(foamGeo, foamMat);
+            foam.position.set(0, -0.24, -1.8);
+            scene.add(foam);
+        }
+
+        // ==========================================
+        // ESTRUTURA DO BALOIÇO E MULHER ESTILIZADA 3D
+        // ==========================================
+        function createSwingStructure() {
+            const woodMat = new THREE.MeshStandardMaterial({
+                color: 0x5c3a21,
+                roughness: 0.88,
+                metalness: 0.05
+            });
+            const darkWoodMat = new THREE.MeshStandardMaterial({
+                color: 0x3e2513,
+                roughness: 0.92
+            });
+            const ropeMat = new THREE.MeshStandardMaterial({
+                color: 0xc2a878,
+                roughness: 0.95
+            });
+
+            // Grupo da estrutura fixa (pórtico rústico em A)
+            const frameGroup = new THREE.Group();
+            frameGroup.position.set(0, 0, 1.2);
+            scene.add(frameGroup);
+
+            // Trave superior horizontal
+            const topBeam = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 5.2, 12), woodMat);
+            topBeam.rotation.z = Math.PI / 2;
+            topBeam.position.set(0, 5.4, 0);
+            topBeam.castShadow = true;
+            frameGroup.add(topBeam);
+
+            // Pernas em "A" (esquerda e direita)
+            function createLeg(xPos, zAngle, xAngle) {
+                const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.16, 6.2, 10), woodMat);
+                leg.position.set(xPos, 2.55, 0);
+                leg.rotation.z = zAngle;
+                leg.rotation.x = xAngle;
+                leg.castShadow = true;
+                leg.receiveShadow = true;
+                frameGroup.add(leg);
+            }
+            // Lado esquerdo
+            createLeg(-2.35, -0.08, 0.24);
+            createLeg(-2.35, -0.08, -0.24);
+            // Lado direito
+            createLeg(2.35, 0.08, 0.24);
+            createLeg(2.35, 0.08, -0.24);
+
+            // Pivot do movimento pendular (no eixo da trave superior)
+            swingPivot = new THREE.Group();
+            swingPivot.position.set(0, 5.4, 0);
+            frameGroup.add(swingPivot);
+
+            const ropeLength = 3.85;
+
+            // Cordas
+            const leftRope = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, ropeLength, 8), ropeMat);
+            leftRope.position.set(-0.68, -ropeLength / 2, 0);
+            leftRope.castShadow = true;
+            swingPivot.add(leftRope);
+
+            const rightRope = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, ropeLength, 8), ropeMat);
+            rightRope.position.set(0.68, -ropeLength / 2, 0);
+            rightRope.castShadow = true;
+            swingPivot.add(rightRope);
+
+            // Assento rústico de madeira
+            const seat = new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.1, 0.52), darkWoodMat);
+            seat.position.set(0, -ropeLength, 0);
+            seat.castShadow = true;
+            seat.receiveShadow = true;
+            swingPivot.add(seat);
+
+            // Figura estilizada 3D da mulher sentada no baloiço
+            const woman = new THREE.Group();
+            woman.position.set(0, -ropeLength + 0.05, 0);
+            swingPivot.add(woman);
+
+            const skinMat = new THREE.MeshStandardMaterial({ color: 0xc89674, roughness: 0.65 });
+            const dressMat = new THREE.MeshStandardMaterial({ color: 0x1e1b2e, roughness: 0.55 });
+            const hairMat = new THREE.MeshStandardMaterial({ color: 0x1c1310, roughness: 0.7 });
+
+            // Tronco / Vestido
+            const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.21, 0.62, 12), dressMat);
+            torso.position.set(0, 0.42, 0.02);
+            torso.rotation.x = -0.14;
+            torso.castShadow = true;
+            woman.add(torso);
+
+            // Saia assentada
+            const skirt = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.34, 0.28, 12), dressMat);
+            skirt.position.set(0, 0.14, 0.08);
+            skirt.castShadow = true;
+            woman.add(skirt);
+
+            // Cabeça
+            const head = new THREE.Mesh(new THREE.SphereGeometry(0.14, 16, 16), skinMat);
+            head.position.set(0, 0.88, 0.07);
+            head.castShadow = true;
+            woman.add(head);
+
+            // Cabelo comprido (esvoaçando ligeiramente com o balanço)
+            hairMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.145, 0.19, 0.48, 12), hairMat);
+            hairMesh.position.set(0, 0.74, 0.12);
+            hairMesh.rotation.x = 0.25;
+            woman.add(hairMesh);
+
+            // Braços segurando nas cordas
+            function createArm(side) {
+                const armGroup = new THREE.Group();
+                const upper = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.036, 0.44, 8), skinMat);
+                upper.position.set(side * 0.28, 0.64, 0.02);
+                upper.rotation.z = side * -1.05;
+                upper.castShadow = true;
+                armGroup.add(upper);
+
+                const fore = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.032, 0.44, 8), skinMat);
+                fore.position.set(side * 0.56, 0.8, 0.02);
+                fore.rotation.z = side * 0.45;
+                fore.castShadow = true;
+                armGroup.add(fore);
+
+                return armGroup;
+            }
+            woman.add(createArm(-1));
+            woman.add(createArm(1));
+
+            // Pernas articuladas (balançando suavemente para fora do assento)
+            function createLegPair(side) {
+                const thigh = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.055, 0.44, 10), skinMat);
+                thigh.rotation.x = Math.PI / 2;
+                thigh.position.set(side * 0.14, 0.06, -0.22);
+                thigh.castShadow = true;
+                woman.add(thigh);
+
+                const pivot = new THREE.Group();
+                pivot.position.set(side * 0.14, 0.06, -0.44);
+                const shin = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.036, 0.48, 10), skinMat);
+                shin.position.set(0, -0.24, 0);
+                shin.castShadow = true;
+                pivot.add(shin);
+
+                const foot = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.04, 0.16), skinMat);
+                foot.position.set(0, -0.48, -0.05);
+                pivot.add(foot);
+
+                woman.add(pivot);
+                return pivot;
+            }
+            legLeftPivot = createLegPair(-1);
+            legRightPivot = createLegPair(1);
+        }
+
+        // ==========================================
+        // PALMEIRAS TROPICAIS
+        // ==========================================
+        function createPalmTrees() {
+            const trunkMat = new THREE.MeshStandardMaterial({ color: 0x523b28, roughness: 0.92 });
+            const leafMat = new THREE.MeshStandardMaterial({
+                color: 0x1f4d2e,
+                roughness: 0.72,
+                side: THREE.DoubleSide
+            });
+
+            function buildPalm(x, z, height, leanX, leanZ, scale) {
+                const group = new THREE.Group();
+                group.position.set(x, 0, z);
+                group.scale.setScalar(scale);
+
+                const segments = 9;
+                let currX = 0, currY = 0, currZ = 0;
+                for (let i = 0; i < segments; i++) {
+                    const segH = height / segments;
+                    const rBottom = 0.28 - (i * 0.02);
+                    const rTop = 0.26 - (i * 0.02);
+                    const seg = new THREE.Mesh(new THREE.CylinderGeometry(rTop, rBottom, segH * 1.15, 8), trunkMat);
+                    const t = i / segments;
+                    const nx = leanX * t * t;
+                    const nz = leanZ * t * t;
+                    seg.position.set(nx, currY + segH / 2, nz);
+                    seg.rotation.z = -leanX * t * 0.22;
+                    seg.rotation.x = leanZ * t * 0.22;
+                    seg.castShadow = true;
+                    group.add(seg);
+                    currX = nx;
+                    currY += segH;
+                    currZ = nz;
+                }
+
+                // Copa de folhas
+                const crown = new THREE.Group();
+                crown.position.set(currX, currY, currZ);
+                group.add(crown);
+
+                const numLeaves = 8;
+                for (let j = 0; j < numLeaves; j++) {
+                    const angle = (j / numLeaves) * Math.PI * 2;
+                    const leafGeo = new THREE.PlaneGeometry(0.65, 3.8, 2, 8);
+                    const lPos = leafGeo.attributes.position;
+                    for (let k = 0; k < lPos.count; k++) {
+                        const ly = lPos.getY(k) + 1.9;
+                        const lx = lPos.getX(k);
+                        // Curvatura natural da folha de palmeira
+                        const bend = -Math.pow(ly * 0.34, 2.1);
+                        const taper = Math.sin((ly / 3.8) * Math.PI);
+                        lPos.setX(k, lx * taper);
+                        lPos.setY(k, ly);
+                        lPos.setZ(k, bend);
+                    }
+                    leafGeo.computeVertexNormals();
+                    const leaf = new THREE.Mesh(leafGeo, leafMat);
+                    leaf.rotation.y = angle;
+                    leaf.rotation.x = 0.85 + Math.random() * 0.25;
+                    leaf.castShadow = true;
+                    crown.add(leaf);
+                    palmLeaves.push({ mesh: leaf, baseRotX: leaf.rotation.x, offset: Math.random() * 10 });
+                }
+
+                scene.add(group);
+            }
+
+            buildPalm(-5.8, -0.5, 7.6, 1.3, 0.3, 1.0);
+            buildPalm(6.4, -1.8, 8.2, -1.4, -0.4, 1.05);
+            buildPalm(-9.5, 4.2, 6.8, 1.0, -0.5, 0.9);
+            buildPalm(10.2, 5.0, 7.4, -0.8, 0.4, 0.95);
+        }
+
+        // Tripé / Marcador discreto de Bastidores (visível no modo Livre para contexto)
+        function createBTSProp() {
+            btsCameraOperator = new THREE.Group();
+            btsCameraOperator.position.set(4.5, 0.4, 5.2);
+            btsCameraOperator.lookAt(0, 2.2, 1.2);
+
+            const bodyMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.7 });
+            const metalMat = new THREE.MeshStandardMaterial({ color: 0x64748b, metalness: 0.8, roughness: 0.3 });
+
+            // Tripé simplificado
+            for (let i = 0; i < 3; i++) {
+                const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.02, 1.6, 6), metalMat);
+                const a = (i / 3) * Math.PI * 2;
+                leg.position.set(Math.cos(a) * 0.28, 0.65, Math.sin(a) * 0.28);
+                leg.rotation.z = Math.cos(a) * 0.32;
+                leg.rotation.x = -Math.sin(a) * 0.32;
+                btsCameraOperator.add(leg);
+            }
+            // Corpo da câmara
+            const camBody = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.24, 0.42), bodyMat);
+            camBody.position.set(0, 1.48, 0);
+            btsCameraOperator.add(camBody);
+
+            // Lente
+            const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.1, 0.22, 12), metalMat);
+            lens.rotation.x = Math.PI / 2;
+            lens.position.set(0, 1.48, 0.28);
+            btsCameraOperator.add(lens);
+
+            // Luz vermelha REC no topo
+            const recLight = new THREE.Mesh(new THREE.SphereGeometry(0.03, 8, 8), new THREE.MeshBasicMaterial({ color: 0xef4444 }));
+            recLight.position.set(0.1, 1.62, 0.1);
+            btsCameraOperator.add(recLight);
+
+            btsCameraOperator.visible = false;
+            scene.add(btsCameraOperator);
+        }
+
+        // ==========================================
+        // CONTROLOS DA INTERFACE E MODOS
+        // ==========================================
+        function setCameraMode(mode) {
+            cameraMode = mode;
+
+            // Atualizar estilo dos botões
+            document.querySelectorAll('.cam-btn').forEach(btn => {
+                btn.classList.remove('bg-amber-500', 'text-slate-950', 'shadow-lg', 'shadow-amber-500/25');
+                btn.classList.add('bg-white/10', 'hover:bg-white/20', 'text-white');
+            });
+
+            const activeBtn = mode === 'cinematic' ? 'btn-cam-cine' : (mode === 'bts' ? 'btn-cam-bts' : 'btn-cam-free');
+            const el = document.getElementById(activeBtn);
+            el.classList.remove('bg-white/10', 'hover:bg-white/20', 'text-white');
+            el.classList.add('bg-amber-500', 'text-slate-950', 'shadow-lg', 'shadow-amber-500/25');
+
+            // Atualizar label superior
+            const labels = {
+                cinematic: 'Cinematográfico',
+                bts: 'Bastidores (Edição Humana)',
+                free: 'Livre (Órbita)'
+            };
+            document.getElementById('current-mode-label').textContent = labels[mode];
+
+            // Mostrar/ocultar overlays
+            const viewfinder = document.getElementById('viewfinder');
+            const lbTop = document.getElementById('letterbox-top');
+            const lbBot = document.getElementById('letterbox-bottom');
+
+            if (mode === 'cinematic') {
+                controls.enabled = false;
+                viewfinder.style.opacity = '0';
+                lbTop.style.height = '7vh';
+                lbBot.style.height = '7vh';
+                btsCameraOperator.visible = false;
+            } else if (mode === 'bts') {
+                controls.enabled = false;
+                viewfinder.style.opacity = '1';
+                lbTop.style.height = '0vh';
+                lbBot.style.height = '0vh';
+                btsCameraOperator.visible = false;
+            } else {
+                controls.enabled = true;
+                viewfinder.style.opacity = '0';
+                lbTop.style.height = '0vh';
+                lbBot.style.height = '0vh';
+                btsCameraOperator.visible = true;
+                controls.target.set(0, 2.2, 1.2);
+            }
+        }
+
+        function togglePlay() {
+            isPlaying = !isPlaying;
+            document.getElementById('icon-pause').classList.toggle('hidden', !isPlaying);
+            document.getElementById('icon-play').classList.toggle('hidden', isPlaying);
+            document.getElementById('play-text').textContent = isPlaying ? 'Pausar' : 'Reproduzir';
+        }
+
+        function toggleHandheld() {
+            handheldEnabled = !handheldEnabled;
+            const btn = document.getElementById('btn-handheld');
+            if (handheldEnabled) {
+                btn.classList.add('bg-amber-500/20', 'border', 'border-amber-400/50', 'text-amber-300');
+                btn.classList.remove('bg-white/10', 'text-white/60', 'border-transparent');
+            } else {
+                btn.classList.remove('bg-amber-500/20', 'border', 'border-amber-400/50', 'text-amber-300');
+                btn.classList.add('bg-white/10', 'text-white/60', 'border', 'border-transparent');
+            }
+        }
+
+        function updateSwingIntensity(val) {
+            swingIntensity = parseFloat(val);
+            document.getElementById('val-swing').textContent = Math.round(swingIntensity * 100) + '%';
+        }
+
+        function setTimeOfDay(mode) {
+            timeOfDay = mode;
+            const p = ENV_PRESETS[mode];
+
+            // Atualizar botões de hora do dia
+            document.querySelectorAll('.time-btn').forEach(btn => {
+                btn.classList.remove('bg-orange-500/80', 'bg-sky-500/80', 'bg-indigo-500/80', 'shadow-sm');
+                btn.classList.add('bg-white/10');
+            });
+            if (mode === 'day') {
+                document.getElementById('btn-time-day').classList.replace('bg-white/10', 'bg-sky-500/80');
+            } else if (mode === 'sunset') {
+                document.getElementById('btn-time-sunset').classList.replace('bg-white/10', 'bg-orange-500/80');
+            } else {
+                document.getElementById('btn-time-night').classList.replace('bg-white/10', 'bg-indigo-500/80');
+            }
+
+            // Aplicar cores ao céu, nevoeiro, água e luzes
+            skyMat.uniforms.topColor.value.copy(p.topColor);
+            skyMat.uniforms.midColor.value.copy(p.midColor);
+            skyMat.uniforms.bottomColor.value.copy(p.bottomColor);
+
+            sunMesh.material.color.copy(p.sunColor);
+            sunMesh.position.copy(p.sunPos);
+            moonGlow.position.copy(p.sunPos).add(new THREE.Vector3(0, 0, 1));
+            moonGlow.material.opacity = mode === 'day' ? 0.5 : (mode === 'sunset' ? 0.95 : 0.45);
+
+            sunLight.color.setHex(p.sunLightColor);
+            sunLight.intensity = p.sunLightInt;
+            hemiLight.color.setHex(p.hemiSky);
+            hemiLight.groundColor.setHex(p.hemiGround);
+            hemiLight.intensity = p.hemiInt;
+
+            scene.fog.color.setHex(p.fogColor);
+            scene.fog.density = p.fogDensity;
+
+            waterMesh.material.color.setHex(p.waterColor);
+            starsGroup.children[0].material.opacity = p.starsOpacity;
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        // Atualizar Timecode do viewfinder no modo Bastidores
+        function updateTimecode(t) {
+            const totalFrames = Math.floor(t * 24);
+            const f = String(totalFrames % 24).padStart(2, '0');
+            const s = String(Math.floor(t) % 60).padStart(2, '0');
+            const m = String(Math.floor(t / 60) % 60).padStart(2, '0');
+            const h = String(Math.floor(t / 3600)).padStart(2, '0');
+            document.getElementById('vf-timecode').textContent = `${h}:${m}:${s}:${f}`;
+        }
+
+        // ==========================================
+        // LOOP DE ANIMAÇÃO PRINCIPAL
+        // ==========================================
+        function animate() {
+            requestAnimationFrame(animate);
+
+            const delta = Math.min(clock.getDelta(), 0.05);
+            if (isPlaying) {
+                simTime += delta;
+            }
+
+            // 1. Movimento pendular físico suave do baloiço
+            const swingFreq = 1.65 + swingIntensity * 0.25;
+            const maxAngle = 0.58 * swingIntensity;
+            const angle = Math.sin(simTime * swingFreq) * maxAngle;
+            swingPivot.rotation.x = angle;
+
+            // Pequeno movimento realista nas pernas e cabelo acompanhando a inércia
+            const legSwing = Math.sin(simTime * swingFreq - 0.55) * (0.28 * swingIntensity);
+            legLeftPivot.rotation.x = legSwing + 0.1;
+            legRightPivot.rotation.x = legSwing + 0.08;
+            hairMesh.rotation.x = 0.22 + Math.cos(simTime * swingFreq) * (0.18 * swingIntensity);
+
+            // 2. Animação das ondas do mar
+            const wPos = waterGeo.attributes.position.array;
+            for (let i = 0; i < wPos.length; i += 3) {
+                const ox = waterOriginalPositions[i];
+                const oz = waterOriginalPositions[i + 2];
+                const wave1 = Math.sin(ox * 0.18 + simTime * 1.6) * 0.22;
+                const wave2 = Math.cos(oz * 0.22 + simTime * 1.2) * 0.18;
+                wPos[i + 1] = wave1 + wave2;
+            }
+            waterGeo.attributes.position.needsUpdate = true;
+            waterGeo.computeVertexNormals();
+
+            // 3. Brisa suave nas folhas das palmeiras
+            for (let i = 0; i < palmLeaves.length; i++) {
+                const pl = palmLeaves[i];
+                pl.mesh.rotation.x = pl.baseRotX + Math.sin(simTime * 1.1 + pl.offset) * 0.045;
+            }
+
+            // 4. Atualização dos Modos de Câmara + Efeito Câmara na Mão
+            const shakeAmount = handheldEnabled ? (cameraMode === 'bts' ? 0.065 : 0.025) : 0;
+            const shakeX = (Math.sin(simTime * 5.2) * 0.5 + Math.cos(simTime * 11.7) * 0.5) * shakeAmount;
+            const shakeY = (Math.cos(simTime * 4.3) * 0.5 + Math.sin(simTime * 9.3) * 0.5) * shakeAmount;
+
+            if (cameraMode === 'cinematic') {
+                // Travelling suave em órbita + zoom dinâmico sincronizado com o baloiço
+                const orbitAngle = Math.sin(simTime * 0.28) * 0.65;
+                const radius = 8.4 + Math.sin(simTime * 0.45) * 1.4;
+                const targetX = Math.sin(orbitAngle) * radius;
+                const targetZ = Math.cos(orbitAngle) * radius + 1.2;
+                const targetY = 2.6 + Math.sin(simTime * 0.35) * 0.45;
+
+                camera.position.set(targetX + shakeX, targetY + shakeY, targetZ);
+                camera.lookAt(0, 2.2 + Math.sin(simTime * 0.6) * 0.15, 1.2 - angle * 0.8);
+            } else if (cameraMode === 'bts') {
+                // Modo Bastidores ("Edição Humana"): ângulo lateral/afastado como se estivesse num set
+                const btsSwayX = Math.sin(simTime * 0.9) * 0.4;
+                const btsSwayY = Math.cos(simTime * 1.4) * 0.12;
+                camera.position.set(5.4 + btsSwayX + shakeX * 1.5, 2.15 + btsSwayY + shakeY * 1.5, 6.0);
+                camera.lookAt(0.2, 2.1, 1.2);
+                updateTimecode(simTime);
+            } else {
+                // Modo Livre (Órbita)
+                controls.update();
+            }
+
+            renderer.render(scene, camera);
+        }
+    </script>
+</body>
+</html>

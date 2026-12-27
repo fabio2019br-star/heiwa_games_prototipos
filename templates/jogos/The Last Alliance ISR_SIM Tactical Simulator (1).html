@@ -1,0 +1,1045 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>BATTLES IN CODE // THE LAST ALLIANCE (S.A. 3441)</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Monospace Telemetry Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Share+Tech+Mono&display=swap" rel="stylesheet">
+
+  <style>
+    :root {
+      --bg-outer: #080908;
+      --bg-feed: #0f110f;
+      --hud-text: #eef0ea;
+      --hud-muted: #9da298;
+      --hud-amber: #e2a74c;
+      --hud-elves: #b9c57a;
+      --hud-men: #7fa2c4;
+      --hud-red: #ef4444;
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: var(--bg-outer);
+      color: var(--hud-text);
+      font-family: 'JetBrains Mono', 'Share Tech Mono', monospace;
+      user-select: none;
+    }
+
+    /* Outer dark desk/ISR frame hosting the 9:16 tactical feed */
+    .stage-root {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background:
+        radial-gradient(circle at 50% 45%, rgba(36, 40, 35, 0.32) 0%, rgba(8, 9, 8, 0.98) 72%);
+    }
+
+    .feed-frame {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      max-width: 56.25vh; /* 9:16 portrait aspect on desktop */
+      background: var(--bg-feed);
+      overflow: hidden;
+      box-shadow:
+        0 0 0 1px rgba(238, 240, 234, 0.14),
+        0 24px 80px rgba(0, 0, 0, 0.85);
+    }
+
+    @media (max-width: 640px) {
+      .feed-frame {
+        max-width: 100vw;
+        box-shadow: none;
+      }
+    }
+
+    #simCanvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      cursor: grab;
+      touch-action: none;
+    }
+
+    #simCanvas:active {
+      cursor: grabbing;
+    }
+
+    /* Subtle CRT scanline & vignette overlay */
+    .crt-overlay {
+      pointer-events: none;
+      position: absolute;
+      inset: 0;
+      background:
+        radial-gradient(circle at 50% 50%, transparent 54%, rgba(6, 8, 7, 0.68) 100%),
+        repeating-linear-gradient(
+          0deg,
+          rgba(0, 0, 0, 0.08) 0px,
+          rgba(0, 0, 0, 0.08) 1px,
+          transparent 1px,
+          transparent 3px
+        );
+      z-index: 10;
+    }
+
+    .hud-layer {
+      pointer-events: none;
+      position: absolute;
+      inset: 0;
+      z-index: 20;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      transition: opacity 0.2s ease;
+    }
+
+    .hud-hidden .hud-chrome {
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .hud-interactive {
+      pointer-events: auto;
+    }
+
+    .top-scrim {
+      background: linear-gradient(180deg, rgba(9, 11, 10, 0.92) 0%, rgba(9, 11, 10, 0.72) 66%, rgba(9, 11, 10, 0) 100%);
+    }
+
+    .bottom-scrim {
+      background: linear-gradient(0deg, rgba(9, 11, 10, 0.95) 0%, rgba(9, 11, 10, 0.78) 70%, rgba(9, 11, 10, 0) 100%);
+    }
+
+    @keyframes pulseRec {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.28; transform: scale(0.84); }
+    }
+    .rec-dot {
+      animation: pulseRec 1.1s infinite ease-in-out;
+    }
+
+    /* ISR Viewport Corner Brackets */
+    .corner-bracket {
+      position: absolute;
+      width: 16px;
+      height: 16px;
+      border-color: rgba(238, 240, 234, 0.48);
+      pointer-events: none;
+      z-index: 15;
+    }
+    .cb-tl { top: 154px; left: 12px; border-top: 2px solid; border-left: 2px solid; }
+    .cb-tr { top: 154px; right: 12px; border-top: 2px solid; border-right: 2px solid; }
+    .cb-bl { bottom: 184px; left: 12px; border-bottom: 2px solid; border-left: 2px solid; }
+    .cb-br { bottom: 184px; right: 12px; border-bottom: 2px solid; border-right: 2px solid; }
+
+    /* Timeline scrubber */
+    input[type="range"].scrubber {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 4px;
+      background: rgba(238, 240, 234, 0.22);
+      border-radius: 999px;
+      outline: none;
+      cursor: pointer;
+    }
+    input[type="range"].scrubber::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 12px;
+      height: 12px;
+      border-radius: 2px;
+      background: #e2a74c;
+      border: 1px solid #111;
+      cursor: pointer;
+    }
+    input[type="range"].scrubber::-moz-range-thumb {
+      width: 12px;
+      height: 12px;
+      border-radius: 2px;
+      background: #e2a74c;
+      border: 1px solid #111;
+      cursor: pointer;
+    }
+
+    .tabular-nums {
+      font-variant-numeric: tabular-nums;
+    }
+
+    .ctrl-btn {
+      background: rgba(18, 21, 19, 0.88);
+      border: 1px solid rgba(238, 240, 234, 0.22);
+      color: #eef0ea;
+      transition: all 0.14s ease;
+    }
+    .ctrl-btn:hover {
+      background: rgba(45, 50, 46, 0.96);
+      border-color: rgba(238, 240, 234, 0.55);
+    }
+    .ctrl-btn.active {
+      background: rgba(226, 167, 76, 0.22);
+      border-color: #e2a74c;
+      color: #f6cf8c;
+    }
+
+    /* Phase Jump Drawer */
+    .phase-drawer {
+      backdrop-filter: blur(8px);
+      background: rgba(10, 12, 11, 0.92);
+      border: 1px solid rgba(226, 167, 76, 0.35);
+    }
+  </style>
+</head>
+<body>
+  <div class="stage-root">
+    <div id="feedFrame" class="feed-frame">
+      <!-- Main Tactical Canvas -->
+      <canvas id="simCanvas"></canvas>
+
+      <!-- CRT & Vignette Overlay -->
+      <div class="crt-overlay"></div>
+
+      <!-- ISR Corner Brackets -->
+      <div class="corner-bracket cb-tl hud-chrome"></div>
+      <div class="corner-bracket cb-tr hud-chrome"></div>
+      <div class="corner-bracket cb-bl hud-chrome"></div>
+      <div class="corner-bracket cb-br hud-chrome"></div>
+
+      <!-- HUD Layer -->
+      <div id="hudLayer" class="hud-layer">
+        <!-- TOP TELEMETRY -->
+        <header class="top-scrim hud-chrome w-full px-3.5 sm:px-4 pt-3 pb-7">
+          <div class="flex items-center justify-between text-[9.5px] sm:text-[10.5px] tracking-[0.12em] text-[#c7cbc4]">
+            <div class="flex items-center gap-1.5">
+              <span class="rec-dot inline-block w-2 h-2 rounded-full bg-red-500 shadow-[0_0_8px_#ef4444]"></span>
+              <span class="text-white font-semibold">REC</span>
+              <span id="missionTimer" class="tabular-nums text-[#eef0ea]">00:01:23</span>
+            </div>
+            <div class="text-center text-[#b7bcb4] tracking-[0.11em] truncate px-1">
+              BATTLES IN CODE <span class="text-[#696f68]">/</span> erdutkevych
+            </div>
+            <div class="flex items-center gap-1.5">
+              <span class="text-[#eef0ea]">ISR</span>
+              <span class="text-[#696f68]">/</span>
+              <span class="text-[#b9c57a]">SIM</span>
+            </div>
+          </div>
+
+          <!-- Title & Era -->
+          <div class="flex items-baseline justify-between mt-1.5">
+            <h1 class="text-xl sm:text-2xl font-bold tracking-[0.06em] text-white leading-none">
+              THE LAST ALLIANCE
+            </h1>
+            <span class="text-xs sm:text-sm font-semibold tracking-[0.14em] text-[#e2a74c]">
+              S.A. 3441
+            </span>
+          </div>
+
+          <!-- Location & Dynamic Ring Bearer -->
+          <div class="flex items-start justify-between mt-2">
+            <div>
+              <div class="text-[9px] tracking-[0.18em] text-[#9da298]">LOCATION</div>
+              <div class="text-xs sm:text-sm font-semibold tracking-[0.08em] text-[#eef0ea]">
+                MOUNT DOOM
+              </div>
+            </div>
+            <div class="text-right">
+              <div class="text-[9px] tracking-[0.18em] text-[#9da298]">RING BEARER</div>
+              <div id="ringBearerReadout" class="text-xs sm:text-sm font-bold tracking-[0.12em] text-[#e2a74c]">
+                SAURON
+              </div>
+            </div>
+          </div>
+        </header>
+
+        <!-- Phase Jump Drawer (Toggleable) -->
+        <div id="phaseDrawer" class="hud-interactive hidden mx-3.5 mb-1 p-2.5 rounded phase-drawer max-h-56 overflow-y-auto">
+          <div class="flex items-center justify-between mb-1.5">
+            <span class="text-[10px] tracking-[0.16em] text-[#e2a74c] font-semibold">PHASE JUMP // 01–14</span>
+            <button id="btnCloseDrawer" class="text-[10px] text-[#9da298] hover:text-white px-1.5">✕</button>
+          </div>
+          <div id="phaseList" class="grid grid-cols-2 gap-1"></div>
+        </div>
+
+        <!-- BOTTOM TELEMETRY & CONTROLS -->
+        <footer class="bottom-scrim w-full px-3.5 sm:px-4 pt-8 pb-3">
+          <div class="hud-chrome">
+            <!-- Telemetry Line -->
+            <div class="flex items-center justify-between text-[9.5px] sm:text-[10.5px] tracking-[0.14em] text-[#b8bdb5]">
+              <div class="flex items-center gap-3">
+                <span>AGL <strong id="aglReadout" class="text-white tabular-nums">1671</strong> M</span>
+                <span>PHASE <strong id="phaseReadout" class="text-white tabular-nums">01</strong> / 14</span>
+              </div>
+              <div class="flex items-center gap-3">
+                <span>OPT <strong id="optReadout" class="text-white tabular-nums">4.1X</strong></span>
+                <span>CAM 01</span>
+              </div>
+            </div>
+
+            <!-- 14-Segment Progress Bar -->
+            <div id="segmentBar" class="grid grid-cols-14 gap-[2px] my-1.5" style="grid-template-columns: repeat(14, minmax(0, 1fr));"></div>
+
+            <!-- Narrative Title & Subtitle -->
+            <div class="mb-2">
+              <div id="phaseTitle" class="text-base sm:text-lg font-bold tracking-[0.06em] text-[#e2a74c] leading-tight">
+                THE ARMIES ARRIVE
+              </div>
+              <div id="phaseSubtitle" class="text-[11px] sm:text-xs text-[#d6dad2] mt-0.5 leading-snug">
+                Elves and Men take their positions.
+              </div>
+            </div>
+          </div>
+
+          <!-- Controls Row -->
+          <div class="hud-interactive flex flex-wrap items-center justify-between gap-1.5 mb-2">
+            <div class="flex items-center gap-1">
+              <button id="btnPrev" class="ctrl-btn px-2 py-1 rounded text-[10px] font-semibold" title="Previous Phase">◀</button>
+              <button id="btnPlayPause" class="ctrl-btn active px-2.5 py-1 rounded text-[10px] font-semibold min-w-[66px]">
+                ⏸ PAUSE
+              </button>
+              <button id="btnNext" class="ctrl-btn px-2 py-1 rounded text-[10px] font-semibold" title="Next Phase">▶</button>
+            </div>
+
+            <!-- Speed -->
+            <div class="flex items-center rounded overflow-hidden border border-white/20">
+              <button data-speed="0.5" class="speed-btn ctrl-btn border-0 px-1.5 py-1 text-[9.5px]">0.5x</button>
+              <button data-speed="1" class="speed-btn ctrl-btn active border-0 px-1.5 py-1 text-[9.5px]">1x</button>
+              <button data-speed="2" class="speed-btn ctrl-btn border-0 px-1.5 py-1 text-[9.5px]">2x</button>
+              <button data-speed="4" class="speed-btn ctrl-btn border-0 px-1.5 py-1 text-[9.5px]">4x</button>
+            </div>
+
+            <!-- Camera, Phases, HUD Toggle -->
+            <div class="flex items-center gap-1">
+              <button id="btnCamMode" class="ctrl-btn active px-2 py-1 rounded text-[9.5px] tracking-[0.06em]">
+                AUTO
+              </button>
+              <button id="btnPhases" class="ctrl-btn px-2 py-1 rounded text-[9.5px] tracking-[0.06em]">
+                PHASES
+              </button>
+              <button id="btnHudToggle" class="ctrl-btn px-2 py-1 rounded text-[9.5px] tracking-[0.06em]" title="Toggle HUD">
+                HUD
+              </button>
+              <button id="btnReset" class="ctrl-btn px-1.5 py-1 rounded text-[9.5px]" title="Reset">
+                ↺
+              </button>
+            </div>
+          </div>
+
+          <!-- Timeline Scrubber -->
+          <div class="hud-interactive hud-chrome flex items-center gap-2">
+            <input id="timelineScrubber" type="range" min="0" max="1000" value="0" class="scrubber" />
+            <span id="scrubberPct" class="text-[9.5px] tabular-nums text-[#9da298] w-8 text-right">0%</span>
+          </div>
+        </footer>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    /**
+     * BATTLES IN CODE // THE LAST ALLIANCE (S.A. 3441)
+     * Single-file HTML5 Canvas ISR / SIM tactical drone simulator.
+     */
+
+    const canvas = document.getElementById('simCanvas');
+    const ctx = canvas.getContext('2d');
+    const feedFrame = document.getElementById('feedFrame');
+    const hudLayer = document.getElementById('hudLayer');
+
+    const WORLD_W = 1600;
+    const WORLD_H = 2200;
+
+    // UI References
+    const ui = {
+      missionTimer: document.getElementById('missionTimer'),
+      ringBearerReadout: document.getElementById('ringBearerReadout'),
+      aglReadout: document.getElementById('aglReadout'),
+      phaseReadout: document.getElementById('phaseReadout'),
+      optReadout: document.getElementById('optReadout'),
+      segmentBar: document.getElementById('segmentBar'),
+      phaseTitle: document.getElementById('phaseTitle'),
+      phaseSubtitle: document.getElementById('phaseSubtitle'),
+      btnPrev: document.getElementById('btnPrev'),
+      btnPlayPause: document.getElementById('btnPlayPause'),
+      btnNext: document.getElementById('btnNext'),
+      btnCamMode: document.getElementById('btnCamMode'),
+      btnPhases: document.getElementById('btnPhases'),
+      btnCloseDrawer: document.getElementById('btnCloseDrawer'),
+      phaseDrawer: document.getElementById('phaseDrawer'),
+      phaseList: document.getElementById('phaseList'),
+      btnHudToggle: document.getElementById('btnHudToggle'),
+      btnReset: document.getElementById('btnReset'),
+      timelineScrubber: document.getElementById('timelineScrubber'),
+      scrubberPct: document.getElementById('scrubberPct'),
+      speedBtns: document.querySelectorAll('.speed-btn'),
+    };
+
+    // 14 Battle Phases (~50s total at 1x)
+    const PHASES = [
+      { id: 1,  title: 'THE ARMIES ARRIVE',  subtitle: 'Elves and Men take their positions.',          duration: 3.4, cam: { x: 800, y: 1180, zoom: 0.62 }, agl: 1671, bearer: 'SAURON' },
+      { id: 2,  title: 'BOWS DRAWN',         subtitle: 'The archers wait for the orcs to close.',       duration: 3.6, cam: { x: 540, y: 1460, zoom: 1.45 }, agl: 547,  bearer: 'SAURON' },
+      { id: 3,  title: 'VOLLEY 01 / 04',     subtitle: 'The first rank falls.',                       duration: 3.8, cam: { x: 640, y: 1220, zoom: 1.18 }, agl: 352,  bearer: 'SAURON' },
+      { id: 4,  title: 'DRAW SWORDS',        subtitle: 'Orcs reach the elven line.',                   duration: 3.2, cam: { x: 620, y: 1120, zoom: 1.65 }, agl: 194,  bearer: 'SAURON' },
+      { id: 5,  title: 'THE ELVES ADVANCE',  subtitle: 'The front ranks of Mordor give way.',           duration: 3.4, cam: { x: 680, y: 1050, zoom: 1.52 }, agl: 182,  bearer: 'SAURON' },
+      { id: 6,  title: 'THE LINE HOLDS',     subtitle: 'The Alliance has the upper hand.',              duration: 3.4, cam: { x: 800, y: 1060, zoom: 0.82 }, agl: 667,  bearer: 'SAURON' },
+      { id: 7,  title: 'THE DARK LORD',      subtitle: 'Sauron enters the battle.',                   duration: 3.4, cam: { x: 810, y: 980,  zoom: 1.35 }, agl: 470,  bearer: 'SAURON' },
+      { id: 8,  title: 'THE LINE BREAKS',    subtitle: "Sauron's mace sweeps through the Alliance.",    duration: 4.0, cam: { x: 820, y: 1020, zoom: 1.58 }, agl: 320,  bearer: 'SAURON' },
+      { id: 9,  title: 'ELENDIL',            subtitle: 'King Elendil steps forward to face Sauron.',    duration: 3.2, cam: { x: 830, y: 1040, zoom: 1.85 }, agl: 285,  bearer: 'SAURON' },
+      { id: 10, title: 'THE KING FALLS',     subtitle: 'Isildur rushes to his father.',                 duration: 3.2, cam: { x: 835, y: 1055, zoom: 2.05 }, agl: 274,  bearer: 'SAURON' },
+      { id: 11, title: 'NARSIL SHATTERS',    subtitle: 'Sauron crushes the blade underfoot.',           duration: 3.2, cam: { x: 840, y: 1060, zoom: 2.35 }, agl: 198,  bearer: 'SAURON' },
+      { id: 12, title: 'FINAL STRIKE',       subtitle: "Isildur severs the Ring from Sauron's hand.",   duration: 3.4, cam: { x: 845, y: 1065, zoom: 2.55 }, agl: 215,  bearer: 'NONE' },
+      { id: 13, title: 'SAURON FALLS',       subtitle: 'A shock wave throws both armies back.',         duration: 3.6, cam: { x: 820, y: 1080, zoom: 0.92 }, agl: 793,  bearer: 'NONE' },
+      { id: 14, title: 'THE RING ENDURES',   subtitle: 'Isildur takes the Ring.',                     duration: 4.0, cam: { x: 845, y: 1110, zoom: 1.48 }, agl: 382,  bearer: 'ISILDUR' },
+    ];
+
+    // Build 14-segment progress bar & phase drawer list
+    const segmentEls = [];
+    let totalSimDuration = 0;
+    const phaseStarts = PHASES.map((p, idx) => {
+      const s = totalSimDuration;
+      totalSimDuration += p.duration;
+
+      const seg = document.createElement('div');
+      seg.className = 'h-[4px] bg-white/15 rounded-sm overflow-hidden';
+      const fill = document.createElement('div');
+      fill.className = 'h-full bg-[#e2a74c] transition-all duration-100';
+      fill.style.width = '0%';
+      seg.appendChild(fill);
+      ui.segmentBar.appendChild(seg);
+      segmentEls.push(fill);
+
+      const item = document.createElement('button');
+      item.className = 'text-left px-2 py-1 rounded text-[9.5px] ctrl-btn truncate';
+      item.textContent = `${String(p.id).padStart(2, '0')} ${p.title}`;
+      item.addEventListener('click', () => {
+        state.simTime = s + 0.01;
+        ui.phaseDrawer.classList.add('hidden');
+      });
+      ui.phaseList.appendChild(item);
+
+      return s;
+    });
+
+    const state = {
+      simTime: 0,
+      playing: true,
+      speed: 1,
+      autoCam: true,
+      hudVisible: true,
+      camera: { x: 800, y: 1180, zoom: 0.62 },
+      drag: { active: false, lastX: 0, lastY: 0 },
+      missionSeconds: 83, // 00:01:23
+    };
+
+    // Deterministic RNG
+    function mulberry32(seed) {
+      let a = seed >>> 0;
+      return function () {
+        a |= 0;
+        a = (a + 0x6D2B79F5) | 0;
+        let t = Math.imul(a ^ (a >>> 15), 1 | a);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+    }
+    const rand = mulberry32(34410101);
+
+    // Offscreen volcanic terrain canvas
+    const terrainCanvas = document.createElement('canvas');
+    terrainCanvas.width = WORLD_W / 2;
+    terrainCanvas.height = WORLD_H / 2;
+    const tctx = terrainCanvas.getContext('2d');
+
+    function generateTerrain() {
+      const w = terrainCanvas.width;
+      const h = terrainCanvas.height;
+
+      tctx.fillStyle = '#2d2f2b';
+      tctx.fillRect(0, 0, w, h);
+
+      // Ash ridges & elevation bands
+      const tones = ['#383a35', '#242623', '#414038', '#1e201d', '#4a473d'];
+      for (let i = 0; i < 240; i++) {
+        const x = rand() * w;
+        const y = rand() * h;
+        const rx = 35 + rand() * 140;
+        const ry = 20 + rand() * 80;
+        tctx.save();
+        tctx.translate(x, y);
+        tctx.rotate((rand() - 0.5) * 0.45);
+        tctx.fillStyle = tones[Math.floor(rand() * tones.length)];
+        tctx.globalAlpha = 0.24 + rand() * 0.22;
+        tctx.beginPath();
+        tctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+        tctx.fill();
+        tctx.restore();
+      }
+
+      // Mount Doom dark volcanic cone at upper background
+      const coneGrad = tctx.createRadialGradient(w * 0.5, h * 0.14, 10, w * 0.5, h * 0.18, w * 0.58);
+      coneGrad.addColorStop(0, 'rgba(18, 16, 15, 0.92)');
+      coneGrad.addColorStop(0.55, 'rgba(34, 33, 30, 0.62)');
+      coneGrad.addColorStop(1, 'rgba(45, 47, 43, 0)');
+      tctx.globalAlpha = 1;
+      tctx.fillStyle = coneGrad;
+      tctx.fillRect(0, 0, w, h * 0.55);
+
+      // Volcanic cracks / fissures
+      tctx.strokeStyle = 'rgba(14, 14, 13, 0.55)';
+      tctx.lineWidth = 1.4;
+      for (let c = 0; c < 36; c++) {
+        let cx = rand() * w;
+        let cy = rand() * h;
+        tctx.beginPath();
+        tctx.moveTo(cx, cy);
+        for (let s = 0; s < 7; s++) {
+          cx += (rand() - 0.5) * 65;
+          cy += 18 + rand() * 48;
+          tctx.lineTo(cx, cy);
+        }
+        tctx.stroke();
+      }
+
+      // Fine ash grain
+      tctx.globalAlpha = 0.18;
+      for (let i = 0; i < 4500; i++) {
+        tctx.fillStyle = rand() > 0.5 ? '#66685f' : '#161715';
+        tctx.fillRect(rand() * w, rand() * h, 1.6, 1.6);
+      }
+      tctx.globalAlpha = 1;
+    }
+    generateTerrain();
+
+    // Army Formations
+    const mordorUnits = [];
+    for (let row = 0; row < 26; row++) {
+      for (let col = 0; col < 54; col++) {
+        const x = 180 + col * 23 + (rand() - 0.5) * 5;
+        const y = 320 + row * 19 + (rand() - 0.5) * 5;
+        mordorUnits.push({
+          baseX: x,
+          baseY: y,
+          row,
+          phase: rand() * Math.PI * 2,
+          dieAt: 0.14 + (row / 26) * 0.22 + rand() * 0.35,
+          size: 5.5 + rand() * 2.2,
+        });
+      }
+    }
+
+    const elvesUnits = [];
+    for (let row = 0; row < 14; row++) {
+      for (let col = 0; col < 24; col++) {
+        const x = 220 + col * 23;
+        const y = 1420 + row * 21;
+        elvesUnits.push({
+          homeX: x,
+          homeY: y,
+          row,
+          col,
+          isArcher: row < 4,
+          phase: rand() * Math.PI * 2,
+        });
+      }
+    }
+
+    const menUnits = [];
+    for (let row = 0; row < 14; row++) {
+      for (let col = 0; col < 24; col++) {
+        const x = 840 + col * 23;
+        const y = 1420 + row * 21;
+        menUnits.push({
+          homeX: x,
+          homeY: y,
+          row,
+          col,
+          phase: rand() * Math.PI * 2,
+        });
+      }
+    }
+
+    // Volley arrows
+    const volleyArrows = [];
+    for (let i = 0; i < 95; i++) {
+      volleyArrows.push({
+        sx: 250 + rand() * 1100,
+        sy: 1430 + rand() * 90,
+        ex: 240 + rand() * 1120,
+        ey: 780 + rand() * 200,
+        delay: rand(),
+      });
+    }
+
+    // Helpers
+    function lerp(a, b, t) { return a + (b - a) * t; }
+    function smoothstep(t) { return t * t * (3 - 2 * t); }
+
+    function getPhaseInfo(timeSec) {
+      const clamped = Math.max(0, Math.min(totalSimDuration - 0.001, timeSec));
+      let idx = 0;
+      for (let i = 0; i < PHASES.length; i++) {
+        if (clamped >= phaseStarts[i]) idx = i;
+      }
+      const localT = (clamped - phaseStarts[idx]) / PHASES[idx].duration;
+      const globalT = clamped / totalSimDuration;
+      return { index: idx, phase: PHASES[idx], localT, globalT };
+    }
+
+    function resizeCanvas() {
+      const rect = feedFrame.getBoundingClientRect();
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.floor(rect.width * dpr);
+      canvas.height = Math.floor(rect.height * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    window.addEventListener('resize', resizeCanvas);
+    resizeCanvas();
+
+    // Dashed corner-bracket tracking reticle
+    function drawReticle(worldX, worldY, label, color = '#e2a74c', size = 28, offsetX = 56, offsetY = -36) {
+      ctx.save();
+      const invZ = 1 / Math.max(0.75, state.camera.zoom * 0.88);
+      const s = size * invZ;
+      const b = s * 0.36;
+
+      ctx.strokeStyle = color;
+      ctx.fillStyle = color;
+      ctx.lineWidth = 1.8 / state.camera.zoom;
+
+      const x0 = worldX - s, x1 = worldX + s, y0 = worldY - s, y1 = worldY + s;
+      ctx.beginPath();
+      ctx.moveTo(x0, y0 + b); ctx.lineTo(x0, y0); ctx.lineTo(x0 + b, y0);
+      ctx.moveTo(x1 - b, y0); ctx.lineTo(x1, y0); ctx.lineTo(x1, y0 + b);
+      ctx.moveTo(x0, y1 - b); ctx.lineTo(x0, y1); ctx.lineTo(x0 + b, y1);
+      ctx.moveTo(x1 - b, y1); ctx.lineTo(x1, y1); ctx.lineTo(x1, y1 - b);
+      ctx.stroke();
+
+      const lx = worldX + offsetX * invZ;
+      const ly = worldY + offsetY * invZ;
+      ctx.beginPath();
+      ctx.moveTo(worldX + (offsetX > 0 ? s * 0.8 : -s * 0.8), worldY + (offsetY > 0 ? s * 0.4 : -s * 0.4));
+      ctx.lineTo(lx, ly);
+      ctx.stroke();
+
+      const fontSize = Math.max(9.5, 11.5 * invZ);
+      ctx.font = `600 ${fontSize}px "JetBrains Mono", monospace`;
+      const padX = 6 * invZ;
+      const tw = ctx.measureText(label).width;
+      const boxW = tw + padX * 2;
+      const boxH = fontSize + 6 * invZ;
+      const bx = offsetX > 0 ? lx : lx - boxW;
+      const by = ly - boxH * 0.5;
+
+      ctx.fillStyle = 'rgba(9, 11, 10, 0.86)';
+      ctx.fillRect(bx, by, boxW, boxH);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.2 * invZ;
+      ctx.strokeRect(bx, by, boxW, boxH);
+
+      ctx.fillStyle = '#f3f5ef';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, bx + padX, by + boxH * 0.5 + 0.5);
+      ctx.restore();
+    }
+
+    // Draw Sauron figure + mace sweep
+    function drawSauron(x, y, tSec, sweepT, fallen) {
+      ctx.save();
+      ctx.translate(x, y);
+
+      if (!fallen) {
+        const aura = ctx.createRadialGradient(0, 0, 6, 0, 0, 64);
+        aura.addColorStop(0, 'rgba(239, 68, 68, 0.55)');
+        aura.addColorStop(0.5, 'rgba(226, 167, 76, 0.22)');
+        aura.addColorStop(1, 'rgba(226, 167, 76, 0)');
+        ctx.fillStyle = aura;
+        ctx.beginPath();
+        ctx.arc(0, 0, 64, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Armored silhouette
+      ctx.fillStyle = fallen ? '#272926' : '#121312';
+      ctx.strokeStyle = fallen ? '#6c7068' : '#e2a74c';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, fallen ? 24 : 15, fallen ? 12 : 20, fallen ? 0.4 : 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Mace sweep arc
+      if (!fallen && sweepT > 0) {
+        const angle = -Math.PI * 0.8 + sweepT * Math.PI * 1.4;
+        ctx.save();
+        ctx.rotate(angle);
+        ctx.strokeStyle = 'rgba(255, 190, 92, 0.75)';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(56, 0);
+        ctx.stroke();
+        ctx.fillStyle = '#ef4444';
+        ctx.beginPath();
+        ctx.arc(58, 0, 9, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      ctx.restore();
+    }
+
+    // Main render loop
+    let lastFrameTime = performance.now();
+
+    function render(now) {
+      const dt = Math.min(0.05, (now - lastFrameTime) / 1000);
+      lastFrameTime = now;
+
+      if (state.playing) {
+        state.simTime += dt * state.speed;
+        state.missionSeconds += dt * state.speed * 0.85;
+        if (state.simTime >= totalSimDuration) {
+          state.simTime = totalSimDuration - 0.001;
+          state.playing = false;
+          ui.btnPlayPause.textContent = '▶ PLAY';
+          ui.btnPlayPause.classList.remove('active');
+        }
+      }
+
+      const info = getPhaseInfo(state.simTime);
+      const { index: pIdx, phase, localT, globalT } = info;
+
+      // Auto Camera Choreography
+      if (state.autoCam) {
+        const nextCam = PHASES[Math.min(PHASES.length - 1, pIdx + 1)].cam;
+        const blend = smoothstep(Math.max(0, (localT - 0.75) / 0.25));
+        state.camera.x = lerp(state.camera.x, lerp(phase.cam.x, nextCam.x, blend), 0.09);
+        state.camera.y = lerp(state.camera.y, lerp(phase.cam.y, nextCam.y, blend), 0.09);
+        state.camera.zoom = lerp(state.camera.zoom, lerp(phase.cam.zoom, nextCam.zoom, blend), 0.09);
+      }
+
+      // HUD Updates
+      const prevPhase = PHASES[Math.max(0, pIdx - 1)];
+      const curAgl = Math.round(lerp(prevPhase.agl, phase.agl, smoothstep(localT)));
+      const hh = String(Math.floor(state.missionSeconds / 3600) % 24).padStart(2, '0');
+      const mm = String(Math.floor((state.missionSeconds % 3600) / 60)).padStart(2, '0');
+      const ss = String(Math.floor(state.missionSeconds % 60)).padStart(2, '0');
+
+      ui.missionTimer.textContent = `${hh}:${mm}:${ss}`;
+      ui.ringBearerReadout.textContent = phase.bearer;
+      ui.ringBearerReadout.className =
+        'text-xs sm:text-sm font-bold tracking-[0.12em] ' +
+        (phase.bearer === 'SAURON' ? 'text-[#ef4444]' : phase.bearer === 'ISILDUR' ? 'text-[#e2a74c]' : 'text-[#9da298]');
+      ui.aglReadout.textContent = String(curAgl);
+      ui.phaseReadout.textContent = String(phase.id).padStart(2, '0');
+      ui.optReadout.textContent = `${state.camera.zoom.toFixed(1)}X`;
+      ui.phaseTitle.textContent = phase.title;
+      ui.phaseSubtitle.textContent = phase.subtitle;
+      ui.timelineScrubber.value = Math.round(globalT * 1000);
+      ui.scrubberPct.textContent = `${Math.round(globalT * 100)}%`;
+
+      segmentEls.forEach((el, i) => {
+        if (i < pIdx) el.style.width = '100%';
+        else if (i === pIdx) el.style.width = `${Math.round(localT * 100)}%`;
+        else el.style.width = '0%';
+      });
+
+      // Canvas draw
+      const rect = feedFrame.getBoundingClientRect();
+      const vw = rect.width;
+      const vh = rect.height;
+
+      ctx.fillStyle = '#0f110f';
+      ctx.fillRect(0, 0, vw, vh);
+
+      ctx.save();
+      ctx.translate(vw / 2, vh / 2);
+      ctx.scale(state.camera.zoom, state.camera.zoom);
+      ctx.translate(-state.camera.x, -state.camera.y);
+
+      ctx.drawImage(terrainCanvas, 0, 0, WORLD_W, WORLD_H);
+
+      // Army advance & shockwave factors
+      const advanceT = Math.min(1, Math.max(0, (globalT - 0.14) / 0.34));
+      const sauronActive = pIdx >= 6 && pIdx <= 11;
+      const shockT = pIdx === 12 ? localT : (pIdx === 13 ? 1 : 0);
+      const knockback = pIdx === 12 ? Math.sin(localT * Math.PI) * 150 : (pIdx === 13 ? 115 : 0);
+
+      // Mordor Horde
+      for (let i = 0; i < mordorUnits.length; i++) {
+        const m = mordorUnits[i];
+        if (globalT > m.dieAt && pIdx >= 2 && pIdx <= 11) continue;
+        const jitter = Math.sin(state.simTime * 3 + m.phase) * 2.2;
+        const push = advanceT * 165 - knockback * 0.7;
+        ctx.fillStyle = (i % 7 === 0) ? '#2f322d' : '#191b18';
+        ctx.fillRect(m.baseX + jitter, m.baseY + push, m.size, m.size);
+      }
+
+      // Elves (olive / gold)
+      for (let i = 0; i < elvesUnits.length; i++) {
+        const e = elvesUnits[i];
+        const y = e.homeY - advanceT * 290 + knockback;
+        const x = e.homeX + Math.cos(state.simTime * 2.5 + e.phase) * 1.6;
+        ctx.fillStyle = e.isArcher && pIdx <= 2 ? '#d7cc7a' : '#a8b56b';
+        ctx.fillRect(x, y, 6.2, 6.8);
+      }
+
+      // Men (slate-blue)
+      for (let i = 0; i < menUnits.length; i++) {
+        const m = menUnits[i];
+        const y = m.homeY - advanceT * 270 + knockback;
+        const x = m.homeX + Math.sin(state.simTime * 2.5 + m.phase) * 1.6;
+        ctx.fillStyle = '#6f94b8';
+        ctx.fillRect(x, y, 6.2, 6.8);
+      }
+
+      // Arrow Volleys (Phase 3)
+      if (pIdx === 2) {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(235, 214, 134, 0.85)';
+        ctx.lineWidth = 2;
+        volleyArrows.forEach((a) => {
+          const ap = (localT * 1.7 + a.delay) % 1;
+          const ax = lerp(a.sx, a.ex, ap);
+          const ay = lerp(a.sy, a.ey, ap) - Math.sin(ap * Math.PI) * 95;
+          ctx.beginPath();
+          ctx.moveTo(ax, ay);
+          ctx.lineTo(ax, ay + 14);
+          ctx.stroke();
+        });
+        ctx.restore();
+      }
+
+      // Hero Coordinates
+      const sauronPos = { x: 825, y: 1030 };
+      const elendilPos = { x: 855, y: 1095 };
+      const isildurPos = { x: pIdx >= 13 ? 855 : 885, y: pIdx >= 13 ? 1122 : 1135 };
+      const narsilPos = { x: 870, y: 1082 };
+      const ringPos = { x: 845, y: 1112 };
+
+      // Sauron & Mace Sweep
+      if (pIdx >= 6) {
+        const sweepT = pIdx === 7 ? (localT * 2.4) % 1 : 0;
+        drawSauron(sauronPos.x, sauronPos.y, state.simTime, sweepT, pIdx >= 12);
+      }
+
+      // Elendil
+      if (pIdx >= 8) {
+        ctx.fillStyle = pIdx >= 9 ? '#52585e' : '#9cc2e6';
+        ctx.beginPath();
+        ctx.arc(elendilPos.x, elendilPos.y, 7, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Isildur
+      if (pIdx >= 9) {
+        ctx.fillStyle = '#e2a74c';
+        ctx.beginPath();
+        ctx.arc(isildurPos.x, isildurPos.y, 6.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Narsil shards (Phase 11+)
+      if (pIdx >= 10) {
+        ctx.strokeStyle = '#dce8f2';
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(narsilPos.x - 10, narsilPos.y - 4); ctx.lineTo(narsilPos.x - 2, narsilPos.y + 3);
+        ctx.moveTo(narsilPos.x + 5, narsilPos.y - 7); ctx.lineTo(narsilPos.x + 13, narsilPos.y + 2);
+        ctx.stroke();
+      }
+
+      // Expanding Shockwave (Phase 12–13)
+      if (pIdx === 11 || pIdx === 12) {
+        const waveR = 40 + (pIdx === 11 ? localT * 180 : 180 + localT * 740);
+        const waveAlpha = Math.max(0, 1 - (pIdx === 12 ? localT * 0.92 : 0.25));
+        ctx.save();
+        ctx.strokeStyle = `rgba(255, 224, 150, ${waveAlpha})`;
+        ctx.lineWidth = 10;
+        ctx.beginPath();
+        ctx.arc(sauronPos.x, sauronPos.y, waveR, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // The One Ring glint (Phase 12–14)
+      if (pIdx >= 11) {
+        const glint = 0.65 + 0.35 * Math.sin(state.simTime * 11);
+        const rg = ctx.createRadialGradient(ringPos.x, ringPos.y, 1, ringPos.x, ringPos.y, 26);
+        rg.addColorStop(0, `rgba(255, 234, 138, ${glint})`);
+        rg.addColorStop(1, 'rgba(255, 200, 60, 0)');
+        ctx.fillStyle = rg;
+        ctx.beginPath();
+        ctx.arc(ringPos.x, ringPos.y, 26, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = '#ffd66b';
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.arc(ringPos.x, ringPos.y, 4.5, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      // Contextual ISR Reticles
+      if (pIdx === 0) {
+        drawReticle(820, 560, 'MORDOR', '#e2a74c', 36, 74, -26);
+        drawReticle(490, 1540, 'ELVES', '#b9c57a', 34, 68, -42);
+        drawReticle(1110, 1540, 'MEN', '#7fa2c4', 34, -68, -42);
+      } else if (pIdx === 1 || pIdx === 2) {
+        drawReticle(480, 1465, 'ARCHERS', '#e2a74c', 28, 66, -34);
+      } else if (pIdx >= 6 && pIdx <= 7) {
+        drawReticle(sauronPos.x, sauronPos.y, 'SAURON', '#ef4444', 32, 72, -38);
+      } else if (pIdx === 8) {
+        drawReticle(sauronPos.x, sauronPos.y, 'SAURON', '#ef4444', 28, 68, -36);
+        drawReticle(elendilPos.x, elendilPos.y, 'ELENDIL', '#7fa2c4', 24, -66, 30);
+      } else if (pIdx === 9) {
+        drawReticle(elendilPos.x, elendilPos.y, 'ELENDIL', '#7fa2c4', 22, -68, 22);
+        drawReticle(isildurPos.x, isildurPos.y, 'ISILDUR', '#e2a74c', 22, 68, 34);
+      } else if (pIdx === 10) {
+        drawReticle(narsilPos.x, narsilPos.y, 'NARSIL', '#e2a74c', 22, 68, -28);
+        drawReticle(isildurPos.x, isildurPos.y, 'ISILDUR', '#e2a74c', 20, -68, 30);
+      } else if (pIdx >= 11) {
+        drawReticle(ringPos.x, ringPos.y, 'THE ONE RING', '#ffd66b', 24, 72, -32);
+        if (pIdx === 13) {
+          drawReticle(isildurPos.x, isildurPos.y, 'ISILDUR', '#e2a74c', 22, -70, 28);
+        }
+      }
+
+      ctx.restore();
+      requestAnimationFrame(render);
+    }
+
+    // Controls
+    ui.btnPlayPause.addEventListener('click', () => {
+      state.playing = !state.playing;
+      ui.btnPlayPause.textContent = state.playing ? '⏸ PAUSE' : '▶ PLAY';
+      ui.btnPlayPause.classList.toggle('active', state.playing);
+    });
+
+    ui.btnPrev.addEventListener('click', () => {
+      const { index } = getPhaseInfo(state.simTime);
+      state.simTime = phaseStarts[Math.max(0, index - 1)];
+    });
+
+    ui.btnNext.addEventListener('click', () => {
+      const { index } = getPhaseInfo(state.simTime);
+      state.simTime = phaseStarts[Math.min(PHASES.length - 1, index + 1)];
+    });
+
+    ui.btnReset.addEventListener('click', () => {
+      state.simTime = 0;
+      state.playing = true;
+      state.autoCam = true;
+      ui.btnPlayPause.textContent = '⏸ PAUSE';
+      ui.btnPlayPause.classList.add('active');
+      ui.btnCamMode.textContent = 'AUTO';
+      ui.btnCamMode.classList.add('active');
+    });
+
+    ui.btnCamMode.addEventListener('click', () => {
+      state.autoCam = !state.autoCam;
+      ui.btnCamMode.textContent = state.autoCam ? 'AUTO' : 'FREE';
+      ui.btnCamMode.classList.toggle('active', state.autoCam);
+    });
+
+    ui.btnPhases.addEventListener('click', () => {
+      ui.phaseDrawer.classList.toggle('hidden');
+    });
+    ui.btnCloseDrawer.addEventListener('click', () => {
+      ui.phaseDrawer.classList.add('hidden');
+    });
+
+    ui.btnHudToggle.addEventListener('click', () => {
+      state.hudVisible = !state.hudVisible;
+      hudLayer.classList.toggle('hud-hidden', !state.hudVisible);
+      ui.btnHudToggle.classList.toggle('active', !state.hudVisible);
+    });
+
+    ui.speedBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.speed = parseFloat(btn.dataset.speed);
+        ui.speedBtns.forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+      });
+    });
+
+    ui.timelineScrubber.addEventListener('input', (e) => {
+      const frac = parseInt(e.target.value, 10) / 1000;
+      state.simTime = frac * totalSimDuration;
+    });
+
+    // Free Pan & Zoom
+    canvas.addEventListener('mousedown', (e) => {
+      state.drag.active = true;
+      state.drag.lastX = e.clientX;
+      state.drag.lastY = e.clientY;
+    });
+    window.addEventListener('mousemove', (e) => {
+      if (!state.drag.active) return;
+      if (state.autoCam) {
+        state.autoCam = false;
+        ui.btnCamMode.textContent = 'FREE';
+        ui.btnCamMode.classList.remove('active');
+      }
+      state.camera.x -= (e.clientX - state.drag.lastX) / state.camera.zoom;
+      state.camera.y -= (e.clientY - state.drag.lastY) / state.camera.zoom;
+      state.drag.lastX = e.clientX;
+      state.drag.lastY = e.clientY;
+    });
+    window.addEventListener('mouseup', () => { state.drag.active = false; });
+
+    canvas.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      if (state.autoCam) {
+        state.autoCam = false;
+        ui.btnCamMode.textContent = 'FREE';
+        ui.btnCamMode.classList.remove('active');
+      }
+      state.camera.zoom = Math.max(0.42, Math.min(3.6, state.camera.zoom * (e.deltaY < 0 ? 1.12 : 0.88)));
+    }, { passive: false });
+
+    canvas.addEventListener('touchstart', (e) => {
+      if (e.touches.length === 1) {
+        state.drag.active = true;
+        state.drag.lastX = e.touches[0].clientX;
+        state.drag.lastY = e.touches[0].clientY;
+      }
+    }, { passive: true });
+    canvas.addEventListener('touchmove', (e) => {
+      if (!state.drag.active || e.touches.length !== 1) return;
+      if (state.autoCam) {
+        state.autoCam = false;
+        ui.btnCamMode.textContent = 'FREE';
+        ui.btnCamMode.classList.remove('active');
+      }
+      state.camera.x -= (e.touches[0].clientX - state.drag.lastX) / state.camera.zoom;
+      state.camera.y -= (e.touches[0].clientY - state.drag.lastY) / state.camera.zoom;
+      state.drag.lastX = e.touches[0].clientX;
+      state.drag.lastY = e.touches[0].clientY;
+    }, { passive: true });
+    canvas.addEventListener('touchend', () => { state.drag.active = false; });
+
+    window.onload = function () {
+      requestAnimationFrame(render);
+    };
+  </script>
+</body>
+</html>

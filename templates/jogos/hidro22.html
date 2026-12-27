@@ -1,0 +1,638 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Simulador de Central Hidroelétrica</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #0b1220;
+      color: #e2e8f0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    }
+    .app {
+      display: grid;
+      grid-template-rows: 1fr auto;
+      height: 100vh;
+      width: 100vw;
+    }
+    .stage {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+    .hud-top {
+      position: absolute;
+      top: 10px;
+      left: 10px;
+      right: 10px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      justify-content: space-between;
+      pointer-events: none;
+    }
+    .telemetry {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      background: rgba(11, 18, 32, 0.78);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      backdrop-filter: blur(6px);
+      padding: 8px 12px;
+      border-radius: 10px;
+    }
+    .metric {
+      min-width: 78px;
+    }
+    .metric .label {
+      font-size: 10px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: #94a3b8;
+    }
+    .metric .value {
+      font-size: 16px;
+      font-weight: 700;
+      color: #38bdf8;
+      font-variant-numeric: tabular-nums;
+    }
+    .metric.warn .value { color: #facc15; }
+    .metric.danger .value { color: #f87171; }
+    .badge {
+      align-self: flex-start;
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      background: rgba(16, 185, 129, 0.2);
+      border: 1px solid rgba(16, 185, 129, 0.6);
+      color: #6ee7b7;
+    }
+    .badge.warn {
+      background: rgba(234, 179, 8, 0.2);
+      border-color: rgba(234, 179, 8, 0.7);
+      color: #fde047;
+    }
+    .badge.danger {
+      background: rgba(239, 68, 68, 0.22);
+      border-color: rgba(239, 68, 68, 0.8);
+      color: #fca5a5;
+    }
+    .controls {
+      background: #0f172a;
+      border-top: 1px solid #1e293b;
+      padding: 10px 14px;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+      gap: 12px;
+      align-items: center;
+    }
+    .ctrl {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .ctrl-head {
+      display: flex;
+      justify-content: space-between;
+      font-size: 12px;
+      color: #cbd5e1;
+    }
+    .ctrl-head span:last-child {
+      font-weight: 700;
+      color: #38bdf8;
+      font-variant-numeric: tabular-nums;
+    }
+    input[type="range"] {
+      width: 100%;
+      accent-color: #38bdf8;
+      cursor: pointer;
+    }
+    .btns {
+      display: flex;
+      gap: 8px;
+      justify-content: flex-end;
+    }
+    button {
+      padding: 8px 12px;
+      border-radius: 8px;
+      border: 1px solid #334155;
+      background: #1e293b;
+      color: #e2e8f0;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:hover { background: #334155; }
+    button.active {
+      background: #0284c7;
+      border-color: #38bdf8;
+      color: #fff;
+    }
+    button.stop {
+      border-color: #ef4444;
+      color: #fca5a5;
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="stage">
+      <canvas id="scene"></canvas>
+      <div class="hud-top">
+        <div class="telemetry">
+          <div class="metric" id="mPower"><div class="label">Potência</div><div class="value" id="vPower">0.0 MW</div></div>
+          <div class="metric"><div class="label">Caudal</div><div class="value" id="vFlow">0 m³/s</div></div>
+          <div class="metric"><div class="label">Turbina</div><div class="value" id="vRpm">0 RPM</div></div>
+          <div class="metric" id="mFreq"><div class="label">Frequência</div><div class="value" id="vFreq">0.0 Hz</div></div>
+          <div class="metric"><div class="label">Eficiência</div><div class="value" id="vEff">0%</div></div>
+        </div>
+        <div class="badge" id="statusBadge">OPERAÇÃO NORMAL</div>
+      </div>
+    </div>
+
+    <div class="controls">
+      <div class="ctrl">
+        <div class="ctrl-head"><span>Nível da Albufeira (Queda)</span><span id="lHead">75 m</span></div>
+        <input id="head" type="range" min="25" max="120" value="75" />
+      </div>
+      <div class="ctrl">
+        <div class="ctrl-head"><span>Abertura da Comporta</span><span id="lGate">65%</span></div>
+        <input id="gate" type="range" min="0" max="100" value="65" />
+      </div>
+      <div class="ctrl">
+        <div class="ctrl-head"><span>Carga da Rede Elétrica</span><span id="lLoad">50 MW</span></div>
+        <input id="load" type="range" min="0" max="160" value="50" />
+      </div>
+      <div class="btns">
+        <button id="hzToggle" class="active">50 Hz</button>
+        <button id="resetBtn">Normal</button>
+        <button id="stopBtn" class="stop">Paragem</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById('scene');
+    const ctx = canvas.getContext('2d');
+
+    const ui = {
+      head: document.getElementById('head'),
+      gate: document.getElementById('gate'),
+      load: document.getElementById('load'),
+      lHead: document.getElementById('lHead'),
+      lGate: document.getElementById('lGate'),
+      lLoad: document.getElementById('lLoad'),
+      vPower: document.getElementById('vPower'),
+      vFlow: document.getElementById('vFlow'),
+      vRpm: document.getElementById('vRpm'),
+      vFreq: document.getElementById('vFreq'),
+      vEff: document.getElementById('vEff'),
+      mPower: document.getElementById('mPower'),
+      mFreq: document.getElementById('mFreq'),
+      badge: document.getElementById('statusBadge'),
+      hzToggle: document.getElementById('hzToggle'),
+      resetBtn: document.getElementById('resetBtn'),
+      stopBtn: document.getElementById('stopBtn')
+    };
+
+    const state = {
+      head: 75,          // m
+      gate: 0.65,        // 0..1
+      loadMW: 50,        // MW
+      targetHz: 50,      // 50 ou 60
+      rpm: 300,
+      angle: 0,
+      powerMW: 0,
+      flow: 0,
+      eff: 0.88,
+      freq: 50,
+      cavitation: 0,     // 0..1
+      overload: false,
+      particles: [],
+      bubbles: [],
+      sparks: []
+    };
+
+    for (let i = 0; i < 90; i++) {
+      state.particles.push({ t: Math.random(), offset: (Math.random() - 0.5) * 0.72, speed: 0.8 + Math.random() * 0.4 });
+    }
+    for (let i = 0; i < 45; i++) {
+      state.bubbles.push({ x: Math.random(), y: Math.random(), r: 1.5 + Math.random() * 3.5, v: 0.4 + Math.random() * 0.8 });
+    }
+    for (let i = 0; i < 28; i++) {
+      state.sparks.push({ t: Math.random(), lane: Math.floor(Math.random() * 3) });
+    }
+
+    function resize() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const rect = canvas.parentElement.getBoundingClientRect();
+      canvas.width = Math.max(1, Math.floor(rect.width * dpr));
+      canvas.height = Math.max(1, Math.floor(rect.height * dpr));
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    window.addEventListener('resize', resize);
+    resize();
+
+    ui.head.addEventListener('input', () => {
+      state.head = Number(ui.head.value);
+      ui.lHead.textContent = `${state.head} m`;
+    });
+    ui.gate.addEventListener('input', () => {
+      state.gate = Number(ui.gate.value) / 100;
+      ui.lGate.textContent = `${Math.round(state.gate * 100)}%`;
+    });
+    ui.load.addEventListener('input', () => {
+      state.loadMW = Number(ui.load.value);
+      ui.lLoad.textContent = `${state.loadMW} MW`;
+    });
+    ui.hzToggle.addEventListener('click', () => {
+      state.targetHz = state.targetHz === 50 ? 60 : 50;
+      ui.hzToggle.textContent = `${state.targetHz} Hz`;
+    });
+    ui.resetBtn.addEventListener('click', () => {
+      ui.head.value = 75; ui.gate.value = 65; ui.load.value = 50;
+      state.head = 75; state.gate = 0.65; state.loadMW = 50;
+      ui.lHead.textContent = '75 m'; ui.lGate.textContent = '65%'; ui.lLoad.textContent = '50 MW';
+    });
+    ui.stopBtn.addEventListener('click', () => {
+      ui.gate.value = 0; state.gate = 0; ui.lGate.textContent = '0%';
+    });
+
+    function stepPhysics(dt) {
+      const g = 9.81;
+      const rho = 1000;
+      // Caudal proporcional à abertura e raiz da altura de queda (Torricelli simplificado)
+      const targetFlow = state.gate * 195 * Math.sqrt(state.head / 75);
+      state.flow += (targetFlow - state.flow) * Math.min(1, dt * 4);
+
+      // Cavitação cresce com caudal elevado e queda baixa
+      const cavRaw = (state.flow / 180) * (1 - (state.head - 25) / 130);
+      state.cavitation = Math.max(0, Math.min(1, (cavRaw - 0.55) * 2.2));
+
+      // Eficiência hidráulica/elétrica
+      const effBase = state.gate > 0.02 ? 0.91 - Math.abs(state.gate - 0.72) * 0.14 - state.cavitation * 0.22 : 0;
+      state.eff = Math.max(0, Math.min(0.93, effBase));
+
+      // Potência hidráulica -> MW
+      const mechMW = (rho * g * state.flow * state.head * state.eff) / 1e6;
+      state.powerMW += (mechMW - state.powerMW) * Math.min(1, dt * 3);
+
+      // Dinâmica do rotor/frequência
+      const syncRpm = state.targetHz === 50 ? 300 : 360;
+      const torqueBalance = state.powerMW - state.loadMW;
+      const targetRpm = state.gate < 0.01 ? 0 : Math.max(40, Math.min(syncRpm * 1.45, syncRpm + torqueBalance * 1.65));
+      state.rpm += (targetRpm - state.rpm) * Math.min(1, dt * 2.5);
+      state.freq = state.rpm / (syncRpm / state.targetHz);
+      state.angle += (state.rpm / 60) * Math.PI * 2 * dt * 0.25;
+
+      state.overload = state.loadMW > state.powerMW + 18 && state.gate > 0.02;
+
+      // Atualiza partículas de água na conduta forçada
+      const flowSpeed = 0.08 + (state.flow / 200) * 0.85;
+      for (const p of state.particles) {
+        p.t += dt * flowSpeed * p.speed;
+        if (p.t > 1) p.t -= 1;
+      }
+      // Bolhas / turbulência na turbina
+      for (const b of state.bubbles) {
+        b.x += dt * (0.2 + (state.flow / 180) * 1.1) * b.v;
+        b.y += Math.sin(performance.now() * 0.008 + b.r * 5) * dt * 0.3;
+        if (b.x > 1) {
+          b.x = 0;
+          b.y = Math.random();
+        }
+      }
+      // Pulsos elétricos
+      const eSpeed = 0.2 + Math.min(1.5, state.powerMW / 60);
+      for (const s of state.sparks) {
+        s.t += dt * eSpeed;
+        if (s.t > 1) s.t -= 1;
+      }
+
+      // Telemetria
+      ui.vPower.textContent = `${state.powerMW.toFixed(1)} MW`;
+      ui.vFlow.textContent = `${Math.round(state.flow)} m³/s`;
+      ui.vRpm.textContent = `${Math.round(state.rpm)} RPM`;
+      ui.vFreq.textContent = `${state.freq.toFixed(1)} Hz`;
+      ui.vEff.textContent = `${Math.round(state.eff * 100)}%`;
+
+      const freqDev = Math.abs(state.freq - state.targetHz);
+      ui.mFreq.className = 'metric' + (freqDev > 4 ? ' danger' : freqDev > 1.8 ? ' warn' : '');
+      ui.mPower.className = 'metric' + (state.overload ? ' danger' : '');
+
+      if (state.gate < 0.01) {
+        ui.badge.className = 'badge';
+        ui.badge.textContent = 'CENTRAL EM PARAGEM';
+      } else if (state.overload) {
+        ui.badge.className = 'badge danger';
+        ui.badge.textContent = 'ALERTA: SOBRECARGA DA REDE';
+      } else if (state.cavitation > 0.45) {
+        ui.badge.className = 'badge warn';
+        ui.badge.textContent = 'AVISO: CAVITAÇÃO NA TURBINA';
+      } else if (freqDev > 2.5) {
+        ui.badge.className = 'badge warn';
+        ui.badge.textContent = 'AVISO: FREQUÊNCIA INSTÁVEL';
+      } else {
+        ui.badge.className = 'badge';
+        ui.badge.textContent = 'OPERAÇÃO NORMAL';
+      }
+    }
+
+    function draw(time) {
+      const w = canvas.clientWidth;
+      const h = canvas.clientHeight;
+      ctx.clearRect(0, 0, w, h);
+
+      // Céu
+      const sky = ctx.createLinearGradient(0, 0, 0, h);
+      sky.addColorStop(0, '#0c1a33');
+      sky.addColorStop(0.55, '#162b4d');
+      sky.addColorStop(1, '#0b1220');
+      ctx.fillStyle = sky;
+      ctx.fillRect(0, 0, w, h);
+
+      // Coordenadas proporcionais do corte transversal
+      const damX = w * 0.34;
+      const damTop = h * 0.16;
+      const baseLine = h * 0.80;
+      const turbineX = w * 0.56;
+      const turbineY = h * 0.72;
+      const genX = turbineX;
+      const genY = h * 0.48;
+      const transX = w * 0.74;
+      const transY = h * 0.54;
+
+      // Nível da albufeira (lado esquerdo)
+      const headRatio = (state.head - 25) / 95;
+      const waterTop = h * 0.42 - headRatio * (h * 0.22);
+      const waterGrad = ctx.createLinearGradient(0, waterTop, 0, baseLine);
+      waterGrad.addColorStop(0, '#0ea5e9');
+      waterGrad.addColorStop(0.45, '#0284c7');
+      waterGrad.addColorStop(1, '#082f49');
+      ctx.fillStyle = waterGrad;
+      ctx.fillRect(0, waterTop, damX + 12, baseLine - waterTop);
+
+      // Ondas suaves à superfície
+      ctx.strokeStyle = 'rgba(186, 230, 253, 0.7)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      for (let x = 0; x <= damX; x += 14) {
+        const y = waterTop + Math.sin(x * 0.04 + time * 0.003) * 2.5;
+        if (x === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+
+      // Solo / fundação
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(0, baseLine, w, h - baseLine);
+      ctx.fillStyle = '#334155';
+      ctx.fillRect(0, baseLine, w, 6);
+
+      // Parede da barragem (betão)
+      ctx.fillStyle = '#64748b';
+      ctx.beginPath();
+      ctx.moveTo(damX - 18, damTop);
+      ctx.lineTo(damX + 26, damTop);
+      ctx.lineTo(damX + 90, baseLine);
+      ctx.lineTo(damX - 18, baseLine);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#94a3b8';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // Canal de saída (jusante)
+      const tailWaterY = h * 0.75;
+      ctx.fillStyle = '#0369a1';
+      ctx.fillRect(turbineX - 10, tailWaterY, w - turbineX + 10, baseLine - tailWaterY);
+
+      // Conduta forçada (penstock)
+      const pStart = { x: damX - 12, y: h * 0.49 };
+      const pMid = { x: damX + 60, y: h * 0.52 };
+      const pEnd = { x: turbineX - 28, y: turbineY };
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = '#475569';
+      ctx.lineWidth = 42;
+      ctx.beginPath();
+      ctx.moveTo(pStart.x, pStart.y);
+      ctx.quadraticCurveTo(pMid.x, pMid.y, pEnd.x, pEnd.y);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#082f49';
+      ctx.lineWidth = 30;
+      ctx.beginPath();
+      ctx.moveTo(pStart.x, pStart.y);
+      ctx.quadraticCurveTo(pMid.x, pMid.y, pEnd.x, pEnd.y);
+      ctx.stroke();
+
+      // Água corrente dentro da conduta
+      if (state.flow > 1) {
+        for (const p of state.particles) {
+          const t = p.t;
+          const inv = 1 - t;
+          const x = inv * inv * pStart.x + 2 * inv * t * pMid.x + t * t * pEnd.x;
+          const y = inv * inv * pStart.y + 2 * inv * t * pMid.y + t * t * pEnd.y + p.offset * 12;
+          const alpha = Math.min(0.9, 0.25 + (state.flow / 160) * 0.7);
+          ctx.fillStyle = `rgba(125, 211, 252, ${alpha})`;
+          ctx.beginPath();
+          ctx.arc(x, y, 3.2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      // Comporta (gate)
+      const gateLift = state.gate * 26;
+      ctx.fillStyle = '#f59e0b';
+      ctx.fillRect(pStart.x + 2, pStart.y - 20 - gateLift, 12, 34);
+      ctx.strokeStyle = '#fef08a';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(pStart.x + 2, pStart.y - 20 - gateLift, 12, 34);
+
+      // Edifício da casa de força
+      ctx.fillStyle = 'rgba(30, 41, 59, 0.85)';
+      ctx.strokeStyle = '#475569';
+      ctx.lineWidth = 2;
+      ctx.fillRect(genX - 66, genY - 66, 132, baseLine - (genY - 66));
+      ctx.strokeRect(genX - 66, genY - 66, 132, baseLine - (genY - 66));
+
+      // Veio vertical (liga turbina ao gerador)
+      ctx.fillStyle = '#cbd5e1';
+      ctx.fillRect(genX - 7, genY + 28, 14, turbineY - genY - 28);
+
+      // Turbina (câmara + pás rotativas)
+      ctx.fillStyle = '#0c4a6e';
+      ctx.beginPath();
+      ctx.arc(turbineX, turbineY, 34, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+
+      ctx.save();
+      ctx.translate(turbineX, turbineY);
+      ctx.rotate(state.angle);
+      for (let i = 0; i < 8; i++) {
+        ctx.rotate(Math.PI / 4);
+        ctx.fillStyle = '#e2e8f0';
+        ctx.beginPath();
+        ctx.moveTo(0, -4);
+        ctx.quadraticCurveTo(18, -10, 28, -2);
+        ctx.lineTo(28, 5);
+        ctx.quadraticCurveTo(16, 1, 0, 5);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.fillStyle = '#0f172a';
+      ctx.beginPath();
+      ctx.arc(0, 0, 9, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // Bolhas / turbulência & cavitação à saída da turbina
+      if (state.flow > 5) {
+        const bubbleCount = Math.floor(10 + (state.flow / 180) * 35);
+        for (let i = 0; i < bubbleCount; i++) {
+          const b = state.bubbles[i];
+          const bx = turbineX + 20 + b.x * (w - turbineX - 30);
+          const by = tailWaterY + 6 + b.y * (baseLine - tailWaterY - 12);
+          ctx.fillStyle = state.cavitation > 0.35
+            ? `rgba(255, 255, 255, ${0.45 + state.cavitation * 0.45})`
+            : 'rgba(186, 230, 253, 0.55)';
+          ctx.beginPath();
+          ctx.arc(bx, by, b.r * (1 + state.cavitation * 0.6), 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      // Gerador (estator + rotor com brilho elétrico)
+      const glow = Math.min(1, state.powerMW / 80);
+      if (glow > 0.05) {
+        const rad = ctx.createRadialGradient(genX, genY, 10, genX, genY, 72);
+        rad.addColorStop(0, `rgba(56, 189, 248, ${0.48 * glow})`);
+        rad.addColorStop(1, 'rgba(56, 189, 248, 0)');
+        ctx.fillStyle = rad;
+        ctx.beginPath();
+        ctx.arc(genX, genY, 72, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.fillStyle = '#334155';
+      ctx.strokeStyle = glow > 0.1 ? '#38bdf8' : '#64748b';
+      ctx.lineWidth = 4;
+      ctx.fillRect(genX - 42, genY - 34, 84, 68);
+      ctx.strokeRect(genX - 42, genY - 34, 84, 68);
+
+      // Enrolamentos do rotor
+      ctx.save();
+      ctx.translate(genX, genY);
+      ctx.rotate(state.angle);
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(0, 0, 18, 0, Math.PI * 2);
+      ctx.stroke();
+      for (let i = 0; i < 4; i++) {
+        ctx.rotate(Math.PI / 2);
+        ctx.fillStyle = '#f59e0b';
+        ctx.fillRect(-4, -22, 8, 10);
+      }
+      ctx.restore();
+
+      // Transformador
+      ctx.fillStyle = '#475569';
+      ctx.strokeStyle = '#94a3b8';
+      ctx.lineWidth = 2;
+      ctx.fillRect(transX - 24, transY - 22, 48, 44);
+      ctx.strokeRect(transX - 24, transY - 22, 48, 44);
+      // Isoladores
+      for (let i = -1; i <= 1; i++) {
+        ctx.fillStyle = '#cbd5e1';
+        ctx.fillRect(transX + i * 13 - 3, transY - 36, 6, 14);
+      }
+
+      // Torre de alta tensão
+      const towerX = w * 0.90;
+      const towerTop = h * 0.30;
+      ctx.strokeStyle = '#94a3b8';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(towerX - 22, baseLine);
+      ctx.lineTo(towerX, towerTop);
+      ctx.lineTo(towerX + 22, baseLine);
+      ctx.moveTo(towerX - 30, towerTop + 34);
+      ctx.lineTo(towerX + 30, towerTop + 34);
+      ctx.moveTo(towerX - 22, towerTop + 68);
+      ctx.lineTo(towerX + 22, towerTop + 68);
+      ctx.stroke();
+
+      // Cabos elétricos (Gerador -> Transformador -> Torre)
+      ctx.strokeStyle = glow > 0.08 ? '#38bdf8' : '#475569';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(genX + 42, genY);
+      ctx.quadraticCurveTo((genX + transX) * 0.5, genY + 26, transX, transY - 36);
+      ctx.moveTo(transX, transY - 36);
+      ctx.quadraticCurveTo((transX + towerX) * 0.5, towerTop + 70, towerX, towerTop + 34);
+      ctx.stroke();
+
+      // Pulsos de energia elétrica azul nos cabos
+      if (state.powerMW > 1) {
+        for (const s of state.sparks) {
+          const t = s.t;
+          let x, y;
+          if (t < 0.45) {
+            const u = t / 0.45;
+            const iu = 1 - u;
+            x = iu * iu * (genX + 42) + 2 * iu * u * ((genX + transX) * 0.5) + u * u * transX;
+            y = iu * iu * genY + 2 * iu * u * (genY + 26) + u * u * (transY - 36);
+          } else {
+            const u = (t - 0.45) / 0.55;
+            const iu = 1 - u;
+            x = iu * iu * transX + 2 * iu * u * ((transX + towerX) * 0.5) + u * u * towerX;
+            y = iu * iu * (transY - 36) + 2 * iu * u * (towerTop + 70) + u * u * (towerTop + 34);
+          }
+          ctx.fillStyle = state.overload ? '#f87171' : '#7dd3fc';
+          ctx.beginPath();
+          ctx.arc(x, y, 4 + glow * 2.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      // Etiquetas técnicas no corte
+      ctx.fillStyle = 'rgba(226, 232, 240, 0.85)';
+      ctx.font = '600 12px system-ui, sans-serif';
+      ctx.fillText('ALBUFEIRA', 18, waterTop - 10);
+      ctx.fillText('COMPORTA', pStart.x - 24, pStart.y - 34);
+      ctx.fillText('CONDUTA FORÇADA', damX + 26, h * 0.62);
+      ctx.fillText('TURBINA', turbineX - 24, turbineY + 52);
+      ctx.fillText('GERADOR', genX - 28, genY - 46);
+      ctx.fillText('TRANSF.', transX - 22, transY + 38);
+      ctx.fillText('REDE', towerX - 15, towerTop - 10);
+    }
+
+    let last = performance.now();
+    function loop(now) {
+      const dt = Math.min(0.05, (now - last) / 1000);
+      last = now;
+      stepPhysics(dt);
+      draw(now);
+      requestAnimationFrame(loop);
+    }
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>

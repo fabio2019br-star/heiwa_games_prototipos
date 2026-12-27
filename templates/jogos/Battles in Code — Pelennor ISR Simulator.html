@@ -1,0 +1,1427 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>BATTLES IN CODE — MINAS TIRITH ISR SIM</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap');
+
+    :root {
+      --hud-ink: rgba(235, 232, 220, 0.94);
+      --hud-muted: rgba(210, 206, 190, 0.65);
+      --hud-panel: rgba(10, 12, 14, 0.62);
+      --hud-border: rgba(235, 232, 220, 0.22);
+      --hud-amber: #f59e0b;
+      --hud-red: #ef4444;
+      --hud-green: #84cc16;
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      background: #090b0d;
+      color: var(--hud-ink);
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      touch-action: none;
+    }
+
+    .mono {
+      font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+
+    #simCanvas {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      display: block;
+      cursor: grab;
+    }
+
+    #simCanvas:active {
+      cursor: grabbing;
+    }
+
+    /* Subtle ISR scanlines & vignette */
+    .isr-vignette {
+      pointer-events: none;
+      position: fixed;
+      inset: 0;
+      background:
+        radial-gradient(circle at 50% 50%, transparent 56%, rgba(0, 0, 0, 0.62) 100%),
+        repeating-linear-gradient(
+          to bottom,
+          rgba(255, 255, 255, 0.02) 0px,
+          rgba(255, 255, 255, 0.02) 1px,
+          transparent 1px,
+          transparent 4px
+        );
+      z-index: 5;
+    }
+
+    .hud-layer {
+      pointer-events: none;
+      position: fixed;
+      inset: 0;
+      z-index: 10;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: clamp(10px, 2.2vw, 24px);
+    }
+
+    .hud-interactive {
+      pointer-events: auto;
+    }
+
+    .hud-pill {
+      background: var(--hud-panel);
+      border: 1px solid var(--hud-border);
+      backdrop-filter: blur(6px);
+      border-radius: 10px;
+    }
+
+    .rec-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 9999px;
+      background: var(--hud-red);
+      box-shadow: 0 0 10px rgba(239, 68, 68, 0.9);
+      animation: pulseRec 1.25s infinite ease-in-out;
+    }
+
+    @keyframes pulseRec {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.35; transform: scale(0.85); }
+    }
+
+    .btn-isr {
+      background: rgba(14, 17, 20, 0.72);
+      border: 1px solid rgba(235, 232, 220, 0.25);
+      color: var(--hud-ink);
+      border-radius: 8px;
+      transition: all 140ms ease;
+      cursor: pointer;
+    }
+
+    .btn-isr:hover {
+      border-color: rgba(245, 158, 11, 0.7);
+      background: rgba(28, 32, 36, 0.85);
+    }
+
+    .btn-isr.active {
+      background: rgba(245, 158, 11, 0.22);
+      border-color: var(--hud-amber);
+      color: #fde68a;
+    }
+
+    /* Virtual analog stick for touch/mobile pan */
+    #panStick {
+      position: relative;
+      width: 78px;
+      height: 78px;
+      border-radius: 9999px;
+      background: rgba(10, 12, 14, 0.62);
+      border: 1px solid rgba(235, 232, 220, 0.26);
+      backdrop-filter: blur(6px);
+      touch-action: none;
+    }
+
+    #panKnob {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: 28px;
+      height: 28px;
+      margin-left: -14px;
+      margin-top: -14px;
+      border-radius: 9999px;
+      background: rgba(235, 232, 220, 0.85);
+      border: 2px solid rgba(10, 12, 14, 0.9);
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.6);
+      pointer-events: none;
+    }
+
+    /* Landscape mobile & compact height adjustments */
+    @media (max-height: 540px) {
+      .hud-layer {
+        padding: 8px 12px;
+      }
+      .title-main {
+        font-size: 1.25rem !important;
+        line-height: 1.1 !important;
+      }
+      .phase-desc {
+        display: none;
+      }
+      .agl-scale {
+        display: none;
+      }
+    }
+  </style>
+</head>
+<body>
+  <!-- Main full-viewport battle canvas -->
+  <canvas id="simCanvas"></canvas>
+  <div class="isr-vignette"></div>
+
+  <!-- ISR Telemetry HUD Overlay -->
+  <div class="hud-layer">
+    <!-- TOP BAR -->
+    <header class="flex flex-col gap-1.5">
+      <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] sm:text-xs mono tracking-wider">
+        <div class="flex items-center gap-2 sm:gap-3 flex-wrap">
+          <span class="flex items-center gap-1.5 font-semibold text-white">
+            <span id="recDot" class="rec-dot"></span>
+            <span id="lblRec">REC</span>
+          </span>
+          <span id="simClock" class="text-stone-200">02:25:11</span>
+          <span class="hidden sm:inline text-stone-400">BATTLES IN CODE / drdutkevych</span>
+          <span class="text-stone-400">ISR 01 / SIM</span>
+        </div>
+
+        <div class="hud-interactive flex items-center gap-1.5">
+          <button id="btnAudio" class="btn-isr px-2.5 py-1 text-[11px] flex items-center gap-1" title="Toggle Web Audio">
+            <span id="audioIcon">🔇</span>
+            <span id="lblAudio">AUDIO OFF</span>
+          </button>
+          <button id="btnLang" class="btn-isr px-2.5 py-1 text-[11px]" title="Toggle Language">EN / PT</button>
+          <button id="btnHudToggle" class="btn-isr px-2.5 py-1 text-[11px]" title="Toggle HUD">HUD</button>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-baseline justify-between gap-2">
+        <div class="flex items-baseline gap-3 sm:gap-5">
+          <h1 id="sectorTitle" class="title-main text-2xl sm:text-4xl font-semibold tracking-tight text-stone-100 uppercase">
+            MINAS TIRITH
+          </h1>
+          <span class="mono text-xs sm:text-sm tracking-[0.2em] text-stone-300">T.A. 3019</span>
+        </div>
+
+        <!-- Live force counters -->
+        <div class="flex flex-wrap items-center gap-3 sm:gap-5 mono text-xs sm:text-sm tracking-wider">
+          <div id="counterLeftWrap" class="flex items-center gap-2">
+            <span id="lblLeftCounter" class="text-stone-400">WALL GUARD</span>
+            <span id="valLeftCounter" class="text-stone-100 font-semibold">187</span>
+          </div>
+          <div class="flex items-center gap-2">
+            <span id="lblRightCounter" class="text-stone-400">MORDOR (SIM)</span>
+            <span id="valRightCounter" class="text-amber-300 font-semibold">70,605</span>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <!-- MIDDLE TELEMETRY (AGL & Scale) -->
+    <div id="midTelemetry" class="flex items-center justify-between pointer-events-none my-auto">
+      <div class="agl-scale flex flex-col gap-1 mono text-[11px] text-stone-300/85">
+        <span class="text-[10px] tracking-widest text-stone-400">AGL</span>
+        <span id="aglValue" class="text-sm text-white font-medium">378 M</span>
+        <div id="aglTicks" class="flex flex-col gap-1 mt-1 opacity-70">
+          <span>—</span><span>-</span><span>—</span><span>-</span><span>—</span><span>-</span><span>—</span>
+        </div>
+        <div class="mt-4">
+          <div id="scaleLabel">10 M</div>
+          <div class="w-12 h-2 border-b border-l border-r border-stone-300/70"></div>
+        </div>
+      </div>
+      <div class="hidden md:flex flex-col items-end mono text-[10px] text-stone-400/75 tracking-widest">
+        <span id="gridCoord">LAT 37.09°S / LON 14.42°E</span>
+        <span id="fpsReadout">60 FPS</span>
+      </div>
+    </div>
+
+    <!-- BOTTOM HUD (Telemetry bar, Narrative phase, Controls) -->
+    <footer class="flex flex-col gap-2.5">
+      <!-- Camera telemetry strip -->
+      <div class="flex flex-wrap items-center justify-between gap-2 mono text-[11px] tracking-widest text-stone-300/90">
+        <div class="flex items-center gap-4">
+          <span id="lblHeading">WEST UP</span>
+          <span>HFOV <span id="hfovVal">53.6</span> DEG</span>
+          <span>OPT <span id="optVal">1.3X</span></span>
+        </div>
+        <div class="flex items-center gap-3">
+          <span id="phaseBadge" class="text-amber-300">PHASE 01 / 03</span>
+          <span id="factionBadge" class="text-stone-300">GONDOR</span>
+        </div>
+      </div>
+
+      <!-- Phase title & description -->
+      <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+        <div>
+          <div id="phaseTitle" class="text-xl sm:text-3xl font-semibold tracking-wide text-white uppercase">
+            THE GREAT GATE
+          </div>
+          <p id="phaseDesc" class="phase-desc text-xs sm:text-sm text-stone-300/90 max-w-2xl">
+            Grond advances through the siege lines while Mordor masses outside the First Circle.
+          </p>
+        </div>
+
+        <!-- Touch / Analog pan stick -->
+        <div class="hud-interactive flex items-center gap-3 self-end sm:self-auto">
+          <div id="panStick" title="Pan Camera">
+            <div id="panKnob"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Action & Phase Control Bar -->
+      <div class="hud-interactive hud-pill px-2.5 py-2 flex flex-wrap items-center justify-between gap-2">
+        <!-- Phase jumps -->
+        <div class="flex flex-wrap items-center gap-1.5">
+          <button data-phase="gate" class="phase-btn btn-isr px-2.5 py-1.5 text-[11px] mono uppercase">
+            1. The Great Gate
+          </button>
+          <button data-phase="breach" class="phase-btn btn-isr px-2.5 py-1.5 text-[11px] mono uppercase">
+            2. The Line Breaks
+          </button>
+          <button data-phase="charge" class="phase-btn btn-isr px-2.5 py-1.5 text-[11px] mono uppercase">
+            3. The Charge
+          </button>
+        </div>
+
+        <!-- Playback & Camera controls -->
+        <div class="flex flex-wrap items-center gap-1.5 mono text-[11px]">
+          <button id="btnPause" class="btn-isr px-2.5 py-1.5">PAUSE</button>
+          <button data-speed="1" class="speed-btn btn-isr px-2 py-1.5 active">1X</button>
+          <button data-speed="2" class="speed-btn btn-isr px-2 py-1.5">2X</button>
+          <button data-speed="4" class="speed-btn btn-isr px-2 py-1.5">4X</button>
+          <button id="btnResetCam" class="btn-isr px-2.5 py-1.5">CENTER</button>
+          <button id="btnResetSim" class="btn-isr px-2.5 py-1.5 text-amber-300">RESET</button>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center justify-between gap-2 mono text-[10px] tracking-[0.18em] text-stone-400">
+        <span>PELENNOR FIELDS / SIMULATED FORCES IN ACTION</span>
+        <span id="statusToast" class="text-amber-300/90">DRAG / PINCH / WHEEL TO NAVIGATE</span>
+      </div>
+    </footer>
+  </div>
+
+  <script>
+    (() => {
+      'use strict';
+
+      // =========================================================================
+      // 1. LOCALIZATION (EN / PT)
+      // =========================================================================
+      const I18N = {
+        en: {
+          rec: 'REC',
+          audioOff: 'AUDIO OFF',
+          audioOn: 'AUDIO ON',
+          heading: 'WEST UP',
+          scale: '10 M',
+          wallGuard: 'WALL GUARD',
+          orcsInCity: 'ORCS IN CITY',
+          trollsInCity: 'TROLLS IN CITY',
+          mordorSim: 'MORDOR (SIM)',
+          rohan: 'ROHAN',
+          pause: 'PAUSE',
+          resume: 'RESUME',
+          center: 'CENTER',
+          reset: 'RESET',
+          hint: 'DRAG / PINCH / WHEEL TO NAVIGATE',
+          phases: {
+            gate: {
+              badge: 'PHASE 01 / 03',
+              title: 'THE GREAT GATE',
+              desc: 'Grond advances through the siege lines while Mordor masses outside the First Circle.',
+              sector: 'MINAS TIRITH',
+              faction: 'GONDOR',
+            },
+            breach: {
+              badge: 'PHASE 02 / 03',
+              title: 'THE LINE BREAKS',
+              desc: 'The gate shatters. Orcs and armoured trolls pour inside as Gandalf and the Witch-King clash.',
+              sector: 'MINAS TIRITH',
+              faction: 'GONDOR',
+            },
+            charge: {
+              badge: 'PHASE 03 / 03',
+              title: 'THE CHARGE',
+              desc: 'Theoden leads 6,000 Rohirrim across Pelennor Fields. The cavalry wedge deforms on impact.',
+              sector: 'PELENNOR FIELDS',
+              faction: 'ROHAN',
+            },
+          },
+        },
+        pt: {
+          rec: 'GRAV',
+          audioOff: 'ÁUDIO OFF',
+          audioOn: 'ÁUDIO ON',
+          heading: 'OESTE ACIMA',
+          scale: '10 M',
+          wallGuard: 'GUARDA DA MURALHA',
+          orcsInCity: 'ORCS NA CIDADE',
+          trollsInCity: 'TROLLS NA CIDADE',
+          mordorSim: 'MORDOR (SIM)',
+          rohan: 'ROHAN',
+          pause: 'PAUSAR',
+          resume: 'RETOMAR',
+          center: 'CENTRAR',
+          reset: 'REINICIAR',
+          hint: 'ARRASTAR / PINÇA / RODA PARA NAVEGAR',
+          phases: {
+            gate: {
+              badge: 'FASE 01 / 03',
+              title: 'O GRANDE PORTÃO',
+              desc: 'Grond avança pelas linhas de cerco enquanto Mordor se concentra fora do Primeiro Círculo.',
+              sector: 'MINAS TIRITH',
+              faction: 'GONDOR',
+            },
+            breach: {
+              badge: 'FASE 02 / 03',
+              title: 'A LINHA CEDEU',
+              desc: 'O portão estilhaça. Orcs e trolls invadem enquanto Gandalf e o Rei Bruxo duelam nos céus.',
+              sector: 'MINAS TIRITH',
+              faction: 'GONDOR',
+            },
+            charge: {
+              badge: 'FASE 03 / 03',
+              title: 'A CARGA',
+              desc: 'Theoden lidera 6.000 cavaleiros de Rohan em Pelennor. A cunha deforma ao embater.',
+              sector: 'CAMPOS DE PELENNOR',
+              faction: 'ROHAN',
+            },
+          },
+        },
+      };
+
+      let lang = 'en';
+
+      // =========================================================================
+      // 2. SYNTHESIZED WEB AUDIO SOUNDSCAPE
+      // =========================================================================
+      class Soundscape {
+        constructor() {
+          this.ctx = null;
+          this.enabled = false;
+          this.master = null;
+          this.lastImpact = 0;
+        }
+
+        toggle() {
+          try {
+            if (!this.ctx) {
+              const AudioCtx = window.AudioContext || window.webkitAudioContext;
+              this.ctx = new AudioCtx();
+              this.master = this.ctx.createGain();
+              this.master.gain.value = 0.0;
+              this.master.connect(this.ctx.destination);
+
+              // Low rumble drone (filtered noise)
+              const bufferSize = this.ctx.sampleRate * 2;
+              const noiseBuffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+              const data = noiseBuffer.getChannelData(0);
+              for (let i = 0; i < bufferSize; i++) data[i] = Math.random() * 2 - 1;
+
+              const noise = this.ctx.createBufferSource();
+              noise.buffer = noiseBuffer;
+              noise.loop = true;
+
+              const filter = this.ctx.createBiquadFilter();
+              filter.type = 'lowpass';
+              filter.frequency.value = 135;
+
+              const droneGain = this.ctx.createGain();
+              droneGain.gain.value = 0.35;
+
+              noise.connect(filter);
+              filter.connect(droneGain);
+              droneGain.connect(this.master);
+              noise.start();
+            }
+
+            if (this.ctx.state === 'suspended') {
+              this.ctx.resume();
+            }
+
+            this.enabled = !this.enabled;
+            const now = this.ctx.currentTime;
+            this.master.gain.cancelScheduledValues(now);
+            this.master.gain.setTargetAtTime(this.enabled ? 0.22 : 0.0, now, 0.08);
+            return this.enabled;
+          } catch (_) {
+            this.enabled = false;
+            return false;
+          }
+        }
+
+        triggerImpact(intensity = 0.6) {
+          if (!this.enabled || !this.ctx) return;
+          const now = this.ctx.currentTime;
+          if (now - this.lastImpact < 0.35) return;
+          this.lastImpact = now;
+
+          const osc = this.ctx.createOscillator();
+          const gain = this.ctx.createGain();
+          osc.type = 'triangle';
+          osc.frequency.setValueAtTime(92, now);
+          osc.frequency.exponentialRampToValueAtTime(28, now + 0.45);
+
+          gain.gain.setValueAtTime(Math.min(0.6, intensity * 0.5), now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.5);
+
+          osc.connect(gain);
+          gain.connect(this.master);
+          osc.start(now);
+          osc.stop(now + 0.52);
+        }
+
+        triggerHorn() {
+          if (!this.enabled || !this.ctx) return;
+          const now = this.ctx.currentTime;
+          [110, 164.81].forEach((freq, idx) => {
+            const osc = this.ctx.createOscillator();
+            const gain = this.ctx.createGain();
+            osc.type = 'sawtooth';
+            osc.frequency.setValueAtTime(freq, now);
+            osc.frequency.linearRampToValueAtTime(freq * 1.03, now + 1.2);
+
+            const filter = this.ctx.createBiquadFilter();
+            filter.type = 'lowpass';
+            filter.frequency.value = 420;
+
+            gain.gain.setValueAtTime(0.001, now);
+            gain.gain.linearRampToValueAtTime(idx === 0 ? 0.14 : 0.07, now + 0.25);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + 1.5);
+
+            osc.connect(filter);
+            filter.connect(gain);
+            gain.connect(this.master);
+            osc.start(now);
+            osc.stop(now + 1.55);
+          });
+        }
+      }
+
+      const audio = new Soundscape();
+
+      // =========================================================================
+      // 3. SPATIAL GRID / BUCKETING FOR HIGH-DENSITY CROWD SIMULATION
+      // =========================================================================
+      class SpatialGrid {
+        constructor(cellSize = 26) {
+          this.cellSize = cellSize;
+          this.buckets = new Map();
+        }
+
+        clear() {
+          this.buckets.clear();
+        }
+
+        key(cx, cy) {
+          return (cx << 16) ^ cy;
+        }
+
+        insert(agent) {
+          const cx = Math.floor(agent.x / this.cellSize);
+          const cy = Math.floor(agent.y / this.cellSize);
+          const k = this.key(cx, cy);
+          let arr = this.buckets.get(k);
+          if (!arr) {
+            arr = [];
+            this.buckets.set(k, arr);
+          }
+          arr.push(agent);
+        }
+
+        queryNeighbors(x, y, out) {
+          out.length = 0;
+          const cx = Math.floor(x / this.cellSize);
+          const cy = Math.floor(y / this.cellSize);
+          for (let dx = -1; dx <= 1; dx++) {
+            for (let dy = -1; dy <= 1; dy++) {
+              const arr = this.buckets.get(this.key(cx + dx, cy + dy));
+              if (arr) {
+                for (let i = 0; i < arr.length; i++) out.push(arr[i]);
+              }
+            }
+          }
+        }
+      }
+
+      // =========================================================================
+      // 4. CANVAS & CAMERA STATE
+      // =========================================================================
+      const canvas = document.getElementById('simCanvas');
+      const ctx = canvas.getContext('2d', { alpha: false });
+
+      let viewW = window.innerWidth;
+      let viewH = window.innerHeight;
+      let dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+      const cam = {
+        x: 0,
+        y: -30,
+        zoom: 1.0,
+        targetX: 0,
+        targetY: -30,
+        targetZoom: 1.0,
+        minZoom: 0.42,
+        maxZoom: 3.1,
+      };
+
+      function resizeCanvas() {
+        viewW = window.innerWidth;
+        viewH = window.innerHeight;
+        dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = Math.floor(viewW * dpr);
+        canvas.height = Math.floor(viewH * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      window.addEventListener('resize', resizeCanvas);
+      resizeCanvas();
+
+      // World layout constants (isometric-ish 2.5D space)
+      const CITY = {
+        centerX: -120,
+        centerY: -130,
+        radii: [340, 292, 246, 200, 154, 110, 68],
+        gateOffsetY: 340,
+        gateHalfWidth: 28,
+      };
+
+      // =========================================================================
+      // 5. SIMULATION STATE & ENTITIES
+      // =========================================================================
+      const grid = new SpatialGrid(28);
+      const neighborBuf = [];
+
+      const sim = {
+        phase: 'gate', // 'gate' | 'breach' | 'charge'
+        paused: false,
+        speed: 1,
+        time: 0,
+        clockSec: 2 * 3600 + 25 * 60 + 11,
+        gateHp: 100,
+        impacts: 0,
+        wallGuard: 187,
+        mordorTotal: 70605,
+        rohanTotal: 6000,
+        orcsInCity: 0,
+        trollsInCity: 0,
+        screenShake: 0,
+        breachOpen: 0, // 0 closed -> 1 open
+      };
+
+      // Named entities
+      const actors = {
+        grond: { label: 'GROND', x: -120, y: 360, vx: 0, vy: 0, color: '#f59e0b', active: true },
+        gandalf: { label: 'GANDALF', x: -95, y: 120, vx: 0, vy: 0, color: '#e2e8f0', active: true },
+        witchKing: { label: 'WITCH-KING', x: -165, y: -20, vx: 0, vy: 0, color: '#ef4444', active: true },
+        theoden: { label: 'THEODEN', x: 540, y: 290, vx: 0, vy: 0, color: '#84cc16', active: false },
+      };
+
+      // Particle/agent pools
+      const ORC_COUNT = 2600;
+      const TROLL_COUNT = 42;
+      const GONDOR_COUNT = 260;
+      const ROHAN_COUNT = 1350;
+
+      const orcs = [];
+      const trolls = [];
+      const gondor = [];
+      const rohan = [];
+      const fires = [];
+
+      function seedFires() {
+        fires.length = 0;
+        for (let i = 0; i < 65; i++) {
+          const ring = CITY.radii[Math.floor(Math.random() * CITY.radii.length)];
+          const angle = Math.random() * Math.PI * 2;
+          fires.push({
+            x: CITY.centerX + Math.cos(angle) * ring * (0.85 + Math.random() * 0.22),
+            y: CITY.centerY + Math.sin(angle) * ring * 0.72,
+            radius: 10 + Math.random() * 22,
+            phase: Math.random() * Math.PI * 2,
+          });
+        }
+      }
+
+      function initSimulation() {
+        sim.phase = 'gate';
+        sim.paused = false;
+        sim.time = 0;
+        sim.gateHp = 100;
+        sim.impacts = 0;
+        sim.wallGuard = 187;
+        sim.mordorTotal = 70605;
+        sim.rohanTotal = 6000;
+        sim.orcsInCity = 0;
+        sim.trollsInCity = 0;
+        sim.screenShake = 0;
+        sim.breachOpen = 0;
+
+        actors.grond.x = CITY.centerX;
+        actors.grond.y = CITY.centerY + 460;
+        actors.grond.active = true;
+
+        actors.gandalf.x = CITY.centerX + 25;
+        actors.gandalf.y = CITY.centerY + 230;
+        actors.gandalf.active = true;
+
+        actors.witchKing.x = CITY.centerX - 60;
+        actors.witchKing.y = CITY.centerY + 90;
+        actors.witchKing.active = true;
+
+        actors.theoden.x = 560;
+        actors.theoden.y = 260;
+        actors.theoden.active = false;
+
+        orcs.length = 0;
+        for (let i = 0; i < ORC_COUNT; i++) {
+          const spreadAngle = (Math.random() - 0.5) * Math.PI * 1.45 + Math.PI * 0.5;
+          const dist = 365 + Math.random() * 340;
+          orcs.push({
+            x: CITY.centerX + Math.cos(spreadAngle) * dist,
+            y: CITY.centerY + Math.sin(spreadAngle) * dist * 0.78,
+            vx: 0,
+            vy: 0,
+            inside: false,
+            alive: true,
+          });
+        }
+
+        trolls.length = 0;
+        for (let i = 0; i < TROLL_COUNT; i++) {
+          const a = (Math.random() - 0.5) * 1.1 + Math.PI * 0.5;
+          const d = 390 + Math.random() * 140;
+          trolls.push({
+            x: CITY.centerX + Math.cos(a) * d,
+            y: CITY.centerY + Math.sin(a) * d * 0.75,
+            vx: 0,
+            vy: 0,
+            inside: false,
+            alive: true,
+          });
+        }
+
+        gondor.length = 0;
+        for (let i = 0; i < GONDOR_COUNT; i++) {
+          const ring = CITY.radii[Math.floor(Math.random() * 4)];
+          const a = Math.random() * Math.PI * 2;
+          gondor.push({
+            x: CITY.centerX + Math.cos(a) * ring,
+            y: CITY.centerY + Math.sin(a) * ring * 0.74,
+            alive: true,
+          });
+        }
+
+        rohan.length = 0;
+        const cols = 45;
+        const rows = Math.ceil(ROHAN_COUNT / cols);
+        for (let i = 0; i < ROHAN_COUNT; i++) {
+          const c = i % cols;
+          const r = Math.floor(i / cols);
+          const wedgeOffset = Math.abs(r - rows * 0.5) * 1.6;
+          rohan.push({
+            baseX: 620 + c * 9 + wedgeOffset,
+            baseY: 60 + r * 8.5,
+            x: 620 + c * 9 + wedgeOffset,
+            y: 60 + r * 8.5,
+            vx: -1.6,
+            vy: -0.9,
+            engaged: false,
+            alive: true,
+          });
+        }
+
+        seedFires();
+        applyHudTexts();
+        updatePhaseButtons();
+      }
+
+      function setPhase(nextPhase) {
+        sim.phase = nextPhase;
+        if (nextPhase === 'gate') {
+          sim.gateHp = Math.max(sim.gateHp, 65);
+          sim.breachOpen = 0;
+          actors.grond.active = true;
+          actors.grond.y = Math.min(actors.grond.y, CITY.centerY + 390);
+          cam.targetX = CITY.centerX;
+          cam.targetY = CITY.centerY + 180;
+          cam.targetZoom = 1.05;
+        } else if (nextPhase === 'breach') {
+          sim.gateHp = 0;
+          sim.breachOpen = 1;
+          actors.grond.active = false;
+          actors.witchKing.active = true;
+          actors.gandalf.active = true;
+          cam.targetX = CITY.centerX;
+          cam.targetY = CITY.centerY + 80;
+          cam.targetZoom = 1.22;
+        } else if (nextPhase === 'charge') {
+          sim.gateHp = 0;
+          sim.breachOpen = 1;
+          actors.theoden.active = true;
+          audio.triggerHorn();
+          cam.targetX = 250;
+          cam.targetY = 140;
+          cam.targetZoom = 0.72;
+        }
+        applyHudTexts();
+        updatePhaseButtons();
+      }
+
+      // =========================================================================
+      // 6. SIMULATION UPDATE LOOP
+      // =========================================================================
+      function updateSimulation(dt) {
+        if (sim.paused) return;
+
+        const stepDt = dt * sim.speed;
+        sim.time += stepDt;
+        sim.clockSec += stepDt;
+
+        // Smooth camera lerp
+        cam.x += (cam.targetX - cam.x) * Math.min(1, dt * 5);
+        cam.y += (cam.targetY - cam.y) * Math.min(1, dt * 5);
+        cam.zoom += (cam.targetZoom - cam.zoom) * Math.min(1, dt * 6);
+
+        if (sim.screenShake > 0) {
+          sim.screenShake = Math.max(0, sim.screenShake - dt * 28);
+        }
+
+        const gateX = CITY.centerX;
+        const gateY = CITY.centerY + CITY.radii[0] * 0.74;
+
+        // Phase progression logic
+        if (sim.phase === 'gate') {
+          const dx = gateX - actors.grond.x;
+          const dy = gateY + 16 - actors.grond.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist > 8) {
+            actors.grond.x += (dx / dist) * 44 * stepDt;
+            actors.grond.y += (dy / dist) * 44 * stepDt;
+          } else {
+            // Battering ram blows
+            const cycle = (sim.time * 1.1) % 1;
+            if (cycle < 0.08 && sim.gateHp > 0) {
+              sim.gateHp = Math.max(0, sim.gateHp - 18);
+              sim.impacts += 1;
+              sim.screenShake = 9;
+              audio.triggerImpact(0.85);
+            }
+            if (sim.gateHp <= 0) {
+              setPhase('breach');
+            }
+          }
+        }
+
+        if (sim.phase === 'breach' || sim.phase === 'charge') {
+          sim.breachOpen = Math.min(1, sim.breachOpen + stepDt * 0.8);
+          // Aerial duel orbits
+          actors.witchKing.x = CITY.centerX + Math.cos(sim.time * 0.9) * 85;
+          actors.witchKing.y = CITY.centerY + 80 + Math.sin(sim.time * 1.3) * 45;
+          actors.gandalf.x = CITY.centerX + Math.cos(sim.time * 0.9 + Math.PI) * 78;
+          actors.gandalf.y = CITY.centerY + 86 + Math.sin(sim.time * 1.3 + Math.PI) * 42;
+        }
+
+        // Spatial grid rebuild for fast crowd separation/targeting
+        grid.clear();
+        for (let i = 0; i < orcs.length; i++) {
+          if (orcs[i].alive) grid.insert(orcs[i]);
+        }
+
+        let insideOrcs = 0;
+        let insideTrolls = 0;
+
+        // Update Orcs
+        for (let i = 0; i < orcs.length; i++) {
+          const o = orcs[i];
+          if (!o.alive) continue;
+
+          let tx = gateX + ((i % 21) - 10) * 2.2;
+          let ty = gateY + 26;
+
+          if (sim.breachOpen > 0.65) {
+            const ringIdx = (i % 5) + 1;
+            const r = CITY.radii[ringIdx] * 0.72;
+            const ang = (i * 0.37) + sim.time * 0.05;
+            tx = CITY.centerX + Math.cos(ang) * r;
+            ty = CITY.centerY + Math.sin(ang) * r * 0.74;
+          }
+
+          // Block at gate until breached
+          if (sim.breachOpen < 0.65 && o.y < gateY + 8) {
+            ty = gateY + 14;
+          }
+
+          const dx = tx - o.x;
+          const dy = ty - o.y;
+          const d = Math.hypot(dx, dy) || 1;
+          const speed = sim.breachOpen > 0.65 ? 36 : 22;
+
+          o.vx = o.vx * 0.85 + (dx / d) * speed * 0.15;
+          o.vy = o.vy * 0.85 + (dy / d) * speed * 0.15;
+
+          // Light neighbor separation using spatial grid
+          grid.queryNeighbors(o.x, o.y, neighborBuf);
+          for (let n = 0; n < Math.min(neighborBuf.length, 6); n++) {
+            const b = neighborBuf[n];
+            if (b === o) continue;
+            const sx = o.x - b.x;
+            const sy = o.y - b.y;
+            const sd2 = sx * sx + sy * sy;
+            if (sd2 > 0.01 && sd2 < 28) {
+              o.vx += sx * 0.08;
+              o.vy += sy * 0.08;
+            }
+          }
+
+          o.x += o.vx * stepDt;
+          o.y += o.vy * stepDt;
+
+          const distCity = Math.hypot((o.x - CITY.centerX) / 1.0, (o.y - CITY.centerY) / 0.74);
+          o.inside = distCity < CITY.radii[0];
+          if (o.inside) insideOrcs++;
+        }
+
+        // Update Trolls
+        for (let i = 0; i < trolls.length; i++) {
+          const t = trolls[i];
+          if (!t.alive) continue;
+          const targetY = sim.breachOpen > 0.65 ? CITY.centerY + 120 : gateY + 24;
+          const dx = gateX + ((i % 7) - 3) * 8 - t.x;
+          const dy = targetY - t.y;
+          const d = Math.hypot(dx, dy) || 1;
+          t.x += (dx / d) * 19 * stepDt;
+          t.y += (dy / d) * 19 * stepDt;
+          const distCity = Math.hypot(t.x - CITY.centerX, (t.y - CITY.centerY) / 0.74);
+          t.inside = distCity < CITY.radii[0];
+          if (t.inside) insideTrolls++;
+        }
+
+        // Update Rohirrim cavalry wedge & deformation on impact
+        if (sim.phase === 'charge') {
+          let aliveRohan = 0;
+          let sumX = 0;
+          let sumY = 0;
+
+          for (let i = 0; i < rohan.length; i++) {
+            const r = rohan[i];
+            if (!r.alive) continue;
+
+            const dirX = gateX + 95 - r.x;
+            const dirY = gateY + 55 - r.y;
+            const dist = Math.hypot(dirX, dirY) || 1;
+
+            // Wedge deformation as riders hit Mordor lines
+            const impactZone = dist < 245;
+            const speed = impactZone ? 34 : 76;
+            const curvePull = impactZone ? (r.y - (gateY + 55)) * 0.14 : 0;
+
+            r.vx = (dirX / dist) * speed + curvePull * 0.25;
+            r.vy = (dirY / dist) * speed - curvePull * 0.18;
+
+            r.x += r.vx * stepDt;
+            r.y += r.vy * stepDt;
+
+            if (impactZone && Math.random() < 0.004 * stepDt) {
+              r.alive = false;
+              sim.mordorTotal = Math.max(0, sim.mordorTotal - 38);
+              continue;
+            }
+
+            aliveRohan++;
+            sumX += r.x;
+            sumY += r.y;
+          }
+
+          sim.rohanTotal = Math.max(4100, Math.round((aliveRohan / ROHAN_COUNT) * 6000));
+          if (aliveRohan > 0) {
+            actors.theoden.x = sumX / aliveRohan;
+            actors.theoden.y = sumY / aliveRohan;
+          }
+        }
+
+        // Scale HUD counters smoothly
+        sim.orcsInCity = Math.min(999, Math.round((insideOrcs / ORC_COUNT) * 780));
+        sim.trollsInCity = Math.min(48, Math.round((insideTrolls / TROLL_COUNT) * 14));
+        if (sim.breachOpen > 0.65 && Math.random() < 0.15 * stepDt) {
+          sim.wallGuard = Math.max(42, sim.wallGuard - 1);
+        }
+      }
+
+      // =========================================================================
+      // 7. RENDERING (TERRAIN, MINAS TIRITH, AGENTS, MARKERS)
+      // =========================================================================
+      function drawWorld() {
+        ctx.fillStyle = '#181c19';
+        ctx.fillRect(0, 0, viewW, viewH);
+
+        ctx.save();
+        const shakeX = sim.screenShake ? (Math.random() - 0.5) * sim.screenShake : 0;
+        const shakeY = sim.screenShake ? (Math.random() - 0.5) * sim.screenShake : 0;
+
+        ctx.translate(viewW * 0.5 + shakeX, viewH * 0.5 + shakeY);
+        ctx.scale(cam.zoom, cam.zoom);
+        ctx.translate(-cam.x, -cam.y);
+
+        // Pelennor plains & subtle river/ridges
+        const grad = ctx.createRadialGradient(
+          CITY.centerX,
+          CITY.centerY,
+          80,
+          CITY.centerX + 260,
+          CITY.centerY + 220,
+          1250
+        );
+        grad.addColorStop(0, '#2a3026');
+        grad.addColorStop(0.55, '#1e241d');
+        grad.addColorStop(1, '#111512');
+        ctx.fillStyle = grad;
+        ctx.fillRect(-1600, -1200, 3200, 2400);
+
+        // Siege approach road to Minas Tirith gate
+        ctx.fillStyle = '#2d2821';
+        ctx.beginPath();
+        ctx.moveTo(CITY.centerX - 38, CITY.centerY + CITY.radii[0] * 0.72);
+        ctx.lineTo(CITY.centerX + 38, CITY.centerY + CITY.radii[0] * 0.72);
+        ctx.lineTo(CITY.centerX + 180, CITY.centerY + 1150);
+        ctx.lineTo(CITY.centerX - 180, CITY.centerY + 1150);
+        ctx.closePath();
+        ctx.fill();
+
+        // Concentric walls of Minas Tirith (7 rings)
+        for (let i = 0; i < CITY.radii.length; i++) {
+          const r = CITY.radii[i];
+          const isOuter = i === 0;
+
+          ctx.save();
+          ctx.beginPath();
+          ctx.ellipse(CITY.centerX, CITY.centerY, r, r * 0.74, 0, 0, Math.PI * 2);
+          ctx.fillStyle = i % 2 === 0 ? '#6b6f6a' : '#858881';
+          ctx.fill();
+
+          ctx.lineWidth = isOuter ? 12 : 7;
+          ctx.strokeStyle = isOuter ? '#b8b6aa' : '#d6d3c7';
+          ctx.stroke();
+
+          // Cut out gate breach on outer wall
+          if (isOuter && sim.breachOpen > 0.05) {
+            ctx.strokeStyle = '#181410';
+            ctx.lineWidth = 15;
+            ctx.beginPath();
+            const gap = 0.09 * sim.breachOpen;
+            ctx.ellipse(
+              CITY.centerX,
+              CITY.centerY,
+              r,
+              r * 0.74,
+              0,
+              Math.PI * 0.5 - gap,
+              Math.PI * 0.5 + gap
+            );
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+
+        // Citadel spire
+        ctx.fillStyle = '#e7e5dc';
+        ctx.beginPath();
+        ctx.moveTo(CITY.centerX - 24, CITY.centerY);
+        ctx.lineTo(CITY.centerX, CITY.centerY - 125);
+        ctx.lineTo(CITY.centerX + 24, CITY.centerY);
+        ctx.closePath();
+        ctx.fill();
+
+        // Fires on walls
+        for (let i = 0; i < fires.length; i++) {
+          const f = fires[i];
+          const flicker = 0.75 + Math.sin(sim.time * 9 + f.phase) * 0.25;
+          const rad = f.radius * flicker;
+          const fg = ctx.createRadialGradient(f.x, f.y, 1, f.x, f.y, rad);
+          fg.addColorStop(0, 'rgba(255, 244, 180, 0.95)');
+          fg.addColorStop(0.45, 'rgba(249, 115, 22, 0.85)');
+          fg.addColorStop(1, 'rgba(185, 28, 28, 0)');
+          ctx.fillStyle = fg;
+          ctx.beginPath();
+          ctx.arc(f.x, f.y, rad, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Gondor defenders
+        ctx.fillStyle = '#cbd5e1';
+        for (let i = 0; i < gondor.length; i++) {
+          const g = gondor[i];
+          ctx.fillRect(g.x - 1.5, g.y - 1.5, 3, 3);
+        }
+
+        // Mordor Orcs
+        ctx.fillStyle = '#d97706';
+        for (let i = 0; i < orcs.length; i++) {
+          const o = orcs[i];
+          if (!o.alive) continue;
+          ctx.fillRect(o.x - 1.6, o.y - 1.6, 3.2, 3.2);
+        }
+
+        // Armoured Trolls
+        ctx.fillStyle = '#3f3f46';
+        ctx.strokeStyle = '#fbbf24';
+        ctx.lineWidth = 1;
+        for (let i = 0; i < trolls.length; i++) {
+          const t = trolls[i];
+          if (!t.alive) continue;
+          ctx.beginPath();
+          ctx.arc(t.x, t.y, 4.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
+
+        // Rohirrim cavalry wedge
+        if (sim.phase === 'charge' || actors.theoden.active) {
+          ctx.fillStyle = '#bef264';
+          for (let i = 0; i < rohan.length; i++) {
+            const r = rohan[i];
+            if (!r.alive) continue;
+            ctx.fillRect(r.x - 2, r.y - 1.4, 4, 2.8);
+          }
+        }
+
+        // Grond battering ram
+        if (actors.grond.active) {
+          ctx.save();
+          ctx.translate(actors.grond.x, actors.grond.y);
+          ctx.fillStyle = '#1c1917';
+          ctx.strokeStyle = '#f59e0b';
+          ctx.lineWidth = 2;
+          ctx.fillRect(-14, -22, 28, 44);
+          ctx.strokeRect(-14, -22, 28, 44);
+          ctx.restore();
+        }
+
+        // Named ISR target brackets
+        drawMarker(actors.grond, '#f59e0b', actors.grond.active);
+        drawMarker(actors.gandalf, '#e2e8f0', actors.gandalf.active);
+        drawMarker(actors.witchKing, '#ef4444', actors.witchKing.active);
+        drawMarker(actors.theoden, '#84cc16', actors.theoden.active);
+
+        ctx.restore();
+      }
+
+      function drawMarker(actor, color, visible) {
+        if (!visible) return;
+        const { x, y, label } = actor;
+        const s = 13;
+
+        ctx.save();
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        // Corner brackets
+        ctx.moveTo(x - s, y - s + 5); ctx.lineTo(x - s, y - s); ctx.lineTo(x - s + 5, y - s);
+        ctx.moveTo(x + s - 5, y - s); ctx.lineTo(x + s, y - s); ctx.lineTo(x + s, y - s + 5);
+        ctx.moveTo(x - s, y + s - 5); ctx.lineTo(x - s, y + s); ctx.lineTo(x - s + 5, y + s);
+        ctx.moveTo(x + s - 5, y + s); ctx.lineTo(x + s, y + s); ctx.lineTo(x + s, y + s - 5);
+        ctx.stroke();
+
+        ctx.font = '600 11px "JetBrains Mono", monospace';
+        ctx.fillStyle = 'rgba(10, 12, 14, 0.78)';
+        const w = ctx.measureText(label).width + 10;
+        ctx.fillRect(x + s + 6, y - 14, w, 18);
+        ctx.fillStyle = color;
+        ctx.fillText(label, x + s + 11, y - 1);
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 8. HUD SYNC & CONTROLS
+      // =========================================================================
+      const ui = {
+        lblRec: document.getElementById('lblRec'),
+        recDot: document.getElementById('recDot'),
+        simClock: document.getElementById('simClock'),
+        lblAudio: document.getElementById('lblAudio'),
+        audioIcon: document.getElementById('audioIcon'),
+        sectorTitle: document.getElementById('sectorTitle'),
+        lblLeftCounter: document.getElementById('lblLeftCounter'),
+        valLeftCounter: document.getElementById('valLeftCounter'),
+        lblRightCounter: document.getElementById('lblRightCounter'),
+        valRightCounter: document.getElementById('valRightCounter'),
+        aglValue: document.getElementById('aglValue'),
+        scaleLabel: document.getElementById('scaleLabel'),
+        lblHeading: document.getElementById('lblHeading'),
+        hfovVal: document.getElementById('hfovVal'),
+        optVal: document.getElementById('optVal'),
+        phaseBadge: document.getElementById('phaseBadge'),
+        factionBadge: document.getElementById('factionBadge'),
+        phaseTitle: document.getElementById('phaseTitle'),
+        phaseDesc: document.getElementById('phaseDesc'),
+        fpsReadout: document.getElementById('fpsReadout'),
+        statusToast: document.getElementById('statusToast'),
+        btnPause: document.getElementById('btnPause'),
+      };
+
+      function formatClock(totalSec) {
+        const s = Math.floor(totalSec) % 86400;
+        const hh = String(Math.floor(s / 3600)).padStart(2, '0');
+        const mm = String(Math.floor((s % 3600) / 60)).padStart(2, '0');
+        const ss = String(s % 60).padStart(2, '0');
+        return `${hh}:${mm}:${ss}`;
+      }
+
+      function applyHudTexts() {
+        const t = I18N[lang];
+        const p = t.phases[sim.phase];
+
+        ui.lblRec.textContent = t.rec;
+        ui.lblAudio.textContent = audio.enabled ? t.audioOn : t.audioOff;
+        ui.lblHeading.textContent = t.heading;
+        ui.scaleLabel.textContent = t.scale;
+        ui.sectorTitle.textContent = p.sector;
+        ui.phaseBadge.textContent = p.badge;
+        ui.factionBadge.textContent = p.faction;
+        ui.phaseTitle.textContent = p.title;
+        ui.phaseDesc.textContent = p.desc;
+        ui.btnPause.textContent = sim.paused ? t.resume : t.pause;
+        document.getElementById('btnResetCam').textContent = t.center;
+        document.getElementById('btnResetSim').textContent = t.reset;
+        ui.statusToast.textContent = t.hint;
+
+        if (sim.phase === 'gate') {
+          ui.lblLeftCounter.textContent = t.wallGuard;
+          ui.lblRightCounter.textContent = t.mordorSim;
+        } else if (sim.phase === 'breach') {
+          ui.lblLeftCounter.textContent = t.orcsInCity;
+          ui.lblRightCounter.textContent = t.trollsInCity;
+        } else {
+          ui.lblLeftCounter.textContent = t.rohan;
+          ui.lblRightCounter.textContent = t.mordorSim;
+        }
+      }
+
+      function updatePhaseButtons() {
+        document.querySelectorAll('.phase-btn').forEach((btn) => {
+          btn.classList.toggle('active', btn.dataset.phase === sim.phase);
+        });
+      }
+
+      function syncLiveHud(fps) {
+        ui.simClock.textContent = formatClock(sim.clockSec);
+        ui.recDot.style.opacity = sim.paused ? '0.25' : '1';
+
+        if (sim.phase === 'gate') {
+          ui.valLeftCounter.textContent = String(sim.wallGuard);
+          ui.valRightCounter.textContent = sim.mordorTotal.toLocaleString();
+        } else if (sim.phase === 'breach') {
+          ui.valLeftCounter.textContent = String(sim.orcsInCity);
+          ui.valRightCounter.textContent = String(sim.trollsInCity);
+        } else {
+          ui.valLeftCounter.textContent = sim.rohanTotal.toLocaleString();
+          ui.valRightCounter.textContent = sim.mordorTotal.toLocaleString();
+        }
+
+        const agl = Math.round(378 / Math.max(0.35, cam.zoom));
+        const hfov = (53.6 / Math.max(0.45, cam.zoom)).toFixed(1);
+        ui.aglValue.textContent = `${agl} M`;
+        ui.hfovVal.textContent = hfov;
+        ui.optVal.textContent = `${(cam.zoom * 1.3).toFixed(1)}X`;
+        ui.fpsReadout.textContent = `${Math.round(fps)} FPS`;
+      }
+
+      // Button events
+      document.querySelectorAll('.phase-btn').forEach((btn) => {
+        btn.addEventListener('click', () => setPhase(btn.dataset.phase));
+      });
+
+      document.querySelectorAll('.speed-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          sim.speed = Number(btn.dataset.speed);
+          document.querySelectorAll('.speed-btn').forEach((b) => b.classList.remove('active'));
+          btn.classList.add('active');
+        });
+      });
+
+      ui.btnPause.addEventListener('click', () => {
+        sim.paused = !sim.paused;
+        applyHudTexts();
+      });
+
+      document.getElementById('btnResetCam').addEventListener('click', () => {
+        cam.targetX = CITY.centerX;
+        cam.targetY = CITY.centerY + 120;
+        cam.targetZoom = 1.0;
+      });
+
+      document.getElementById('btnResetSim').addEventListener('click', () => {
+        initSimulation();
+      });
+
+      document.getElementById('btnAudio').addEventListener('click', () => {
+        const on = audio.toggle();
+        ui.audioIcon.textContent = on ? '🔊' : '🔇';
+        applyHudTexts();
+      });
+
+      document.getElementById('btnLang').addEventListener('click', () => {
+        lang = lang === 'en' ? 'pt' : 'en';
+        applyHudTexts();
+      });
+
+      document.getElementById('btnHudToggle').addEventListener('click', () => {
+        const mid = document.getElementById('midTelemetry');
+        const header = document.querySelector('header');
+        const footer = document.querySelector('footer');
+        const hidden = header.style.opacity === '0';
+        const val = hidden ? '1' : '0';
+        header.style.opacity = val;
+        mid.style.opacity = val;
+        footer.children[0].style.opacity = val;
+        footer.children[1].style.opacity = val;
+        footer.children[3].style.opacity = val;
+      });
+
+      // =========================================================================
+      // 9. POINTER, WHEEL & PINCH CAMERA CONTROLS
+      // =========================================================================
+      let dragging = false;
+      let lastX = 0;
+      let lastY = 0;
+      const pointers = new Map();
+      let lastPinchDist = 0;
+
+      canvas.addEventListener('pointerdown', (e) => {
+        pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (pointers.size === 1) {
+          dragging = true;
+          lastX = e.clientX;
+          lastY = e.clientY;
+        } else if (pointers.size === 2) {
+          const pts = Array.from(pointers.values());
+          lastPinchDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+        }
+      });
+
+      window.addEventListener('pointermove', (e) => {
+        if (!pointers.has(e.pointerId)) return;
+        pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+        if (pointers.size === 2) {
+          const pts = Array.from(pointers.values());
+          const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+          if (lastPinchDist > 0) {
+            const factor = dist / lastPinchDist;
+            cam.targetZoom = Math.min(cam.maxZoom, Math.max(cam.minZoom, cam.targetZoom * factor));
+          }
+          lastPinchDist = dist;
+        } else if (dragging) {
+          const dx = (e.clientX - lastX) / cam.zoom;
+          const dy = (e.clientY - lastY) / cam.zoom;
+          cam.targetX -= dx;
+          cam.targetY -= dy;
+          lastX = e.clientX;
+          lastY = e.clientY;
+        }
+      });
+
+      window.addEventListener('pointerup', (e) => {
+        pointers.delete(e.pointerId);
+        if (pointers.size < 2) lastPinchDist = 0;
+        if (pointers.size === 0) dragging = false;
+      });
+
+      canvas.addEventListener(
+        'wheel',
+        (e) => {
+          e.preventDefault();
+          const factor = e.deltaY > 0 ? 0.9 : 1.11;
+          cam.targetZoom = Math.min(cam.maxZoom, Math.max(cam.minZoom, cam.targetZoom * factor));
+        },
+        { passive: false }
+      );
+
+      // Virtual Analog Pan Stick
+      const panStick = document.getElementById('panStick');
+      const panKnob = document.getElementById('panKnob');
+      let stickActive = false;
+      let stickVec = { x: 0, y: 0 };
+
+      function updateStick(clientX, clientY) {
+        const rect = panStick.getBoundingClientRect();
+        const cx = rect.left + rect.width * 0.5;
+        const cy = rect.top + rect.height * 0.5;
+        let dx = clientX - cx;
+        let dy = clientY - cy;
+        const maxR = rect.width * 0.36;
+        const dist = Math.hypot(dx, dy);
+        if (dist > maxR) {
+          dx = (dx / dist) * maxR;
+          dy = (dy / dist) * maxR;
+        }
+        panKnob.style.transform = `translate(${dx}px, ${dy}px)`;
+        stickVec.x = dx / maxR;
+        stickVec.y = dy / maxR;
+      }
+
+      panStick.addEventListener('pointerdown', (e) => {
+        e.stopPropagation();
+        stickActive = true;
+        panStick.setPointerCapture(e.pointerId);
+        updateStick(e.clientX, e.clientY);
+      });
+
+      panStick.addEventListener('pointermove', (e) => {
+        if (!stickActive) return;
+        updateStick(e.clientX, e.clientY);
+      });
+
+      const releaseStick = () => {
+        stickActive = false;
+        stickVec.x = 0;
+        stickVec.y = 0;
+        panKnob.style.transform = 'translate(0px, 0px)';
+      };
+
+      panStick.addEventListener('pointerup', releaseStick);
+      panStick.addEventListener('pointercancel', releaseStick);
+
+      // =========================================================================
+      // 10. MAIN ANIMATION LOOP
+      // =========================================================================
+      initSimulation();
+      cam.x = cam.targetX = CITY.centerX;
+      cam.y = cam.targetY = CITY.centerY + 120;
+
+      let lastTime = performance.now();
+      let fpsSmooth = 60;
+
+      function loop(now) {
+        const rawDt = Math.min(0.05, (now - lastTime) / 1000);
+        lastTime = now;
+        const instFps = rawDt > 0 ? 1 / rawDt : 60;
+        fpsSmooth = fpsSmooth * 0.92 + instFps * 0.08;
+
+        if (stickActive) {
+          cam.targetX += stickVec.x * 260 * rawDt;
+          cam.targetY += stickVec.y * 260 * rawDt;
+        }
+
+        updateSimulation(rawDt);
+        drawWorld();
+        syncLiveHud(fpsSmooth);
+
+        requestAnimationFrame(loop);
+      }
+
+      requestAnimationFrame(loop);
+    })();
+  </script>
+</body>
+</html>

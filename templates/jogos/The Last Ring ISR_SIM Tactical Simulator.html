@@ -1,0 +1,1190 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>BATTLES IN CODE // THE LAST RING (ISR / SIM)</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Monospace Telemetry Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Share+Tech+Mono&display=swap" rel="stylesheet">
+
+  <style>
+    :root {
+      --bg-outer: #0a0b0d;
+      --bg-feed: #0f1112;
+      --hud-text: #eef0ec;
+      --hud-muted: #9da29a;
+      --hud-west: #7fa6c9;
+      --hud-mordor: #e29b4b;
+      --hud-amber: #e2a74c;
+      --hud-red: #ef4444;
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: var(--bg-outer);
+      color: var(--hud-text);
+      font-family: 'JetBrains Mono', 'Share Tech Mono', monospace;
+      user-select: none;
+    }
+
+    /* Centered 9:16 portrait tactical stage */
+    .stage-root {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background:
+        radial-gradient(circle at 50% 45%, rgba(34, 38, 42, 0.34) 0%, #0a0b0d 72%);
+    }
+
+    .feed-frame {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      max-width: 56.25vh; /* 9:16 aspect ratio */
+      background: var(--bg-feed);
+      overflow: hidden;
+      box-shadow:
+        0 0 0 1px rgba(238, 240, 236, 0.14),
+        0 24px 80px rgba(0, 0, 0, 0.88);
+    }
+
+    @media (max-width: 640px) {
+      .feed-frame {
+        max-width: 100vw;
+        box-shadow: none;
+      }
+    }
+
+    #simCanvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      cursor: grab;
+      touch-action: none;
+    }
+
+    #simCanvas:active {
+      cursor: grabbing;
+    }
+
+    /* Film grain, scanlines & ISR vignette */
+    .crt-overlay {
+      pointer-events: none;
+      position: absolute;
+      inset: 0;
+      background:
+        radial-gradient(circle at 50% 50%, transparent 52%, rgba(6, 8, 9, 0.72) 100%),
+        repeating-linear-gradient(
+          0deg,
+          rgba(0, 0, 0, 0.08) 0px,
+          rgba(0, 0, 0, 0.08) 1px,
+          transparent 1px,
+          transparent 3px
+        );
+      z-index: 10;
+    }
+
+    .hud-layer {
+      pointer-events: none;
+      position: absolute;
+      inset: 0;
+      z-index: 20;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      transition: opacity 0.2s ease;
+    }
+
+    .hud-hidden .hud-chrome {
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .hud-interactive {
+      pointer-events: auto;
+    }
+
+    .top-scrim {
+      background: linear-gradient(180deg, rgba(10, 11, 13, 0.93) 0%, rgba(10, 11, 13, 0.72) 66%, rgba(10, 11, 13, 0) 100%);
+    }
+
+    .bottom-scrim {
+      background: linear-gradient(0deg, rgba(10, 11, 13, 0.96) 0%, rgba(10, 11, 13, 0.78) 70%, rgba(10, 11, 13, 0) 100%);
+    }
+
+    @keyframes pulseRec {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.28; transform: scale(0.84); }
+    }
+    .rec-dot {
+      animation: pulseRec 1.1s infinite ease-in-out;
+    }
+
+    /* ISR Viewport Corner Brackets */
+    .corner-bracket {
+      position: absolute;
+      width: 16px;
+      height: 16px;
+      border-color: rgba(238, 240, 236, 0.5);
+      pointer-events: none;
+      z-index: 15;
+    }
+    .cb-tl { top: 162px; left: 12px; border-top: 2px solid; border-left: 2px solid; }
+    .cb-tr { top: 162px; right: 12px; border-top: 2px solid; border-right: 2px solid; }
+    .cb-bl { bottom: 186px; left: 12px; border-bottom: 2px solid; border-left: 2px solid; }
+    .cb-br { bottom: 186px; right: 12px; border-bottom: 2px solid; border-right: 2px solid; }
+
+    /* Timeline scrubber */
+    input[type="range"].scrubber {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 4px;
+      background: rgba(238, 240, 236, 0.22);
+      border-radius: 999px;
+      outline: none;
+      cursor: pointer;
+    }
+    input[type="range"].scrubber::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 12px;
+      height: 12px;
+      border-radius: 2px;
+      background: #e2a74c;
+      border: 1px solid #111;
+      cursor: pointer;
+    }
+    input[type="range"].scrubber::-moz-range-thumb {
+      width: 12px;
+      height: 12px;
+      border-radius: 2px;
+      background: #e2a74c;
+      border: 1px solid #111;
+      cursor: pointer;
+    }
+
+    .tabular-nums {
+      font-variant-numeric: tabular-nums;
+    }
+
+    .ctrl-btn {
+      background: rgba(18, 21, 23, 0.88);
+      border: 1px solid rgba(238, 240, 236, 0.22);
+      color: #eef0ec;
+      transition: all 0.14s ease;
+    }
+    .ctrl-btn:hover {
+      background: rgba(44, 50, 54, 0.96);
+      border-color: rgba(238, 240, 236, 0.55);
+    }
+    .ctrl-btn.active {
+      background: rgba(226, 167, 76, 0.22);
+      border-color: #e2a74c;
+      color: #f6cf8c;
+    }
+
+    .phase-drawer {
+      backdrop-filter: blur(8px);
+      background: rgba(10, 12, 14, 0.94);
+      border: 1px solid rgba(226, 167, 76, 0.35);
+    }
+
+    .speech-banner {
+      background: rgba(10, 12, 14, 0.84);
+      border-top: 1px solid rgba(226, 167, 76, 0.45);
+      border-bottom: 1px solid rgba(226, 167, 76, 0.45);
+      text-shadow: 0 2px 12px rgba(0, 0, 0, 0.95);
+    }
+  </style>
+</head>
+<body>
+  <div class="stage-root">
+    <div id="feedFrame" class="feed-frame">
+      <!-- Main Tactical Canvas -->
+      <canvas id="simCanvas"></canvas>
+
+      <!-- CRT Scanlines & Vignette -->
+      <div class="crt-overlay"></div>
+
+      <!-- ISR Corner Brackets -->
+      <div class="corner-bracket cb-tl hud-chrome"></div>
+      <div class="corner-bracket cb-tr hud-chrome"></div>
+      <div class="corner-bracket cb-bl hud-chrome"></div>
+      <div class="corner-bracket cb-br hud-chrome"></div>
+
+      <!-- HUD Layer -->
+      <div id="hudLayer" class="hud-layer">
+        <!-- TOP TELEMETRY & DUAL FORCE BARS -->
+        <header class="top-scrim hud-chrome w-full px-3.5 sm:px-4 pt-3 pb-7">
+          <div class="flex items-center justify-between text-[9.5px] sm:text-[10.5px] tracking-[0.12em] text-[#c7cbc4]">
+            <div class="flex items-center gap-1.5">
+              <span class="rec-dot inline-block w-2 h-2 rounded-full bg-red-500 shadow-[0_0_8px_#ef4444]"></span>
+              <span class="text-white font-semibold">REC</span>
+              <span id="missionTimer" class="tabular-nums text-[#eef0ea]">00:00:11</span>
+            </div>
+            <div class="text-center text-[#b7bcb4] tracking-[0.1em] truncate px-1">
+              BATTLES IN CODE <span class="text-[#696f68]">/</span> @rdutkevych
+            </div>
+            <div class="flex items-center gap-1.5">
+              <span class="text-[#eef0ea]">ISR</span>
+              <span class="text-[#696f68]">/</span>
+              <span class="text-[#e2a74c]">SIM</span>
+            </div>
+          </div>
+
+          <!-- Title Row -->
+          <div class="flex items-baseline justify-between mt-1.5">
+            <h1 class="text-xl sm:text-2xl font-bold tracking-[0.06em] text-white leading-none">
+              THE LAST RING
+            </h1>
+            <span class="text-xs sm:text-sm font-semibold tracking-[0.16em] text-[#e2a74c]">
+              MORDOR
+            </span>
+          </div>
+
+          <!-- Dual Force Counters & Bars -->
+          <div class="grid grid-cols-2 gap-3 sm:gap-5 mt-2.5">
+            <!-- WEST -->
+            <div>
+              <div class="flex items-center justify-between text-[9px] tracking-[0.15em] text-[#9ec0de]">
+                <span id="westLabel">WEST / EST.</span>
+                <span id="westCount" class="text-xs sm:text-sm font-bold tabular-nums text-white">&lt; 6,000</span>
+              </div>
+              <div class="w-full h-[3px] bg-white/15 rounded-full overflow-hidden mt-1">
+                <div id="westBar" class="h-full bg-[#7fa6c9] transition-all duration-150" style="width: 100%;"></div>
+              </div>
+            </div>
+
+            <!-- MORDOR -->
+            <div>
+              <div class="flex items-center justify-between text-[9px] tracking-[0.15em] text-[#e8b474]">
+                <span id="mordorLabel">MORDOR / EST.</span>
+                <span id="mordorCount" class="text-xs sm:text-sm font-bold tabular-nums text-white">~ 60,000</span>
+              </div>
+              <div class="w-full h-[3px] bg-white/15 rounded-full overflow-hidden mt-1">
+                <div id="mordorBar" class="h-full bg-[#e29b4b] transition-all duration-150" style="width: 100%;"></div>
+              </div>
+            </div>
+          </div>
+        </header>
+
+        <!-- Cinematic Speech Subtitle (Phase 08) -->
+        <div id="speechBanner" class="hidden mx-6 px-3 py-1.5 rounded text-center speech-banner">
+          <div id="speechText" class="text-xs sm:text-sm italic font-medium tracking-[0.04em] text-[#f5ecd7]">
+            A day may come when the world of Men falls.
+          </div>
+        </div>
+
+        <!-- Phase Jump Drawer (All 22 Phases) -->
+        <div id="phaseDrawer" class="hud-interactive hidden mx-3.5 mb-1 p-2.5 rounded phase-drawer max-h-60 overflow-y-auto">
+          <div class="flex items-center justify-between mb-1.5">
+            <span class="text-[10px] tracking-[0.16em] text-[#e2a74c] font-semibold">PHASE JUMP // 01–22</span>
+            <button id="btnCloseDrawer" class="text-[10px] text-[#9da29a] hover:text-white px-1.5">✕</button>
+          </div>
+          <div id="phaseList" class="grid grid-cols-2 gap-1"></div>
+        </div>
+
+        <!-- BOTTOM TELEMETRY & CONTROLS -->
+        <footer class="bottom-scrim w-full px-3.5 sm:px-4 pt-8 pb-3">
+          <div class="hud-chrome">
+            <!-- Telemetry Line -->
+            <div class="flex items-center justify-between text-[9.5px] sm:text-[10.5px] tracking-[0.14em] text-[#b8bdb5]">
+              <div class="flex items-center gap-3">
+                <span>AGL <strong id="aglReadout" class="text-white tabular-nums">6753</strong> M</span>
+                <span>PHASE <strong id="phaseReadout" class="text-white tabular-nums">01</strong> / 22</span>
+              </div>
+              <div class="flex items-center gap-3">
+                <span>OPT <strong id="optReadout" class="text-white tabular-nums">1.0X</strong></span>
+                <span>CAM 01</span>
+              </div>
+            </div>
+
+            <!-- 22-Segment Progress Bar -->
+            <div id="segmentBar" class="gap-[1.5px] my-1.5" style="display: grid; grid-template-columns: repeat(22, minmax(0, 1fr));"></div>
+
+            <!-- Phase Title & Caption -->
+            <div class="mb-2">
+              <div id="phaseTitle" class="text-base sm:text-lg font-bold tracking-[0.06em] text-[#e2a74c] leading-tight">
+                THE BLOCKADE
+              </div>
+              <div id="phaseSubtitle" class="text-[11px] sm:text-xs text-[#d6dad2] mt-0.5 leading-snug">
+                Two scouts approach the foot of Mount Doom.
+              </div>
+            </div>
+          </div>
+
+          <!-- Controls Row -->
+          <div class="hud-interactive flex flex-wrap items-center justify-between gap-1 mb-2">
+            <div class="flex items-center gap-1">
+              <button id="btnPrev" class="ctrl-btn px-1.5 py-1 rounded text-[10px] font-semibold" title="Previous Phase">◀</button>
+              <button id="btnPlayPause" class="ctrl-btn active px-2 py-1 rounded text-[10px] font-semibold min-w-[62px]">
+                ⏸ PAUSE
+              </button>
+              <button id="btnNext" class="ctrl-btn px-1.5 py-1 rounded text-[10px] font-semibold" title="Next Phase">▶</button>
+            </div>
+
+            <!-- Speed -->
+            <div class="flex items-center rounded overflow-hidden border border-white/20">
+              <button data-speed="0.5" class="speed-btn ctrl-btn border-0 px-1.5 py-1 text-[9px]">0.5x</button>
+              <button data-speed="1" class="speed-btn ctrl-btn active border-0 px-1.5 py-1 text-[9px]">1x</button>
+              <button data-speed="2" class="speed-btn ctrl-btn border-0 px-1.5 py-1 text-[9px]">2x</button>
+              <button data-speed="4" class="speed-btn ctrl-btn border-0 px-1.5 py-1 text-[9px]">4x</button>
+            </div>
+
+            <!-- Camera, Phases, Audio, HUD, Reset -->
+            <div class="flex items-center gap-1">
+              <button id="btnCamMode" class="ctrl-btn active px-1.5 py-1 rounded text-[9px] tracking-[0.04em]">
+                AUTO
+              </button>
+              <button id="btnPhases" class="ctrl-btn px-1.5 py-1 rounded text-[9px] tracking-[0.04em]">
+                22P
+              </button>
+              <button id="btnAudio" class="ctrl-btn px-1.5 py-1 rounded text-[9px] tracking-[0.04em]" title="Ambient Synth/Wind">
+                SFX
+              </button>
+              <button id="btnHudToggle" class="ctrl-btn px-1.5 py-1 rounded text-[9px] tracking-[0.04em]" title="Toggle HUD">
+                HUD
+              </button>
+              <button id="btnReset" class="ctrl-btn px-1.5 py-1 rounded text-[9px]" title="Reset">
+                ↺
+              </button>
+            </div>
+          </div>
+
+          <!-- Timeline Scrubber -->
+          <div class="hud-interactive hud-chrome flex items-center gap-2">
+            <input id="timelineScrubber" type="range" min="0" max="1000" value="0" class="scrubber" />
+            <span id="scrubberPct" class="text-[9.5px] tabular-nums text-[#9da29a] w-8 text-right">0%</span>
+          </div>
+        </footer>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    /**
+     * BATTLES IN CODE // THE LAST RING (ISR / SIM)
+     * Single-file HTML5 Canvas tactical drone simulator (~125s at 1x across 22 phases).
+     * Zero external assets; procedural multi-octave terrain, optional Web Audio synth/wind.
+     */
+
+    const canvas = document.getElementById('simCanvas');
+    const ctx = canvas.getContext('2d');
+    const feedFrame = document.getElementById('feedFrame');
+    const hudLayer = document.getElementById('hudLayer');
+
+    const WORLD_W = 2400;
+    const WORLD_H = 3000;
+
+    // Key world landmarks
+    const GATE_X = 1200, GATE_Y = 1260;
+    const MOUNT_X = 1860, MOUNT_Y = 740;
+    const BARAD_X = 360, BARAD_Y = 660;
+    const WEST_X = 1200, WEST_Y = 1880;
+
+    const ui = {
+      missionTimer: document.getElementById('missionTimer'),
+      westLabel: document.getElementById('westLabel'),
+      mordorLabel: document.getElementById('mordorLabel'),
+      westCount: document.getElementById('westCount'),
+      mordorCount: document.getElementById('mordorCount'),
+      westBar: document.getElementById('westBar'),
+      mordorBar: document.getElementById('mordorBar'),
+      speechBanner: document.getElementById('speechBanner'),
+      speechText: document.getElementById('speechText'),
+      aglReadout: document.getElementById('aglReadout'),
+      phaseReadout: document.getElementById('phaseReadout'),
+      optReadout: document.getElementById('optReadout'),
+      segmentBar: document.getElementById('segmentBar'),
+      phaseTitle: document.getElementById('phaseTitle'),
+      phaseSubtitle: document.getElementById('phaseSubtitle'),
+      btnPrev: document.getElementById('btnPrev'),
+      btnPlayPause: document.getElementById('btnPlayPause'),
+      btnNext: document.getElementById('btnNext'),
+      btnCamMode: document.getElementById('btnCamMode'),
+      btnPhases: document.getElementById('btnPhases'),
+      btnCloseDrawer: document.getElementById('btnCloseDrawer'),
+      phaseDrawer: document.getElementById('phaseDrawer'),
+      phaseList: document.getElementById('phaseList'),
+      btnAudio: document.getElementById('btnAudio'),
+      btnHudToggle: document.getElementById('btnHudToggle'),
+      btnReset: document.getElementById('btnReset'),
+      timelineScrubber: document.getElementById('timelineScrubber'),
+      scrubberPct: document.getElementById('scrubberPct'),
+      speedBtns: document.querySelectorAll('.speed-btn'),
+    };
+
+    // All 22 Phases (~125s total at 1x)
+    const PHASES = [
+      { id: 1,  title: 'THE BLOCKADE',      caption: 'Two scouts approach the foot of Mount Doom.',      duration: 5.5, cam: { x: 1200, y: 1120, zoom: 0.44 }, agl: 6753, west: 5980, mordor: 60000, inForm: false },
+      { id: 2,  title: 'THE APPROACH',      caption: 'Frodo and Sam reach the foot of Mount Doom.',       duration: 5.5, cam: { x: 1710, y: 980,  zoom: 1.38 }, agl: 975,  west: 5980, mordor: 60000, inForm: false },
+      { id: 3,  title: 'THE DIVERSION',     caption: 'The Eye turns toward the Black Gate.',              duration: 5.5, cam: { x: 1200, y: 1140, zoom: 0.56 }, agl: 5862, west: 5980, mordor: 60000, inForm: false },
+      { id: 4,  title: 'THE SUMMONS',       caption: 'Orcs pour down from the slopes of Mount Doom.',     duration: 5.5, cam: { x: 1200, y: 1180, zoom: 0.72 }, agl: 2953, west: 5980, mordor: 60000, inForm: false },
+      { id: 5,  title: 'THE DECOY',         caption: 'Gondor and Rohan stand together at the gate.',     duration: 5.0, cam: { x: 1200, y: 1460, zoom: 0.78 }, agl: 2341, west: 5980, mordor: 60000, inForm: false },
+      { id: 6,  title: 'THE BLACK GATE',    caption: 'The gates swing outward. The horde pours through.', duration: 6.0, cam: { x: 1200, y: 1240, zoom: 1.05 }, agl: 1545, west: 5980, mordor: 60000, inForm: false },
+      { id: 7,  title: 'THE SURGE',         caption: 'The crowd spills out across the plain.',            duration: 5.5, cam: { x: 1200, y: 1480, zoom: 0.96 }, agl: 1502, west: 5980, mordor: 60000, inForm: false },
+      { id: 8,  title: 'THE SPEECH',        caption: 'Aragorn turns to face the ranks.',                  duration: 6.5, cam: { x: 1200, y: 1740, zoom: 1.42 }, agl: 835,  west: 5980, mordor: 60000, inForm: false },
+      { id: 9,  title: 'THE CHARGE',        caption: 'The western host advances toward the gate.',        duration: 5.0, cam: { x: 1200, y: 1620, zoom: 1.32 }, agl: 758,  west: 5950, mordor: 59980, inForm: false },
+      { id: 10, title: 'THE WEST ADVANCES', caption: 'The rest of the host surges forward.',              duration: 5.0, cam: { x: 1200, y: 1520, zoom: 1.24 }, agl: 800,  west: 5910, mordor: 59920, inForm: false },
+      { id: 11, title: 'FIRST CONTACT',     caption: 'The armies clash below the gate.',                  duration: 5.5, cam: { x: 1200, y: 1380, zoom: 1.18 }, agl: 967,  west: 5875, mordor: 59967, inForm: true },
+      { id: 12, title: 'THE TROLL',         caption: 'A troll forces a path through the ranks.',          duration: 5.0, cam: { x: 1140, y: 1440, zoom: 1.85 }, agl: 528,  west: 5776, mordor: 59420, inForm: true },
+      { id: 13, title: 'THE COUNTER',       caption: 'Aragorn sidesteps the blow and strikes back.',     duration: 5.0, cam: { x: 1160, y: 1430, zoom: 1.92 }, agl: 565,  west: 5645, mordor: 58670, inForm: true },
+      { id: 14, title: 'THE BREACH',        caption: 'The line buckles under the weight of the horde.',   duration: 5.5, cam: { x: 1200, y: 1520, zoom: 1.14 }, agl: 1223, west: 5563, mordor: 58235, inForm: true },
+      { id: 15, title: 'THE EAGLES',        caption: 'The Eagles dive on the Nazgûl above the line.',   duration: 6.0, cam: { x: 1200, y: 1540, zoom: 1.22 }, agl: 1194, west: 5241, mordor: 56240, inForm: true },
+      { id: 16, title: 'THE RECALL',        caption: 'The Nazgûl turn back toward Mount Doom.',          duration: 5.5, cam: { x: 1480, y: 1080, zoom: 0.62 }, agl: 3942, west: 4785, mordor: 53262, inForm: true },
+      { id: 17, title: 'THE RING IS GONE',  caption: 'The forge bursts open beneath the summit.',         duration: 6.5, cam: { x: 1860, y: 740,  zoom: 0.88 }, agl: 1548, west: 4349, mordor: 52841, inForm: true },
+      { id: 18, title: 'THE DARK TOWER',    caption: 'The Eye fades. The foundations give way.',         duration: 6.5, cam: { x: 360,  y: 660,  zoom: 1.55 }, agl: 848,  west: 4277, mordor: 52841, inForm: true },
+      { id: 19, title: 'THE SHOCK WAVE',    caption: 'The ground splits beneath the orc lines.',          duration: 6.5, cam: { x: 1200, y: 1500, zoom: 0.96 }, agl: 1474, west: 4277, mordor: 18104, inForm: true },
+      { id: 20, title: 'VICTORY',           caption: 'The western line holds. The pass lies open.',       duration: 5.5, cam: { x: 1200, y: 1540, zoom: 0.72 }, agl: 1983, west: 4277, mordor: 0,     inForm: true },
+      { id: 21, title: 'THE LAVA FRONT',    caption: 'Lava spreads across the foot of Mount Doom.',      duration: 6.5, cam: { x: 1860, y: 840,  zoom: 0.92 }, agl: 1135, west: 4277, mordor: 0,     inForm: true },
+      { id: 22, title: 'THE FLIGHT HOME',   caption: 'Three eagles. Two passengers. The flight home.',   duration: 8.5, cam: { x: 1420, y: 1020, zoom: 1.18 }, agl: 919,  west: 4277, mordor: 0,     inForm: true },
+    ];
+
+    // Build 22-segment progress bar & phase jump drawer
+    const segmentEls = [];
+    let totalSimDuration = 0;
+    const phaseStarts = PHASES.map((p) => {
+      const s = totalSimDuration;
+      totalSimDuration += p.duration;
+
+      const seg = document.createElement('div');
+      seg.className = 'h-[3.5px] bg-white/15 rounded-sm overflow-hidden';
+      const fill = document.createElement('div');
+      fill.className = 'h-full bg-[#e2a74c] transition-all duration-100';
+      fill.style.width = '0%';
+      seg.appendChild(fill);
+      ui.segmentBar.appendChild(seg);
+      segmentEls.push(fill);
+
+      const item = document.createElement('button');
+      item.className = 'text-left px-2 py-1 rounded text-[9px] ctrl-btn truncate';
+      item.textContent = `${String(p.id).padStart(2, '0')} ${p.title}`;
+      item.addEventListener('click', () => {
+        state.simTime = s + 0.01;
+        ui.phaseDrawer.classList.add('hidden');
+      });
+      ui.phaseList.appendChild(item);
+
+      return s;
+    });
+
+    const state = {
+      simTime: 0,
+      playing: true,
+      speed: 1,
+      autoCam: true,
+      hudVisible: true,
+      audioEnabled: false,
+      camera: { x: 1200, y: 1120, zoom: 0.44 },
+      drag: { active: false, lastX: 0, lastY: 0 },
+      missionSeconds: 11,
+    };
+
+    // Optional Web Audio API ambient wind/synth
+    let audioCtx = null, windGain = null;
+    function toggleAudio() {
+      state.audioEnabled = !state.audioEnabled;
+      ui.btnAudio.classList.toggle('active', state.audioEnabled);
+      if (state.audioEnabled) {
+        if (!audioCtx) {
+          const AudioContext = window.AudioContext || window.webkitAudioContext;
+          audioCtx = new AudioContext();
+          // Filtered noise wind
+          const bufferSize = audioCtx.sampleRate * 2;
+          const noiseBuffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+          const output = noiseBuffer.getChannelData(0);
+          for (let i = 0; i < bufferSize; i++) output[i] = Math.random() * 2 - 1;
+          const whiteNoise = audioCtx.createBufferSource();
+          whiteNoise.buffer = noiseBuffer;
+          whiteNoise.loop = true;
+          const filter = audioCtx.createBiquadFilter();
+          filter.type = 'bandpass';
+          filter.frequency.value = 260;
+          filter.Q.value = 1.4;
+          windGain = audioCtx.createGain();
+          windGain.gain.value = 0.05;
+          whiteNoise.connect(filter);
+          filter.connect(windGain);
+          windGain.connect(audioCtx.destination);
+          whiteNoise.start(0);
+
+          // Low tactical drone oscillator
+          const osc = audioCtx.createOscillator();
+          osc.type = 'sawtooth';
+          osc.frequency.value = 55;
+          const subFilter = audioCtx.createBiquadFilter();
+          subFilter.type = 'lowpass';
+          subFilter.frequency.value = 120;
+          const subGain = audioCtx.createGain();
+          subGain.gain.value = 0.03;
+          osc.connect(subFilter);
+          subFilter.connect(subGain);
+          subGain.connect(audioCtx.destination);
+          osc.start(0);
+        } else if (audioCtx.state === 'suspended') {
+          audioCtx.resume();
+        }
+        if (windGain) windGain.gain.setTargetAtTime(0.05, audioCtx.currentTime, 0.2);
+      } else if (windGain && audioCtx) {
+        windGain.gain.setTargetAtTime(0.0001, audioCtx.currentTime, 0.2);
+      }
+    }
+
+    // Deterministic RNG & multi-octave value noise
+    function mulberry32(seed) {
+      let a = seed >>> 0;
+      return function () {
+        a |= 0;
+        a = (a + 0x6D2B79F5) | 0;
+        let t = Math.imul(a ^ (a >>> 15), 1 | a);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+    }
+    const rand = mulberry32(20261227);
+
+    // Offscreen procedural terrain canvas
+    const terrainCanvas = document.createElement('canvas');
+    terrainCanvas.width = WORLD_W / 3;
+    terrainCanvas.height = WORLD_H / 3;
+    const tctx = terrainCanvas.getContext('2d');
+
+    function generateTerrain() {
+      const w = terrainCanvas.width;
+      const h = terrainCanvas.height;
+
+      tctx.fillStyle = '#252829';
+      tctx.fillRect(0, 0, w, h);
+
+      // Multi-octave ash/rock patches
+      const tones = ['#2e3234', '#1d2022', '#383834', '#181a1c', '#3e3a33'];
+      for (let i = 0; i < 320; i++) {
+        const x = rand() * w;
+        const y = rand() * h;
+        const rx = 20 + rand() * 85;
+        const ry = 14 + rand() * 55;
+        tctx.save();
+        tctx.translate(x, y);
+        tctx.rotate((rand() - 0.5) * 0.6);
+        tctx.fillStyle = tones[Math.floor(rand() * tones.length)];
+        tctx.globalAlpha = 0.22 + rand() * 0.22;
+        tctx.beginPath();
+        tctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+        tctx.fill();
+        tctx.restore();
+      }
+
+      // Flanking jagged mountain ranges framing the Black Gate valley
+      tctx.globalAlpha = 0.9;
+      tctx.fillStyle = '#1b1e20';
+      for (let i = 0; i < 18; i++) {
+        const px = (i / 18) * w;
+        const py = h * 0.36 + Math.sin(i * 1.4) * 32;
+        tctx.beginPath();
+        tctx.moveTo(px - 45, py + 70);
+        tctx.lineTo(px, py - 40 - (i % 3) * 18);
+        tctx.lineTo(px + 48, py + 70);
+        tctx.closePath();
+        tctx.fill();
+      }
+
+      // Processional road from West to Black Gate
+      tctx.globalAlpha = 0.45;
+      tctx.strokeStyle = '#4c4940';
+      tctx.lineWidth = 10;
+      tctx.beginPath();
+      tctx.moveTo(GATE_X / 3, GATE_Y / 3);
+      tctx.lineTo(WEST_X / 3, WEST_Y / 3 + 120);
+      tctx.stroke();
+
+      // Ash grain
+      tctx.globalAlpha = 0.16;
+      for (let i = 0; i < 3600; i++) {
+        tctx.fillStyle = rand() > 0.5 ? '#6d7068' : '#121415';
+        tctx.fillRect(rand() * w, rand() * h, 1.4, 1.4);
+      }
+      tctx.globalAlpha = 1;
+    }
+    generateTerrain();
+
+    // West circular phalanx dots (~6,000 represented)
+    const westDots = [];
+    for (let i = 0; i < 520; i++) {
+      const r = Math.sqrt(rand()) * 255;
+      const a = rand() * Math.PI * 2;
+      westDots.push({
+        ox: Math.cos(a) * r,
+        oy: Math.sin(a) * r * 0.85,
+        phase: rand() * Math.PI * 2,
+        size: 2.8 + rand() * 1.5,
+      });
+    }
+
+    // Mordor horde swarm dots
+    const mordorDots = [];
+    for (let i = 0; i < 900; i++) {
+      mordorDots.push({
+        spreadX: (rand() - 0.5) * 620,
+        spreadY: rand() * 540,
+        phase: rand() * Math.PI * 2,
+        dieAt: 0.42 + rand() * 0.48,
+        size: 2.6 + rand() * 1.8,
+      });
+    }
+
+    // Ash / ember particles
+    const embers = [];
+    for (let i = 0; i < 65; i++) {
+      embers.push({
+        x: MOUNT_X + (rand() - 0.5) * 650,
+        y: MOUNT_Y + (rand() - 0.5) * 520,
+        vx: -18 - rand() * 35,
+        vy: 6 + rand() * 18,
+        phase: rand() * Math.PI * 2,
+      });
+    }
+
+    // Helpers
+    function lerp(a, b, t) { return a + (b - a) * t; }
+    function smoothstep(t) { return t * t * (3 - 2 * t); }
+
+    function getPhaseInfo(timeSec) {
+      const clamped = Math.max(0, Math.min(totalSimDuration - 0.001, timeSec));
+      let idx = 0;
+      for (let i = 0; i < PHASES.length; i++) {
+        if (clamped >= phaseStarts[i]) idx = i;
+      }
+      const localT = (clamped - phaseStarts[idx]) / PHASES[idx].duration;
+      const globalT = clamped / totalSimDuration;
+      return { index: idx, phase: PHASES[idx], localT, globalT };
+    }
+
+    function resizeCanvas() {
+      const rect = feedFrame.getBoundingClientRect();
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.floor(rect.width * dpr);
+      canvas.height = Math.floor(rect.height * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    window.addEventListener('resize', resizeCanvas);
+    resizeCanvas();
+
+    // Dashed corner-bracket tracking reticle + leader line
+    function drawReticle(worldX, worldY, label, color = '#e2a74c', size = 28, offsetX = 64, offsetY = -42) {
+      ctx.save();
+      const invZ = 1 / Math.max(0.55, state.camera.zoom * 0.85);
+      const s = size * invZ;
+      const b = s * 0.36;
+
+      ctx.strokeStyle = color;
+      ctx.fillStyle = color;
+      ctx.lineWidth = 1.8 / state.camera.zoom;
+
+      const x0 = worldX - s, x1 = worldX + s, y0 = worldY - s, y1 = worldY + s;
+      ctx.beginPath();
+      ctx.moveTo(x0, y0 + b); ctx.lineTo(x0, y0); ctx.lineTo(x0 + b, y0);
+      ctx.moveTo(x1 - b, y0); ctx.lineTo(x1, y0); ctx.lineTo(x1, y0 + b);
+      ctx.moveTo(x0, y1 - b); ctx.lineTo(x0, y1); ctx.lineTo(x0 + b, y1);
+      ctx.moveTo(x1 - b, y1); ctx.lineTo(x1, y1); ctx.lineTo(x1, y1 - b);
+      ctx.stroke();
+
+      const lx = worldX + offsetX * invZ;
+      const ly = worldY + offsetY * invZ;
+      ctx.beginPath();
+      ctx.moveTo(worldX + (offsetX > 0 ? s * 0.8 : -s * 0.8), worldY + (offsetY > 0 ? s * 0.4 : -s * 0.4));
+      ctx.lineTo(lx, ly);
+      ctx.stroke();
+
+      const fontSize = Math.max(9.5, 11.5 * invZ);
+      ctx.font = `600 ${fontSize}px "JetBrains Mono", monospace`;
+      const padX = 6 * invZ;
+      const tw = ctx.measureText(label).width;
+      const boxW = tw + padX * 2;
+      const boxH = fontSize + 6 * invZ;
+      const bx = offsetX > 0 ? lx : lx - boxW;
+      const by = ly - boxH * 0.5;
+
+      ctx.fillStyle = 'rgba(10, 12, 14, 0.86)';
+      ctx.fillRect(bx, by, boxW, boxH);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.2 * invZ;
+      ctx.strokeRect(bx, by, boxW, boxH);
+
+      ctx.fillStyle = '#f3f5ef';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, bx + padX, by + boxH * 0.5 + 0.5);
+      ctx.restore();
+    }
+
+    // Draw Barad-dur with fading Eye (Phase 18 collapse)
+    function drawBaradDur(tSec, eyeTurn, collapseT) {
+      ctx.save();
+      ctx.translate(BARAD_X, BARAD_Y);
+      const scaleY = Math.max(0.08, 1 - collapseT * 0.92);
+      const shakeX = collapseT > 0 && collapseT < 1 ? Math.sin(tSec * 45) * 12 * (1 - collapseT) : 0;
+      ctx.translate(shakeX, 0);
+
+      // Dark jagged tower
+      ctx.fillStyle = '#151719';
+      ctx.strokeStyle = '#3e4347';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(-62, 110);
+      ctx.lineTo(-26, -240 * scaleY);
+      ctx.lineTo(26, -240 * scaleY);
+      ctx.lineTo(62, 110);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Eye of Sauron
+      const eyeAlpha = Math.max(0, 1 - collapseT * 1.4);
+      if (eyeAlpha > 0.02) {
+        const pulse = 0.8 + 0.2 * Math.sin(tSec * 4.2);
+        const ex = Math.sin(eyeTurn) * 14;
+        const ey = -255 * scaleY;
+        const eg = ctx.createRadialGradient(ex, ey, 3, ex, ey, 68 * pulse);
+        eg.addColorStop(0, `rgba(255, 224, 130, ${0.95 * eyeAlpha})`);
+        eg.addColorStop(0.4, `rgba(235, 96, 28, ${0.65 * eyeAlpha})`);
+        eg.addColorStop(1, 'rgba(235, 96, 28, 0)');
+        ctx.fillStyle = eg;
+        ctx.beginPath();
+        ctx.arc(ex, ey, 68 * pulse, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = `rgba(255, 196, 88, ${eyeAlpha})`;
+        ctx.beginPath();
+        ctx.ellipse(ex, ey, 26, 10, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    // Draw Mount Doom stratovolcano + eruption + spreading lava rivers
+    function drawMountDoom(tSec, eruptT, lavaT) {
+      ctx.save();
+      ctx.translate(MOUNT_X, MOUNT_Y);
+
+      // Cone
+      ctx.fillStyle = '#252628';
+      ctx.strokeStyle = '#474a4d';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(-460, 260);
+      ctx.lineTo(-78, -230);
+      ctx.lineTo(78, -230);
+      ctx.lineTo(460, 260);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Summit glow
+      const glow = 0.65 + 0.35 * Math.sin(tSec * 5);
+      const sg = ctx.createRadialGradient(0, -225, 8, 0, -225, 140 * (1 + eruptT * 1.8));
+      sg.addColorStop(0, `rgba(255, 210, 95, ${0.95 * glow})`);
+      sg.addColorStop(0.5, `rgba(235, 92, 26, ${0.65 * glow})`);
+      sg.addColorStop(1, 'rgba(235, 92, 26, 0)');
+      ctx.fillStyle = sg;
+      ctx.beginPath();
+      ctx.arc(0, -225, 140 * (1 + eruptT * 1.8), 0, Math.PI * 2);
+      ctx.fill();
+
+      // Spreading lava rivers (Phase 17 & 21)
+      if (lavaT > 0.02) {
+        const streams = [-260, -140, -35, 85, 210, 320];
+        ctx.strokeStyle = '#ff7b24';
+        ctx.lineCap = 'round';
+        streams.forEach((sx, idx) => {
+          const len = lavaT * (280 + (idx % 3) * 95);
+          ctx.lineWidth = 10 + (idx % 2) * 6;
+          ctx.beginPath();
+          ctx.moveTo(sx * 0.2, -210);
+          ctx.quadraticCurveTo(sx * 0.65, -210 + len * 0.55, sx, -210 + len);
+          ctx.stroke();
+
+          ctx.strokeStyle = '#ffd166';
+          ctx.lineWidth = 4;
+          ctx.stroke();
+          ctx.strokeStyle = '#ff7b24';
+        });
+
+        // Lava caldera pool around shelf ledge
+        ctx.fillStyle = `rgba(255, 118, 34, ${Math.min(0.78, lavaT * 0.85)})`;
+        ctx.beginPath();
+        ctx.ellipse(-120, 220, 260 * lavaT, 115 * lavaT, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Shelf ledge (survival rock for Frodo & Sam)
+      ctx.fillStyle = '#3c3e3a';
+      ctx.strokeStyle = '#9da29a';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(-120, 220, 74, 34, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.restore();
+    }
+
+    // Draw Black Gate with swinging doors
+    function drawBlackGate(openT) {
+      ctx.save();
+      ctx.translate(GATE_X, GATE_Y);
+
+      // Twin watchtowers
+      ctx.fillStyle = '#1b1d1f';
+      ctx.strokeStyle = '#53585c';
+      ctx.lineWidth = 2.5;
+      ctx.fillRect(-310, -85, 76, 170);
+      ctx.strokeRect(-310, -85, 76, 170);
+      ctx.fillRect(234, -85, 76, 170);
+      ctx.strokeRect(234, -85, 76, 170);
+
+      // Swinging iron doors
+      const swing = smoothstep(openT) * 1.15;
+      ctx.save();
+      ctx.translate(-234, 0);
+      ctx.rotate(-swing);
+      ctx.fillStyle = '#252729';
+      ctx.fillRect(0, -14, 234, 28);
+      ctx.strokeRect(0, -14, 234, 28);
+      ctx.restore();
+
+      ctx.save();
+      ctx.translate(234, 0);
+      ctx.rotate(swing);
+      ctx.fillStyle = '#252729';
+      ctx.fillRect(-234, -14, 234, 28);
+      ctx.strokeRect(-234, -14, 234, 28);
+      ctx.restore();
+
+      ctx.restore();
+    }
+
+    // Draw eagle silhouette
+    function drawEagle(x, y, tSec, label) {
+      ctx.save();
+      ctx.translate(x, y);
+      const flap = Math.sin(tSec * 7.5) * 0.35;
+      ctx.fillStyle = '#b99c6b';
+      ctx.strokeStyle = '#f2e4c4';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.quadraticCurveTo(-24, -16 + flap * 26, -42, -4 + flap * 32);
+      ctx.quadraticCurveTo(-18, 6, 0, 8);
+      ctx.quadraticCurveTo(18, 6, 42, -4 + flap * 32);
+      ctx.quadraticCurveTo(24, -16 + flap * 26, 0, 0);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+      if (label) drawReticle(x, y, label, '#e2a74c', 18, 52, -26);
+    }
+
+    // Main 60fps loop
+    let lastFrameTime = performance.now();
+
+    function render(now) {
+      const dt = Math.min(0.05, (now - lastFrameTime) / 1000);
+      lastFrameTime = now;
+
+      if (state.playing) {
+        state.simTime += dt * state.speed;
+        state.missionSeconds += dt * state.speed;
+        if (state.simTime >= totalSimDuration) {
+          state.simTime = totalSimDuration - 0.001;
+          state.playing = false;
+          ui.btnPlayPause.textContent = '▶ PLAY';
+          ui.btnPlayPause.classList.remove('active');
+        }
+      }
+
+      const info = getPhaseInfo(state.simTime);
+      const { index: pIdx, phase, localT, globalT } = info;
+
+      // Smooth Auto Camera interpolation
+      if (state.autoCam) {
+        const nextCam = PHASES[Math.min(PHASES.length - 1, pIdx + 1)].cam;
+        const blend = smoothstep(Math.max(0, (localT - 0.76) / 0.24));
+        state.camera.x = lerp(state.camera.x, lerp(phase.cam.x, nextCam.x, blend), 0.075);
+        state.camera.y = lerp(state.camera.y, lerp(phase.cam.y, nextCam.y, blend), 0.075);
+        state.camera.zoom = lerp(state.camera.zoom, lerp(phase.cam.zoom, nextCam.zoom, blend), 0.075);
+      }
+
+      // Dynamic HUD updates
+      const prevPhase = PHASES[Math.max(0, pIdx - 1)];
+      const curWest = Math.round(lerp(prevPhase.west, phase.west, smoothstep(localT)));
+      const curMordor = Math.round(lerp(prevPhase.mordor, phase.mordor, smoothstep(localT)));
+      const curAgl = Math.round(lerp(prevPhase.agl, phase.agl, smoothstep(localT)));
+
+      const hh = String(Math.floor(state.missionSeconds / 3600) % 24).padStart(2, '0');
+      const mm = String(Math.floor((state.missionSeconds % 3600) / 60)).padStart(2, '0');
+      const ss = String(Math.floor(state.missionSeconds % 60)).padStart(2, '0');
+
+      ui.missionTimer.textContent = `${hh}:${mm}:${ss}`;
+      ui.westLabel.textContent = phase.inForm ? 'WEST / IN FORMATION' : 'WEST / EST.';
+      ui.mordorLabel.textContent = phase.inForm ? 'MORDOR / IN FORMATION' : 'MORDOR / EST.';
+      ui.westCount.textContent = pIdx < 4 ? '< 6,000' : curWest.toLocaleString('en-US');
+      ui.mordorCount.textContent = pIdx < 4 ? '~ 60,000' : curMordor.toLocaleString('en-US');
+      ui.westBar.style.width = `${Math.max(4, (curWest / 6000) * 100)}%`;
+      ui.mordorBar.style.width = `${(curMordor / 60000) * 100}%`;
+
+      ui.aglReadout.textContent = String(curAgl);
+      ui.phaseReadout.textContent = String(phase.id).padStart(2, '0');
+      ui.optReadout.textContent = `${state.camera.zoom.toFixed(1)}X`;
+      ui.phaseTitle.textContent = phase.title;
+      ui.phaseSubtitle.textContent = phase.caption;
+      ui.timelineScrubber.value = Math.round(globalT * 1000);
+      ui.scrubberPct.textContent = `${Math.round(globalT * 100)}%`;
+
+      // Phase 08 cinematic speech subtitles
+      if (pIdx === 7) {
+        ui.speechBanner.classList.remove('hidden');
+        if (localT < 0.42) ui.speechText.textContent = 'A day may come when the world of Men falls.';
+        else if (localT < 0.76) ui.speechText.textContent = 'But not today.';
+        else ui.speechText.textContent = 'For Frodo';
+      } else {
+        ui.speechBanner.classList.add('hidden');
+      }
+
+      segmentEls.forEach((el, i) => {
+        if (i < pIdx) el.style.width = '100%';
+        else if (i === pIdx) el.style.width = `${Math.round(localT * 100)}%`;
+        else el.style.width = '0%';
+      });
+
+      // Draw frame
+      const rect = feedFrame.getBoundingClientRect();
+      const vw = rect.width;
+      const vh = rect.height;
+
+      ctx.fillStyle = '#0f1112';
+      ctx.fillRect(0, 0, vw, vh);
+
+      ctx.save();
+      ctx.translate(vw / 2, vh / 2);
+      ctx.scale(state.camera.zoom, state.camera.zoom);
+      ctx.translate(-state.camera.x, -state.camera.y);
+
+      ctx.drawImage(terrainCanvas, 0, 0, WORLD_W, WORLD_H);
+
+      const eyeTurn = pIdx >= 2 ? Math.sin(state.simTime * 0.8) * 0.45 : 0;
+      const collapseT = pIdx === 17 ? localT : (pIdx > 17 ? 1 : 0);
+      const eruptT = pIdx === 16 ? localT : (pIdx > 16 ? 0.65 : 0);
+      const lavaT = pIdx >= 20 ? Math.min(1, (pIdx === 20 ? localT : 1)) : (pIdx === 16 ? localT * 0.45 : 0);
+      const gateOpenT = pIdx >= 5 ? Math.min(1, (pIdx === 5 ? localT * 1.4 : 1)) : 0;
+
+      drawBaradDur(state.simTime, eyeTurn, collapseT);
+      drawMountDoom(state.simTime, eruptT, lavaT);
+      drawBlackGate(gateOpenT);
+
+      // Mordor horde pouring from Black Gate & slopes
+      const surgeT = pIdx >= 5 ? Math.min(1, (pIdx - 5 + localT) / 5) : 0;
+      const shockSplit = pIdx === 18 ? localT * 260 : (pIdx > 18 ? 260 : 0);
+      if (pIdx < 19 || (pIdx === 18 && localT < 0.85)) {
+        for (let i = 0; i < mordorDots.length; i++) {
+          const m = mordorDots[i];
+          if (pIdx >= 18 && globalT > m.dieAt) continue;
+          const x = GATE_X + m.spreadX * (0.28 + surgeT * 0.95) + (m.spreadX > 0 ? shockSplit : -shockSplit);
+          const y = GATE_Y + 40 + m.spreadY * (0.25 + surgeT * 0.85);
+          ctx.fillStyle = (i % 6 === 0) ? '#323639' : '#17191b';
+          ctx.fillRect(x + Math.sin(state.simTime * 3 + m.phase) * 2, y, m.size, m.size);
+        }
+      }
+
+      // West circular phalanx (~6,000 represented)
+      const westAdvance = pIdx >= 8 ? Math.min(1, (pIdx - 8 + localT) / 4) * 320 : 0;
+      const wyBase = WEST_Y - westAdvance;
+      for (let i = 0; i < westDots.length; i++) {
+        const w = westDots[i];
+        ctx.fillStyle = (i % 9 === 0) ? '#a6c6e3' : '#6589ab';
+        ctx.fillRect(WEST_X + w.ox, wyBase + w.oy, w.size, w.size);
+      }
+
+      // Shock wave ring (Phase 19)
+      if (pIdx === 18) {
+        const wr = 60 + localT * 980;
+        ctx.save();
+        ctx.strokeStyle = `rgba(242, 234, 214, ${Math.max(0, 1 - localT)})`;
+        ctx.lineWidth = 14;
+        ctx.beginPath();
+        ctx.arc(GATE_X, GATE_Y + 260, wr, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Embers / Ash drift
+      ctx.fillStyle = 'rgba(235, 148, 68, 0.55)';
+      embers.forEach((em) => {
+        const ex = ((em.x + state.simTime * em.vx * 2) % WORLD_W + WORLD_W) % WORLD_W;
+        const ey = ((em.y + state.simTime * em.vy * 1.4) % WORLD_H + WORLD_H) % WORLD_H;
+        ctx.fillRect(ex, ey, 3, 3);
+      });
+
+      // Hero Positions
+      const frodoPos = { x: MOUNT_X - 140, y: MOUNT_Y + 215 };
+      const samPos = { x: MOUNT_X - 102, y: MOUNT_Y + 228 };
+      const aragornPos = { x: WEST_X, y: wyBase - 210 };
+      const trollPos = { x: GATE_X - 65, y: wyBase - 245 };
+
+      // Heroes & Callouts
+      if (pIdx <= 1 || pIdx === 15 || pIdx === 20) {
+        drawReticle(BARAD_X, BARAD_Y - 120, 'BARAD-DUR', '#e2a74c', 36, 78, -36);
+        drawReticle(MOUNT_X, MOUNT_Y - 140, 'MOUNT DOOM', '#e2a74c', 38, -82, -44);
+      }
+      if (pIdx <= 5) {
+        drawReticle(GATE_X, GATE_Y, 'BLACK GATE', '#e2a74c', 34, 82, 48);
+      }
+      if (pIdx <= 1 || pIdx === 20 || pIdx === 21) {
+        drawReticle(frodoPos.x, frodoPos.y, 'FRODO', '#8fd4ae', 18, -58, -28);
+        drawReticle(samPos.x, samPos.y, 'SAM', '#8fd4ae', 16, 54, 24);
+      }
+      if (pIdx >= 6 && pIdx <= 13) {
+        drawReticle(aragornPos.x, aragornPos.y, 'ARAGORN', '#8fc2eb', 24, 64, -36);
+      }
+      if (pIdx >= 8 && pIdx <= 10) {
+        drawReticle(aragornPos.x - 145, aragornPos.y + 30, 'MERRY', '#e2a74c', 16, -56, -20);
+        drawReticle(aragornPos.x + 145, aragornPos.y + 30, 'PIPPIN', '#e2a74c', 16, 56, -20);
+        drawReticle(aragornPos.x - 190, aragornPos.y + 95, 'LEGOLAS', '#8fd4ae', 16, -64, 24);
+        drawReticle(aragornPos.x + 190, aragornPos.y + 95, 'GIMLI', '#e2a74c', 16, 64, 24);
+      }
+      if (pIdx === 11 || pIdx === 12) {
+        drawReticle(trollPos.x, trollPos.y, 'TROLL', '#ef4444', 24, -64, -32);
+      }
+
+      // Nazgul & Eagles (Phases 15–16 & 22)
+      if (pIdx === 14 || pIdx === 15) {
+        const nazX = pIdx === 15 ? lerp(GATE_X, MOUNT_X - 160, localT) : GATE_X + Math.cos(state.simTime * 2) * 180;
+        const nazY = pIdx === 15 ? lerp(wyBase - 260, MOUNT_Y - 120, localT) : wyBase - 280 + Math.sin(state.simTime * 2) * 70;
+        drawReticle(nazX, nazY, 'NAZGUL', '#ef4444', 22, 64, -34);
+        drawEagle(nazX - 130, nazY + 35, state.simTime, 'EAGLES');
+        drawEagle(nazX + 125, nazY - 25, state.simTime + 1.2);
+      }
+
+      if (pIdx === 21) {
+        const flyT = smoothstep(Math.max(0, (localT - 0.35) / 0.65));
+        const e1x = lerp(frodoPos.x, BARAD_X + 260, flyT);
+        const e1y = lerp(frodoPos.y, WORLD_H - 220, flyT);
+        const e2x = lerp(samPos.x, BARAD_X + 420, flyT);
+        const e2y = lerp(samPos.y, WORLD_H - 120, flyT);
+        const e3x = lerp(MOUNT_X - 120, BARAD_X + 340, flyT);
+        const e3y = lerp(MOUNT_Y + 255, WORLD_H - 40, flyT);
+        drawEagle(e1x, e1y, state.simTime, 'FRODO');
+        drawEagle(e2x, e2y, state.simTime + 0.8, 'SAM');
+        drawEagle(e3x, e3y, state.simTime + 1.6);
+      }
+
+      ctx.restore();
+      requestAnimationFrame(render);
+    }
+
+    // Controls wiring
+    ui.btnPlayPause.addEventListener('click', () => {
+      state.playing = !state.playing;
+      ui.btnPlayPause.textContent = state.playing ? '⏸ PAUSE' : '▶ PLAY';
+      ui.btnPlayPause.classList.toggle('active', state.playing);
+    });
+    ui.btnPrev.addEventListener('click', () => {
+      const { index } = getPhaseInfo(state.simTime);
+      state.simTime = phaseStarts[Math.max(0, index - 1)];
+    });
+    ui.btnNext.addEventListener('click', () => {
+      const { index } = getPhaseInfo(state.simTime);
+      state.simTime = phaseStarts[Math.min(PHASES.length - 1, index + 1)];
+    });
+    ui.btnReset.addEventListener('click', () => {
+      state.simTime = 0;
+      state.playing = true;
+      state.autoCam = true;
+      ui.btnPlayPause.textContent = '⏸ PAUSE';
+      ui.btnPlayPause.classList.add('active');
+      ui.btnCamMode.textContent = 'AUTO';
+      ui.btnCamMode.classList.add('active');
+    });
+    ui.btnCamMode.addEventListener('click', () => {
+      state.autoCam = !state.autoCam;
+      ui.btnCamMode.textContent = state.autoCam ? 'AUTO' : 'FREE';
+      ui.btnCamMode.classList.toggle('active', state.autoCam);
+    });
+    ui.btnPhases.addEventListener('click', () => ui.phaseDrawer.classList.toggle('hidden'));
+    ui.btnCloseDrawer.addEventListener('click', () => ui.phaseDrawer.classList.add('hidden'));
+    ui.btnAudio.addEventListener('click', toggleAudio);
+    ui.btnHudToggle.addEventListener('click', () => {
+      state.hudVisible = !state.hudVisible;
+      hudLayer.classList.toggle('hud-hidden', !state.hudVisible);
+      ui.btnHudToggle.classList.toggle('active', !state.hudVisible);
+    });
+    ui.speedBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.speed = parseFloat(btn.dataset.speed);
+        ui.speedBtns.forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+      });
+    });
+    ui.timelineScrubber.addEventListener('input', (e) => {
+      state.simTime = (parseInt(e.target.value, 10) / 1000) * totalSimDuration;
+    });
+
+    // Free Pan & Zoom
+    canvas.addEventListener('mousedown', (e) => {
+      state.drag.active = true;
+      state.drag.lastX = e.clientX;
+      state.drag.lastY = e.clientY;
+    });
+    window.addEventListener('mousemove', (e) => {
+      if (!state.drag.active) return;
+      if (state.autoCam) { state.autoCam = false; ui.btnCamMode.textContent = 'FREE'; ui.btnCamMode.classList.remove('active'); }
+      state.camera.x -= (e.clientX - state.drag.lastX) / state.camera.zoom;
+      state.camera.y -= (e.clientY - state.drag.lastY) / state.camera.zoom;
+      state.drag.lastX = e.clientX;
+      state.drag.lastY = e.clientY;
+    });
+    window.addEventListener('mouseup', () => { state.drag.active = false; });
+
+    canvas.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      if (state.autoCam) { state.autoCam = false; ui.btnCamMode.textContent = 'FREE'; ui.btnCamMode.classList.remove('active'); }
+      state.camera.zoom = Math.max(0.28, Math.min(3.5, state.camera.zoom * (e.deltaY < 0 ? 1.12 : 0.88)));
+    }, { passive: false });
+
+    canvas.addEventListener('touchstart', (e) => {
+      if (e.touches.length === 1) {
+        state.drag.active = true;
+        state.drag.lastX = e.touches[0].clientX;
+        state.drag.lastY = e.touches[0].clientY;
+      }
+    }, { passive: true });
+    canvas.addEventListener('touchmove', (e) => {
+      if (!state.drag.active || e.touches.length !== 1) return;
+      if (state.autoCam) { state.autoCam = false; ui.btnCamMode.textContent = 'FREE'; ui.btnCamMode.classList.remove('active'); }
+      state.camera.x -= (e.touches[0].clientX - state.drag.lastX) / state.camera.zoom;
+      state.camera.y -= (e.touches[0].clientY - state.drag.lastY) / state.camera.zoom;
+      state.drag.lastX = e.touches[0].clientX;
+      state.drag.lastY = e.touches[0].clientY;
+    }, { passive: true });
+    canvas.addEventListener('touchend', () => { state.drag.active = false; });
+
+    window.onload = function () {
+      requestAnimationFrame(render);
+    };
+  </script>
+</body>
+</html>

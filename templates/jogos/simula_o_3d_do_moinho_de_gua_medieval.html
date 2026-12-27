@@ -1,0 +1,989 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Simulação 3D — Moinho de Água Medieval</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #0e1318;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      color: #e6edf3;
+      user-select: none;
+    }
+
+    #canvas-container {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+    }
+
+    /* Sliders escandinavos discretos */
+    input[type="range"].nordic-slider {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 5px;
+      border-radius: 999px;
+      background: rgba(148, 163, 184, 0.25);
+      outline: none;
+    }
+
+    input[type="range"].nordic-slider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 15px;
+      height: 15px;
+      border-radius: 50%;
+      background: #67e8f9;
+      border: 2px solid #0e1318;
+      cursor: pointer;
+      box-shadow: 0 0 0 2px rgba(103, 232, 249, 0.25);
+      transition: transform 0.15s ease;
+    }
+
+    input[type="range"].nordic-slider::-webkit-slider-thumb:hover {
+      transform: scale(1.12);
+    }
+
+    input[type="range"].nordic-slider::-moz-range-thumb {
+      width: 15px;
+      height: 15px;
+      border-radius: 50%;
+      background: #67e8f9;
+      border: 2px solid #0e1318;
+      cursor: pointer;
+    }
+
+    .glass-panel {
+      background: rgba(15, 23, 32, 0.76);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid rgba(148, 163, 184, 0.16);
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
+    }
+  </style>
+</head>
+<body>
+  <div id="canvas-container"></div>
+
+  <!-- Cabeçalho superior discreto -->
+  <header class="pointer-events-none fixed top-3 left-3 right-3 z-20 flex flex-wrap items-center justify-between gap-2">
+    <div class="glass-panel pointer-events-auto rounded-2xl px-4 py-2.5 flex items-center gap-3">
+      <div class="h-2.5 w-2.5 rounded-full bg-cyan-300 shadow-[0_0_10px_rgba(103,232,249,0.8)]"></div>
+      <div>
+        <h1 class="text-sm font-semibold tracking-tight text-slate-100">Moinho de Água Medieval</h1>
+        <p class="text-[11px] text-slate-400">Corte esquemático · Simulação hidráulica &amp; moagem</p>
+      </div>
+    </div>
+
+    <!-- Vistas de câmara + Pausar -->
+    <div class="glass-panel pointer-events-auto rounded-2xl p-1.5 flex items-center gap-1 flex-wrap">
+      <button data-cam="overview" class="cam-btn rounded-xl px-3 py-1.5 text-xs font-medium bg-cyan-400/20 text-cyan-200 border border-cyan-300/30 transition">
+        Visão Geral
+      </button>
+      <button data-cam="wheel" class="cam-btn rounded-xl px-3 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-700/50 transition">
+        Roda Hidráulica
+      </button>
+      <button data-cam="gears" class="cam-btn rounded-xl px-3 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-700/50 transition">
+        Mós e Engrenagens
+      </button>
+      <div class="h-5 w-px bg-slate-700/70 mx-1"></div>
+      <button id="toggle-pause" class="rounded-xl px-3 py-1.5 text-xs font-semibold bg-slate-100 text-slate-900 hover:bg-white transition">
+        Pausar
+      </button>
+    </div>
+  </header>
+
+  <!-- Painel HUD flutuante inferior / lateral -->
+  <aside class="fixed bottom-3 left-3 right-3 lg:left-auto lg:top-20 lg:bottom-4 lg:w-[340px] z-20 flex flex-col gap-3 max-h-[48vh] lg:max-h-[calc(100vh-6rem)] overflow-y-auto pr-0.5">
+    <!-- Telemetria em tempo real -->
+    <section class="glass-panel rounded-2xl p-4">
+      <div class="flex items-center justify-between mb-3">
+        <h2 class="text-xs font-semibold uppercase tracking-wider text-slate-400">Telemetria em Tempo Real</h2>
+        <span id="status-badge" class="text-[11px] font-medium px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-400/25">
+          Ativo
+        </span>
+      </div>
+
+      <div class="grid grid-cols-2 gap-2.5 text-xs">
+        <div class="rounded-xl bg-slate-900/60 border border-slate-800 p-2.5">
+          <div class="text-slate-400 text-[11px]">Potência hidráulica</div>
+          <div id="metric-phyd" class="text-base font-semibold text-cyan-300 mt-0.5">8.24 kW</div>
+        </div>
+        <div class="rounded-xl bg-slate-900/60 border border-slate-800 p-2.5">
+          <div class="text-slate-400 text-[11px]">Potência útil no eixo</div>
+          <div id="metric-puseful" class="text-base font-semibold text-emerald-300 mt-0.5">4.55 kW</div>
+        </div>
+        <div class="rounded-xl bg-slate-900/60 border border-slate-800 p-2.5">
+          <div class="text-slate-400 text-[11px]">Binário na roda</div>
+          <div id="metric-torque" class="text-base font-semibold text-amber-300 mt-0.5">4.46 kN·m</div>
+        </div>
+        <div class="rounded-xl bg-slate-900/60 border border-slate-800 p-2.5">
+          <div class="text-slate-400 text-[11px]">Taxa de moagem</div>
+          <div id="metric-rate" class="text-base font-semibold text-slate-100 mt-0.5">68.3 kg/h</div>
+        </div>
+      </div>
+
+      <div class="mt-2.5 rounded-xl bg-slate-900/75 border border-slate-800 p-2.5 flex items-center justify-between">
+        <div>
+          <div class="text-slate-400 text-[11px]">Farinha acumulada</div>
+          <div id="metric-flour" class="text-lg font-bold text-amber-100">0.00 kg</div>
+        </div>
+        <button id="reset-flour" class="rounded-lg px-2.5 py-1 text-[11px] font-medium bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition">
+          Repor caixa
+        </button>
+      </div>
+    </section>
+
+    <!-- Controlos hidráulicos e mecânicos -->
+    <section class="glass-panel rounded-2xl p-4 space-y-3.5">
+      <h2 class="text-xs font-semibold uppercase tracking-wider text-slate-400">Parâmetros da Simulação</h2>
+
+      <div>
+        <div class="flex justify-between text-xs mb-1">
+          <label for="slider-flow" class="text-slate-300">Caudal</label>
+          <span id="val-flow" class="font-mono text-cyan-300">350 L/s</span>
+        </div>
+        <input id="slider-flow" type="range" min="80" max="750" step="5" value="350" class="nordic-slider" />
+      </div>
+
+      <div>
+        <div class="flex justify-between text-xs mb-1">
+          <label for="slider-head" class="text-slate-300">Queda útil</label>
+          <span id="val-head" class="font-mono text-cyan-300">2.40 m</span>
+        </div>
+        <input id="slider-head" type="range" min="1.0" max="5.0" step="0.05" value="2.4" class="nordic-slider" />
+      </div>
+
+      <div>
+        <div class="flex justify-between text-xs mb-1">
+          <label for="slider-eff" class="text-slate-300">Eficiência da roda</label>
+          <span id="val-eff" class="font-mono text-emerald-300">65 %</span>
+        </div>
+        <input id="slider-eff" type="range" min="30" max="85" step="1" value="65" class="nordic-slider" />
+      </div>
+
+      <div>
+        <div class="flex justify-between text-xs mb-1">
+          <label for="slider-ratio" class="text-slate-300">Relação de engrenagens</label>
+          <span id="val-ratio" class="font-mono text-amber-300">3.5×</span>
+        </div>
+        <input id="slider-ratio" type="range" min="1.5" max="6.0" step="0.1" value="3.5" class="nordic-slider" />
+      </div>
+
+      <div class="pt-1 flex items-center justify-between text-[11px] text-slate-400">
+        <span>Rend. engrenagens: 85%</span>
+        <span id="rpm-readout" class="font-mono text-slate-300">Roda: 11.5 RPM · Mó: 40.1 RPM</span>
+      </div>
+    </section>
+  </aside>
+
+  <!-- Three.js + OrbitControls via CDN -->
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+    // =========================================================================
+    // 1. PARÂMETROS FÍSICOS E ESTADO DA SIMULAÇÃO
+    // =========================================================================
+    const RHO = 1000; // kg/m³
+    const G = 9.81;   // m/s²
+    const GEAR_EFF = 0.85; // Rendimento fixo do trem de engrenagens (85%)
+
+    const state = {
+      flowLs: 350,         // L/s -> 0.35 m³/s
+      headM: 2.4,          // Queda útil H (m)
+      wheelEff: 0.65,      // Eficiência da roda (65%)
+      gearRatio: 3.5,      // Relação de transmissão (3.5x)
+      paused: false,
+      flourAccumKg: 0,     // Farinha acumulada (kg)
+      wheelAngle: 0,
+      millstoneAngle: 0,
+      simTime: 0,
+      cameraTransition: null
+    };
+
+    // Presets de câmara
+    const CAMERA_PRESETS = {
+      overview: { pos: new THREE.Vector3(11.5, 8.2, 12.2), target: new THREE.Vector3(0.4, 2.2, 0.2) },
+      wheel:    { pos: new THREE.Vector3(-6.2, 4.4, 7.6),  target: new THREE.Vector3(-2.6, 2.3, 0.4) },
+      gears:    { pos: new THREE.Vector3(5.6, 4.8, 5.8),   target: new THREE.Vector3(1.5, 3.0, 0.0) }
+    };
+
+    // =========================================================================
+    // 2. CENA, CÂMARA, RENDERIZADOR E ILUMINAÇÃO
+    // =========================================================================
+    const container = document.getElementById('canvas-container');
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x101720);
+    scene.fog = new THREE.FogExp2(0x101720, 0.022);
+
+    const camera = new THREE.PerspectiveCamera(
+      44,
+      container.clientWidth / container.clientHeight,
+      0.1,
+      140
+    );
+    camera.position.copy(CAMERA_PRESETS.overview.pos);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    renderer.setSize(container.clientWidth, container.clientHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.08;
+    container.appendChild(renderer.domElement);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.06;
+    controls.maxPolarAngle = Math.PI * 0.49;
+    controls.minDistance = 4;
+    controls.maxDistance = 30;
+    controls.target.copy(CAMERA_PRESETS.overview.target);
+
+    // Cancelar transição automática se o utilizador arrastar
+    controls.addEventListener('start', () => {
+      state.cameraTransition = null;
+    });
+
+    // Iluminação natural suave com sombras
+    const hemiLight = new THREE.HemisphereLight(0xc8e4f0, 0x3b352e, 0.95);
+    scene.add(hemiLight);
+
+    const sunLight = new THREE.DirectionalLight(0xfff1d6, 2.1);
+    sunLight.position.set(12, 18, 10);
+    sunLight.castShadow = true;
+    sunLight.shadow.mapSize.set(2048, 2048);
+    sunLight.shadow.camera.near = 2;
+    sunLight.shadow.camera.far = 48;
+    const d = 14;
+    sunLight.shadow.camera.left = -d;
+    sunLight.shadow.camera.right = d;
+    sunLight.shadow.camera.top = d;
+    sunLight.shadow.camera.bottom = -d;
+    sunLight.shadow.bias = -0.0005;
+    scene.add(sunLight);
+
+    const rimLight = new THREE.DirectionalLight(0x7dd3fc, 0.55);
+    rimLight.position.set(-10, 8, -10);
+    scene.add(rimLight);
+
+    // =========================================================================
+    // 3. MATERIAIS PROCEDURAIS (PEDRA, MADEIRA, ÁGUA, GRÃO, FARINHA)
+    // =========================================================================
+    function createNoiseTexture(baseHex, variance, repeatX = 2, repeatY = 2) {
+      const canvas = document.createElement('canvas');
+      canvas.width = 256;
+      canvas.height = 256;
+      const ctx = canvas.getContext('2d');
+      const base = new THREE.Color(baseHex);
+      const img = ctx.createImageData(256, 256);
+
+      for (let i = 0; i < img.data.length; i += 4) {
+        const n = (Math.random() - 0.5) * variance;
+        img.data[i]     = Math.min(255, Math.max(0, (base.r + n) * 255));
+        img.data[i + 1] = Math.min(255, Math.max(0, (base.g + n) * 255));
+        img.data[i + 2] = Math.min(255, Math.max(0, (base.b + n) * 255));
+        img.data[i + 3] = 255;
+      }
+      ctx.putImageData(img, 0, 0);
+
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(repeatX, repeatY);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      return tex;
+    }
+
+    const stoneMat = new THREE.MeshStandardMaterial({
+      map: createNoiseTexture(0x7d7a72, 0.14, 3, 3),
+      roughness: 0.9,
+      metalness: 0.05
+    });
+
+    const darkStoneMat = new THREE.MeshStandardMaterial({
+      map: createNoiseTexture(0x5b5953, 0.12, 2, 2),
+      roughness: 0.92,
+      metalness: 0.05
+    });
+
+    const woodMat = new THREE.MeshStandardMaterial({
+      map: createNoiseTexture(0x7c5332, 0.13, 2, 2),
+      roughness: 0.78,
+      metalness: 0.04
+    });
+
+    const darkWoodMat = new THREE.MeshStandardMaterial({
+      map: createNoiseTexture(0x52351f, 0.11, 2, 2),
+      roughness: 0.82,
+      metalness: 0.05
+    });
+
+    const roofWoodMat = new THREE.MeshStandardMaterial({
+      map: createNoiseTexture(0x695a49, 0.15, 4, 3),
+      roughness: 0.88,
+      metalness: 0.03
+    });
+
+    const grassMat = new THREE.MeshStandardMaterial({
+      map: createNoiseTexture(0x3a543c, 0.12, 8, 8),
+      roughness: 0.95
+    });
+
+    const waterMat = new THREE.MeshStandardMaterial({
+      color: 0x2a8c8a,
+      roughness: 0.18,
+      metalness: 0.25,
+      transparent: true,
+      opacity: 0.86
+    });
+
+    const foamMat = new THREE.MeshStandardMaterial({
+      color: 0xdff6f5,
+      roughness: 0.4,
+      transparent: true,
+      opacity: 0.75
+    });
+
+    const grainMat = new THREE.MeshStandardMaterial({
+      color: 0xd8a84e,
+      roughness: 0.75
+    });
+
+    const flourMat = new THREE.MeshStandardMaterial({
+      color: 0xf7f3e8,
+      roughness: 0.95
+    });
+
+    const sackMat = new THREE.MeshStandardMaterial({
+      color: 0xb99d73,
+      roughness: 0.92
+    });
+
+    const ironMat = new THREE.MeshStandardMaterial({
+      color: 0x2e353d,
+      roughness: 0.5,
+      metalness: 0.75
+    });
+
+    // =========================================================================
+    // 4. CONSTRUÇÃO DO CENÁRIO 3D (CORTE ESQUEMÁTICO)
+    // =========================================================================
+    const world = new THREE.Group();
+    scene.add(world);
+
+    // Terreno base e margem do rio
+    const ground = new THREE.Mesh(new THREE.BoxGeometry(28, 0.6, 20), grassMat);
+    ground.position.set(0, -0.3, 0);
+    ground.receiveShadow = true;
+    world.add(ground);
+
+    // Canal do rio (azul-esverdeado)
+    const riverBed = new THREE.Mesh(new THREE.BoxGeometry(28, 0.2, 6.4), darkStoneMat);
+    riverBed.position.set(0, 0.02, 0.4);
+    riverBed.receiveShadow = true;
+    world.add(riverBed);
+
+    const riverSurface = new THREE.Mesh(new THREE.PlaneGeometry(28, 6.2, 32, 8), waterMat);
+    riverSurface.rotation.x = -Math.PI / 2;
+    riverSurface.position.set(0, 0.48, 0.4);
+    riverSurface.receiveShadow = true;
+    world.add(riverSurface);
+
+    // Muros de contenção do canal
+    const wallNorth = new THREE.Mesh(new THREE.BoxGeometry(28, 1.3, 0.7), stoneMat);
+    wallNorth.position.set(0, 0.65, -2.9);
+    wallNorth.castShadow = true;
+    wallNorth.receiveShadow = true;
+    world.add(wallNorth);
+
+    const wallSouth = new THREE.Mesh(new THREE.BoxGeometry(16, 1.1, 0.7), stoneMat);
+    wallSouth.position.set(-6, 0.55, 3.6);
+    wallSouth.castShadow = true;
+    wallSouth.receiveShadow = true;
+    world.add(wallSouth);
+
+    // Estrutura de pedra do moinho em corte parcial (fachada frontal e direita removidas para ver engrenagens)
+    const millGroup = new THREE.Group();
+    millGroup.position.set(1.6, 0, 0);
+    world.add(millGroup);
+
+    // Base / piso do moinho
+    const floorBase = new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.6, 4.4), darkStoneMat);
+    floorBase.position.set(0, 0.3, 0);
+    floorBase.receiveShadow = true;
+    floorBase.castShadow = true;
+    millGroup.add(floorBase);
+
+    // Parede traseira (Norte)
+    const backWall = new THREE.Mesh(new THREE.BoxGeometry(5.0, 4.6, 0.65), stoneMat);
+    backWall.position.set(0, 2.85, -1.9);
+    backWall.castShadow = true;
+    backWall.receiveShadow = true;
+    millGroup.add(backWall);
+
+    // Parede esquerda (junto à roda) com abertura para o eixo
+    const leftWallBottom = new THREE.Mesh(new THREE.BoxGeometry(0.65, 1.7, 4.1), stoneMat);
+    leftWallBottom.position.set(-2.2, 1.4, 0);
+    leftWallBottom.castShadow = true;
+    millGroup.add(leftWallBottom);
+
+    const leftWallTop = new THREE.Mesh(new THREE.BoxGeometry(0.65, 1.4, 4.1), stoneMat);
+    leftWallTop.position.set(-2.2, 4.45, 0);
+    leftWallTop.castShadow = true;
+    millGroup.add(leftWallTop);
+
+    const leftPillarFront = new THREE.Mesh(new THREE.BoxGeometry(0.65, 1.6, 0.7), stoneMat);
+    leftPillarFront.position.set(-2.2, 3.0, 1.7);
+    leftPillarFront.castShadow = true;
+    millGroup.add(leftPillarFront);
+
+    const leftPillarBack = new THREE.Mesh(new THREE.BoxGeometry(0.65, 1.6, 0.7), stoneMat);
+    leftPillarBack.position.set(-2.2, 3.0, -1.7);
+    leftPillarBack.castShadow = true;
+    millGroup.add(leftPillarBack);
+
+    // Pilares de corte esquemático (direita e frente)
+    const pillarRightBack = new THREE.Mesh(new THREE.BoxGeometry(0.6, 4.5, 0.6), stoneMat);
+    pillarRightBack.position.set(2.2, 2.8, -1.7);
+    pillarRightBack.castShadow = true;
+    millGroup.add(pillarRightBack);
+
+    const pillarFrontRight = new THREE.Mesh(new THREE.BoxGeometry(0.55, 2.2, 0.55), stoneMat);
+    pillarFrontRight.position.set(2.2, 1.65, 1.7);
+    pillarFrontRight.castShadow = true;
+    millGroup.add(pillarFrontRight);
+
+    // Plataforma intermédia de madeira para as mós
+    const millDeck = new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.25, 3.8), woodMat);
+    millDeck.position.set(0, 2.85, 0);
+    millDeck.castShadow = true;
+    millDeck.receiveShadow = true;
+    millGroup.add(millDeck);
+
+    // Telhado inclinado parcial em telhas de madeira (lado traseiro/esquerdo)
+    const roofGroup = new THREE.Group();
+    roofGroup.position.set(0, 5.55, -0.35);
+    millGroup.add(roofGroup);
+
+    const roofSlopeBack = new THREE.Mesh(new THREE.BoxGeometry(5.8, 0.22, 3.4), roofWoodMat);
+    roofSlopeBack.position.set(0, 0.85, -1.1);
+    roofSlopeBack.rotation.x = Math.PI * 0.24;
+    roofSlopeBack.castShadow = true;
+    roofGroup.add(roofSlopeBack);
+
+    // Ripas/telhas decorativas
+    for (let i = -2.5; i <= 2.5; i += 0.55) {
+      const slat = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.08, 3.3), darkWoodMat);
+      slat.position.set(i, 0.96, -1.1);
+      slat.rotation.x = Math.PI * 0.24;
+      roofGroup.add(slat);
+    }
+
+    // Calha de madeira inclinada com água a escorrer
+    const chuteGroup = new THREE.Group();
+    chuteGroup.position.set(-7.6, 3.9, 0.4);
+    chuteGroup.rotation.z = -0.22;
+    world.add(chuteGroup);
+
+    const chuteBottom = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.18, 1.3), woodMat);
+    chuteBottom.castShadow = true;
+    chuteGroup.add(chuteBottom);
+
+    const chuteSideA = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.55, 0.16), darkWoodMat);
+    chuteSideA.position.set(0, 0.25, 0.62);
+    chuteSideA.castShadow = true;
+    chuteGroup.add(chuteSideA);
+
+    const chuteSideB = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.55, 0.16), darkWoodMat);
+    chuteSideB.position.set(0, 0.25, -0.62);
+    chuteSideB.castShadow = true;
+    chuteGroup.add(chuteSideB);
+
+    const chuteWater = new THREE.Mesh(new THREE.BoxGeometry(5.5, 0.24, 1.08), waterMat);
+    chuteWater.position.set(0, 0.22, 0);
+    chuteGroup.add(chuteWater);
+
+    // =========================================================================
+    // 5. RODA HIDRÁULICA VERTICAL COM PÁS
+    // =========================================================================
+    const wheelGroup = new THREE.Group();
+    wheelGroup.position.set(-2.6, 2.35, 0.4);
+    world.add(wheelGroup);
+
+    // Eixo horizontal principal (liga roda à engrenagem horizontal interior)
+    const mainShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 5.2, 16), darkWoodMat);
+    mainShaft.rotation.z = Math.PI / 2;
+    mainShaft.castShadow = true;
+    world.add(mainShaft);
+    mainShaft.position.set(-0.4, 2.35, 0.4);
+
+    // Aros da roda
+    const rimFront = new THREE.Mesh(new THREE.TorusGeometry(1.9, 0.14, 10, 28), woodMat);
+    rimFront.position.z = 0.62;
+    rimFront.castShadow = true;
+    wheelGroup.add(rimFront);
+
+    const rimBack = new THREE.Mesh(new THREE.TorusGeometry(1.9, 0.14, 10, 28), woodMat);
+    rimBack.position.z = -0.62;
+    rimBack.castShadow = true;
+    wheelGroup.add(rimBack);
+
+    // Pás e raios da roda
+    const numPaddles = 16;
+    for (let i = 0; i < numPaddles; i++) {
+      const angle = (i / numPaddles) * Math.PI * 2;
+      const paddle = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.56, 1.38), darkWoodMat);
+      paddle.position.set(Math.cos(angle) * 1.98, Math.sin(angle) * 1.98, 0);
+      paddle.rotation.z = angle;
+      paddle.castShadow = true;
+      wheelGroup.add(paddle);
+
+      if (i % 2 === 0) {
+        const spoke = new THREE.Mesh(new THREE.BoxGeometry(1.85, 0.12, 0.12), woodMat);
+        spoke.position.set(Math.cos(angle) * 0.92, Math.sin(angle) * 0.92, 0.62);
+        spoke.rotation.z = angle;
+        wheelGroup.add(spoke);
+
+        const spokeBack = spoke.clone();
+        spokeBack.position.z = -0.62;
+        wheelGroup.add(spokeBack);
+      }
+    }
+
+    // =========================================================================
+    // 6. TREM DE ENGRENAGENS DE MADEIRA COM DENTES ACOPLADOS
+    // =========================================================================
+    function createGear(radius, thickness, teethCount, axis = 'z', mat = woodMat) {
+      const gear = new THREE.Group();
+      const body = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, thickness, 28), mat);
+      body.castShadow = true;
+      body.receiveShadow = true;
+      gear.add(body);
+
+      const toothGeo = new THREE.BoxGeometry(radius * 0.22, thickness * 0.92, radius * 0.18);
+      for (let i = 0; i < teethCount; i++) {
+        const a = (i / teethCount) * Math.PI * 2;
+        const tooth = new THREE.Mesh(toothGeo, darkWoodMat);
+        tooth.position.set(Math.cos(a) * (radius + radius * 0.08), 0, Math.sin(a) * (radius + radius * 0.08));
+        tooth.rotation.y = -a;
+        tooth.castShadow = true;
+        gear.add(tooth);
+      }
+
+      if (axis === 'z') {
+        gear.rotation.x = Math.PI / 2;
+      }
+      return gear;
+    }
+
+    // Engrenagem horizontal (ligada ao eixo da roda)
+    const gearHorizontal = createGear(1.15, 0.36, 20, 'z', woodMat);
+    gearHorizontal.position.set(0.35, 2.35, 0.4);
+    world.add(gearHorizontal);
+
+    // Engrenagem vertical (ligada ao eixo vertical da mó)
+    const gearVertical = createGear(0.75, 0.42, 14, 'y', darkWoodMat);
+    gearVertical.position.set(1.75, 2.35, 0.4);
+    world.add(gearVertical);
+
+    // Eixo vertical da mó
+    const verticalShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 2.4, 14), ironMat);
+    verticalShaft.position.set(1.75, 3.15, 0.4);
+    verticalShaft.castShadow = true;
+    world.add(verticalShaft);
+
+    // =========================================================================
+    // 7. MÓS DE PEDRA, TREMONT/FUNIL, CALHA DE DESCARGA E CAIXA DE FARINHA
+    // =========================================================================
+    const millstoneGroup = new THREE.Group();
+    millstoneGroup.position.set(1.75, 3.35, 0.4);
+    world.add(millstoneGroup);
+
+    // Mó inferior (fixa)
+    const lowerStone = new THREE.Mesh(new THREE.CylinderGeometry(1.18, 1.22, 0.36, 32), darkStoneMat);
+    lowerStone.position.y = -0.18;
+    lowerStone.castShadow = true;
+    lowerStone.receiveShadow = true;
+    millstoneGroup.add(lowerStone);
+
+    // Mó superior (rotativa)
+    const upperStone = new THREE.Mesh(new THREE.CylinderGeometry(1.14, 1.16, 0.38, 32), stoneMat);
+    upperStone.position.y = 0.22;
+    upperStone.castShadow = true;
+    upperStone.receiveShadow = true;
+    millstoneGroup.add(upperStone);
+
+    // Ranhuras visuais na mó superior para evidenciar rotação
+    for (let i = 0; i < 6; i++) {
+      const groove = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.04, 0.06), ironMat);
+      groove.rotation.y = (i / 6) * Math.PI;
+      groove.position.y = 0.415;
+      upperStone.add(groove);
+    }
+
+    // Tremonha superior com grãos
+    const hopperGroup = new THREE.Group();
+    hopperGroup.position.set(1.75, 5.15, 0.4);
+    world.add(hopperGroup);
+
+    const hopperFrame = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 0.48, 1.1, 4, 1, true), woodMat);
+    hopperFrame.rotation.y = Math.PI / 4;
+    hopperFrame.material.side = THREE.DoubleSide;
+    hopperFrame.castShadow = true;
+    hopperGroup.add(hopperFrame);
+
+    const grainPile = new THREE.Mesh(new THREE.ConeGeometry(0.92, 0.45, 16), grainMat);
+    grainPile.position.y = 0.35;
+    hopperGroup.add(grainPile);
+
+    // Caixa de farinha e calha de descarga
+    const flourBox = new THREE.Group();
+    flourBox.position.set(2.85, 0.65, 1.45);
+    world.add(flourBox);
+
+    const boxWallBack = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.0, 0.14), woodMat);
+    boxWallBack.position.set(0, 0.5, -0.7);
+    boxWallBack.castShadow = true;
+    flourBox.add(boxWallBack);
+
+    const boxWallFront = boxWallBack.clone();
+    boxWallFront.position.z = 0.7;
+    flourBox.add(boxWallFront);
+
+    const boxWallLeft = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.0, 1.54), woodMat);
+    boxWallLeft.position.set(-0.7, 0.5, 0);
+    boxWallLeft.castShadow = true;
+    flourBox.add(boxWallLeft);
+
+    const boxWallRight = boxWallLeft.clone();
+    boxWallRight.position.x = 0.7;
+    flourBox.add(boxWallRight);
+
+    const boxFloor = new THREE.Mesh(new THREE.BoxGeometry(1.54, 0.12, 1.54), darkWoodMat);
+    boxFloor.position.y = 0.04;
+    flourBox.add(boxFloor);
+
+    // Acumulação animada de farinha
+    const flourMound = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.68, 0.12, 20), flourMat);
+    flourMound.position.set(2.85, 0.75, 1.45);
+    flourMound.castShadow = true;
+    world.add(flourMound);
+
+    // Calha de descarga inclinada (mó -> caixa)
+    const dischargeChute = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.18, 0.42), woodMat);
+    dischargeChute.position.set(2.45, 2.35, 1.15);
+    dischargeChute.rotation.z = -0.78;
+    dischargeChute.rotation.y = 0.45;
+    dischargeChute.castShadow = true;
+    world.add(dischargeChute);
+
+    // Adereços: barris e sacos
+    function createBarrel(x, z, scale = 1) {
+      const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.38 * scale, 0.34 * scale, 0.92 * scale, 16), woodMat);
+      barrel.position.set(x, 0.6 + 0.46 * scale, z);
+      barrel.castShadow = true;
+      barrel.receiveShadow = true;
+      world.add(barrel);
+
+      const hoop1 = new THREE.Mesh(new THREE.TorusGeometry(0.385 * scale, 0.025 * scale, 8, 18), ironMat);
+      hoop1.rotation.x = Math.PI / 2;
+      hoop1.position.set(x, 0.6 + 0.72 * scale, z);
+      world.add(hoop1);
+
+      const hoop2 = hoop1.clone();
+      hoop2.position.y = 0.6 + 0.22 * scale;
+      world.add(hoop2);
+    }
+
+    function createSack(x, z) {
+      const sack = new THREE.Mesh(new THREE.SphereGeometry(0.36, 14, 12), sackMat);
+      sack.scale.set(1, 1.25, 0.95);
+      sack.position.set(x, 1.0, z);
+      sack.castShadow = true;
+      world.add(sack);
+    }
+
+    createBarrel(4.3, 1.6, 0.95);
+    createBarrel(4.7, 0.5, 0.82);
+    createSack(4.2, 2.55);
+    createSack(3.6, 2.85);
+
+    // =========================================================================
+    // 8. PARTÍCULAS DE ÁGUA, ESPUMA, GRÃO E FARINHA
+    // =========================================================================
+    function createParticleSystem(count, color, size) {
+      const positions = new Float32Array(count * 3);
+      const velocities = new Float32Array(count * 3);
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      const mat = new THREE.PointsMaterial({
+        color,
+        size,
+        transparent: true,
+        opacity: 0.82,
+        depthWrite: false
+      });
+      const points = new THREE.Points(geo, mat);
+      world.add(points);
+      return { points, geo, positions, velocities, count };
+    }
+
+    const splashSys = createParticleSystem(180, 0xd8f8f7, 0.16);
+    const grainSys  = createParticleSystem(45,  0xe5b557, 0.09);
+    const flourSys  = createParticleSystem(90,  0xfaf6ec, 0.11);
+
+    for (let i = 0; i < splashSys.count; i++) {
+      splashSys.positions[i * 3]     = -2.6 + (Math.random() - 0.5) * 1.4;
+      splashSys.positions[i * 3 + 1] = 0.6 + Math.random() * 1.6;
+      splashSys.positions[i * 3 + 2] = 0.4 + (Math.random() - 0.5) * 1.2;
+      splashSys.velocities[i * 3]     = 0.8 + Math.random() * 2.2;
+      splashSys.velocities[i * 3 + 1] = 1.2 + Math.random() * 2.4;
+      splashSys.velocities[i * 3 + 2] = (Math.random() - 0.5) * 1.6;
+    }
+
+    for (let i = 0; i < grainSys.count; i++) {
+      grainSys.positions[i * 3]     = 1.75 + (Math.random() - 0.5) * 0.25;
+      grainSys.positions[i * 3 + 1] = 3.8 + Math.random() * 0.8;
+      grainSys.positions[i * 3 + 2] = 0.4 + (Math.random() - 0.5) * 0.25;
+    }
+
+    for (let i = 0; i < flourSys.count; i++) {
+      flourSys.positions[i * 3]     = 2.6 + Math.random() * 0.5;
+      flourSys.positions[i * 3 + 1] = 1.2 + Math.random() * 1.1;
+      flourSys.positions[i * 3 + 2] = 1.2 + Math.random() * 0.4;
+    }
+
+    // =========================================================================
+    // 9. UI, SLIDERS E CÂMARAS
+    // =========================================================================
+    const elFlow = document.getElementById('slider-flow');
+    const elHead = document.getElementById('slider-head');
+    const elEff  = document.getElementById('slider-eff');
+    const elRatio = document.getElementById('slider-ratio');
+
+    const valFlow = document.getElementById('val-flow');
+    const valHead = document.getElementById('val-head');
+    const valEff  = document.getElementById('val-eff');
+    const valRatio = document.getElementById('val-ratio');
+
+    const metricPhyd = document.getElementById('metric-phyd');
+    const metricPuseful = document.getElementById('metric-puseful');
+    const metricTorque = document.getElementById('metric-torque');
+    const metricRate = document.getElementById('metric-rate');
+    const metricFlour = document.getElementById('metric-flour');
+    const rpmReadout = document.getElementById('rpm-readout');
+
+    const pauseBtn = document.getElementById('toggle-pause');
+    const statusBadge = document.getElementById('status-badge');
+    const resetFlourBtn = document.getElementById('reset-flour');
+
+    function syncInputs() {
+      state.flowLs = parseFloat(elFlow.value);
+      state.headM = parseFloat(elHead.value);
+      state.wheelEff = parseFloat(elEff.value) / 100;
+      state.gearRatio = parseFloat(elRatio.value);
+
+      valFlow.textContent = `${state.flowLs.toFixed(0)} L/s`;
+      valHead.textContent = `${state.headM.toFixed(2)} m`;
+      valEff.textContent = `${Math.round(state.wheelEff * 100)} %`;
+      valRatio.textContent = `${state.gearRatio.toFixed(1)}×`;
+    }
+
+    [elFlow, elHead, elEff, elRatio].forEach((input) => input.addEventListener('input', syncInputs));
+    syncInputs();
+
+    pauseBtn.addEventListener('click', () => {
+      state.paused = !state.paused;
+      pauseBtn.textContent = state.paused ? 'Retomar' : 'Pausar';
+      statusBadge.textContent = state.paused ? 'Pausado' : 'Ativo';
+      statusBadge.className = state.paused
+        ? 'text-[11px] font-medium px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-400/25'
+        : 'text-[11px] font-medium px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-400/25';
+    });
+
+    resetFlourBtn.addEventListener('click', () => {
+      state.flourAccumKg = 0;
+      metricFlour.textContent = '0.00 kg';
+    });
+
+    document.querySelectorAll('.cam-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const key = btn.dataset.cam;
+        const preset = CAMERA_PRESETS[key];
+        if (!preset) return;
+
+        document.querySelectorAll('.cam-btn').forEach((b) => {
+          b.className = 'cam-btn rounded-xl px-3 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-700/50 transition';
+        });
+        btn.className = 'cam-btn rounded-xl px-3 py-1.5 text-xs font-medium bg-cyan-400/20 text-cyan-200 border border-cyan-300/30 transition';
+
+        state.cameraTransition = {
+          pos: preset.pos.clone(),
+          target: preset.target.clone(),
+          t: 0
+        };
+      });
+    });
+
+    // =========================================================================
+    // 10. LOOP DE ANIMAÇÃO E FÍSICA
+    // =========================================================================
+    let lastTime = performance.now();
+
+    function updateParticles(dt, flowNorm) {
+      // Salpicos da roda
+      for (let i = 0; i < splashSys.count; i++) {
+        const idx = i * 3;
+        splashSys.positions[idx]     += splashSys.velocities[idx] * dt * flowNorm;
+        splashSys.positions[idx + 1] += splashSys.velocities[idx + 1] * dt * flowNorm;
+        splashSys.positions[idx + 2] += splashSys.velocities[idx + 2] * dt;
+        splashSys.velocities[idx + 1] -= 7.2 * dt;
+
+        if (splashSys.positions[idx + 1] < 0.52) {
+          splashSys.positions[idx]     = -2.6 + (Math.random() - 0.5) * 1.2;
+          splashSys.positions[idx + 1] = 0.7 + Math.random() * 1.4;
+          splashSys.positions[idx + 2] = 0.4 + (Math.random() - 0.5) * 1.1;
+          splashSys.velocities[idx]     = 0.7 + Math.random() * 2.1;
+          splashSys.velocities[idx + 1] = 1.4 + Math.random() * 2.2;
+          splashSys.velocities[idx + 2] = (Math.random() - 0.5) * 1.5;
+        }
+      }
+      splashSys.geo.attributes.position.needsUpdate = true;
+
+      // Grãos a cair da tremonha
+      for (let i = 0; i < grainSys.count; i++) {
+        const idx = i * 3;
+        grainSys.positions[idx + 1] -= (1.5 + flowNorm * 1.4) * dt;
+        if (grainSys.positions[idx + 1] < 3.55) {
+          grainSys.positions[idx]     = 1.75 + (Math.random() - 0.5) * 0.22;
+          grainSys.positions[idx + 1] = 4.65;
+          grainSys.positions[idx + 2] = 0.4 + (Math.random() - 0.5) * 0.22;
+        }
+      }
+      grainSys.geo.attributes.position.needsUpdate = true;
+
+      // Farinha a escorrer pela calha para a caixa
+      for (let i = 0; i < flourSys.count; i++) {
+        const idx = i * 3;
+        flourSys.positions[idx]     += 0.48 * dt * flowNorm;
+        flourSys.positions[idx + 1] -= (1.45 + flowNorm * 0.9) * dt;
+        flourSys.positions[idx + 2] += 0.22 * dt * flowNorm;
+
+        if (flourSys.positions[idx + 1] < 0.85) {
+          flourSys.positions[idx]     = 2.15 + Math.random() * 0.25;
+          flourSys.positions[idx + 1] = 2.15;
+          flourSys.positions[idx + 2] = 0.95 + Math.random() * 0.25;
+        }
+      }
+      flourSys.geo.attributes.position.needsUpdate = true;
+    }
+
+    function animate(now) {
+      requestAnimationFrame(animate);
+      const dt = Math.min((now - lastTime) / 1000, 0.05);
+      lastTime = now;
+
+      // Física hidráulica e mecânica
+      const qM3s = state.flowLs / 1000;
+      const pHydKw = (RHO * G * qM3s * state.headM) / 1000;
+      const pWheelKw = pHydKw * state.wheelEff;
+      const pUsefulKw = pWheelKw * GEAR_EFF;
+
+      const omegaWheel = 0.65 + (state.flowLs / 350) * 0.55; // rad/s
+      const torqueKnM = (pWheelKw / Math.max(omegaWheel, 0.1)); // kN·m (kW / (rad/s) = kN·m)
+      const millingRateKgH = Math.max(0, pUsefulKw * 15.0); // Estimativa proporcional à potência útil
+
+      if (!state.paused) {
+        state.simTime += dt;
+        state.wheelAngle -= omegaWheel * dt;
+        state.millstoneAngle += omegaWheel * state.gearRatio * dt;
+
+        // Acumulação acelerada visualmente para perceção imediata (1s real ≈ 10s de operação no contador)
+        state.flourAccumKg += (millingRateKgH / 3600) * dt * 12;
+
+        // Rotações sincronizadas
+        wheelGroup.rotation.z = state.wheelAngle;
+        gearHorizontal.rotation.y = state.wheelAngle;
+        gearVertical.rotation.y = state.millstoneAngle;
+        upperStone.rotation.y = state.millstoneAngle;
+        verticalShaft.rotation.y = state.millstoneAngle;
+
+        // Ondulação subtil da água
+        waterMat.opacity = 0.8 + Math.sin(state.simTime * 3.2) * 0.06;
+        const flowNorm = Math.min(1.8, state.flowLs / 350);
+        updateParticles(dt, flowNorm);
+
+        // Crescimento suave do monte de farinha na caixa
+        const moundScale = 1 + Math.min(2.6, state.flourAccumKg * 0.04);
+        flourMound.scale.set(Math.min(1.18, 1 + state.flourAccumKg * 0.003), moundScale, Math.min(1.18, 1 + state.flourAccumKg * 0.003));
+        flourMound.position.y = 0.72 + moundScale * 0.05;
+      }
+
+      // Transição suave de câmara
+      if (state.cameraTransition) {
+        const tr = state.cameraTransition;
+        tr.t = Math.min(1, tr.t + dt * 2.2);
+        const ease = 1 - Math.pow(1 - tr.t, 3);
+        camera.position.lerp(tr.pos, ease * 0.18);
+        controls.target.lerp(tr.target, ease * 0.18);
+        if (tr.t >= 1 && camera.position.distanceTo(tr.pos) < 0.05) {
+          state.cameraTransition = null;
+        }
+      }
+
+      // Atualizar HUD
+      metricPhyd.textContent = `${pHydKw.toFixed(2)} kW`;
+      metricPuseful.textContent = `${pUsefulKw.toFixed(2)} kW`;
+      metricTorque.textContent = `${torqueKnM.toFixed(2)} kN·m`;
+      metricRate.textContent = `${millingRateKgH.toFixed(1)} kg/h`;
+      metricFlour.textContent = `${state.flourAccumKg.toFixed(2)} kg`;
+
+      const wheelRpm = (omegaWheel * 60) / (Math.PI * 2);
+      const stoneRpm = wheelRpm * state.gearRatio;
+      rpmReadout.textContent = `Roda: ${wheelRpm.toFixed(1)} RPM · Mó: ${stoneRpm.toFixed(1)} RPM`;
+
+      controls.update();
+      renderer.render(scene, camera);
+    }
+
+    // Redimensionamento responsivo
+    window.addEventListener('resize', () => {
+      camera.aspect = container.clientWidth / container.clientHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(container.clientWidth, container.clientHeight);
+    });
+
+    requestAnimationFrame(animate);
+  </script>
+</body>
+</html>

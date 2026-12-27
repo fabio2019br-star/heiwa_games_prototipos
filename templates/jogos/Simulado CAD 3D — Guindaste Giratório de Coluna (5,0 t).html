@@ -1,0 +1,746 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Simulado CAD 3D — Guindaste Giratório de Coluna (5,0 t)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script>
+    // Carregador leve para OrbitControls compatível com Three.js r128
+    (function () {
+      function loadOrbitControls() {
+        const script = document.createElement('script');
+        script.src = 'https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js';
+        script.async = false;
+        document.head.appendChild(script);
+      }
+      if (typeof THREE !== 'undefined') {
+        loadOrbitControls();
+      }
+    })();
+  </script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      background-color: #0b1120;
+      color: #e2e8f0;
+    }
+    #canvas-wrap {
+      position: relative;
+      width: 100%;
+      height: 100%;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+    }
+    .dim-label {
+      position: absolute;
+      transform: translate(-50%, -50%);
+      pointer-events: none;
+      background: rgba(15, 23, 42, 0.86);
+      border: 1px solid rgba(56, 189, 248, 0.55);
+      color: #f8fafc;
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 7px;
+      border-radius: 6px;
+      white-space: nowrap;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+      backdrop-filter: blur(4px);
+    }
+    .dim-label.load-tag {
+      border-color: rgba(245, 158, 11, 0.85);
+      color: #fde68a;
+    }
+    /* Scrollbar discreta para o painel lateral */
+    .panel-scroll::-webkit-scrollbar { width: 6px; }
+    .panel-scroll::-webkit-scrollbar-track { background: transparent; }
+    .panel-scroll::-webkit-scrollbar-thumb { background: #334155; border-radius: 9999px; }
+  </style>
+</head>
+<body>
+  <div id="canvas-wrap" class="flex flex-col lg:flex-row w-full h-full">
+    <!-- Área 3D principal -->
+    <div class="relative flex-1 min-h-[54vh] lg:min-h-full overflow-hidden">
+      <div id="scene-container" class="w-full h-full"></div>
+      <div id="labels-layer" class="absolute inset-0 pointer-events-none overflow-hidden"></div>
+
+      <!-- Barra superior compacta sobre a cena -->
+      <div class="absolute top-3 left-3 right-3 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+        <div class="pointer-events-auto flex items-center gap-2 bg-slate-900/85 border border-slate-700/80 rounded-xl px-3 py-2 backdrop-blur-md shadow-lg">
+          <span class="w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse"></span>
+          <div>
+            <h1 class="text-xs sm:text-sm font-bold tracking-tight text-white leading-tight">
+              Guindaste Giratório de Coluna — 5,0 t
+            </h1>
+            <p class="text-[10px] sm:text-[11px] text-slate-400 leading-tight">
+              Arraste para orbitar · Roda para zoom · Clique direito para mover
+            </p>
+          </div>
+        </div>
+
+        <div class="pointer-events-auto flex items-center gap-1.5 bg-slate-900/85 border border-slate-700/80 rounded-xl p-1.5 backdrop-blur-md shadow-lg">
+          <button id="btn-reset-cam" type="button" class="px-2.5 py-1.5 text-xs font-medium rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600/60 transition">
+            Repor vista
+          </button>
+          <button id="btn-toggle-panel" type="button" class="lg:hidden px-2.5 py-1.5 text-xs font-medium rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-400/50 transition">
+            Painel
+          </button>
+        </div>
+      </div>
+
+      <!-- Legenda FEA ilustrativa -->
+      <div id="fea-legend" class="hidden absolute bottom-3 left-3 bg-slate-900/90 border border-slate-700/80 rounded-xl px-3 py-2 backdrop-blur-md shadow-lg text-[11px]">
+        <div class="font-semibold text-slate-200 mb-1">Mapa de Tensão (FEA ilustrativo)</div>
+        <div class="w-40 h-2.5 rounded-full mb-1" style="background: linear-gradient(90deg, #2563eb 0%, #06b6d4 28%, #22c55e 52%, #eab308 76%, #ef4444 100%);"></div>
+        <div class="flex justify-between text-[10px] text-slate-400 font-mono">
+          <span>Baixa</span>
+          <span>Média</span>
+          <span>Crítica</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Painel lateral de controlos e cálculos -->
+    <aside id="side-panel" class="panel-scroll w-full lg:w-[390px] xl:w-[420px] h-[46vh] lg:h-full overflow-y-auto bg-slate-900/95 border-t lg:border-t-0 lg:border-l border-slate-800 p-4 space-y-4">
+      <!-- KPIs em tempo real -->
+      <section class="grid grid-cols-3 gap-2">
+        <div class="bg-slate-950/80 border border-slate-800 rounded-xl p-2.5">
+          <div class="text-[10px] uppercase tracking-wider text-slate-400">Força Vert.</div>
+          <div id="kpi-force" class="text-sm sm:text-base font-bold text-sky-400 font-mono mt-0.5">49,05 kN</div>
+        </div>
+        <div class="bg-slate-950/80 border border-slate-800 rounded-xl p-2.5">
+          <div class="text-[10px] uppercase tracking-wider text-slate-400">Momento Base</div>
+          <div id="kpi-moment" class="text-sm sm:text-base font-bold text-amber-400 font-mono mt-0.5">147,15 kN·m</div>
+        </div>
+        <div class="bg-slate-950/80 border border-slate-800 rounded-xl p-2.5">
+          <div class="text-[10px] uppercase tracking-wider text-slate-400">FS (ilust.)</div>
+          <div id="kpi-fs" class="text-sm sm:text-base font-bold text-emerald-400 font-mono mt-0.5">2,40</div>
+        </div>
+      </section>
+
+      <!-- Controlos cinemáticos e de carga -->
+      <section class="bg-slate-950/60 border border-slate-800 rounded-xl p-3.5 space-y-3">
+        <h2 class="text-xs font-bold uppercase tracking-wider text-amber-400">Controlos Cinemáticos e Carga</h2>
+
+        <div>
+          <div class="flex justify-between text-xs mb-1">
+            <label for="ctrl-angle" class="text-slate-300 font-medium">Rotação da lança</label>
+            <span id="val-angle" class="font-mono text-sky-300">0°</span>
+          </div>
+          <input id="ctrl-angle" type="range" min="-180" max="180" step="1" value="0" class="w-full accent-amber-400 cursor-pointer" />
+        </div>
+
+        <div>
+          <div class="flex justify-between text-xs mb-1">
+            <label for="ctrl-reach" class="text-slate-300 font-medium">Alcance do trole (braço)</label>
+            <span id="val-reach" class="font-mono text-sky-300">3,00 m</span>
+          </div>
+          <input id="ctrl-reach" type="range" min="1.2" max="4.4" step="0.05" value="3.0" class="w-full accent-amber-400 cursor-pointer" />
+        </div>
+
+        <div>
+          <div class="flex justify-between text-xs mb-1">
+            <label for="ctrl-lift" class="text-slate-300 font-medium">Altura de elevação do gancho</label>
+            <span id="val-lift" class="font-mono text-sky-300">1,60 m</span>
+          </div>
+          <input id="ctrl-lift" type="range" min="0.4" max="2.9" step="0.05" value="1.6" class="w-full accent-amber-400 cursor-pointer" />
+        </div>
+
+        <div class="grid grid-cols-2 gap-2.5 pt-1">
+          <div>
+            <label for="ctrl-load" class="block text-[11px] text-slate-400 mb-1">Carga nominal (t)</label>
+            <input id="ctrl-load" type="number" min="0" max="20" step="0.5" value="5.0" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-mono text-white focus:outline-none focus:border-amber-400" />
+          </div>
+          <div>
+            <label for="ctrl-gravity" class="block text-[11px] text-slate-400 mb-1">Gravidade (m/s²)</label>
+            <input id="ctrl-gravity" type="number" min="1" max="25" step="0.01" value="9.81" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-mono text-white focus:outline-none focus:border-amber-400" />
+          </div>
+        </div>
+      </section>
+
+      <!-- Modos de visualização CAD / FEA -->
+      <section class="bg-slate-950/60 border border-slate-800 rounded-xl p-3.5 space-y-2.5">
+        <h2 class="text-xs font-bold uppercase tracking-wider text-sky-400">Visualização CAD &amp; FEA</h2>
+
+        <label class="flex items-center justify-between text-xs text-slate-200 cursor-pointer py-1">
+          <span>Cotas e anotações 3D (DimXpert)</span>
+          <input id="toggle-dims" type="checkbox" checked class="w-4 h-4 accent-sky-400 rounded" />
+        </label>
+
+        <label class="flex items-center justify-between text-xs text-slate-200 cursor-pointer py-1">
+          <span>Mapa de tensão simplificado (FEA)</span>
+          <input id="toggle-fea" type="checkbox" class="w-4 h-4 accent-amber-400 rounded" />
+        </label>
+
+        <div>
+          <div class="flex justify-between text-xs mb-1">
+            <label for="ctrl-explode" class="text-slate-300 font-medium">Vista explodida / camadas</label>
+            <span id="val-explode" class="font-mono text-sky-300">0%</span>
+          </div>
+          <input id="ctrl-explode" type="range" min="0" max="100" step="1" value="0" class="w-full accent-sky-400 cursor-pointer" />
+        </div>
+      </section>
+
+      <!-- Checklist SolidWorks -->
+      <section class="bg-slate-950/60 border border-slate-800 rounded-xl p-3.5 space-y-2">
+        <h2 class="text-xs font-bold uppercase tracking-wider text-emerald-400">Checklist Mates &amp; FEA (SolidWorks)</h2>
+        <ul class="text-xs text-slate-300 space-y-1.5 list-disc pl-4">
+          <li><strong>Unidades:</strong> <code>MMGS</code>, densidades de aço conferidas e <em>Mass Properties</em> validados.</li>
+          <li><strong>Mates:</strong> base fixa na origem; giro concêntrico; trole com <em>Largura</em> e <em>Distance Limit</em>.</li>
+          <li><strong>Contatos:</strong> <em>Bonded</em> apenas em soldas/uniões rígidas; malha refinada em furos e nervuras.</li>
+          <li><strong>Critérios:</strong> von Mises vs. escoamento (FS), flecha na ponta e reações nos chumbadores.</li>
+        </ul>
+        <p id="status-msg" class="text-[11px] text-amber-300/90 pt-1"></p>
+      </section>
+    </aside>
+  </div>
+
+  <script>
+    (function () {
+      // Estado central da aplicação
+      const state = {
+        angleDeg: 0,
+        reachM: 3.0,
+        liftM: 1.6,
+        loadT: 5.0,
+        gravity: 9.81,
+        showDims: true,
+        showFea: false,
+        explodePct: 0
+      };
+
+      // Escala: 1 unidade Three.js = 1 metro
+      const COLUMN_HEIGHT = 4.6;
+      const BOOM_Y = 4.15;
+      const BOOM_MIN_X = 0.55;
+      const BOOM_MAX_X = 4.75;
+
+      // Elementos DOM
+      const container = document.getElementById('scene-container');
+      const labelsLayer = document.getElementById('labels-layer');
+      const feaLegend = document.getElementById('fea-legend');
+      const sidePanel = document.getElementById('side-panel');
+      const statusMsg = document.getElementById('status-msg');
+
+      // Inicialização do renderer Three.js
+      const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.08;
+      container.appendChild(renderer.domElement);
+
+      const scene = new THREE.Scene();
+      scene.background = new THREE.Color('#0b1120');
+      scene.fog = new THREE.FogExp2('#0b1120', 0.022);
+
+      const camera = new THREE.PerspectiveCamera(44, 1, 0.1, 120);
+      const defaultCamPos = new THREE.Vector3(7.6, 5.8, 7.8);
+      const defaultTarget = new THREE.Vector3(1.5, 2.5, 0);
+      camera.position.copy(defaultCamPos);
+
+      let controls = null;
+      function initControlsWhenReady() {
+        if (typeof THREE.OrbitControls === 'function' && !controls) {
+          controls = new THREE.OrbitControls(camera, renderer.domElement);
+          controls.enableDamping = true;
+          controls.dampingFactor = 0.07;
+          controls.target.copy(defaultTarget);
+          controls.maxPolarAngle = Math.PI * 0.495;
+          controls.minDistance = 2.2;
+          controls.maxDistance = 26;
+          controls.update();
+        }
+      }
+
+      // Iluminação e ambiente técnico
+      const hemiLight = new THREE.HemisphereLight('#bae6fd', '#1e293b', 0.85);
+      scene.add(hemiLight);
+
+      const dirLight = new THREE.DirectionalLight('#ffffff', 1.6);
+      dirLight.position.set(8, 13, 9);
+      dirLight.castShadow = true;
+      dirLight.shadow.mapSize.set(2048, 2048);
+      dirLight.shadow.camera.near = 1;
+      dirLight.shadow.camera.far = 36;
+      const d = 9;
+      dirLight.shadow.camera.left = -d;
+      dirLight.shadow.camera.right = d;
+      dirLight.shadow.camera.top = d;
+      dirLight.shadow.camera.bottom = -d;
+      dirLight.shadow.bias = -0.0005;
+      scene.add(dirLight);
+
+      const rimLight = new THREE.DirectionalLight('#38bdf8', 0.55);
+      rimLight.position.set(-9, 6, -7);
+      scene.add(rimLight);
+
+      // Grelha de chão e eixos de referência
+      const gridHelper = new THREE.GridHelper(20, 20, '#334155', '#1e293b');
+      scene.add(gridHelper);
+
+      const groundGeo = new THREE.PlaneGeometry(24, 24);
+      const groundMat = new THREE.MeshStandardMaterial({
+        color: '#0f172a',
+        roughness: 0.9,
+        metalness: 0.05
+      });
+      const ground = new THREE.Mesh(groundGeo, groundMat);
+      ground.rotation.x = -Math.PI / 2;
+      ground.position.y = -0.01;
+      ground.receiveShadow = true;
+      scene.add(ground);
+
+      const axesHelper = new THREE.AxesHelper(1.5);
+      axesHelper.position.set(-3.8, 0.03, -3.8);
+      scene.add(axesHelper);
+
+      // Materiais CAD reutilizáveis
+      const steelDarkMat = new THREE.MeshStandardMaterial({ color: '#334155', metalness: 0.78, roughness: 0.34 });
+      const steelMidMat = new THREE.MeshStandardMaterial({ color: '#64748b', metalness: 0.82, roughness: 0.28 });
+      const boltMat = new THREE.MeshStandardMaterial({ color: '#cbd5e1', metalness: 0.9, roughness: 0.22 });
+      const cableMat = new THREE.MeshStandardMaterial({ color: '#1e293b', metalness: 0.65, roughness: 0.55 });
+      const yellowBoomMat = new THREE.MeshStandardMaterial({ color: '#eab308', metalness: 0.35, roughness: 0.36 });
+      const yellowAccentMat = new THREE.MeshStandardMaterial({ color: '#facc15', metalness: 0.4, roughness: 0.32 });
+
+      // Referências para mapa de tensão FEA ilustrativo e vista explodida
+      const feaMeshes = [];
+      const explodeTargets = [];
+
+      function registerFeaMesh(mesh, baseStress) {
+        mesh.userData.baseStress = baseStress;
+        mesh.userData.origMat = mesh.material;
+        mesh.userData.feaMat = new THREE.MeshStandardMaterial({
+          color: '#22c55e',
+          metalness: 0.25,
+          roughness: 0.45
+        });
+        feaMeshes.push(mesh);
+      }
+
+      function registerExplode(obj, offsetVec) {
+        obj.userData.basePos = obj.position.clone();
+        obj.userData.explodeOffset = offsetVec.clone();
+        explodeTargets.push(obj);
+      }
+
+      // 1. BASE E COLUNA
+      const baseGroup = new THREE.Group();
+      scene.add(baseGroup);
+
+      const basePlate = new THREE.Mesh(new THREE.CylinderGeometry(1.05, 1.12, 0.14, 32), steelDarkMat);
+      basePlate.position.y = 0.07;
+      basePlate.castShadow = true;
+      basePlate.receiveShadow = true;
+      baseGroup.add(basePlate);
+      registerFeaMesh(basePlate, 0.35);
+
+      const baseSubPlate = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.08, 1.7), steelDarkMat);
+      baseSubPlate.position.y = 0.04;
+      baseSubPlate.castShadow = true;
+      baseSubPlate.receiveShadow = true;
+      baseGroup.add(baseSubPlate);
+
+      // Chumbadores (8x)
+      for (let i = 0; i < 8; i++) {
+        const ang = (i / 8) * Math.PI * 2;
+        const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.26, 12), boltMat);
+        bolt.position.set(Math.cos(ang) * 0.92, 0.16, Math.sin(ang) * 0.92);
+        bolt.castShadow = true;
+        baseGroup.add(bolt);
+      }
+
+      // Nervuras / reforços radiais da base (6x)
+      for (let i = 0; i < 6; i++) {
+        const ang = (i / 6) * Math.PI * 2;
+        const rib = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.85, 0.42), steelDarkMat);
+        rib.position.set(Math.cos(ang) * 0.56, 0.48, Math.sin(ang) * 0.56);
+        rib.rotation.y = -ang;
+        rib.castShadow = true;
+        rib.receiveShadow = true;
+        baseGroup.add(rib);
+        registerFeaMesh(rib, 0.62);
+      }
+
+      // Coluna cilíndrica principal
+      const column = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.42, COLUMN_HEIGHT, 36), steelMidMat);
+      column.position.y = COLUMN_HEIGHT / 2;
+      column.castShadow = true;
+      column.receiveShadow = true;
+      baseGroup.add(column);
+      registerFeaMesh(column, 0.72);
+
+      // Anel de referência visual 1800 mm na coluna
+      const colBand = new THREE.Mesh(new THREE.CylinderGeometry(0.415, 0.415, 0.07, 36), yellowAccentMat);
+      colBand.position.y = 1.8;
+      baseGroup.add(colBand);
+
+      // 2. CONJUNTO GIRATÓRIO + LANÇA (VIGA PERFIL I)
+      const slewingPivot = new THREE.Group();
+      slewingPivot.position.set(0, BOOM_Y, 0);
+      scene.add(slewingPivot);
+
+      const slewingRing = new THREE.Mesh(new THREE.CylinderGeometry(0.58, 0.58, 0.24, 32), steelDarkMat);
+      slewingRing.position.y = -0.35;
+      slewingRing.castShadow = true;
+      slewingPivot.add(slewingRing);
+
+      const slewingCap = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.52, 0.36, 32), steelMidMat);
+      slewingCap.position.y = 0.28;
+      slewingCap.castShadow = true;
+      slewingPivot.add(slewingCap);
+      registerExplode(slewingCap, new THREE.Vector3(0, 0.85, 0));
+
+      const boomGroup = new THREE.Group();
+      slewingPivot.add(boomGroup);
+
+      // Viga perfil I (alma + mesas superior e inferior)
+      const boomLength = 4.6;
+      const boomCenterX = 2.45;
+      const web = new THREE.Mesh(new THREE.BoxGeometry(boomLength, 0.36, 0.055), yellowBoomMat);
+      web.position.set(boomCenterX, 0, 0);
+      web.castShadow = true;
+      web.receiveShadow = true;
+      boomGroup.add(web);
+      registerFeaMesh(web, 0.85);
+
+      const topFlange = new THREE.Mesh(new THREE.BoxGeometry(boomLength, 0.055, 0.28), yellowAccentMat);
+      topFlange.position.set(boomCenterX, 0.19, 0);
+      topFlange.castShadow = true;
+      topFlange.receiveShadow = true;
+      boomGroup.add(topFlange);
+      registerFeaMesh(topFlange, 0.92);
+
+      const bottomFlange = new THREE.Mesh(new THREE.BoxGeometry(boomLength, 0.055, 0.28), yellowAccentMat);
+      bottomFlange.position.set(boomCenterX, -0.19, 0);
+      bottomFlange.castShadow = true;
+      bottomFlange.receiveShadow = true;
+      boomGroup.add(bottomFlange);
+      registerFeaMesh(bottomFlange, 0.92);
+
+      // Reforços / trechos indicativos 850 mm e 660 mm na lança
+      const stiffener1 = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.34, 0.22), yellowBoomMat);
+      stiffener1.position.set(1.4, 0, 0);
+      boomGroup.add(stiffener1);
+
+      const stiffener2 = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.34, 0.22), yellowBoomMat);
+      stiffener2.position.set(2.25, 0, 0); // trecho ~850 mm
+      boomGroup.add(stiffener2);
+
+      const stiffener3 = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.34, 0.22), yellowBoomMat);
+      stiffener3.position.set(2.91, 0, 0); // trecho ~660 mm
+      boomGroup.add(stiffener3);
+
+      // Mão-francesa / escora de reforço na raiz da lança
+      const strut = new THREE.Mesh(new THREE.BoxGeometry(1.45, 0.12, 0.12), steelDarkMat);
+      strut.position.set(0.95, -0.62, 0);
+      strut.rotation.z = 0.68;
+      strut.castShadow = true;
+      boomGroup.add(strut);
+      registerFeaMesh(strut, 0.58);
+
+      // 3. TROLE MÓVEL, TAMBOR, CABOS, MOITÃO E GANCHO
+      const trolleyGroup = new THREE.Group();
+      trolleyGroup.position.set(state.reachM, -0.24, 0);
+      slewingPivot.add(trolleyGroup);
+
+      const trolleyBody = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.26, 0.44), steelDarkMat);
+      trolleyBody.castShadow = true;
+      trolleyGroup.add(trolleyBody);
+
+      const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.46, 20), steelMidMat);
+      drum.rotation.x = Math.PI / 2;
+      drum.position.set(0, -0.14, 0);
+      drum.castShadow = true;
+      trolleyGroup.add(drum);
+
+      // Rodas do trole
+      for (const sx of [-0.22, 0.22]) {
+        for (const sz of [-0.15, 0.15]) {
+          const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, 0.05, 16), boltMat);
+          wheel.rotation.x = Math.PI / 2;
+          wheel.position.set(sx, 0.06, sz);
+          trolleyGroup.add(wheel);
+        }
+      }
+
+      // Cabos verticais dinâmicos (4 linhas)
+      const cableMeshes = [];
+      const cableOffsets = [
+        [-0.08, -0.06],
+        [0.08, -0.06],
+        [-0.08, 0.06],
+        [0.08, 0.06]
+      ];
+      for (const [ox, oz] of cableOffsets) {
+        const c = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 1, 8), cableMat);
+        c.position.set(ox, -0.5, oz);
+        c.castShadow = true;
+        trolleyGroup.add(c);
+        cableMeshes.push(c);
+      }
+
+      // Moitão e gancho
+      const hookAssembly = new THREE.Group();
+      hookAssembly.position.set(0, -state.liftM, 0);
+      trolleyGroup.add(hookAssembly);
+      registerExplode(hookAssembly, new THREE.Vector3(0, -0.45, 0));
+
+      const blockHousing = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.34, 0.22), steelDarkMat);
+      blockHousing.castShadow = true;
+      hookAssembly.add(blockHousing);
+
+      const sheave = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 0.08, 20), steelMidMat);
+      sheave.rotation.x = Math.PI / 2;
+      sheave.castShadow = true;
+      hookAssembly.add(sheave);
+
+      const hookShank = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.055, 0.22, 14), boltMat);
+      hookShank.position.y = -0.24;
+      hookAssembly.add(hookShank);
+
+      const hookCurve = new THREE.Mesh(new THREE.TorusGeometry(0.14, 0.045, 12, 20, Math.PI * 1.35), boltMat);
+      hookCurve.position.set(0.08, -0.42, 0);
+      hookCurve.rotation.z = Math.PI * 0.85;
+      hookCurve.castShadow = true;
+      hookAssembly.add(hookCurve);
+
+      // Bloco de carga ilustrativo suspenso
+      const loadBlock = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.36, 24), new THREE.MeshStandardMaterial({
+        color: '#d97706',
+        metalness: 0.45,
+        roughness: 0.45
+      }));
+      loadBlock.position.y = -0.92;
+      loadBlock.castShadow = true;
+      hookAssembly.add(loadBlock);
+
+      // Anotações 3D (DimXpert-style) via projeção HTML
+      const labelDefs = [
+        { id: 'col', text: '1800 mm', cls: 'dim-label', getWorldPos: () => new THREE.Vector3(0, 1.8, 0.55) },
+        { id: 's850', text: '850 mm', cls: 'dim-label', getWorldPos: () => {
+          const v = new THREE.Vector3(1.825, 0.34, 0);
+          return v.applyMatrix4(boomGroup.matrixWorld);
+        }},
+        { id: 's660', text: '660 mm', cls: 'dim-label', getWorldPos: () => {
+          const v = new THREE.Vector3(2.58, -0.34, 0);
+          return v.applyMatrix4(boomGroup.matrixWorld);
+        }},
+        { id: 'load', text: 'LOAD: 5.0 TONNE', cls: 'dim-label load-tag', getWorldPos: () => {
+          const v = new THREE.Vector3(0, -1.22, 0);
+          return v.applyMatrix4(hookAssembly.matrixWorld);
+        }}
+      ];
+
+      const labelEls = {};
+      for (const def of labelDefs) {
+        const el = document.createElement('div');
+        el.className = def.cls;
+        el.textContent = def.text;
+        labelsLayer.appendChild(el);
+        labelEls[def.id] = el;
+      }
+
+      // Coloração FEA ilustrativa baseada no momento relativo
+      const tempColor = new THREE.Color();
+      function updateFeaColors(ratio) {
+        for (const mesh of feaMeshes) {
+          if (!state.showFea) {
+            mesh.material = mesh.userData.origMat;
+          } else {
+            mesh.material = mesh.userData.feaMat;
+            const s = Math.min(1, Math.max(0, mesh.userData.baseStress * ratio));
+            if (s < 0.25) tempColor.setRGB(0.15, 0.45 + s * 1.4, 0.95);
+            else if (s < 0.55) tempColor.setRGB(0.1, 0.85, 0.45);
+            else if (s < 0.8) tempColor.setRGB(0.95, 0.78, 0.1);
+            else tempColor.setRGB(0.95, 0.22, 0.2);
+            mesh.material.color.copy(tempColor);
+          }
+        }
+      }
+
+      // Atualização de cálculos, cinemática e vista explodida
+      function syncSimulation() {
+        slewingPivot.rotation.y = THREE.MathUtils.degToRad(state.angleDeg);
+
+        const clampedReach = THREE.MathUtils.clamp(state.reachM, 1.2, 4.4);
+        trolleyGroup.position.x = clampedReach;
+
+        const lift = THREE.MathUtils.clamp(state.liftM, 0.4, 2.9);
+        hookAssembly.position.y = -lift;
+
+        // Ajustar comprimento dos cabos entre o tambor e o moitão
+        const cableLen = Math.max(0.2, lift - 0.16);
+        for (const c of cableMeshes) {
+          c.scale.y = cableLen;
+          c.position.y = -0.14 - cableLen / 2;
+        }
+
+        // Vista explodida
+        const ex = state.explodePct / 100;
+        for (const obj of explodeTargets) {
+          obj.position.copy(obj.userData.basePos).addScaledVector(obj.userData.explodeOffset, ex);
+        }
+
+        // Escala visual da carga no gancho
+        const loadScale = THREE.MathUtils.clamp(0.45 + (state.loadT / 5.0) * 0.65, 0.2, 1.8);
+        loadBlock.scale.set(loadScale, THREE.MathUtils.clamp(0.5 + (state.loadT / 5.0) * 0.5, 0.25, 1.5), loadScale);
+
+        // Cálculos de engenharia
+        const forceKn = state.loadT * state.gravity;
+        const momentKnm = forceKn * clampedReach;
+        const refMoment = 5.0 * 9.81 * 3.0; // 147,15 kN·m
+        const stressRatio = refMoment > 0 ? momentKnm / refMoment : 0;
+        const fs = stressRatio > 0.01 ? Math.min(9.99, 2.4 / stressRatio) : 9.99;
+
+        document.getElementById('kpi-force').textContent = `${forceKn.toFixed(2)} kN`;
+        document.getElementById('kpi-moment').textContent = `${momentKnm.toFixed(2)} kN·m`;
+        const fsEl = document.getElementById('kpi-fs');
+        fsEl.textContent = fs.toFixed(2);
+        fsEl.className = 'text-sm sm:text-base font-bold font-mono mt-0.5 ' +
+          (fs >= 1.8 ? 'text-emerald-400' : fs >= 1.2 ? 'text-amber-400' : 'text-rose-400');
+
+        labelEls.load.textContent = `LOAD: ${state.loadT.toFixed(1)} TONNE`;
+        feaLegend.classList.toggle('hidden', !state.showFea);
+        updateFeaColors(stressRatio);
+
+        if (fs < 1.2) {
+          statusMsg.textContent = 'Atenção: momento fletor elevado para o perfil ilustrativo (FS < 1,20).';
+        } else {
+          statusMsg.textContent = 'Configuração dentro da faixa ilustrativa de referência.';
+        }
+      }
+
+      // Ligação dos controlos da interface
+      const ctrlAngle = document.getElementById('ctrl-angle');
+      const ctrlReach = document.getElementById('ctrl-reach');
+      const ctrlLift = document.getElementById('ctrl-lift');
+      const ctrlLoad = document.getElementById('ctrl-load');
+      const ctrlGravity = document.getElementById('ctrl-gravity');
+      const ctrlExplode = document.getElementById('ctrl-explode');
+      const toggleDims = document.getElementById('toggle-dims');
+      const toggleFea = document.getElementById('toggle-fea');
+
+      ctrlAngle.addEventListener('input', () => {
+        state.angleDeg = parseFloat(ctrlAngle.value) || 0;
+        document.getElementById('val-angle').textContent = `${state.angleDeg.toFixed(0)}°`;
+        syncSimulation();
+      });
+
+      ctrlReach.addEventListener('input', () => {
+        state.reachM = parseFloat(ctrlReach.value) || 3.0;
+        document.getElementById('val-reach').textContent = `${state.reachM.toFixed(2).replace('.', ',')} m`;
+        syncSimulation();
+      });
+
+      ctrlLift.addEventListener('input', () => {
+        state.liftM = parseFloat(ctrlLift.value) || 1.6;
+        document.getElementById('val-lift').textContent = `${state.liftM.toFixed(2).replace('.', ',')} m`;
+        syncSimulation();
+      });
+
+      ctrlLoad.addEventListener('input', () => {
+        state.loadT = Math.max(0, parseFloat(ctrlLoad.value) || 0);
+        syncSimulation();
+      });
+
+      ctrlGravity.addEventListener('input', () => {
+        state.gravity = Math.max(0.1, parseFloat(ctrlGravity.value) || 9.81);
+        syncSimulation();
+      });
+
+      ctrlExplode.addEventListener('input', () => {
+        state.explodePct = parseFloat(ctrlExplode.value) || 0;
+        document.getElementById('val-explode').textContent = `${state.explodePct.toFixed(0)}%`;
+        syncSimulation();
+      });
+
+      toggleDims.addEventListener('change', () => {
+        state.showDims = toggleDims.checked;
+        labelsLayer.style.display = state.showDims ? 'block' : 'none';
+      });
+
+      toggleFea.addEventListener('change', () => {
+        state.showFea = toggleFea.checked;
+        syncSimulation();
+      });
+
+      document.getElementById('btn-reset-cam').addEventListener('click', () => {
+        camera.position.copy(defaultCamPos);
+        if (controls) {
+          controls.target.copy(defaultTarget);
+          controls.update();
+        } else {
+          camera.lookAt(defaultTarget);
+        }
+      });
+
+      document.getElementById('btn-toggle-panel').addEventListener('click', () => {
+        sidePanel.classList.toggle('hidden');
+        resizeRenderer();
+      });
+
+      function resizeRenderer() {
+        const rect = container.getBoundingClientRect();
+        const w = Math.max(1, rect.width);
+        const h = Math.max(1, rect.height);
+        camera.aspect = w / h;
+        camera.updateProjectionMatrix();
+        renderer.setSize(w, h, false);
+      }
+
+      window.addEventListener('resize', resizeRenderer);
+      resizeRenderer();
+      syncSimulation();
+
+      // Projeção das cotas 3D para o overlay HTML
+      const projVec = new THREE.Vector3();
+      function updateLabels() {
+        if (!state.showDims) return;
+        const rect = container.getBoundingClientRect();
+        for (const def of labelDefs) {
+          const el = labelEls[def.id];
+          projVec.copy(def.getWorldPos()).project(camera);
+          const visible = projVec.z >= -1 && projVec.z <= 1;
+          if (!visible) {
+            el.style.display = 'none';
+            continue;
+          }
+          const x = (projVec.x * 0.5 + 0.5) * rect.width;
+          const y = (-projVec.y * 0.5 + 0.5) * rect.height;
+          el.style.display = 'block';
+          el.style.left = `${x}px`;
+          el.style.top = `${y}px`;
+        }
+      }
+
+      // Loop principal de animação
+      function animate() {
+        requestAnimationFrame(animate);
+        initControlsWhenReady();
+        if (controls) controls.update();
+        scene.updateMatrixWorld(true);
+        updateLabels();
+        renderer.render(scene, camera);
+      }
+
+      window.addEventListener('load', () => {
+        resizeRenderer();
+        animate();
+      });
+    })();
+  </script>
+</body>
+</html>

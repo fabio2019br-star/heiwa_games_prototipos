@@ -1,0 +1,434 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Simulador 3D de Turbina Eólica</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%; height: 100%; overflow: hidden;
+      background: #060d1b; color: #e2e8f0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    }
+    #canvas3d { display: block; width: 100vw; height: 100vh; touch-action: none; }
+    .hud-top {
+      position: fixed; top: 10px; left: 10px; right: 10px;
+      display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between;
+      pointer-events: none; z-index: 10;
+    }
+    .telemetry {
+      display: flex; flex-wrap: wrap; gap: 10px;
+      background: rgba(8, 15, 30, 0.82); border: 1px solid rgba(56, 189, 248, 0.35);
+      backdrop-filter: blur(8px); padding: 8px 12px; border-radius: 10px;
+    }
+    .metric { min-width: 76px; }
+    .metric .label { font-size: 10px; text-transform: uppercase; letter-spacing: 0.05em; color: #94a3b8; }
+    .metric .value { font-size: 15px; font-weight: 700; color: #38bdf8; font-variant-numeric: tabular-nums; }
+    .metric.warn .value { color: #facc15; }
+    .metric.danger .value { color: #f87171; }
+    .badge {
+      align-self: flex-start; padding: 6px 12px; border-radius: 999px;
+      font-size: 12px; font-weight: 700;
+      background: rgba(16, 185, 129, 0.2); border: 1px solid rgba(16, 185, 129, 0.65); color: #6ee7b7;
+    }
+    .badge.warn { background: rgba(234, 179, 8, 0.22); border-color: rgba(234, 179, 8, 0.8); color: #fde047; }
+    .badge.danger { background: rgba(239, 68, 68, 0.25); border-color: rgba(239, 68, 68, 0.85); color: #fca5a5; }
+    .controls {
+      position: fixed; bottom: 10px; left: 10px; right: 10px;
+      background: rgba(15, 23, 42, 0.9); border: 1px solid rgba(71, 85, 105, 0.75);
+      backdrop-filter: blur(8px); border-radius: 12px; padding: 10px 14px;
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+      gap: 12px; align-items: center; z-index: 10;
+    }
+    .ctrl { display: flex; flex-direction: column; gap: 4px; }
+    .ctrl-head { display: flex; justify-content: space-between; font-size: 12px; color: #cbd5e1; }
+    .ctrl-head span:last-child { font-weight: 700; color: #38bdf8; font-variant-numeric: tabular-nums; }
+    input[type="range"] { width: 100%; accent-color: #38bdf8; cursor: pointer; }
+    .btns { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap; }
+    button {
+      padding: 7px 10px; border-radius: 8px; border: 1px solid #334155;
+      background: #1e293b; color: #e2e8f0; font-size: 12px; font-weight: 600; cursor: pointer;
+    }
+    button.active { background: #0284c7; border-color: #38bdf8; color: #fff; }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.169.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.169.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <canvas id="canvas3d"></canvas>
+
+  <div class="hud-top">
+    <div class="telemetry">
+      <div class="metric" id="mPower"><div class="label">Potência</div><div class="value" id="vPower">0.0 MW</div></div>
+      <div class="metric"><div class="label">Vento</div><div class="value" id="vWind">9.5 m/s</div></div>
+      <div class="metric"><div class="label">Rotor</div><div class="value" id="vRpm">0.0 RPM</div></div>
+      <div class="metric"><div class="label">Gerador</div><div class="value" id="vGenRpm">0 RPM</div></div>
+      <div class="metric"><div class="label">Eficiência</div><div class="value" id="vEff">0%</div></div>
+    </div>
+    <div class="badge" id="statusBadge">EM GERAÇÃO</div>
+  </div>
+
+  <div class="controls">
+    <div class="ctrl">
+      <div class="ctrl-head"><span>Velocidade do Vento</span><span id="lWind">9.5 m/s</span></div>
+      <input id="wind" type="range" min="0" max="28" step="0.5" value="9.5" />
+    </div>
+    <div class="ctrl">
+      <div class="ctrl-head"><span>Passo das Pás (Pitch)</span><span id="lPitch">4°</span></div>
+      <input id="pitch" type="range" min="-5" max="35" step="1" value="4" />
+    </div>
+    <div class="ctrl">
+      <div class="ctrl-head"><span>Carga da Rede</span><span id="lLoad">60%</span></div>
+      <input id="load" type="range" min="10" max="120" step="5" value="60" />
+    </div>
+    <div class="btns">
+      <button id="camBtn" class="active">Vista Geral</button>
+      <button id="brakeBtn">Travão</button>
+    </div>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+    const canvas = document.getElementById('canvas3d');
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0a172b);
+    scene.fog = new THREE.FogExp2(0x0a172b, 0.008);
+
+    const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 300);
+    camera.position.set(22, 16, 36);
+
+    const controls = new OrbitControls(camera, canvas);
+    controls.enableDamping = true;
+    controls.target.set(0, 10, 0);
+
+    scene.add(new THREE.AmbientLight(0x93c5fd, 0.9));
+    const dirLight = new THREE.DirectionalLight(0xffffff, 2.0);
+    dirLight.position.set(24, 38, 22);
+    scene.add(dirLight);
+    const genLight = new THREE.PointLight(0x38bdf8, 0, 20);
+    genLight.position.set(2.2, 18.2, 0);
+    scene.add(genLight);
+
+    // Solo e corte geológico da fundação
+    const ground = new THREE.Mesh(
+      new THREE.BoxGeometry(86, 1.5, 56),
+      new THREE.MeshStandardMaterial({ color: 0x294b2d, roughness: 0.92 })
+    );
+    ground.position.set(2, -0.75, 0);
+    scene.add(ground);
+
+    const soil = new THREE.Mesh(
+      new THREE.BoxGeometry(28, 6, 22),
+      new THREE.MeshStandardMaterial({ color: 0x4b382a, roughness: 0.95 })
+    );
+    soil.position.set(0, -3.7, 0);
+    scene.add(soil);
+
+    // Fundação em estacas
+    const pileMat = new THREE.MeshStandardMaterial({ color: 0x64748b, metalness: 0.3, roughness: 0.8 });
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      const pile = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 5.5, 12), pileMat);
+      pile.position.set(Math.cos(a) * 2.5, -3.2, Math.sin(a) * 2.5);
+      scene.add(pile);
+    }
+
+    // Torre tubular
+    const tower = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.95, 1.55, 18.2, 24),
+      new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.45 })
+    );
+    tower.position.set(0, 9.1, 0);
+    scene.add(tower);
+
+    // Nacele (corte lateral para mostrar multiplicadora e gerador)
+    const nacelleGroup = new THREE.Group();
+    nacelleGroup.position.set(0, 18.2, 0);
+    scene.add(nacelleGroup);
+
+    const shellMat = new THREE.MeshStandardMaterial({
+      color: 0xf1f5f9, roughness: 0.4, side: THREE.DoubleSide, transparent: true, opacity: 0.35
+    });
+    const shell = new THREE.Mesh(new THREE.BoxGeometry(6.8, 3.2, 3.2), shellMat);
+    shell.position.set(0.8, 0, 0);
+    nacelleGroup.add(shell);
+
+    // Veio principal
+    const mainShaft = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.28, 0.28, 3.2, 16),
+      new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 0.85, roughness: 0.2 })
+    );
+    mainShaft.rotation.z = Math.PI / 2;
+    mainShaft.position.set(-1.3, 0, 0);
+    nacelleGroup.add(mainShaft);
+
+    // Multiplicadora (engrenagens)
+    const gearMat = new THREE.MeshStandardMaterial({ color: 0x3b82f6, metalness: 0.7, roughness: 0.3 });
+    const gear1 = new THREE.Mesh(new THREE.CylinderGeometry(1.05, 1.05, 0.9, 18), gearMat);
+    gear1.rotation.z = Math.PI / 2;
+    gear1.position.set(0.2, 0, 0);
+    nacelleGroup.add(gear1);
+
+    const gear2 = new THREE.Mesh(new THREE.CylinderGeometry(0.58, 0.58, 0.9, 14), gearMat);
+    gear2.rotation.z = Math.PI / 2;
+    gear2.position.set(1.2, 0.35, 0);
+    nacelleGroup.add(gear2);
+
+    // Gerador com bobinas de cobre
+    const genMat = new THREE.MeshStandardMaterial({
+      color: 0xb45309, emissive: 0x0284c7, emissiveIntensity: 0.25, metalness: 0.75, roughness: 0.25
+    });
+    const generator = new THREE.Mesh(new THREE.CylinderGeometry(1.05, 1.05, 2.0, 20), genMat);
+    generator.rotation.z = Math.PI / 2;
+    generator.position.set(2.7, 0, 0);
+    nacelleGroup.add(generator);
+
+    // Rotor e 3 pás com pitch controlável
+    const rotorGroup = new THREE.Group();
+    rotorGroup.position.set(-3.1, 18.2, 0);
+    scene.add(rotorGroup);
+
+    const hub = new THREE.Mesh(
+      new THREE.ConeGeometry(1.15, 2.2, 20),
+      new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.4 })
+    );
+    hub.rotation.z = Math.PI / 2;
+    hub.position.x = -0.8;
+    rotorGroup.add(hub);
+
+    const bladePivots = [];
+    for (let i = 0; i < 3; i++) {
+      const arm = new THREE.Group();
+      arm.rotation.x = (i / 3) * Math.PI * 2;
+      const pitchPivot = new THREE.Group();
+      const blade = new THREE.Mesh(
+        new THREE.BoxGeometry(0.35, 11.5, 1.45),
+        new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.35 })
+      );
+      blade.position.y = 5.8;
+      pitchPivot.add(blade);
+      arm.add(pitchPivot);
+      rotorGroup.add(arm);
+      bladePivots.push(pitchPivot);
+    }
+
+    // Subestação / Transformador e torre de rede
+    const txBox = new THREE.Mesh(
+      new THREE.BoxGeometry(3.4, 2.6, 3.0),
+      new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.5, roughness: 0.45 })
+    );
+    txBox.position.set(11.5, 1.3, 5.5);
+    scene.add(txBox);
+
+    const pylon = new THREE.Mesh(
+      new THREE.ConeGeometry(2.2, 13.5, 4),
+      new THREE.MeshStandardMaterial({ color: 0x94a3b8, wireframe: true })
+    );
+    pylon.position.set(22.5, 6.75, 5.5);
+    scene.add(pylon);
+
+    // Percurso de energia (nacele -> torre -> fundação -> transformador -> rede)
+    const powerCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(2.8, 18.2, 0),
+      new THREE.Vector3(0.4, 16.5, 0),
+      new THREE.Vector3(0.4, 2.0, 0),
+      new THREE.Vector3(0.4, -3.5, 2.0),
+      new THREE.Vector3(11.5, -3.5, 5.5),
+      new THREE.Vector3(11.5, 2.8, 5.5),
+      new THREE.Vector3(22.5, 11.8, 5.5)
+    ]);
+    const cableMesh = new THREE.Mesh(
+      new THREE.TubeGeometry(powerCurve, 80, 0.14, 8, false),
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.55 })
+    );
+    scene.add(cableMesh);
+
+    const pulseGeo = new THREE.SphereGeometry(0.28, 8, 8);
+    const pulseMat = new THREE.MeshBasicMaterial({ color: 0x7dd3fc });
+    const pulses = Array.from({ length: 24 }, (_, i) => {
+      const m = new THREE.Mesh(pulseGeo, pulseMat);
+      scene.add(m);
+      return { mesh: m, t: i / 24 };
+    });
+
+    // Turbinas secundárias no horizonte
+    const bgMat = new THREE.MeshBasicMaterial({ color: 0x64748b });
+    const bgRotors = [];
+    [[-24, -18], [-12, -26], [18, -22]].forEach(([x, z]) => {
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.5, 18, 8), bgMat);
+      pole.position.set(x, 9, z);
+      scene.add(pole);
+      const rg = new THREE.Group();
+      rg.position.set(x, 18, z);
+      for (let i = 0; i < 3; i++) {
+        const b = new THREE.Mesh(new THREE.BoxGeometry(0.2, 8.5, 0.8), bgMat);
+        b.rotation.x = (i / 3) * Math.PI * 2;
+        b.position.y = Math.cos(b.rotation.x) * 4.2;
+        rg.add(b);
+      }
+      scene.add(rg);
+      bgRotors.push(rg);
+    });
+
+    // Linhas de vento
+    const windLines = Array.from({ length: 18 }, (_, i) => {
+      const m = new THREE.Mesh(
+        new THREE.BoxGeometry(4.2, 0.07, 0.07),
+        new THREE.MeshBasicMaterial({ color: 0xbae6fd, transparent: true, opacity: 0.35 })
+      );
+      scene.add(m);
+      return {
+        mesh: m,
+        x: -24 + Math.random() * 34,
+        y: 9 + (i % 6) * 3.4,
+        z: -7 + (i % 5) * 3.5,
+        speed: 0.8 + Math.random() * 0.5
+      };
+    });
+
+    // Estado e UI
+    const ui = {
+      wind: document.getElementById('wind'),
+      pitch: document.getElementById('pitch'),
+      load: document.getElementById('load'),
+      lWind: document.getElementById('lWind'),
+      lPitch: document.getElementById('lPitch'),
+      lLoad: document.getElementById('lLoad'),
+      vPower: document.getElementById('vPower'),
+      vWind: document.getElementById('vWind'),
+      vRpm: document.getElementById('vRpm'),
+      vGenRpm: document.getElementById('vGenRpm'),
+      vEff: document.getElementById('vEff'),
+      mPower: document.getElementById('mPower'),
+      badge: document.getElementById('statusBadge'),
+      camBtn: document.getElementById('camBtn'),
+      brakeBtn: document.getElementById('brakeBtn')
+    };
+
+    const state = {
+      wind: 9.5, pitchDeg: 4, loadPct: 60,
+      brake: false, rpm: 0, powerMW: 0, eff: 0, camMode: 0
+    };
+
+    ui.wind.addEventListener('input', () => { state.wind = +ui.wind.value; ui.lWind.textContent = `${state.wind.toFixed(1)} m/s`; });
+    ui.pitch.addEventListener('input', () => { state.pitchDeg = +ui.pitch.value; ui.lPitch.textContent = `${state.pitchDeg}°`; });
+    ui.load.addEventListener('input', () => { state.loadPct = +ui.load.value; ui.lLoad.textContent = `${state.loadPct}%`; });
+    ui.brakeBtn.addEventListener('click', () => {
+      state.brake = !state.brake;
+      ui.brakeBtn.classList.toggle('active', state.brake);
+    });
+    ui.camBtn.addEventListener('click', () => {
+      state.camMode = (state.camMode + 1) % 3;
+      const views = [
+        { pos: [22, 16, 36], tgt: [0, 10, 0], label: 'Vista Geral' },
+        { pos: [7, 21.5, 11], tgt: [0.5, 18.2, 0], label: 'Nacele' },
+        { pos: [18, 8, 22], tgt: [13, 2, 5], label: 'Subestação' }
+      ];
+      const v = views[state.camMode];
+      camera.position.set(...v.pos);
+      controls.target.set(...v.tgt);
+      ui.camBtn.textContent = v.label;
+    });
+
+    const tmpPos = new THREE.Vector3();
+    let last = performance.now();
+
+    function animate(now) {
+      requestAnimationFrame(animate);
+      const dt = Math.min(0.05, (now - last) / 1000);
+      last = now;
+
+      // Física simplificada de turbina eólica (Betz / curva de potência)
+      const cutIn = state.wind >= 3.0 && state.wind <= 25.0 && !state.brake;
+      const pitchOpt = Math.max(0, 1 - Math.abs(state.pitchDeg - 4) / 28);
+      const targetRpm = cutIn ? Math.min(18.5, (state.wind - 2.5) * 0.92 * (0.35 + 0.65 * pitchOpt)) : 0;
+      state.rpm += (targetRpm - state.rpm) * Math.min(1, dt * 2.2);
+
+      const gearRatio = 92;
+      const genRpm = state.rpm * gearRatio;
+      const rawMW = cutIn ? Math.min(5.2, Math.pow(state.wind / 12, 3) * 3.6 * pitchOpt) : 0;
+      const gridCapMW = (state.loadPct / 100) * 4.5;
+      const targetMW = Math.min(rawMW, gridCapMW * 1.15);
+      state.powerMW += (targetMW - state.powerMW) * Math.min(1, dt * 2.5);
+      state.eff = state.wind > 0.5 && cutIn ? Math.min(52, (state.powerMW / Math.max(0.05, Math.pow(state.wind / 12, 3) * 6.5)) * 100) : 0;
+
+      // Rotação e pitch
+      const rotDelta = (state.rpm / 60) * Math.PI * 2 * dt;
+      rotorGroup.rotation.x += rotDelta;
+      gear1.rotation.x += rotDelta * 3;
+      gear2.rotation.x -= rotDelta * 9;
+      generator.rotation.x += rotDelta * 18;
+      bgRotors.forEach((rg, i) => { rg.rotation.x += rotDelta * (0.85 + i * 0.1); });
+
+      const pitchRad = THREE.MathUtils.degToRad(state.pitchDeg);
+      bladePivots.forEach((p) => { p.rotation.y = pitchRad; });
+
+      // Fluxo de vento e pulsos elétricos
+      const windSpeed = 8 + state.wind * 1.6;
+      windLines.forEach((w) => {
+        w.x += dt * windSpeed * w.speed;
+        if (w.x > 24) w.x = -28;
+        w.mesh.position.set(w.x, w.y, w.z);
+        w.mesh.visible = state.wind > 0.5;
+      });
+
+      const glow = Math.min(1, state.powerMW / 3.5);
+      genMat.emissiveIntensity = 0.15 + glow * 1.5;
+      genLight.intensity = glow * 6;
+      const overWind = state.wind > 25;
+      cableMesh.material.color.setHex(overWind ? 0xf87171 : 0x38bdf8);
+      pulseMat.color.setHex(overWind ? 0xfca5a5 : 0x7dd3fc);
+
+      const eSpeed = 0.15 + glow * 0.9;
+      pulses.forEach((p) => {
+        p.t = (p.t + dt * eSpeed) % 1;
+        powerCurve.getPointAt(p.t, tmpPos);
+        p.mesh.position.copy(tmpPos);
+        p.mesh.visible = state.powerMW > 0.08;
+      });
+
+      // HUD
+      ui.vPower.textContent = `${state.powerMW.toFixed(2)} MW`;
+      ui.vWind.textContent = `${state.wind.toFixed(1)} m/s`;
+      ui.vRpm.textContent = `${state.rpm.toFixed(1)} RPM`;
+      ui.vGenRpm.textContent = `${Math.round(genRpm)} RPM`;
+      ui.vEff.textContent = `${Math.round(state.eff)}%`;
+
+      ui.mPower.className = 'metric' + (overWind ? ' danger' : '');
+      if (state.brake) {
+        ui.badge.className = 'badge warn'; ui.badge.textContent = 'TRAVÃO ATIVO';
+      } else if (overWind) {
+        ui.badge.className = 'badge danger'; ui.badge.textContent = 'ALERTA: VENTO EXTREMO';
+      } else if (state.wind < 3.0) {
+        ui.badge.className = 'badge warn'; ui.badge.textContent = 'ABAIXO DO CUT-IN (3 m/s)';
+      } else {
+        ui.badge.className = 'badge'; ui.badge.textContent = 'EM GERAÇÃO';
+      }
+
+      controls.update();
+      renderer.render(scene, camera);
+    }
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    requestAnimationFrame(animate);
+  </script>
+</body>
+</html>

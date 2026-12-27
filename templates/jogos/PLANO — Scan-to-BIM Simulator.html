@@ -1,0 +1,1059 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PLANO — SCAN TO BIM | S-T-02 INDUSTRIAL FACILITY</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    /* Core dark industrial telemetry palette & typography */
+    :root {
+      --bg: #050608;
+      --panel: #0b0d11;
+      --fg: #f3f5f8;
+      --muted: #8b93a0;
+      --dim: #49505c;
+      --line: rgba(255, 255, 255, 0.14);
+      --accent: #e5b869;
+      --accent-soft: rgba(229, 184, 105, 0.22);
+      --cyan: #8fd3e8;
+    }
+
+    * {
+      box-sizing: border-box;
+      user-select: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--fg);
+      font-family: "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
+    }
+
+    .mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Full-bleed responsive canvas */
+    #simCanvas {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      display: block;
+      cursor: grab;
+    }
+    #simCanvas:active {
+      cursor: grabbing;
+    }
+
+    /* Subtle corner registration crosshairs */
+    .crosshair {
+      position: fixed;
+      width: 14px;
+      height: 14px;
+      pointer-events: none;
+      z-index: 30;
+      opacity: 0.45;
+    }
+    .crosshair::before, .crosshair::after {
+      content: "";
+      position: absolute;
+      background: #fff;
+    }
+    .crosshair.tl { top: 10px; left: 10px; }
+    .crosshair.tr { top: 10px; right: 10px; }
+    .crosshair.bl { bottom: 10px; left: 10px; }
+    .crosshair.br { bottom: 10px; right: 10px; }
+    .crosshair::before { width: 14px; height: 1px; top: 6.5px; left: 0; }
+    .crosshair::after { height: 14px; width: 1px; left: 6.5px; top: 0; }
+
+    /* Custom range scrubber */
+    input[type="range"].scrubber {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 22px;
+      background: transparent;
+      cursor: pointer;
+    }
+    input[type="range"].scrubber::-webkit-slider-runnable-track {
+      height: 2px;
+      background: rgba(255, 255, 255, 0.22);
+      border-radius: 999px;
+    }
+    input[type="range"].scrubber::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 12px;
+      height: 12px;
+      margin-top: -5px;
+      border-radius: 2px;
+      background: var(--fg);
+      border: 1px solid var(--bg);
+      box-shadow: 0 0 0 2px rgba(255,255,255,0.25);
+    }
+
+    /* HUD button styling */
+    .hud-btn {
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      background: rgba(10, 12, 16, 0.78);
+      backdrop-filter: blur(8px);
+      color: var(--fg);
+      border-radius: 6px;
+      transition: background 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+    }
+    .hud-btn:hover {
+      border-color: rgba(255, 255, 255, 0.38);
+      background: rgba(24, 28, 36, 0.9);
+    }
+    .hud-btn.active {
+      border-color: var(--accent);
+      color: var(--accent);
+      background: rgba(229, 184, 105, 0.12);
+    }
+
+    /* Side telemetry tick strips */
+    .tick-rail {
+      position: fixed;
+      top: 50%;
+      transform: translateY(-50%);
+      width: 48px;
+      height: 54vh;
+      pointer-events: none;
+      z-index: 20;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      opacity: 0.7;
+    }
+    .tick-rail.left { left: 14px; align-items: flex-start; }
+    .tick-rail.right { right: 14px; align-items: flex-end; }
+    .tick-row {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 9px;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+    }
+    .tick-rail.right .tick-row { justify-content: flex-end; }
+    .tick-bar {
+      height: 1px;
+      background: rgba(255,255,255,0.28);
+    }
+  </style>
+</head>
+<body>
+  <!-- Corner Crosshairs -->
+  <div class="crosshair tl"></div>
+  <div class="crosshair tr"></div>
+  <div class="crosshair bl"></div>
+  <div class="crosshair br"></div>
+
+  <!-- Main Interactive Canvas -->
+  <canvas id="simCanvas"></canvas>
+
+  <!-- Left Elevation / Telemetry Rail -->
+  <div class="tick-rail left hidden sm:flex" aria-hidden="true">
+    <div class="tick-row mono"><span>ELV</span></div>
+    <div class="tick-row mono"><span class="tick-bar w-4"></span><span>+18.0m</span></div>
+    <div class="tick-row mono"><span class="tick-bar w-2"></span></div>
+    <div class="tick-row mono"><span class="tick-bar w-3"></span><span>+12.0m</span></div>
+    <div class="tick-row mono"><span class="tick-bar w-2"></span></div>
+    <div class="tick-row mono"><span class="tick-bar w-3"></span><span>+06.0m</span></div>
+    <div class="tick-row mono"><span class="tick-bar w-5"></span><span>00.0m</span></div>
+    <div class="tick-row mono"><span class="tick-bar w-2"></span></div>
+    <div class="tick-row mono"><span class="tick-bar w-3"></span><span>-04.5m</span></div>
+    <div class="tick-row mono"><span class="tick-bar w-4"></span><span>DATUM</span></div>
+  </div>
+
+  <!-- Right Coordinate / Telemetry Rail -->
+  <div class="tick-rail right hidden sm:flex" aria-hidden="true">
+    <div class="tick-row mono"><span>LOD</span></div>
+    <div class="tick-row mono"><span id="hudLod">0.0%</span><span class="tick-bar w-4"></span></div>
+    <div class="tick-row mono"><span class="tick-bar w-2"></span></div>
+    <div class="tick-row mono"><span id="hudAzimuth">034°</span><span class="tick-bar w-3"></span></div>
+    <div class="tick-row mono"><span class="tick-bar w-2"></span></div>
+    <div class="tick-row mono"><span id="hudZoom">1.00x</span><span class="tick-bar w-3"></span></div>
+    <div class="tick-row mono"><span>CRS</span><span class="tick-bar w-5"></span></div>
+    <div class="tick-row mono"><span>EPSG:32722</span><span class="tick-bar w-2"></span></div>
+    <div class="tick-row mono"><span id="hudPhaseCode">P1</span><span class="tick-bar w-3"></span></div>
+    <div class="tick-row mono"><span>S-T-02</span><span class="tick-bar w-4"></span></div>
+  </div>
+
+  <!-- Top Telemetry Header -->
+  <header class="fixed top-0 left-0 right-0 z-30 px-4 sm:px-7 pt-3.5 pb-2 pointer-events-none">
+    <div class="flex items-start justify-between gap-4">
+      <div class="flex items-center gap-3 pointer-events-auto">
+        <span class="text-xs sm:text-sm font-semibold tracking-[0.22em] uppercase">PLANO</span>
+        <span class="text-[10px] mono tracking-[0.18em] text-zinc-400 border border-white/15 px-1.5 py-0.5 rounded">S-T-02</span>
+      </div>
+      <div class="flex items-center gap-2 pointer-events-auto">
+        <button id="modeBtn" class="hud-btn px-2.5 py-1 text-[10px] sm:text-xs mono uppercase tracking-wider active" title="Toggle Auto-Sequence camera vs Free Orbit">
+          Demo Auto-Sequence
+        </button>
+        <span class="text-[10px] sm:text-xs tracking-[0.2em] uppercase text-zinc-300 hidden md:inline">SCAN TO BIM</span>
+      </div>
+    </div>
+
+    <!-- Center Headline & 3 Live Counters -->
+    <div class="mt-2 sm:mt-3 flex flex-col items-center">
+      <h1 id="headline" class="text-lg sm:text-2xl md:text-3xl font-medium tracking-tight text-center">
+        From the scan.
+      </h1>
+      <div class="mt-2.5 grid grid-cols-3 gap-6 sm:gap-14 text-center">
+        <div>
+          <div class="text-[9px] sm:text-[10px] tracking-[0.18em] text-zinc-400 uppercase">Instances</div>
+          <div id="cntInstances" class="text-sm sm:text-xl font-semibold mono mt-0.5">0</div>
+        </div>
+        <div>
+          <div class="text-[9px] sm:text-[10px] tracking-[0.18em] text-zinc-400 uppercase">Connectors</div>
+          <div id="cntConnectors" class="text-sm sm:text-xl font-semibold mono mt-0.5">0</div>
+        </div>
+        <div>
+          <div class="text-[9px] sm:text-[10px] tracking-[0.18em] text-zinc-400 uppercase">Parts</div>
+          <div id="cntParts" class="text-sm sm:text-xl font-semibold mono mt-0.5">0</div>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- Bottom Timeline Scrubber & Controls -->
+  <footer class="fixed bottom-0 left-0 right-0 z-30 px-4 sm:px-7 pb-3.5 pt-6 bg-gradient-to-t from-[#050608] via-[#050608]/85 to-transparent">
+    <div class="max-w-5xl mx-auto flex flex-col gap-2">
+      <!-- Sub-status & Phase Jump Buttons -->
+      <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] mono">
+        <div class="flex items-center gap-2">
+          <span id="subStatus" class="text-zinc-200 tracking-wide">Scanning</span>
+          <span id="stageDetail" class="text-zinc-500 hidden sm:inline">• LiDAR point-cloud acquisition</span>
+        </div>
+        <div class="flex items-center gap-1.5">
+          <button data-jump="0.0" class="phase-btn hud-btn px-2 py-0.5 text-[10px] active">01 SCAN</button>
+          <button data-jump="1.2" class="phase-btn hud-btn px-2 py-0.5 text-[10px]">02 BIM</button>
+          <button data-jump="8.6" class="phase-btn hud-btn px-2 py-0.5 text-[10px]">03 DRAWINGS</button>
+        </div>
+      </div>
+
+      <!-- Scrubber Row -->
+      <div class="flex items-center gap-2.5 sm:gap-3">
+        <button id="playBtn" class="hud-btn px-3 py-1.5 text-xs mono font-medium shrink-0" aria-label="Play or Pause">
+          PAUSE
+        </button>
+
+        <div class="flex-1 flex flex-col">
+          <input id="scrubber" type="range" min="0" max="15" step="0.01" value="0" class="scrubber" aria-label="Timeline Scrubber" />
+          <div class="flex justify-between text-[10px] mono text-zinc-400 -mt-1">
+            <span id="timeCurrent">00.0s / 15.0s</span>
+            <div class="flex items-center gap-2">
+              <button id="loopBtn" class="hover:text-white transition active text-amber-300" title="Toggle Loop">LOOP:ON</button>
+              <button id="speedBtn" class="hover:text-white transition" title="Cycle Playback Speed">1.0x</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Geometric PLANO Emblem -->
+        <svg class="w-7 h-7 sm:w-8 sm:h-8 shrink-0 text-white/85" viewBox="0 0 36 36" fill="none" aria-label="PLANO Emblem">
+          <rect x="2" y="2" width="32" height="32" stroke="currentColor" stroke-width="1.2" />
+          <path d="M9 27V9H19C22.3 9 24.5 11.1 24.5 14.2C24.5 17.3 22.3 19.4 19 19.4H13.5" stroke="currentColor" stroke-width="1.4" />
+          <path d="M20 27L27 20" stroke="#e5b869" stroke-width="1.4" />
+        </svg>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Sheet Inspection Modal (Phase 3) -->
+  <div id="sheetModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/80 backdrop-blur-sm p-4">
+    <div class="bg-[#0b0d11] border border-white/20 rounded-lg max-w-4xl w-full max-h-[90vh] flex flex-col overflow-hidden shadow-2xl">
+      <div class="flex items-center justify-between px-4 py-3 border-b border-white/15">
+        <div class="flex items-center gap-3 mono text-xs">
+          <span id="modalCode" class="px-2 py-0.5 rounded bg-amber-400/15 text-amber-300 border border-amber-300/30">001</span>
+          <span id="modalTitle" class="text-white font-semibold tracking-wider">GENERAL ARRANGEMENT</span>
+        </div>
+        <button id="closeModal" class="hud-btn px-3 py-1 text-xs mono">ESC / CLOSE</button>
+      </div>
+      <div class="p-4 flex-1 overflow-auto flex items-center justify-center bg-[#07090d]">
+        <canvas id="modalCanvas" class="w-full max-w-3xl aspect-[4/3] rounded border border-white/10"></canvas>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast / Message Box (no alert()) -->
+  <div id="toast" class="fixed top-20 left-1/2 -translate-x-1/2 z-40 pointer-events-none opacity-0 transition-opacity duration-300 px-3 py-1.5 rounded bg-white/10 border border-white/20 text-[11px] mono text-white"></div>
+
+  <script>
+    (() => {
+      "use strict";
+
+      // =========================================================================
+      // 1. CONFIGURATION & CONSTANTS
+      // =========================================================================
+      const DURATION = 15.0;
+      const TARGET_INSTANCES = 1175;
+      const TARGET_CONNECTORS = 1463;
+      const TARGET_PARTS = 4670;
+
+      const SHEETS = [
+        { code: "001", title: "GENERAL ARRANGEMENT", discipline: "ARCH / BIM", rev: "R04" },
+        { code: "P501A", title: "PIPE PROFILE", discipline: "MECH / PIPING", rev: "R02" },
+        { code: "M402", title: "MACHINE LAYOUT", discipline: "MECH / EQUIP", rev: "R03" },
+        { code: "A404", title: "FRAMING SECTIONS", discipline: "STRUCT / STEEL", rev: "R01" },
+        { code: "A201", title: "HALL FRAMING", discipline: "STRUCT / BAY", rev: "R05" },
+        { code: "A302A", title: "FRONTAGE - ACCESS", discipline: "ARCH / ENVELOPE", rev: "R02" },
+        { code: "R402", title: "ROOF VIEWS", discipline: "ARCH / CANOPY", rev: "R01" },
+        { code: "S301A", title: "RACK ELEVATIONS", discipline: "STRUCT / RACK", rev: "R04" },
+        { code: "D801A", title: "ACCESS DETAILS", discipline: "DETAIL / STAIR", rev: "R02" },
+        { code: "P501", title: "MAIN PIPE ROUTES", discipline: "MECH / HEADER", rev: "R06" },
+        { code: "L101", title: "PIPE RACK PLAN", discipline: "CIVIL / CORRIDOR", rev: "R03" },
+        { code: "P502A", title: "RETURN JUNCTION", discipline: "MECH / LOOP", rev: "R02" }
+      ];
+
+      // =========================================================================
+      // 2. DOM REFERENCES & STATE
+      // =========================================================================
+      const canvas = document.getElementById("simCanvas");
+      const ctx = canvas.getContext("2d");
+
+      const headlineEl = document.getElementById("headline");
+      const subStatusEl = document.getElementById("subStatus");
+      const stageDetailEl = document.getElementById("stageDetail");
+      const cntInstancesEl = document.getElementById("cntInstances");
+      const cntConnectorsEl = document.getElementById("cntConnectors");
+      const cntPartsEl = document.getElementById("cntParts");
+      const scrubberEl = document.getElementById("scrubber");
+      const timeCurrentEl = document.getElementById("timeCurrent");
+      const playBtn = document.getElementById("playBtn");
+      const loopBtn = document.getElementById("loopBtn");
+      const speedBtn = document.getElementById("speedBtn");
+      const modeBtn = document.getElementById("modeBtn");
+      const hudLodEl = document.getElementById("hudLod");
+      const hudAzimuthEl = document.getElementById("hudAzimuth");
+      const hudZoomEl = document.getElementById("hudZoom");
+      const hudPhaseCodeEl = document.getElementById("hudPhaseCode");
+      const phaseBtns = Array.from(document.querySelectorAll(".phase-btn"));
+
+      const sheetModal = document.getElementById("sheetModal");
+      const modalCanvas = document.getElementById("modalCanvas");
+      const modalCodeEl = document.getElementById("modalCode");
+      const modalTitleEl = document.getElementById("modalTitle");
+      const closeModalBtn = document.getElementById("closeModal");
+      const toastEl = document.getElementById("toast");
+
+      const state = {
+        time: 0,
+        playing: true,
+        loop: true,
+        speedIndex: 0,
+        speeds: [1.0, 0.5, 2.0],
+        autoCamera: true,
+        // Camera spherical coordinates
+        yaw: 0.68,
+        pitch: 0.44,
+        zoom: 1.0,
+        dragging: false,
+        dragMoved: false,
+        lastX: 0,
+        lastY: 0,
+        // Viewport metrics
+        width: window.innerWidth,
+        height: window.innerHeight,
+        dpr: Math.min(window.devicePixelRatio || 1, 2),
+        // Hitboxes for Phase 3 drawing cards
+        sheetRects: [],
+        selectedSheet: null
+      };
+
+      // =========================================================================
+      // 3. PROCEDURAL INDUSTRIAL FACILITY GEOMETRY (POINT CLOUD + BIM)
+      // =========================================================================
+      function mulberry32(seed) {
+        let a = seed >>> 0;
+        return function () {
+          a |= 0;
+          a = (a + 0x6d2b79f5) | 0;
+          let t = Math.imul(a ^ (a >>> 15), 1 | a);
+          t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+      }
+
+      const rng = mulberry32(20260502);
+
+      // Facility dimensions in world units
+      const HALL = { w: 28, d: 14, h: 8.5 };
+
+      // BIM structural & mechanical elements (ordered for progressive 1.0s -> 8.5s reconstruction)
+      const bimElements = [];
+
+      function addBox(x, y, z, w, h, d, kind, stage, color) {
+        bimElements.push({ type: "box", x, y, z, w, h, d, kind, stage, color });
+      }
+      function addPipe(x1, y1, z1, x2, y2, z2, r, stage, color) {
+        bimElements.push({ type: "pipe", x1, y1, z1, x2, y2, z2, r, kind: "pipe", stage, color });
+      }
+
+      // Stage 0.05..0.25: Perimeter apron & slab
+      addBox(0, -0.3, 0, 42, 0.4, 28, "slab", 0.06, "#2c323b");
+
+      // Stage 0.12..0.42: Main steel hall columns & trusses
+      const baysX = [-12, -7.2, -2.4, 2.4, 7.2, 12];
+      baysX.forEach((bx, i) => {
+        const st = 0.12 + (i / baysX.length) * 0.22;
+        [-HALL.d / 2, HALL.d / 2].forEach((bz) => {
+          addBox(bx, HALL.h / 2, bz, 0.55, HALL.h, 0.55, "column", st, "#9aa5b4");
+        });
+        // Roof truss beam
+        addBox(bx, HALL.h + 0.35, 0, 0.45, 0.7, HALL.d + 0.8, "truss", st + 0.08, "#b7c2d0");
+      });
+
+      // Stage 0.28..0.52: Secondary framing & perimeter walls
+      addBox(0, HALL.h * 0.42, -HALL.d / 2, HALL.w, HALL.h * 0.84, 0.35, "wall", 0.32, "#434c59");
+      addBox(-HALL.w / 2, HALL.h * 0.42, 0, 0.35, HALL.h * 0.84, HALL.d, "wall", 0.36, "#434c59");
+      addBox(HALL.w / 2, HALL.h * 0.42, 0, 0.35, HALL.h * 0.84, HALL.d, "wall", 0.40, "#434c59");
+      // Front partial wall with access opening
+      addBox(-8.5, HALL.h * 0.42, HALL.d / 2, 10.5, HALL.h * 0.84, 0.35, "wall", 0.42, "#4c5664");
+      addBox(9.5, HALL.h * 0.42, HALL.d / 2, 8.5, HALL.h * 0.84, 0.35, "wall", 0.44, "#4c5664");
+
+      // Stage 0.45..0.68: Mechanical equipment & tanks
+      const tanks = [
+        { x: -16.5, z: -6.5, r: 2.0, h: 6.5 },
+        { x: -16.5, z: 1.5, r: 1.7, h: 5.2 },
+        { x: 16.8, z: -5.0, r: 2.2, h: 7.2 }
+      ];
+      tanks.forEach((t, idx) => {
+        const st = 0.46 + idx * 0.06;
+        addBox(t.x, t.h / 2, t.z, t.r * 2, t.h, t.r * 2, "tank", st, "#d4a456");
+      });
+
+      // Interior process skids
+      for (let i = 0; i < 6; i++) {
+        const sx = -9.5 + i * 3.8;
+        addBox(sx, 1.3, -1.5, 2.4, 2.6, 3.2, "equip", 0.54 + i * 0.02, "#6c879e");
+      }
+
+      // Stage 0.58..0.82: Pipe racks & connectors
+      const rackZs = [9.2, 11.2];
+      rackZs.forEach((rz, rIdx) => {
+        for (let x = -15; x <= 15; x += 5) {
+          addBox(x, 2.4, rz, 0.35, 4.8, 0.35, "rack", 0.58 + rIdx * 0.04, "#8a96a6");
+        }
+        addPipe(-16.5, 3.4, rz, 16.5, 3.4, rz, 0.28, 0.65 + rIdx * 0.05, "#e5b869");
+        addPipe(-16.5, 4.3, rz, 16.5, 4.3, rz, 0.22, 0.70 + rIdx * 0.05, "#7ac7dc");
+      });
+
+      // Cross-ties into hall
+      addPipe(-16.5, 3.4, -6.5, -16.5, 3.4, 9.2, 0.25, 0.76, "#e5b869");
+      addPipe(16.8, 4.0, -5.0, 16.8, 4.0, 11.2, 0.25, 0.79, "#7ac7dc");
+
+      // Stage 0.78..0.98: Roof canopy & cladding
+      addBox(0, HALL.h + 0.85, 0, HALL.w + 1.2, 0.45, HALL.d + 1.4, "roof", 0.84, "#5a6575");
+      addBox(-2.5, HALL.h + 1.35, 0, 7.5, 0.5, 4.2, "monitor", 0.92, "#97a5b8");
+      addBox(6.5, HALL.h + 1.35, 0, 5.5, 0.5, 3.6, "monitor", 0.96, "#97a5b8");
+
+      // Generate dense 3D LiDAR point cloud sampling the facility surfaces
+      const POINT_COUNT = 5200;
+      const points = new Float32Array(POINT_COUNT * 4); // x, y, z, intensity
+      for (let i = 0; i < POINT_COUNT; i++) {
+        const el = bimElements[Math.floor(rng() * bimElements.length)];
+        let px = 0, py = 0, pz = 0;
+        if (el.type === "box") {
+          const face = Math.floor(rng() * 6);
+          const u = (rng() - 0.5);
+          const v = (rng() - 0.5);
+          if (face === 0) { px = el.x + u * el.w; py = el.y + el.h / 2; pz = el.z + v * el.d; }
+          else if (face === 1) { px = el.x + u * el.w; py = el.y - el.h / 2; pz = el.z + v * el.d; }
+          else if (face === 2) { px = el.x + el.w / 2; py = el.y + u * el.h; pz = el.z + v * el.d; }
+          else if (face === 3) { px = el.x - el.w / 2; py = el.y + u * el.h; pz = el.z + v * el.d; }
+          else if (face === 4) { px = el.x + u * el.w; py = el.y + v * el.h; pz = el.z + el.d / 2; }
+          else { px = el.x + u * el.w; py = el.y + v * el.h; pz = el.z - el.d / 2; }
+        } else {
+          const t = rng();
+          px = el.x1 + (el.x2 - el.x1) * t + (rng() - 0.5) * el.r * 2;
+          py = el.y1 + (el.y2 - el.y1) * t + (rng() - 0.5) * el.r * 2;
+          pz = el.z1 + (el.z2 - el.z1) * t + (rng() - 0.5) * el.r * 2;
+        }
+        points[i * 4 + 0] = px + (rng() - 0.5) * 0.12;
+        points[i * 4 + 1] = py + (rng() - 0.5) * 0.12;
+        points[i * 4 + 2] = pz + (rng() - 0.5) * 0.12;
+        points[i * 4 + 3] = 0.35 + rng() * 0.65;
+      }
+
+      // =========================================================================
+      // 4. 3D PROJECTION & RENDERING HELPERS
+      // =========================================================================
+      function project3D(x, y, z, yaw, pitch, fovScale, cx, cy, camDist) {
+        const cosY = Math.cos(yaw), sinY = Math.sin(yaw);
+        const cosP = Math.cos(pitch), sinP = Math.sin(pitch);
+
+        // Rotate around Y
+        const x1 = x * cosY - z * sinY;
+        const z1 = x * sinY + z * cosY;
+        // Rotate around X
+        const y2 = y * cosP - z1 * sinP;
+        const z2 = y * sinP + z1 * cosP;
+
+        const depth = camDist + z2;
+        const safeDepth = Math.max(depth, 1.5);
+        const scale = fovScale / safeDepth;
+        return {
+          sx: cx + x1 * scale,
+          sy: cy - y2 * scale,
+          depth: safeDepth,
+          scale
+        };
+      }
+
+      function drawBoxWire(x, y, z, w, h, d, projOpts, color, alpha, lineWidth = 1) {
+        const hx = w / 2, hy = h / 2, hz = d / 2;
+        const corners = [
+          [x - hx, y - hy, z - hz], [x + hx, y - hy, z - hz],
+          [x + hx, y + hy, z - hz], [x - hx, y + hy, z - hz],
+          [x - hx, y - hy, z + hz], [x + hx, y - hy, z + hz],
+          [x + hx, y + hy, z + hz], [x - hx, y + hy, z + hz]
+        ].map(c => project3D(c[0], c[1], c[2], projOpts.yaw, projOpts.pitch, projOpts.fov, projOpts.cx, projOpts.cy, projOpts.dist));
+
+        const edges = [
+          [0,1],[1,2],[2,3],[3,0],
+          [4,5],[5,6],[6,7],[7,4],
+          [0,4],[1,5],[2,6],[3,7]
+        ];
+
+        ctx.save();
+        ctx.strokeStyle = color;
+        ctx.globalAlpha = alpha;
+        ctx.lineWidth = lineWidth;
+        ctx.beginPath();
+        for (const [a, b] of edges) {
+          ctx.moveTo(corners[a].sx, corners[a].sy);
+          ctx.lineTo(corners[b].sx, corners[b].sy);
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      function drawBoxSolid(x, y, z, w, h, d, projOpts, fillColor, strokeColor, alpha) {
+        const hx = w / 2, hy = h / 2, hz = d / 2;
+        const v = [
+          [x - hx, y - hy, z - hz], [x + hx, y - hy, z - hz],
+          [x + hx, y + hy, z - hz], [x - hx, y + hy, z - hz],
+          [x - hx, y - hy, z + hz], [x + hx, y - hy, z + hz],
+          [x + hx, y + hy, z + hz], [x - hx, y + hy, z + hz]
+        ].map(c => project3D(c[0], c[1], c[2], projOpts.yaw, projOpts.pitch, projOpts.fov, projOpts.cx, projOpts.cy, projOpts.dist));
+
+        const faces = [
+          [0,1,2,3], [4,5,6,7],
+          [0,1,5,4], [2,3,7,6],
+          [1,2,6,5], [0,3,7,4]
+        ];
+
+        // Painter's sort by average depth
+        const sorted = faces
+          .map(idx => ({
+            idx,
+            avg: (v[idx[0]].depth + v[idx[1]].depth + v[idx[2]].depth + v[idx[3]].depth) * 0.25
+          }))
+          .sort((a, b) => b.avg - a.avg);
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        for (const f of sorted) {
+          ctx.beginPath();
+          ctx.moveTo(v[f.idx[0]].sx, v[f.idx[0]].sy);
+          ctx.lineTo(v[f.idx[1]].sx, v[f.idx[1]].sy);
+          ctx.lineTo(v[f.idx[2]].sx, v[f.idx[2]].sy);
+          ctx.lineTo(v[f.idx[3]].sx, v[f.idx[3]].sy);
+          ctx.closePath();
+          ctx.fillStyle = fillColor;
+          ctx.fill();
+          if (strokeColor) {
+            ctx.strokeStyle = strokeColor;
+            ctx.lineWidth = 0.8;
+            ctx.stroke();
+          }
+        }
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 5. PHASE 3: 12-SHEET COORDINATED CAD/BIM DRAWING RENDERER
+      // =========================================================================
+      function drawSheetGraphic(targetCtx, sheet, w, h, detailed) {
+        targetCtx.save();
+        targetCtx.fillStyle = "#f4f6f8";
+        targetCtx.fillRect(0, 0, w, h);
+
+        // Outer border & title block
+        const pad = Math.max(6, w * 0.035);
+        targetCtx.strokeStyle = "#18202a";
+        targetCtx.lineWidth = detailed ? 1.5 : 1;
+        targetCtx.strokeRect(pad, pad, w - pad * 2, h - pad * 2);
+
+        const tbH = Math.max(22, h * 0.16);
+        targetCtx.beginPath();
+        targetCtx.moveTo(pad, h - pad - tbH);
+        targetCtx.lineTo(w - pad, h - pad - tbH);
+        targetCtx.stroke();
+
+        // Technical grid lines
+        targetCtx.strokeStyle = "rgba(24, 32, 42, 0.12)";
+        targetCtx.lineWidth = 0.7;
+        const step = detailed ? 24 : 12;
+        for (let x = pad + step; x < w - pad; x += step) {
+          targetCtx.beginPath();
+          targetCtx.moveTo(x, pad);
+          targetCtx.lineTo(x, h - pad - tbH);
+          targetCtx.stroke();
+        }
+
+        // Procedural CAD geometry per sheet index
+        const idx = SHEETS.findIndex(s => s.code === sheet.code);
+        const areaW = w - pad * 2 - 16;
+        const areaH = h - pad * 2 - tbH - 16;
+        const ox = pad + 8;
+        const oy = pad + 8;
+
+        targetCtx.strokeStyle = "#10161f";
+        targetCtx.lineWidth = detailed ? 1.6 : 1.0;
+
+        if (idx % 3 === 0) {
+          // Plan / General Arrangement / Rack Plan
+          targetCtx.strokeRect(ox + areaW * 0.1, oy + areaH * 0.15, areaW * 0.8, areaH * 0.7);
+          for (let i = 1; i < 6; i++) {
+            const gx = ox + areaW * (0.1 + i * 0.133);
+            targetCtx.beginPath();
+            targetCtx.moveTo(gx, oy + areaH * 0.06);
+            targetCtx.lineTo(gx, oy + areaH * 0.92);
+            targetCtx.stroke();
+          }
+          targetCtx.strokeStyle = "#b57c24";
+          targetCtx.beginPath();
+          targetCtx.moveTo(ox, oy + areaH * 0.52);
+          targetCtx.lineTo(ox + areaW, oy + areaH * 0.52);
+          targetCtx.stroke();
+        } else if (idx % 3 === 1) {
+          // Pipe Profile / Elevations / Sections
+          targetCtx.beginPath();
+          targetCtx.moveTo(ox + areaW * 0.06, oy + areaH * 0.78);
+          targetCtx.lineTo(ox + areaW * 0.94, oy + areaH * 0.78);
+          targetCtx.moveTo(ox + areaW * 0.12, oy + areaH * 0.78);
+          targetCtx.lineTo(ox + areaW * 0.12, oy + areaH * 0.25);
+          targetCtx.lineTo(ox + areaW * 0.55, oy + areaH * 0.25);
+          targetCtx.lineTo(ox + areaW * 0.55, oy + areaH * 0.55);
+          targetCtx.lineTo(ox + areaW * 0.88, oy + areaH * 0.55);
+          targetCtx.stroke();
+          for (let c = 0; c < 4; c++) {
+            targetCtx.beginPath();
+            targetCtx.arc(ox + areaW * (0.24 + c * 0.16), oy + areaH * 0.65, Math.max(3, areaH * 0.07), 0, Math.PI * 2);
+            targetCtx.stroke();
+          }
+        } else {
+          // Details / Junctions / Roof Views
+          targetCtx.strokeRect(ox + areaW * 0.18, oy + areaH * 0.18, areaW * 0.64, areaH * 0.64);
+          targetCtx.beginPath();
+          targetCtx.moveTo(ox + areaW * 0.18, oy + areaH * 0.18);
+          targetCtx.lineTo(ox + areaW * 0.82, oy + areaH * 0.82);
+          targetCtx.moveTo(ox + areaW * 0.82, oy + areaH * 0.18);
+          targetCtx.lineTo(ox + areaW * 0.18, oy + areaH * 0.82);
+          targetCtx.stroke();
+        }
+
+        // Title block text
+        targetCtx.fillStyle = "#10161f";
+        targetCtx.font = `600 ${Math.max(8, Math.round(tbH * 0.34))}px ui-monospace, monospace`;
+        targetCtx.fillText(`${sheet.code} / ${sheet.title}`, pad + 8, h - pad - tbH * 0.56);
+        targetCtx.fillStyle = "#4b5563";
+        targetCtx.font = `${Math.max(7, Math.round(tbH * 0.26))}px ui-monospace, monospace`;
+        targetCtx.fillText(`${sheet.discipline}  •  REV ${sheet.rev}`, pad + 8, h - pad - tbH * 0.18);
+
+        targetCtx.restore();
+      }
+
+      function renderPhase3Drawings(t) {
+        const localT = Math.min(1, Math.max(0, (t - 8.5) / 6.5));
+        const stackProgress = Math.min(1, localT / 0.22); // 0 -> 1 stack to grid
+        const ease = 1 - Math.pow(1 - stackProgress, 3);
+
+        const cols = 4;
+        const rows = 3;
+        const topMargin = state.width < 640 ? 148 : 158;
+        const bottomMargin = 88;
+        const sideMargin = state.width < 640 ? 16 : 56;
+
+        const gridW = Math.max(240, state.width - sideMargin * 2);
+        const gridH = Math.max(220, state.height - topMargin - bottomMargin);
+        const gapX = 10;
+        const gapY = 10;
+        const cellW = (gridW - gapX * (cols - 1)) / cols;
+        const cellH = (gridH - gapY * (rows - 1)) / rows;
+
+        state.sheetRects = [];
+
+        const centerX = state.width / 2;
+        const centerY = topMargin + gridH / 2;
+
+        for (let i = 0; i < SHEETS.length; i++) {
+          const r = Math.floor(i / cols);
+          const c = i % cols;
+          const targetX = sideMargin + c * (cellW + gapX);
+          const targetY = topMargin + r * (cellH + gapY);
+
+          const stackOffset = (i - 5.5) * 3.2;
+          const x = (centerX - cellW * 0.52 + stackOffset) * (1 - ease) + targetX * ease;
+          const y = (centerY - cellH * 0.45 + stackOffset * 0.6) * (1 - ease) + targetY * ease;
+          const w = cellW * (0.78 + 0.22 * ease);
+          const h = cellH * (0.78 + 0.22 * ease);
+
+          ctx.save();
+          ctx.translate(x, y);
+          drawSheetGraphic(ctx, SHEETS[i], w, h, state.width >= 640);
+
+          // Subtle hover/active highlight frame
+          ctx.strokeStyle = "rgba(229, 184, 105, 0.0)";
+          ctx.strokeRect(0, 0, w, h);
+          ctx.restore();
+
+          state.sheetRects.push({ x, y, w, h, sheet: SHEETS[i] });
+        }
+      }
+
+      // =========================================================================
+      // 6. MAIN 3D SCENE RENDERER (PHASES 1 & 2)
+      // =========================================================================
+      function render3DScene(t) {
+        const isPhase1 = t < 1.0;
+        const isPhase2 = t >= 1.0 && t < 8.5;
+
+        // Reconstruction progress 0..1 across 1.0s..8.5s
+        const bimProgress = isPhase1 ? 0 : isPhase2 ? (t - 1.0) / 7.5 : 1;
+
+        // Camera orbit & zoom
+        const yaw = state.autoCamera ? state.yaw + t * 0.14 : state.yaw;
+        const pitch = state.autoCamera ? state.pitch + Math.sin(t * 0.35) * 0.06 : state.pitch;
+        const dist = 36 / state.zoom;
+        const fov = Math.min(state.width, state.height) * 0.92;
+        const cx = state.width * 0.5;
+        const cy = state.height * 0.56;
+
+        const projOpts = { yaw, pitch, fov, cx, cy, dist };
+
+        // 1. Subtle ground coordinate grid
+        ctx.save();
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.06)";
+        ctx.lineWidth = 1;
+        for (let g = -20; g <= 20; g += 5) {
+          const p1 = project3D(g, -0.5, -16, yaw, pitch, fov, cx, cy, dist);
+          const p2 = project3D(g, -0.5, 16, yaw, pitch, fov, cx, cy, dist);
+          ctx.beginPath(); ctx.moveTo(p1.sx, p1.sy); ctx.lineTo(p2.sx, p2.sy); ctx.stroke();
+
+          const p3 = project3D(-22, -0.5, g * 0.8, yaw, pitch, fov, cx, cy, dist);
+          const p4 = project3D(22, -0.5, g * 0.8, yaw, pitch, fov, cx, cy, dist);
+          ctx.beginPath(); ctx.moveTo(p3.sx, p3.sy); ctx.lineTo(p4.sx, p4.sy); ctx.stroke();
+        }
+        ctx.restore();
+
+        // 2. Bounding box wireframe
+        drawBoxWire(0, HALL.h * 0.5, 0, 38, HALL.h + 3, 25, projOpts, "#8fd3e8", isPhase1 ? 0.35 : 0.14, 1);
+
+        // 3. Point cloud (fades slightly as BIM solidifies)
+        const cloudAlpha = isPhase1 ? 0.92 : Math.max(0.12, 0.85 - bimProgress * 0.72);
+        const scanSweepY = isPhase1 ? ((t % 1.0) * 14 - 2) : 999;
+
+        ctx.save();
+        for (let i = 0; i < POINT_COUNT; i++) {
+          const px = points[i * 4 + 0];
+          const py = points[i * 4 + 1];
+          const pz = points[i * 4 + 2];
+          const inten = points[i * 4 + 3];
+          const pr = project3D(px, py, pz, yaw, pitch, fov, cx, cy, dist);
+          if (pr.sx < -10 || pr.sx > state.width + 10 || pr.sy < -10 || pr.sy > state.height + 10) continue;
+
+          const nearScan = Math.abs(py - scanSweepY) < 0.75;
+          ctx.fillStyle = nearScan ? "#e5b869" : "#dce3ec";
+          ctx.globalAlpha = Math.min(1, cloudAlpha * inten * (nearScan ? 1.5 : 0.75));
+          const sz = Math.max(1.1, pr.scale * 0.045);
+          ctx.fillRect(pr.sx, pr.sy, sz, sz);
+        }
+        ctx.restore();
+
+        // 4. Procedural BIM elements in Phase 2+
+        if (bimProgress > 0) {
+          for (const el of bimElements) {
+            if (bimProgress < el.stage) continue;
+            const localA = Math.min(1, (bimProgress - el.stage) / 0.12);
+
+            if (el.type === "box") {
+              drawBoxSolid(
+                el.x, el.y, el.z, el.w, el.h, el.d,
+                projOpts, el.color, "rgba(255,255,255,0.22)", localA * 0.65
+              );
+            } else {
+              const pA = project3D(el.x1, el.y1, el.z1, yaw, pitch, fov, cx, cy, dist);
+              const pB = project3D(el.x2, el.y2, el.z2, yaw, pitch, fov, cx, cy, dist);
+              ctx.save();
+              ctx.strokeStyle = el.color;
+              ctx.globalAlpha = localA * 0.95;
+              ctx.lineWidth = Math.max(2, el.r * 14 * ((pA.scale + pB.scale) * 0.5));
+              ctx.lineCap = "round";
+              ctx.beginPath();
+              ctx.moveTo(pA.sx, pA.sy);
+              ctx.lineTo(pB.sx, pB.sy);
+              ctx.stroke();
+              ctx.restore();
+            }
+          }
+        }
+
+        // Update HUD readouts
+        hudAzimuthEl.textContent = `${String(Math.round(((yaw * 180) / Math.PI) % 360 + 360) % 360).padStart(3, "0")}°`;
+        hudZoomEl.textContent = `${state.zoom.toFixed(2)}x`;
+      }
+
+      // =========================================================================
+      // 7. HUD SYNCHRONIZATION & TELEMETRY
+      // =========================================================================
+      function syncHUD(t) {
+        scrubberEl.value = t.toFixed(2);
+        timeCurrentEl.textContent = `${t.toFixed(1).padStart(4, "0")}s / 15.0s`;
+
+        let inst = 0, conn = 0, parts = 0, lod = 0;
+
+        if (t < 1.0) {
+          headlineEl.textContent = "From the scan.";
+          subStatusEl.textContent = "Scanning";
+          stageDetailEl.textContent = "• LiDAR point-cloud acquisition";
+          hudPhaseCodeEl.textContent = "P1";
+          setActivePhaseBtn(0);
+        } else if (t < 8.5) {
+          const p = (t - 1.0) / 7.5;
+          const ease = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
+          inst = Math.round(TARGET_INSTANCES * ease);
+          conn = Math.round(TARGET_CONNECTORS * Math.pow(ease, 1.25));
+          parts = Math.round(TARGET_PARTS * ease);
+          lod = ease * 100;
+
+          headlineEl.textContent = "The scan. Reconstructed.";
+          subStatusEl.textContent = p > 0.94 ? "Model reconstructed" : "Generating BIM";
+          stageDetailEl.textContent =
+            p < 0.35 ? "• Steel framing & bays" :
+            p < 0.72 ? "• Mechanical skids & pipe racks" :
+            "• Canopy & clash verification";
+          hudPhaseCodeEl.textContent = "P2";
+          setActivePhaseBtn(1);
+        } else {
+          inst = TARGET_INSTANCES;
+          conn = TARGET_CONNECTORS;
+          parts = TARGET_PARTS;
+          lod = 100;
+
+          headlineEl.textContent = "Construction drawings.";
+          subStatusEl.textContent = "Every drawing. Coordinated.";
+          stageDetailEl.textContent = "• Click any sheet to inspect";
+          hudPhaseCodeEl.textContent = "P3";
+          setActivePhaseBtn(2);
+        }
+
+        cntInstancesEl.textContent = inst.toLocaleString();
+        cntConnectorsEl.textContent = conn.toLocaleString();
+        cntPartsEl.textContent = parts.toLocaleString();
+        hudLodEl.textContent = `${lod.toFixed(1)}%`;
+      }
+
+      function setActivePhaseBtn(idx) {
+        phaseBtns.forEach((b, i) => b.classList.toggle("active", i === idx));
+      }
+
+      function showToast(msg) {
+        toastEl.textContent = msg;
+        toastEl.style.opacity = "1";
+        clearTimeout(showToast._t);
+        showToast._t = setTimeout(() => { toastEl.style.opacity = "0"; }, 1800);
+      }
+
+      // =========================================================================
+      // 8. INTERACTIONS (ORBIT, ZOOM, SCRUB, MODAL)
+      // =========================================================================
+      function resize() {
+        state.width = window.innerWidth;
+        state.height = window.innerHeight;
+        state.dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = Math.floor(state.width * state.dpr);
+        canvas.height = Math.floor(state.height * state.dpr);
+        ctx.setTransform(state.dpr, 0, 0, state.dpr, 0, 0);
+      }
+
+      window.addEventListener("resize", resize);
+      resize();
+
+      canvas.addEventListener("pointerdown", (e) => {
+        state.dragging = true;
+        state.dragMoved = false;
+        state.lastX = e.clientX;
+        state.lastY = e.clientY;
+      });
+
+      window.addEventListener("pointermove", (e) => {
+        if (!state.dragging) return;
+        const dx = e.clientX - state.lastX;
+        const dy = e.clientY - state.lastY;
+        if (Math.abs(dx) + Math.abs(dy) > 4) state.dragMoved = true;
+        state.lastX = e.clientX;
+        state.lastY = e.clientY;
+
+        if (state.time < 8.5) {
+          state.autoCamera = false;
+          modeBtn.classList.remove("active");
+          modeBtn.textContent = "Free Orbit";
+          state.yaw += dx * 0.0065;
+          state.pitch = Math.max(-0.25, Math.min(1.15, state.pitch + dy * 0.0055));
+        }
+      });
+
+      window.addEventListener("pointerup", (e) => {
+        if (!state.dragging) return;
+        state.dragging = false;
+
+        // Check click on Phase 3 drawing cards
+        if (!state.dragMoved && state.time >= 8.5) {
+          for (const rect of state.sheetRects) {
+            if (
+              e.clientX >= rect.x && e.clientX <= rect.x + rect.w &&
+              e.clientY >= rect.y && e.clientY <= rect.y + rect.h
+            ) {
+              openSheetModal(rect.sheet);
+              break;
+            }
+          }
+        }
+      });
+
+      canvas.addEventListener("wheel", (e) => {
+        if (state.time >= 8.5) return;
+        e.preventDefault();
+        state.autoCamera = false;
+        modeBtn.classList.remove("active");
+        modeBtn.textContent = "Free Orbit";
+        state.zoom = Math.max(0.55, Math.min(2.2, state.zoom - e.deltaY * 0.001));
+      }, { passive: false });
+
+      function openSheetModal(sheet) {
+        state.selectedSheet = sheet;
+        modalCodeEl.textContent = sheet.code;
+        modalTitleEl.textContent = sheet.title;
+        sheetModal.classList.remove("hidden");
+        sheetModal.classList.add("flex");
+
+        const mCtx = modalCanvas.getContext("2d");
+        const rect = modalCanvas.getBoundingClientRect();
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        modalCanvas.width = Math.floor(rect.width * dpr);
+        modalCanvas.height = Math.floor(rect.height * dpr);
+        mCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        drawSheetGraphic(mCtx, sheet, rect.width, rect.height, true);
+      }
+
+      function closeModal() {
+        sheetModal.classList.add("hidden");
+        sheetModal.classList.remove("flex");
+        state.selectedSheet = null;
+      }
+
+      closeModalBtn.addEventListener("click", closeModal);
+      sheetModal.addEventListener("click", (e) => { if (e.target === sheetModal) closeModal(); });
+      window.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") closeModal();
+        if (e.key === " ") { e.preventDefault(); togglePlay(); }
+      });
+
+      function togglePlay() {
+        state.playing = !state.playing;
+        playBtn.textContent = state.playing ? "PAUSE" : "PLAY";
+      }
+
+      playBtn.addEventListener("click", togglePlay);
+
+      scrubberEl.addEventListener("input", (e) => {
+        state.time = parseFloat(e.target.value) || 0;
+        syncHUD(state.time);
+      });
+
+      loopBtn.addEventListener("click", () => {
+        state.loop = !state.loop;
+        loopBtn.textContent = state.loop ? "LOOP:ON" : "LOOP:OFF";
+        loopBtn.classList.toggle("text-amber-300", state.loop);
+        showToast(state.loop ? "Timeline loop enabled" : "Timeline loop disabled");
+      });
+
+      speedBtn.addEventListener("click", () => {
+        state.speedIndex = (state.speedIndex + 1) % state.speeds.length;
+        const sp = state.speeds[state.speedIndex];
+        speedBtn.textContent = `${sp.toFixed(1)}x`;
+        showToast(`Playback speed: ${sp.toFixed(1)}x`);
+      });
+
+      modeBtn.addEventListener("click", () => {
+        state.autoCamera = !state.autoCamera;
+        modeBtn.classList.toggle("active", state.autoCamera);
+        modeBtn.textContent = state.autoCamera ? "Demo Auto-Sequence" : "Free Orbit";
+        showToast(state.autoCamera ? "Auto-sequence camera active" : "Free orbit enabled");
+      });
+
+      phaseBtns.forEach((btn) => {
+        btn.addEventListener("click", () => {
+          state.time = parseFloat(btn.dataset.jump) || 0;
+          syncHUD(state.time);
+        });
+      });
+
+      // =========================================================================
+      // 9. ANIMATION LOOP
+      // =========================================================================
+      let lastTs = performance.now();
+
+      function frame(now) {
+        const dt = Math.min(0.05, (now - lastTs) / 1000);
+        lastTs = now;
+
+        if (state.playing) {
+          state.time += dt * state.speeds[state.speedIndex];
+          if (state.time >= DURATION) {
+            if (state.loop) {
+              state.time %= DURATION;
+            } else {
+              state.time = DURATION;
+              state.playing = false;
+              playBtn.textContent = "PLAY";
+            }
+          }
+        }
+
+        ctx.fillStyle = "#050608";
+        ctx.fillRect(0, 0, state.width, state.height);
+
+        if (state.time < 8.5) {
+          render3DScene(state.time);
+        } else {
+          // Subtle dimmed 3D backdrop behind coordinated drawing grid
+          ctx.save();
+          ctx.globalAlpha = 0.14;
+          render3DScene(8.49);
+          ctx.restore();
+          renderPhase3Drawings(state.time);
+        }
+
+        syncHUD(state.time);
+        requestAnimationFrame(frame);
+      }
+
+      requestAnimationFrame(frame);
+    })();
+  </script>
+</body>
+</html>

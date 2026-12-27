@@ -1,0 +1,448 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Simulador 3D de Lubrificação — Arranque a Frio</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%; height: 100%; overflow: hidden;
+      background: #060b16; color: #e2e8f0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    }
+    #canvas3d { display: block; width: 100vw; height: 100vh; touch-action: none; }
+    .hud-top {
+      position: fixed; top: 10px; left: 10px; right: 10px;
+      display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between;
+      pointer-events: none; z-index: 10;
+    }
+    .telemetry {
+      display: flex; flex-wrap: wrap; gap: 10px;
+      background: rgba(9, 16, 30, 0.84); border: 1px solid rgba(251, 191, 36, 0.35);
+      backdrop-filter: blur(8px); padding: 8px 12px; border-radius: 10px;
+    }
+    .metric { min-width: 72px; }
+    .metric .label { font-size: 10px; text-transform: uppercase; letter-spacing: 0.05em; color: #94a3b8; }
+    .metric .value { font-size: 15px; font-weight: 700; color: #fbbf24; font-variant-numeric: tabular-nums; }
+    .metric.warn .value { color: #facc15; }
+    .metric.danger .value { color: #f87171; }
+    .badge {
+      align-self: flex-start; padding: 6px 12px; border-radius: 999px;
+      font-size: 12px; font-weight: 700;
+      background: rgba(16, 185, 129, 0.2); border: 1px solid rgba(16, 185, 129, 0.65); color: #6ee7b7;
+    }
+    .badge.warn { background: rgba(234, 179, 8, 0.22); border-color: rgba(234, 179, 8, 0.8); color: #fde047; }
+    .badge.danger { background: rgba(239, 68, 68, 0.25); border-color: rgba(239, 68, 68, 0.85); color: #fca5a5; }
+    .controls {
+      position: fixed; bottom: 10px; left: 10px; right: 10px;
+      background: rgba(15, 23, 42, 0.9); border: 1px solid rgba(71, 85, 105, 0.75);
+      backdrop-filter: blur(8px); border-radius: 12px; padding: 10px 14px;
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+      gap: 12px; align-items: center; z-index: 10;
+    }
+    .ctrl { display: flex; flex-direction: column; gap: 4px; }
+    .ctrl-head { display: flex; justify-content: space-between; font-size: 12px; color: #cbd5e1; }
+    .ctrl-head span:last-child { font-weight: 700; color: #fbbf24; font-variant-numeric: tabular-nums; }
+    input[type="range"] { width: 100%; accent-color: #f59e0b; cursor: pointer; }
+    .btns { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap; }
+    button {
+      padding: 7px 10px; border-radius: 8px; border: 1px solid #334155;
+      background: #1e293b; color: #e2e8f0; font-size: 12px; font-weight: 600; cursor: pointer;
+    }
+    button.active { background: #d97706; border-color: #fbbf24; color: #fff; }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.169.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.169.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <canvas id="canvas3d"></canvas>
+
+  <div class="hud-top">
+    <div class="telemetry">
+      <div class="metric"><div class="label">RPM</div><div class="value" id="vRpm">0</div></div>
+      <div class="metric"><div class="label">Óleo</div><div class="value" id="vTemp">5 °C</div></div>
+      <div class="metric" id="mPress"><div class="label">Pressão</div><div class="value" id="vPress">0.0 bar</div></div>
+      <div class="metric"><div class="label">Lubrif.</div><div class="value" id="vLub">0%</div></div>
+      <div class="metric" id="mWear"><div class="label">Desgaste</div><div class="value" id="vWear">0.0%</div></div>
+      <div class="metric"><div class="label">Espera</div><div class="value" id="vTimer">0.0s</div></div>
+    </div>
+    <div class="badge" id="statusBadge">MOTOR DESLIGADO</div>
+  </div>
+
+  <div class="controls">
+    <div class="ctrl">
+      <div class="ctrl-head"><span>Acelerador</span><span id="lThrottle">0%</span></div>
+      <input id="throttle" type="range" min="0" max="100" value="0" />
+    </div>
+    <div class="ctrl">
+      <div class="ctrl-head"><span>Temp. Inicial</span><span id="lAmbient">5 °C</span></div>
+      <input id="ambient" type="range" min="-15" max="35" value="5" />
+    </div>
+    <div class="ctrl">
+      <div class="ctrl-head"><span>Viscosidade</span><span id="lVisc">5W-30</span></div>
+      <input id="visc" type="range" min="0" max="2" step="1" value="1" />
+    </div>
+    <div class="btns">
+      <button id="ignBtn" class="active">Ligar Motor</button>
+      <button id="camBtn">Vista Geral</button>
+      <button id="resetBtn">Reiniciar</button>
+    </div>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+    const VISC_MODES = [
+      { label: '0W-20', coldFactor: 0.72, warmFactor: 0.85 },
+      { label: '5W-30', coldFactor: 1.00, warmFactor: 1.00 },
+      { label: '15W-40', coldFactor: 1.55, warmFactor: 1.22 }
+    ];
+
+    const canvas = document.getElementById('canvas3d');
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x060b16);
+    scene.fog = new THREE.FogExp2(0x060b16, 0.014);
+
+    const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 200);
+    camera.position.set(14, 9.5, 19);
+
+    const controls = new OrbitControls(camera, canvas);
+    controls.enableDamping = true;
+    controls.target.set(0, 1.4, 0);
+
+    scene.add(new THREE.AmbientLight(0x94a3b8, 0.95));
+    const keyLight = new THREE.DirectionalLight(0xffffff, 2.1);
+    keyLight.position.set(14, 22, 16);
+    scene.add(keyLight);
+    const rimLight = new THREE.PointLight(0xf59e0b, 1.8, 28);
+    rimLight.position.set(-8, 4, 8);
+    scene.add(rimLight);
+
+    const engineGroup = new THREE.Group();
+    scene.add(engineGroup);
+
+    // Base / estrutura wireframe do bloco
+    const blockEdges = new THREE.LineSegments(
+      new THREE.EdgesGeometry(new THREE.BoxGeometry(11.6, 5.4, 5.6)),
+      new THREE.LineBasicMaterial({ color: 0x64748b })
+    );
+    blockEdges.position.set(0, 2.2, 0);
+    engineGroup.add(blockEdges);
+
+    // Cárter translúcido + óleo assente
+    const sumpShell = new THREE.Mesh(
+      new THREE.BoxGeometry(11.2, 2.2, 5.2),
+      new THREE.MeshPhysicalMaterial({ color: 0x334155, transparent: true, opacity: 0.25, roughness: 0.2 })
+    );
+    sumpShell.position.set(0, -1.5, 0);
+    engineGroup.add(sumpShell);
+
+    const oilPoolMat = new THREE.MeshPhysicalMaterial({
+      color: 0xd97706, transparent: true, opacity: 0.78, roughness: 0.15, metalness: 0.1
+    });
+    const oilPool = new THREE.Mesh(new THREE.BoxGeometry(10.6, 1.15, 4.7), oilPoolMat);
+    oilPool.position.set(0, -1.9, 0);
+    engineGroup.add(oilPool);
+
+    // Filtro de óleo lateral
+    const filterMesh = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.95, 0.95, 2.6, 20),
+      new THREE.MeshStandardMaterial({ color: 0xf59e0b, metalness: 0.45, roughness: 0.35 })
+    );
+    filterMesh.rotation.z = Math.PI / 2;
+    filterMesh.position.set(6.8, 0.4, 1.2);
+    engineGroup.add(filterMesh);
+
+    // Cambota / virabrequim
+    const crankShaft = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.45, 0.45, 11.4, 18),
+      new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 0.85, roughness: 0.2 })
+    );
+    crankShaft.rotation.z = Math.PI / 2;
+    crankShaft.position.set(0, 0.2, 0);
+    engineGroup.add(crankShaft);
+
+    // 4 Cilindros, pistões, anéis, bielas e calor
+    const cylXs = [-4.2, -1.4, 1.4, 4.2];
+    const pistons = [];
+    const rods = [];
+    const heatSleeves = [];
+
+    const linerMat = new THREE.MeshPhysicalMaterial({
+      color: 0x94a3b8, transparent: true, opacity: 0.18, roughness: 0.1, side: THREE.DoubleSide
+    });
+    const pistonMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.75, roughness: 0.25 });
+    const ringMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.9, roughness: 0.3 });
+    const rodMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.8, roughness: 0.3 });
+
+    cylXs.forEach((x, idx) => {
+      const liner = new THREE.Mesh(new THREE.CylinderGeometry(1.12, 1.12, 3.8, 20, 1, true), linerMat);
+      liner.position.set(x, 2.7, 0);
+      engineGroup.add(liner);
+
+      const sleeveMat = new THREE.MeshBasicMaterial({
+        color: 0xff4500, transparent: true, opacity: 0, side: THREE.DoubleSide
+      });
+      const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.15, 3.6, 20, 1, true), sleeveMat);
+      sleeve.position.set(x, 2.7, 0);
+      engineGroup.add(sleeve);
+      heatSleeves.push(sleeveMat);
+
+      const pGroup = new THREE.Group();
+      pGroup.position.set(x, 3.0, 0);
+      const crown = new THREE.Mesh(new THREE.CylinderGeometry(1.04, 1.04, 1.15, 20), pistonMat);
+      pGroup.add(crown);
+      [0.32, 0.04, -0.24].forEach((ry) => {
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(1.05, 0.045, 8, 24), ringMat);
+        ring.rotation.x = Math.PI / 2;
+        ring.position.y = ry;
+        pGroup.add(ring);
+      });
+      engineGroup.add(pGroup);
+      pistons.push(pGroup);
+
+      const rod = new THREE.Mesh(new THREE.BoxGeometry(0.32, 2.6, 0.38), rodMat);
+      engineGroup.add(rod);
+      rods.push({ mesh: rod, x, phase: idx % 2 === 0 ? 0 : Math.PI });
+    });
+
+    // Duplo comando de válvulas (DOHC)
+    const cams = [];
+    [-1.1, 1.1].forEach((z) => {
+      const shaft = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.24, 0.24, 11.2, 14),
+        new THREE.MeshStandardMaterial({ color: 0x64748b, metalness: 0.85, roughness: 0.25 })
+      );
+      shaft.rotation.z = Math.PI / 2;
+      shaft.position.set(0, 5.2, z);
+      engineGroup.add(shaft);
+
+      const camGroup = new THREE.Group();
+      camGroup.position.set(0, 5.2, z);
+      cylXs.forEach((x) => {
+        const lobe = new THREE.Mesh(
+          new THREE.BoxGeometry(0.55, 1.05, 0.45),
+          new THREE.MeshStandardMaterial({ color: 0xfbbf24, metalness: 0.6, roughness: 0.3 })
+        );
+        lobe.position.set(x, 0.15, 0);
+        camGroup.add(lobe);
+      });
+      engineGroup.add(camGroup);
+      cams.push(camGroup);
+    });
+
+    // Galerias de óleo 3D (cárter -> filtro -> galeria principal -> cabeça -> retorno)
+    const galleryCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, -1.8, 0),
+      new THREE.Vector3(5.8, -1.2, 1.2),
+      new THREE.Vector3(6.8, 0.4, 1.2),
+      new THREE.Vector3(6.2, 5.2, 2.2),
+      new THREE.Vector3(0, 5.2, 2.2),
+      new THREE.Vector3(-5.6, 5.2, 2.2),
+      new THREE.Vector3(-5.8, -1.2, -1.4),
+      new THREE.Vector3(0, -1.8, 0)
+    ]);
+    const galleryTube = new THREE.Mesh(
+      new THREE.TubeGeometry(galleryCurve, 80, 0.24, 12, false),
+      new THREE.MeshStandardMaterial({ color: 0x475569, transparent: true, opacity: 0.38, roughness: 0.3 })
+    );
+    engineGroup.add(galleryTube);
+
+    const dropGeo = new THREE.SphereGeometry(0.16, 8, 8);
+    const dropMat = new THREE.MeshBasicMaterial({ color: 0xfbbf24 });
+    const oilDrops = Array.from({ length: 56 }, (_, i) => {
+      const m = new THREE.Mesh(dropGeo, dropMat);
+      engineGroup.add(m);
+      return { mesh: m, t: i / 56, speed: 0.75 + (i % 5) * 0.12 };
+    });
+
+    // Faíscas de atrito a seco
+    const sparkGroup = new THREE.Group();
+    engineGroup.add(sparkGroup);
+    const sparks = [];
+
+    // UI e física
+    const ui = {
+      throttle: document.getElementById('throttle'),
+      ambient: document.getElementById('ambient'),
+      visc: document.getElementById('visc'),
+      lThrottle: document.getElementById('lThrottle'),
+      lAmbient: document.getElementById('lAmbient'),
+      lVisc: document.getElementById('lVisc'),
+      vRpm: document.getElementById('vRpm'),
+      vTemp: document.getElementById('vTemp'),
+      vPress: document.getElementById('vPress'),
+      vLub: document.getElementById('vLub'),
+      vWear: document.getElementById('vWear'),
+      vTimer: document.getElementById('vTimer'),
+      mPress: document.getElementById('mPress'),
+      mWear: document.getElementById('mWear'),
+      badge: document.getElementById('statusBadge'),
+      ignBtn: document.getElementById('ignBtn'),
+      camBtn: document.getElementById('camBtn'),
+      resetBtn: document.getElementById('resetBtn')
+    };
+
+    const state = {
+      running: false, throttle: 0, ambient: 5, viscIdx: 1,
+      rpm: 0, oilTemp: 5, pressure: 0, lubrication: 0, wear: 0, idleTimer: 0,
+      crankAngle: 0, camMode: 0
+    };
+
+    ui.throttle.addEventListener('input', () => { state.throttle = +ui.throttle.value; ui.lThrottle.textContent = `${state.throttle}%`; });
+    ui.ambient.addEventListener('input', () => {
+      state.ambient = +ui.ambient.value; ui.lAmbient.textContent = `${state.ambient} °C`;
+      if (!state.running) state.oilTemp = state.ambient;
+    });
+    ui.visc.addEventListener('input', () => { state.viscIdx = +ui.visc.value; ui.lVisc.textContent = VISC_MODES[state.viscIdx].label; });
+    ui.ignBtn.addEventListener('click', () => {
+      state.running = !state.running;
+      ui.ignBtn.textContent = state.running ? 'Desligar' : 'Ligar Motor';
+      ui.ignBtn.classList.toggle('active', !state.running);
+      if (state.running) state.idleTimer = 0;
+    });
+    ui.camBtn.addEventListener('click', () => {
+      state.camMode = (state.camMode + 1) % 3;
+      const views = [
+        { pos: [14, 9.5, 19], tgt: [0, 1.4, 0], label: 'Vista Geral' },
+        { pos: [0, 8.2, 10.5], tgt: [0, 3.6, 0], label: 'Pistões/Cames' },
+        { pos: [13, 3.5, 11], tgt: [2.5, 1.8, 1.0], label: 'Galerias' }
+      ];
+      const v = views[state.camMode];
+      camera.position.set(...v.pos);
+      controls.target.set(...v.tgt);
+      ui.camBtn.textContent = v.label;
+    });
+    ui.resetBtn.addEventListener('click', () => {
+      state.running = false; state.throttle = 0; state.rpm = 0; state.oilTemp = state.ambient;
+      state.pressure = 0; state.lubrication = 0; state.wear = 0; state.idleTimer = 0;
+      ui.throttle.value = 0; ui.lThrottle.textContent = '0%';
+      ui.ignBtn.textContent = 'Ligar Motor'; ui.ignBtn.classList.add('active');
+    });
+
+    const tmpPos = new THREE.Vector3();
+    let last = performance.now();
+
+    function animate(now) {
+      requestAnimationFrame(animate);
+      const dt = Math.min(0.05, (now - last) / 1000);
+      last = now;
+
+      const vis = VISC_MODES[state.viscIdx];
+      const targetRpm = state.running ? 850 + (state.throttle / 100) * 5650 : 0;
+      state.rpm += (targetRpm - state.rpm) * Math.min(1, dt * 4.5);
+      state.crankAngle += (state.rpm / 60) * Math.PI * 2 * dt * 0.14;
+
+      if (state.running) {
+        const heatRate = 0.7 + (state.rpm / 6500) * 2.4;
+        state.oilTemp += (95 - state.oilTemp) * Math.min(1, dt * heatRate * 0.05);
+        if (state.oilTemp < 55 && state.throttle < 25) state.idleTimer += dt;
+      } else {
+        state.oilTemp += (state.ambient - state.oilTemp) * Math.min(1, dt * 0.12);
+        state.lubrication = Math.max(0, state.lubrication - dt * 0.35);
+      }
+
+      const coldRatio = Math.max(0, Math.min(1, (65 - state.oilTemp) / 75));
+      const viscosity = (1 + coldRatio * 3.2) * (coldRatio * vis.coldFactor + (1 - coldRatio) * vis.warmFactor);
+      const targetPress = state.running ? Math.min(7.5, (state.rpm / 1000) * 0.95 * (0.75 + viscosity * 0.2)) : 0;
+      state.pressure += (targetPress - state.pressure) * Math.min(1, dt * 4);
+
+      const fillSeconds = 12 + viscosity * 11;
+      if (state.running) state.lubrication = Math.min(1, state.lubrication + dt / fillSeconds);
+
+      const dryStress = state.running ? Math.max(0, (1 - state.lubrication) * (0.2 + state.throttle / 55) * coldRatio) : 0;
+      if (dryStress > 0.18) {
+        state.wear = Math.min(100, state.wear + dt * dryStress * 5.2);
+        if (Math.random() < dryStress * 0.85) {
+          const m = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 0.14), new THREE.MeshBasicMaterial({ color: 0xfb923c }));
+          m.position.set(cylXs[0] + (Math.random() - 0.5) * 1.4, 2.2 + Math.random() * 1.5, 0.9);
+          sparkGroup.add(m);
+          sparks.push({ mesh: m, vx: (Math.random() - 0.5) * 6, vy: 2 + Math.random() * 5, vz: 2 + Math.random() * 4, life: 1 });
+        }
+      }
+
+      for (let i = sparks.length - 1; i >= 0; i--) {
+        const s = sparks[i];
+        s.mesh.position.x += s.vx * dt;
+        s.mesh.position.y += s.vy * dt;
+        s.mesh.position.z += s.vz * dt;
+        s.vy -= 14 * dt;
+        s.life -= dt * 2.5;
+        if (s.life <= 0) { sparkGroup.remove(s.mesh); sparks.splice(i, 1); }
+      }
+
+      // Atualizar cinemática 3D
+      crankShaft.rotation.x = state.crankAngle;
+      cams.forEach((c) => { c.rotation.x = state.crankAngle * 0.5; });
+
+      rods.forEach((r, i) => {
+        const p = state.crankAngle + r.phase;
+        const py = 3.05 - Math.cos(p) * 0.88;
+        pistons[i].position.y = py;
+        const pinY = 0.2 + Math.cos(p) * 0.72;
+        const pinZ = Math.sin(p) * 0.72;
+        r.mesh.position.set(r.x, (py + pinY) * 0.5, pinZ * 0.5);
+        r.mesh.rotation.x = Math.atan2(pinZ, py - pinY);
+        heatSleeves[i].opacity = Math.min(0.65, dryStress * 0.85);
+      });
+
+      const flowRate = state.running ? (state.lubrication * 0.65 + (state.rpm / 6500) * 0.45) / Math.sqrt(viscosity) : 0;
+      oilDrops.forEach((d) => {
+        d.t = (d.t + dt * flowRate * d.speed) % 1;
+        const visible = state.running && d.t <= state.lubrication;
+        d.mesh.visible = visible;
+        if (visible) {
+          galleryCurve.getPointAt(d.t, tmpPos);
+          d.mesh.position.copy(tmpPos);
+        }
+      });
+
+      oilPoolMat.color.setHex(coldRatio > 0.55 ? 0xb45309 : 0xf59e0b);
+
+      // HUD
+      ui.vRpm.textContent = `${Math.round(state.rpm)}`;
+      ui.vTemp.textContent = `${Math.round(state.oilTemp)} °C`;
+      ui.vPress.textContent = `${state.pressure.toFixed(1)} bar`;
+      ui.vLub.textContent = `${Math.round(state.lubrication * 100)}%`;
+      ui.vWear.textContent = `${state.wear.toFixed(1)}%`;
+      ui.vTimer.textContent = `${state.idleTimer.toFixed(1)}s`;
+
+      ui.mPress.className = 'metric' + (state.running && state.pressure < 1.0 ? ' danger' : '');
+      ui.mWear.className = 'metric' + (state.wear > 35 ? ' danger' : state.wear > 12 ? ' warn' : '');
+
+      if (!state.running) {
+        ui.badge.className = 'badge'; ui.badge.textContent = 'MOTOR DESLIGADO · ÓLEO NO CÁRTER';
+      } else if (dryStress > 0.25) {
+        ui.badge.className = 'badge danger'; ui.badge.textContent = 'ALERTA: ATRITO A SECO (ÓLEO FRIO)';
+      } else if (state.lubrication < 0.85) {
+        ui.badge.className = 'badge warn'; ui.badge.textContent = 'A PRESSURIZAR GALERIAS (~30s)';
+      } else {
+        ui.badge.className = 'badge'; ui.badge.textContent = 'LUBRIFICAÇÃO ESTÁVEL';
+      }
+
+      controls.update();
+      renderer.render(scene, camera);
+    }
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    requestAnimationFrame(animate);
+  </script>
+</body>
+</html>
