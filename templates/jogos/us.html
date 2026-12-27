@@ -1,0 +1,678 @@
+<!DOCTYPE html>
+<!--
+  Copyright (C) 2026 Miguel Alcides Lepping Lapuinka
+
+  This file is part of https://github.com/fabio2019br-star/heiwa_games_prototipos
+
+  This program is free software: you can redistribute it and/or modify
+  it under the terms of the GNU General Public License as published by
+  the Free Software Foundation, either version 3 of the License, or
+  (at your option) any later version.
+
+  This program is distributed in the hope that it will be useful,
+  but WITHOUT ANY WARRANTY; without even the implied warranty of
+  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+  GNU General Public License for more details.
+
+  You should have received a copy of the GNU General Public License
+  along with this program.  If not, see <https://www.gnu.org/licenses/>.
+-->
+
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>F-16 Viper Cockpit Sim</title>
+  <style>
+    :root {
+      --hud: #58ff8a;
+      --hud-dim: rgba(88, 255, 138, 0.45);
+      --panel: rgba(6, 13, 20, 0.72);
+      --warn: #ffbe3b;
+    }
+    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%;
+      overflow: hidden; background: #071019;
+      font-family: ui-monospace, "Cascadia Code", Menlo, Consolas, monospace;
+      color: var(--hud); touch-action: none;
+    }
+    #scene-wrap, #hud-canvas {
+      position: fixed; inset: 0; width: 100%; height: 100%;
+    }
+    #hud-canvas { pointer-events: none; z-index: 6; }
+
+    .topbar {
+      position: fixed; top: 10px; left: 12px; right: 12px; z-index: 20;
+      display: flex; justify-content: space-between; align-items: center; gap: 8px;
+      pointer-events: none;
+    }
+    .cluster {
+      display: flex; gap: 6px; align-items: center; flex-wrap: wrap;
+      pointer-events: auto;
+    }
+    .chip, select, button {
+      background: var(--panel); color: var(--hud);
+      border: 1px solid var(--hud-dim); border-radius: 5px;
+      padding: 5px 9px; font-family: inherit; font-size: 11px; letter-spacing: 0.04em;
+      cursor: pointer; backdrop-filter: blur(6px);
+    }
+    .chip { cursor: default; }
+    button.active { background: rgba(88, 255, 138, 0.22); border-color: var(--hud); }
+
+    #stick-pad {
+      position: fixed; left: 18px; bottom: 18px; z-index: 22;
+      width: 132px; height: 132px; border-radius: 50%;
+      background: radial-gradient(circle at center, rgba(88,255,138,0.12), rgba(6,13,20,0.65));
+      border: 1px solid var(--hud-dim);
+      display: flex; align-items: center; justify-content: center;
+    }
+    #stick-cap {
+      width: 50px; height: 50px; border-radius: 50%;
+      background: rgba(88, 255, 138, 0.28); border: 2px solid var(--hud);
+      box-shadow: 0 0 14px rgba(88,255,138,0.35);
+      transform: translate(0, 0); pointer-events: none;
+    }
+    .controls-right {
+      position: fixed; right: 18px; bottom: 18px; z-index: 22;
+      display: grid; grid-template-columns: repeat(2, auto); gap: 7px;
+    }
+    .controls-right button { padding: 10px 12px; font-weight: 700; }
+
+    #rotate-notice {
+      display: none; position: fixed; bottom: 162px; left: 50%; transform: translateX(-50%);
+      z-index: 25; background: rgba(0,0,0,0.78); border: 1px solid var(--warn); color: var(--warn);
+      padding: 4px 10px; border-radius: 4px; font-size: 11px;
+    }
+    @media (orientation: portrait) and (max-width: 920px) {
+      #rotate-notice { display: block; }
+    }
+  </style>
+</head>
+<body>
+  <div id="scene-wrap"></div>
+  <canvas id="hud-canvas"></canvas>
+  <div id="rotate-notice">LANDSCAPE</div>
+
+  <div class="topbar">
+    <div class="cluster">
+      <div class="chip" id="status-chip">NWS · GEAR DN</div>
+      <button id="demo-btn" class="active">AUTO T/O</button>
+      <button id="audio-btn">SFX OFF</button>
+    </div>
+    <div class="cluster">
+      <select id="lang-sel" aria-label="Language">
+        <option value="pt-BR">PT-BR</option>
+        <option value="pt-PT">PT-PT</option>
+        <option value="en">EN</option>
+      </select>
+      <button id="cam-btn">COCKPIT</button>
+      <button id="reset-btn">RESET</button>
+    </div>
+  </div>
+
+  <div id="stick-pad"><div id="stick-cap"></div></div>
+  <div class="controls-right">
+    <button id="btn-ab">AB</button>
+    <button id="btn-gear">GEAR</button>
+    <button id="btn-thr-up">THR +</button>
+    <button id="btn-thr-dn">THR -</button>
+  </div>
+
+  <script type="module">
+    import * as THREE from "https://unpkg.com/three@0.169.0/build/three.module.js";
+
+    const LOCALE = {
+      "pt-BR": {
+        nwsOn: "NWS ON", nwsOff: "NWS OFF", gearUp: "TREM RECOLHIDO", gearDn: "TREM BAIXADO",
+        mil: "MIL PWR", ab: "PÓS-COMB", autoOn: "AUTO T/O", manual: "MANUAL",
+        sfxOn: "SOM ON", sfxOff: "SOM OFF", camCockpit: "COCKPIT", camChase: "PERSEGUIÇÃO",
+        reset: "REINICIAR", pull: "PUXAR"
+      },
+      "pt-PT": {
+        nwsOn: "NWS ON", nwsOff: "NWS OFF", gearUp: "TREM EM CIMA", gearDn: "TREM EM BAIXO",
+        mil: "MIL PWR", ab: "PÓS-COMBUSTÃO", autoOn: "AUTO T/O", manual: "MANUAL",
+        sfxOn: "SOM ON", sfxOff: "SOM OFF", camCockpit: "COCKPIT", camChase: "EXTERIOR",
+        reset: "REPOR", pull: "PUXAR"
+      },
+      "en": {
+        nwsOn: "NWS ON", nwsOff: "NWS OFF", gearUp: "GEAR UP", gearDn: "GEAR DOWN",
+        mil: "MIL PWR", ab: "AFTERBURNER", autoOn: "AUTO T/O", manual: "MANUAL",
+        sfxOn: "SFX ON", sfxOff: "SFX OFF", camCockpit: "COCKPIT", camChase: "CHASE",
+        reset: "RESET", pull: "PULL UP"
+      }
+    };
+
+    const sceneWrap = document.getElementById("scene-wrap");
+    const hudCanvas = document.getElementById("hud-canvas");
+    const hudCtx = hudCanvas.getContext("2d");
+
+    const scene = new THREE.Scene();
+    const skyColor = new THREE.Color(0x4b9ce2);
+    scene.background = skyColor.clone();
+    scene.fog = new THREE.FogExp2(0x8bc6f5, 0.00024);
+
+    const camera = new THREE.PerspectiveCamera(64, window.innerWidth / window.innerHeight, 0.08, 9000);
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.08;
+    sceneWrap.appendChild(renderer.domElement);
+
+    // Iluminação
+    scene.add(new THREE.HemisphereLight(0xd9f0ff, 0x263f2a, 1.15));
+    const sunLight = new THREE.DirectionalLight(0xfff1d0, 2.1);
+    sunLight.position.set(1600, 2200, -2400);
+    scene.add(sunLight);
+
+    // Terreno procedural com relevo e cores por altitude
+    function terrainHeight(x, z) {
+      const distRunway = Math.max(0, Math.abs(x) - 180);
+      const blend = THREE.MathUtils.smoothstep(distRunway, 0, 1400);
+      const n =
+        Math.sin(x * 0.0014) * Math.cos(z * 0.0012) * 210 +
+        Math.sin((x + z) * 0.0038) * 65 +
+        Math.cos(x * 0.008 - z * 0.007) * 18;
+      return Math.max(0, n) * blend;
+    }
+
+    const terrainGeo = new THREE.PlaneGeometry(14000, 14000, 110, 110);
+    terrainGeo.rotateX(-Math.PI / 2);
+    const posAttr = terrainGeo.attributes.position;
+    const colors = new Float32Array(posAttr.count * 3);
+    const cLow = new THREE.Color(0x2b5733);
+    const cMid = new THREE.Color(0x496b3d);
+    const cHigh = new THREE.Color(0x6d6a62);
+    const tmpCol = new THREE.Color();
+
+    for (let i = 0; i < posAttr.count; i++) {
+      const x = posAttr.getX(i);
+      const z = posAttr.getZ(i) - 3200;
+      const h = terrainHeight(x, z);
+      posAttr.setZ(i, z);
+      posAttr.setY(i, h);
+      if (h < 120) tmpCol.lerpColors(cLow, cMid, h / 120);
+      else tmpCol.lerpColors(cMid, cHigh, Math.min(1, (h - 120) / 240));
+      colors[i * 3] = tmpCol.r;
+      colors[i * 3 + 1] = tmpCol.g;
+      colors[i * 3 + 2] = tmpCol.b;
+    }
+    terrainGeo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+    terrainGeo.computeVertexNormals();
+    scene.add(new THREE.Mesh(terrainGeo, new THREE.MeshLambertMaterial({ vertexColors: true })));
+
+    // Pista detalhada com luzes de borda
+    const runwayLen = 3800;
+    const runway = new THREE.Mesh(
+      new THREE.PlaneGeometry(54, runwayLen),
+      new THREE.MeshStandardMaterial({ color: 0x242930, roughness: 0.9 })
+    );
+    runway.rotation.x = -Math.PI / 2;
+    runway.position.set(0, 0.25, -1600);
+    scene.add(runway);
+
+    const edgeMat = new THREE.MeshBasicMaterial({ color: 0xf4f7fa });
+    [-25.5, 25.5].forEach(x => {
+      const line = new THREE.Mesh(new THREE.PlaneGeometry(1.1, runwayLen), edgeMat);
+      line.rotation.x = -Math.PI / 2;
+      line.position.set(x, 0.3, -1600);
+      scene.add(line);
+    });
+
+    const dashGeo = new THREE.PlaneGeometry(2.2, 34);
+    for (let z = 180; z > -3350; z -= 72) {
+      const m = new THREE.Mesh(dashGeo, edgeMat);
+      m.rotation.x = -Math.PI / 2;
+      m.position.set(0, 0.32, z);
+      scene.add(m);
+    }
+
+    const lightGeo = new THREE.SphereGeometry(0.9, 6, 6);
+    const edgeLightMat = new THREE.MeshBasicMaterial({ color: 0xfff0b3 });
+    for (let z = 220; z > -3480; z -= 120) {
+      [-27.5, 27.5].forEach(x => {
+        const bulb = new THREE.Mesh(lightGeo, edgeLightMat);
+        bulb.position.set(x, 0.7, z);
+        scene.add(bulb);
+      });
+    }
+
+    // Camada de nuvens
+    const cloudGroup = new THREE.Group();
+    const puffGeo = new THREE.IcosahedronGeometry(55, 1);
+    const puffMat = new THREE.MeshLambertMaterial({ color: 0xf5f9ff, transparent: true, opacity: 0.78 });
+    for (let i = 0; i < 90; i++) {
+      const p = new THREE.Mesh(puffGeo, puffMat);
+      p.scale.set(2.8 + Math.random() * 2.2, 0.32 + Math.random() * 0.2, 1.8 + Math.random() * 1.4);
+      p.position.set(
+        (Math.random() - 0.5) * 7600,
+        420 + Math.random() * 1200,
+        -Math.random() * 7600
+      );
+      cloudGroup.add(p);
+    }
+    scene.add(cloudGroup);
+
+    // Texturas procedurais para MFDs do cockpit
+    function makeMfdTexture(mode) {
+      const c = document.createElement("canvas");
+      c.width = 256; c.height = 256;
+      const ctx = c.getContext("2d");
+      ctx.fillStyle = "#061114";
+      ctx.fillRect(0, 0, 256, 256);
+      ctx.strokeStyle = "#2cf58d";
+      ctx.lineWidth = 2;
+      if (mode === "ADI") {
+        ctx.beginPath(); ctx.arc(128, 128, 92, 0, Math.PI * 2); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(36, 128); ctx.lineTo(220, 128); ctx.stroke();
+        ctx.strokeStyle = "#ffb84d";
+        ctx.beginPath(); ctx.moveTo(96, 128); ctx.lineTo(160, 128); ctx.stroke();
+      } else {
+        for (let r = 35; r <= 105; r += 35) {
+          ctx.beginPath(); ctx.arc(128, 150, r, Math.PI, 0); ctx.stroke();
+        }
+        ctx.strokeStyle = "rgba(44,245,141,0.35)";
+        ctx.beginPath(); ctx.moveTo(128, 150); ctx.lineTo(50, 45); ctx.moveTo(128, 150); ctx.lineTo(206, 45); ctx.stroke();
+      }
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      return tex;
+    }
+
+    // Aeronave & Cockpit 3D
+    const aircraft = new THREE.Group();
+    const darkMetal = new THREE.MeshStandardMaterial({ color: 0x151a20, metalness: 0.65, roughness: 0.42 });
+    const hullMat = new THREE.MeshStandardMaterial({ color: 0x67727d, metalness: 0.45, roughness: 0.55 });
+
+    const glareshield = new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.14, 0.62), darkMetal);
+    glareshield.position.set(0, -0.44, -0.96);
+    aircraft.add(glareshield);
+
+    const mfdGeo = new THREE.PlaneGeometry(0.36, 0.34);
+    const leftMfd = new THREE.Mesh(mfdGeo, new THREE.MeshBasicMaterial({ map: makeMfdTexture("ADI") }));
+    leftMfd.position.set(-0.34, -0.58, -0.78);
+    leftMfd.rotation.x = -0.58;
+    aircraft.add(leftMfd);
+
+    const rightMfd = new THREE.Mesh(mfdGeo, new THREE.MeshBasicMaterial({ map: makeMfdTexture("HSD") }));
+    rightMfd.position.set(0.34, -0.58, -0.78);
+    rightMfd.rotation.x = -0.58;
+    aircraft.add(rightMfd);
+
+    const combiner = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.46, 0.36),
+      new THREE.MeshBasicMaterial({ color: 0x58ff8a, transparent: true, opacity: 0.08, side: THREE.DoubleSide })
+    );
+    combiner.position.set(0, -0.18, -0.72);
+    combiner.rotation.x = -0.32;
+    aircraft.add(combiner);
+
+    const bow = new THREE.Mesh(new THREE.TorusGeometry(0.92, 0.028, 10, 36, Math.PI), darkMetal);
+    bow.position.set(0, -0.44, -0.86);
+    aircraft.add(bow);
+
+    [-0.78, 0.78].forEach((x, idx) => {
+      const strut = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.022, 1.05, 8), darkMetal);
+      strut.position.set(x * 0.88, -0.02, -0.38);
+      strut.rotation.x = 1.12;
+      strut.rotation.z = idx === 0 ? -0.22 : 0.22;
+      aircraft.add(strut);
+    });
+
+    const sidestickPivot = new THREE.Group();
+    sidestickPivot.position.set(0.46, -0.72, -0.54);
+    const stickMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.036, 0.26, 10), darkMetal);
+    stickMesh.position.y = 0.12;
+    sidestickPivot.add(stickMesh);
+    aircraft.add(sidestickPivot);
+
+    const throttlePivot = new THREE.Group();
+    throttlePivot.position.set(-0.48, -0.74, -0.56);
+    const throttleLever = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.05, 0.22), darkMetal);
+    throttleLever.position.z = -0.06;
+    throttlePivot.add(throttleLever);
+    aircraft.add(throttlePivot);
+
+    // Fuselagem visível no modo perseguição
+    const externalBody = new THREE.Group();
+    externalBody.visible = false;
+    const bodyMesh = new THREE.Mesh(new THREE.ConeGeometry(1.15, 13.5, 8), hullMat);
+    bodyMesh.rotation.x = -Math.PI / 2;
+    externalBody.add(bodyMesh);
+    const wingMesh = new THREE.Mesh(new THREE.BoxGeometry(9.6, 0.18, 3.6), hullMat);
+    wingMesh.position.set(0, -0.1, 0.8);
+    externalBody.add(wingMesh);
+    const plume = new THREE.Mesh(
+      new THREE.ConeGeometry(0.65, 4.2, 12),
+      new THREE.MeshBasicMaterial({ color: 0x56b8ff, transparent: true, opacity: 0.0 })
+    );
+    plume.rotation.x = Math.PI / 2;
+    plume.position.set(0, 0, 8.6);
+    externalBody.add(plume);
+    aircraft.add(externalBody);
+
+    scene.add(aircraft);
+
+    // Áudio procedural (Web Audio API)
+    let audioCtx = null, engineOsc = null, engineGain = null, noiseGain = null, audioOn = false;
+    function toggleAudio() {
+      if (!audioCtx) {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        engineOsc = audioCtx.createOscillator();
+        engineOsc.type = "sawtooth";
+        engineOsc.frequency.value = 58;
+        const filter = audioCtx.createBiquadFilter();
+        filter.type = "lowpass";
+        filter.frequency.value = 280;
+        engineGain = audioCtx.createGain();
+        engineGain.gain.value = 0.0001;
+        engineOsc.connect(filter).connect(engineGain).connect(audioCtx.destination);
+        engineOsc.start();
+
+        const buf = audioCtx.createBuffer(1, audioCtx.sampleRate * 1.5, audioCtx.sampleRate);
+        const data = buf.getChannelData(0);
+        for (let i = 0; i < data.length; i++) data[i] = (Math.random() * 2 - 1) * 0.4;
+        const noise = audioCtx.createBufferSource();
+        noise.buffer = buf; noise.loop = true;
+        const bp = audioCtx.createBiquadFilter();
+        bp.type = "bandpass"; bp.frequency.value = 650;
+        noiseGain = audioCtx.createGain(); noiseGain.gain.value = 0.0001;
+        noise.connect(bp).connect(noiseGain).connect(audioCtx.destination);
+        noise.start();
+      }
+      audioOn = !audioOn;
+      if (audioCtx.state === "suspended") audioCtx.resume();
+      updateLabels();
+    }
+
+    // Estado da simulação
+    const state = {
+      pos: new THREE.Vector3(0, 2.1, 140),
+      speed: 0,
+      throttle: 0.45,
+      afterburner: false,
+      pitch: 0,
+      roll: 0,
+      yaw: 0,
+      gearUp: false,
+      nwsOff: false,
+      autoTakeoff: true,
+      chaseCam: false,
+      demoTime: 0,
+      gLoad: 1.0
+    };
+
+    const keys = new Set();
+    window.addEventListener("keydown", e => {
+      keys.add(e.code);
+      if (e.code === "KeyG") toggleGear();
+      if (e.code === "KeyB") toggleAB();
+      if (e.code === "KeyC") toggleCam();
+      if (e.code === "KeyR") resetSim();
+    });
+    window.addEventListener("keyup", e => keys.delete(e.code));
+
+    // Joystick analógico
+    const stickPad = document.getElementById("stick-pad");
+    const stickCap = document.getElementById("stick-cap");
+    const stick = { active: false, id: null, x: 0, y: 0 };
+    const maxStick = 42;
+    function setStick(cx, cy) {
+      const r = stickPad.getBoundingClientRect();
+      let dx = cx - (r.left + r.width / 2);
+      let dy = cy - (r.top + r.height / 2);
+      const d = Math.hypot(dx, dy);
+      if (d > maxStick) { dx = (dx / d) * maxStick; dy = (dy / d) * maxStick; }
+      stick.x = dx / maxStick; stick.y = dy / maxStick;
+      stickCap.style.transform = `translate(${dx}px,${dy}px)`;
+      if (stick.active) state.autoTakeoff = false;
+    }
+    stickPad.addEventListener("pointerdown", e => { stick.active = true; stick.id = e.pointerId; stickPad.setPointerCapture(e.pointerId); setStick(e.clientX, e.clientY); });
+    stickPad.addEventListener("pointermove", e => { if (stick.active && e.pointerId === stick.id) setStick(e.clientX, e.clientY); });
+    const releaseStick = () => { stick.active = false; stick.x = 0; stick.y = 0; stickCap.style.transform = "translate(0,0)"; };
+    stickPad.addEventListener("pointerup", releaseStick);
+    stickPad.addEventListener("pointercancel", releaseStick);
+
+    let thrDir = 0;
+    const bindHold = (id, dir) => {
+      const el = document.getElementById(id);
+      el.addEventListener("pointerdown", () => { thrDir = dir; state.autoTakeoff = false; });
+      ["pointerup", "pointerleave", "pointercancel"].forEach(ev => el.addEventListener(ev, () => { if (thrDir === dir) thrDir = 0; }));
+    };
+    bindHold("btn-thr-up", 1);
+    bindHold("btn-thr-dn", -1);
+
+    function toggleGear() { if (state.pos.y > 6) state.gearUp = !state.gearUp; }
+    function toggleAB() { state.afterburner = !state.afterburner; state.autoTakeoff = false; updateLabels(); }
+    function toggleCam() { state.chaseCam = !state.chaseCam; externalBody.visible = state.chaseCam; updateLabels(); }
+    function resetSim() {
+      Object.assign(state, {
+        pos: new THREE.Vector3(0, 2.1, 140), speed: 0, throttle: 0.45,
+        afterburner: false, pitch: 0, roll: 0, yaw: 0, gearUp: false, nwsOff: false, demoTime: 0, gLoad: 1
+      });
+      updateLabels();
+    }
+
+    document.getElementById("btn-gear").addEventListener("click", toggleGear);
+    document.getElementById("btn-ab").addEventListener("click", toggleAB);
+    document.getElementById("cam-btn").addEventListener("click", toggleCam);
+    document.getElementById("reset-btn").addEventListener("click", resetSim);
+    document.getElementById("audio-btn").addEventListener("click", toggleAudio);
+    const demoBtn = document.getElementById("demo-btn");
+    demoBtn.addEventListener("click", () => { state.autoTakeoff = !state.autoTakeoff; updateLabels(); });
+
+    const langSel = document.getElementById("lang-sel");
+    function updateLabels() {
+      const t = LOCALE[langSel.value];
+      demoBtn.textContent = t.autoOn;
+      demoBtn.classList.toggle("active", state.autoTakeoff);
+      const audioBtn = document.getElementById("audio-btn");
+      audioBtn.textContent = audioOn ? t.sfxOn : t.sfxOff;
+      audioBtn.classList.toggle("active", audioOn);
+      document.getElementById("cam-btn").textContent = state.chaseCam ? t.camChase : t.camCockpit;
+      document.getElementById("reset-btn").textContent = t.reset;
+      const abBtn = document.getElementById("btn-ab");
+      abBtn.classList.toggle("active", state.afterburner);
+      abBtn.textContent = state.afterburner ? "AB ON" : "AB";
+    }
+    langSel.addEventListener("change", updateLabels);
+    updateLabels();
+
+    // HUD vetorial em Canvas 2D
+    function drawHud(mph, altFt, headingDeg) {
+      const w = hudCanvas.width, h = hudCanvas.height;
+      hudCtx.clearRect(0, 0, w, h);
+      const t = LOCALE[langSel.value];
+
+      hudCtx.save();
+      hudCtx.strokeStyle = "#58ff8a";
+      hudCtx.fillStyle = "#58ff8a";
+      hudCtx.font = "600 13px ui-monospace, monospace";
+      hudCtx.shadowColor = "rgba(88,255,138,0.45)";
+      hudCtx.shadowBlur = 8;
+
+      const cx = w * 0.5, cy = h * 0.46;
+
+      // Fita de proa
+      hudCtx.strokeRect(cx - 120, 44, 240, 22);
+      hudCtx.textAlign = "center";
+      hudCtx.fillText(`${String(Math.round(headingDeg)).padStart(3, "0")}°`, cx, 60);
+
+      // Escalas laterais (SPD / ALT)
+      hudCtx.textAlign = "left";
+      hudCtx.strokeRect(cx - 215, cy - 22, 72, 44);
+      hudCtx.fillText(`${mph}`, cx - 206, cy - 3);
+      hudCtx.font = "10px ui-monospace, monospace";
+      hudCtx.fillText("MPH", cx - 206, cy + 14);
+
+      hudCtx.textAlign = "right";
+      hudCtx.font = "600 13px ui-monospace, monospace";
+      hudCtx.strokeRect(cx + 143, cy - 22, 82, 44);
+      hudCtx.fillText(`${altFt}`, cx + 217, cy - 3);
+      hudCtx.font = "10px ui-monospace, monospace";
+      hudCtx.fillText("FT", cx + 217, cy + 14);
+
+      // Pitch ladder rotacionado pelo roll
+      hudCtx.save();
+      hudCtx.translate(cx, cy);
+      hudCtx.rotate(-state.roll);
+      const pxPerDeg = 4.2;
+      const pitchDeg = THREE.MathUtils.radToDeg(state.pitch);
+      for (let deg = -20; deg <= 40; deg += 5) {
+        if (deg === 0) continue;
+        const y = (pitchDeg - deg) * pxPerDeg;
+        if (Math.abs(y) > 150) continue;
+        const len = deg % 10 === 0 ? 44 : 24;
+        hudCtx.beginPath();
+        hudCtx.moveTo(-len, y); hudCtx.lineTo(-16, y);
+        hudCtx.moveTo(16, y); hudCtx.lineTo(len, y);
+        if (deg > 0) {
+          hudCtx.moveTo(-len, y); hudCtx.lineTo(-len, y + 8);
+          hudCtx.moveTo(len, y); hudCtx.lineTo(len, y + 8);
+        } else {
+          hudCtx.setLineDash([4, 4]);
+          hudCtx.stroke();
+          hudCtx.setLineDash([]);
+          continue;
+        }
+        hudCtx.stroke();
+        hudCtx.font = "10px ui-monospace, monospace";
+        hudCtx.textAlign = "right";
+        hudCtx.fillText(`${deg}`, -len - 4, y + 4);
+      }
+
+      // Marcador central / FPM
+      hudCtx.beginPath();
+      hudCtx.arc(0, 0, 8, 0, Math.PI * 2);
+      hudCtx.moveTo(-22, 0); hudCtx.lineTo(-8, 0);
+      hudCtx.moveTo(8, 0); hudCtx.lineTo(22, 0);
+      hudCtx.moveTo(0, -8); hudCtx.lineTo(0, -16);
+      hudCtx.stroke();
+      hudCtx.restore();
+
+      // Linha de G e potência
+      hudCtx.textAlign = "center";
+      hudCtx.font = "600 12px ui-monospace, monospace";
+      const pwrLabel = state.afterburner ? t.ab : (state.throttle > 0.85 ? t.mil : `${Math.round(state.throttle * 100)}%`);
+      hudCtx.fillText(`${state.gLoad.toFixed(1)}G  ·  ${pwrLabel}`, cx, cy + 128);
+
+      if (state.pos.y < 14 && state.speed > 55 && state.pitch < 0.06) {
+        hudCtx.fillStyle = "#ffbe3b";
+        hudCtx.fillText(t.pull, cx, cy - 115);
+      }
+      hudCtx.restore();
+    }
+
+    const clock = new THREE.Clock();
+    function loop() {
+      requestAnimationFrame(loop);
+      const dt = Math.min(clock.getDelta(), 0.05);
+      state.demoTime += dt;
+
+      let pitchIn = (keys.has("KeyW") || keys.has("ArrowUp") ? 1 : 0) - (keys.has("KeyS") || keys.has("ArrowDown") ? 1 : 0) - stick.y;
+      let rollIn  = (keys.has("KeyD") || keys.has("ArrowRight") ? 1 : 0) - (keys.has("KeyA") || keys.has("ArrowLeft") ? 1 : 0) + stick.x;
+
+      if (keys.has("ShiftLeft") || keys.has("ShiftRight") || thrDir > 0) { state.throttle = Math.min(1, state.throttle + dt * 0.45); state.autoTakeoff = false; }
+      if (keys.has("ControlLeft") || keys.has("ControlRight") || thrDir < 0) { state.throttle = Math.max(0.1, state.throttle - dt * 0.45); state.autoTakeoff = false; }
+
+      // Sequência automática de decolagem e subida suave
+      if (state.autoTakeoff) {
+        state.throttle = 1;
+        state.afterburner = state.demoTime > 1.5 && state.demoTime < 14;
+        if (state.speed > 86 && state.pos.y < 240) {
+          pitchIn = 0.55;
+          rollIn = Math.sin(state.demoTime * 0.35) * 0.28;
+        } else if (state.pos.y >= 240) {
+          state.gearUp = true;
+          pitchIn = 0.08 - state.pitch * 1.4;
+          rollIn = Math.sin(state.demoTime * 0.28) * 0.55;
+        }
+      }
+
+      const maxSpeed = state.afterburner ? 245 : 155;
+      const targetSpeed = state.throttle * maxSpeed;
+      state.speed += (targetSpeed - state.speed) * dt * (state.afterburner ? 1.15 : 0.72);
+      if (state.speed > 52) state.nwsOff = true;
+      if (state.speed > 92 && state.pos.y > 45 && state.autoTakeoff) state.gearUp = true;
+
+      const airborne = state.pos.y > 2.6 || (state.speed > 80 && pitchIn > 0.12);
+      if (airborne) {
+        state.pitch = THREE.MathUtils.clamp(state.pitch + pitchIn * dt * 0.72, -0.42, 0.58);
+        state.roll  = THREE.MathUtils.clamp(THREE.MathUtils.lerp(state.roll, -rollIn * 0.95, dt * 2.2), -1.25, 1.25);
+        state.yaw  -= Math.sin(state.roll) * dt * 0.58;
+      } else {
+        state.pitch *= 0.9;
+        state.roll  *= 0.88;
+        state.yaw   -= rollIn * dt * 0.32;
+      }
+
+      const fwd = new THREE.Vector3(
+        -Math.sin(state.yaw) * Math.cos(state.pitch),
+        Math.sin(state.pitch),
+        -Math.cos(state.yaw) * Math.cos(state.pitch)
+      );
+      state.pos.addScaledVector(fwd, state.speed * dt);
+
+      const groundY = terrainHeight(state.pos.x, state.pos.z) + 2.1;
+      if (state.pos.y < groundY) {
+        state.pos.y = groundY;
+        state.pitch = Math.max(0, state.pitch);
+        state.gearUp = false;
+      }
+
+      state.gLoad = THREE.MathUtils.clamp(1 + pitchIn * 1.4 + Math.abs(Math.sin(state.roll)) * 1.2, 0.2, 6.5);
+
+      aircraft.position.copy(state.pos);
+      aircraft.rotation.order = "YXZ";
+      aircraft.rotation.set(state.pitch, state.yaw, state.roll);
+
+      sidestickPivot.rotation.z = -rollIn * 0.38;
+      sidestickPivot.rotation.x = -pitchIn * 0.38;
+      throttlePivot.rotation.x = -(state.throttle + (state.afterburner ? 0.2 : 0)) * 0.55;
+
+      plume.material.opacity = state.afterburner ? 0.72 : 0;
+      plume.scale.set(1, state.afterburner ? 1.4 + Math.sin(state.demoTime * 45) * 0.2 : 0.1, 1);
+
+      if (state.chaseCam) {
+        const back = fwd.clone().multiplyScalar(-18).add(new THREE.Vector3(0, 4.5, 0));
+        camera.position.lerp(state.pos.clone().add(back), 0.18);
+        camera.lookAt(state.pos.clone().addScaledVector(fwd, 35));
+      } else {
+        camera.position.copy(state.pos);
+        camera.quaternion.copy(aircraft.quaternion);
+      }
+
+      if (audioOn && audioCtx) {
+        const pwr = state.throttle + (state.afterburner ? 0.45 : 0);
+        engineOsc.frequency.setTargetAtTime(52 + pwr * 95, audioCtx.currentTime, 0.08);
+        engineGain.gain.setTargetAtTime(0.04 + pwr * 0.06, audioCtx.currentTime, 0.1);
+        noiseGain.gain.setTargetAtTime(0.02 + (state.speed / 245) * 0.11, audioCtx.currentTime, 0.1);
+      }
+
+      const t = LOCALE[langSel.value];
+      const mph = Math.round(state.speed * 2.23694);
+      const altFt = Math.max(0, Math.round((state.pos.y - groundY) * 3.28084 * 18));
+      const headingDeg = (((-THREE.MathUtils.radToDeg(state.yaw)) % 360) + 360) % 360;
+
+      document.getElementById("status-chip").textContent =
+        `${state.nwsOff ? t.nwsOff : t.nwsOn} · ${state.gearUp ? t.gearUp : t.gearDn}`;
+
+      drawHud(mph, altFt, headingDeg);
+      renderer.render(scene, camera);
+    }
+
+    function resize() {
+      const w = window.innerWidth, h = window.innerHeight;
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      renderer.setSize(w, h);
+      hudCanvas.width = w * Math.min(window.devicePixelRatio, 2);
+      hudCanvas.height = h * Math.min(window.devicePixelRatio, 2);
+    }
+    window.addEventListener("resize", resize);
+    resize();
+    loop();
+  </script>
+</body>
+</html>

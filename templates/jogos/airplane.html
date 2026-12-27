@@ -1,0 +1,531 @@
+<!DOCTYPE html>
+<!--
+  Copyright (C) 2026 Miguel Alcides Lepping Lapuinka
+
+  This file is part of https://github.com/fabio2019br-star/heiwa_games_prototipos
+
+  This program is free software: you can redistribute it and/or modify
+  it under the terms of the GNU General Public License as published by
+  the Free Software Foundation, either version 3 of the License, or
+  (at your option) any later version.
+
+  This program is distributed in the hope that it will be useful,
+  but WITHOUT ANY WARRANTY; without even the implied warranty of
+  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+  GNU General Public License for more details.
+
+  You should have received a copy of the GNU General Public License
+  along with this program.  If not, see <https://www.gnu.org/licenses/>.
+-->
+
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>F-22 Raptor — Golden Hour Sim</title>
+  <style>
+    :root { --accent: #ffbe55; --panel: rgba(9, 13, 20, 0.72); --line: rgba(255, 255, 255, 0.2); }
+    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%;
+      overflow: hidden; background: #1a161c; color: #f4f6f9;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; touch-action: none;
+    }
+    #gl-wrap, #cv-canvas { position: fixed; inset: 0; width: 100%; height: 100%; }
+    #cv-canvas { pointer-events: none; z-index: 6; }
+
+    .bar {
+      position: fixed; top: 10px; left: 12px; right: 12px; z-index: 20;
+      display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; pointer-events: none;
+    }
+    .group { display: flex; gap: 6px; flex-wrap: wrap; pointer-events: auto; align-items: center; }
+    button, select, .badge {
+      background: var(--panel); color: #f4f6f9; border: 1px solid var(--line);
+      border-radius: 5px; padding: 5px 9px; font-family: inherit; font-size: 11px;
+      cursor: pointer; backdrop-filter: blur(6px);
+    }
+    button.active { border-color: var(--accent); color: var(--accent); background: rgba(255, 190, 85, 0.16); }
+    .badge { cursor: default; }
+
+    #joy {
+      position: fixed; left: 18px; bottom: 18px; z-index: 22;
+      width: 126px; height: 126px; border-radius: 50%;
+      background: rgba(255,255,255,0.06); border: 1px solid var(--line);
+      display: flex; align-items: center; justify-content: center;
+    }
+    #joy-knob {
+      width: 46px; height: 46px; border-radius: 50%;
+      background: rgba(255, 190, 85, 0.34); border: 2px solid var(--accent);
+      transform: translate(0,0); pointer-events: none;
+    }
+    .actions {
+      position: fixed; right: 18px; bottom: 18px; z-index: 22;
+      display: grid; grid-template-columns: repeat(2, auto); gap: 7px;
+    }
+    .actions button { padding: 10px 12px; font-weight: 700; }
+  </style>
+</head>
+<body>
+  <div id="gl-wrap"></div>
+  <canvas id="cv-canvas"></canvas>
+
+  <div class="bar">
+    <div class="group">
+      <span class="badge">F-22A RAPTOR</span>
+      <span class="badge" id="telem">GEAR DN · 165 KT</span>
+    </div>
+    <div class="group">
+      <button id="gear-btn">GEAR</button>
+      <button id="ab-btn">AB</button>
+      <button id="cv-btn">CV BOX</button>
+      <button id="cam-btn">ORBIT</button>
+      <select id="lang" aria-label="Language">
+        <option value="pt-BR">PT-BR</option>
+        <option value="pt-PT">PT-PT</option>
+        <option value="en">EN</option>
+      </select>
+    </div>
+  </div>
+
+  <div id="joy"><div id="joy-knob"></div></div>
+  <div class="actions">
+    <button id="thr-up">THR +</button>
+    <button id="thr-dn">THR -</button>
+    <button id="view-btn">CHASE</button>
+    <button id="reset-btn">RESET</button>
+  </div>
+
+  <script type="module">
+    import * as THREE from "https://unpkg.com/three@0.169.0/build/three.module.js";
+
+    const I18N = {
+      "pt-BR": { gearUp: "TREM RECOLHIDO", gearDn: "TREM BAIXADO", reset: "REINICIAR" },
+      "pt-PT": { gearUp: "TREM EM CIMA", gearDn: "TREM EM BAIXO", reset: "REPOR" },
+      "en":    { gearUp: "GEAR UP", gearDn: "GEAR DOWN", reset: "RESET" }
+    };
+
+    const glWrap = document.getElementById("gl-wrap");
+    const cvCanvas = document.getElementById("cv-canvas");
+    const cvCtx = cvCanvas.getContext("2d");
+
+    const scene = new THREE.Scene();
+    scene.fog = new THREE.FogExp2(0xc7896a, 0.00055);
+
+    // Céu degradê de pôr do sol
+    const skyCanvas = document.createElement("canvas");
+    skyCanvas.width = 32; skyCanvas.height = 256;
+    const sctx = skyCanvas.getContext("2d");
+    const grad = sctx.createLinearGradient(0, 0, 0, 256);
+    grad.addColorStop(0.0, "#1d3557");
+    grad.addColorStop(0.45, "#6d597a");
+    grad.addColorStop(0.76, "#e59866");
+    grad.addColorStop(1.0, "#ffd180");
+    sctx.fillStyle = grad;
+    sctx.fillRect(0, 0, 32, 256);
+    const skyTex = new THREE.CanvasTexture(skyCanvas);
+    skyTex.colorSpace = THREE.SRGBColorSpace;
+    const skyDome = new THREE.Mesh(
+      new THREE.SphereGeometry(2600, 32, 24),
+      new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, depthWrite: false })
+    );
+    scene.add(skyDome);
+
+    const camera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.15, 4500);
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.12;
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    glWrap.appendChild(renderer.domElement);
+
+    scene.add(new THREE.HemisphereLight(0xffd7b0, 0x29382a, 1.05));
+    const sun = new THREE.DirectionalLight(0xffb566, 2.9);
+    sun.position.set(-420, 175, -620);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(1024, 1024);
+    scene.add(sun);
+
+    // Relevo contínuo
+    const groundGeo = new THREE.PlaneGeometry(5200, 5200, 96, 96);
+    groundGeo.rotateX(-Math.PI / 2);
+    const gPos = groundGeo.attributes.position;
+    for (let i = 0; i < gPos.count; i++) {
+      const x = gPos.getX(i), z = gPos.getZ(i);
+      const h = Math.sin(x * 0.0045) * Math.cos(z * 0.004) * 55 + Math.sin((x - z) * 0.011) * 16;
+      gPos.setY(i, -125 + h);
+    }
+    groundGeo.computeVertexNormals();
+    const ground = new THREE.Mesh(groundGeo, new THREE.MeshLambertMaterial({ color: 0x354932 }));
+    scene.add(ground);
+
+    // Materiais RAM / metal
+    const ramMat = new THREE.MeshStandardMaterial({ color: 0x7c858e, metalness: 0.58, roughness: 0.44 });
+    const ramDark = new THREE.MeshStandardMaterial({ color: 0x4b535c, metalness: 0.65, roughness: 0.5 });
+    const bayMat = new THREE.MeshStandardMaterial({ color: 0x232930, metalness: 0.3, roughness: 0.85 });
+    const canopyMat = new THREE.MeshPhysicalMaterial({
+      color: 0xd9a05b, metalness: 0.15, roughness: 0.08,
+      transmission: 0.55, transparent: true, opacity: 0.82, ior: 1.52
+    });
+
+    // Construção esculpida do F-22 Raptor
+    const f22 = new THREE.Group();
+    scene.add(f22);
+
+    // Fuselagem por estações (seção trapezoidal stealth)
+    function buildFuselage() {
+      const stations = [
+        { z: -9.8, w: 0.06, h: 0.06, y: -0.05 },
+        { z: -8.2, w: 0.62, h: 0.58, y: -0.04 },
+        { z: -5.8, w: 1.38, h: 1.18, y: 0.02 },
+        { z: -3.2, w: 1.98, h: 1.32, y: 0.04 },
+        { z: -0.2, w: 2.24, h: 1.24, y: 0.0 },
+        { z:  3.2, w: 2.12, h: 1.14, y: -0.03 },
+        { z:  6.4, w: 1.88, h: 0.96, y: -0.06 },
+        { z:  8.3, w: 1.66, h: 0.84, y: -0.08 }
+      ];
+      const verts = [], uvs = [], indices = [];
+      const ring = 8;
+
+      stations.forEach((s, si) => {
+        const hw = s.w * 0.5, hh = s.h * 0.5;
+        const pts = [
+          [ 0,       s.y + hh],
+          [ hw * 0.85, s.y + hh * 0.55],
+          [ hw,      s.y],
+          [ hw * 0.72, s.y - hh * 0.65],
+          [ 0,       s.y - hh * 0.85],
+          [-hw * 0.72, s.y - hh * 0.65],
+          [-hw,      s.y],
+          [-hw * 0.85, s.y + hh * 0.55]
+        ];
+        pts.forEach(([x, y], pi) => {
+          verts.push(x, y, s.z);
+          uvs.push(pi / ring, si / (stations.length - 1));
+        });
+      });
+
+      for (let s = 0; s < stations.length - 1; s++) {
+        const a = s * ring, b = (s + 1) * ring;
+        for (let i = 0; i < ring; i++) {
+          const ni = (i + 1) % ring;
+          indices.push(a + i, b + i, b + ni, a + i, b + ni, a + ni);
+        }
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute("position", new THREE.Float32BufferAttribute(verts, 3));
+      geo.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+      geo.setIndex(indices);
+      geo.computeVertexNormals();
+      const mesh = new THREE.Mesh(geo, ramMat);
+      mesh.castShadow = true; mesh.receiveShadow = true;
+      f22.add(mesh);
+
+      // Chines laterais contínuos
+      [-1, 1].forEach(side => {
+        const shape = new THREE.Shape();
+        shape.moveTo(-7.8, 0);
+        shape.lineTo(-2.4, 1.05);
+        shape.lineTo(6.8, 0.82);
+        shape.lineTo(6.8, 0.52);
+        shape.lineTo(-2.2, 0.75);
+        const cGeo = new THREE.ExtrudeGeometry(shape, { depth: 0.14, bevelEnabled: false });
+        cGeo.rotateY(Math.PI / 2);
+        const chine = new THREE.Mesh(cGeo, ramDark);
+        chine.position.set(side * 0.92, -0.05, 0);
+        chine.rotation.y = side * 0.03;
+        f22.add(chine);
+      });
+    }
+
+    // Asas trapezoidais com bordos de fuga alinhados
+    function buildWings() {
+      const leftElevon = new THREE.Group();
+      const rightElevon = new THREE.Group();
+
+      [-1, 1].forEach(side => {
+        const shape = new THREE.Shape();
+        shape.moveTo(0.8, -2.5);
+        shape.lineTo(7.4, -6.9);
+        shape.lineTo(7.4, -5.2);
+        shape.lineTo(3.6,  0.4);
+        shape.lineTo(0.8,  2.8);
+        shape.closePath();
+
+        const geo = new THREE.ExtrudeGeometry(shape, { depth: 0.22, bevelEnabled: true, bevelThickness: 0.04, bevelSize: 0.05, bevelSegments: 2 });
+        geo.rotateX(Math.PI / 2);
+        const wing = new THREE.Mesh(geo, ramMat);
+        wing.position.set(side * 0.95, 0.12, 0.8);
+        if (side < 0) wing.scale.x = -1;
+        wing.castShadow = true; wing.receiveShadow = true;
+        f22.add(wing);
+
+        // Estabilizadores horizontais móveis
+        const stabShape = new THREE.Shape();
+        stabShape.moveTo(0, 0);
+        stabShape.lineTo(3.2, -1.6);
+        stabShape.lineTo(3.2, -0.3);
+        stabShape.lineTo(0, 1.8);
+        stabShape.closePath();
+        const sGeo = new THREE.ExtrudeGeometry(stabShape, { depth: 0.14, bevelEnabled: false });
+        sGeo.rotateX(Math.PI / 2);
+        const stab = new THREE.Mesh(sGeo, ramDark);
+        const pivot = side < 0 ? leftElevon : rightElevon;
+        pivot.position.set(side * 1.15, -0.04, 6.2);
+        if (side < 0) stab.scale.x = -1;
+        pivot.add(stab);
+        f22.add(pivot);
+
+        // Estabilizadores verticais inclinados (28°)
+        const finShape = new THREE.Shape();
+        finShape.moveTo(0, 0);
+        finShape.lineTo(2.9, 0);
+        finShape.lineTo(1.1, 2.55);
+        finShape.lineTo(-0.35, 2.55);
+        finShape.closePath();
+        const fGeo = new THREE.ExtrudeGeometry(finShape, { depth: 0.13, bevelEnabled: false });
+        const fin = new THREE.Mesh(fGeo, ramDark);
+        fin.position.set(side * 1.35, 0.25, 4.4);
+        fin.rotation.y = side * -0.16;
+        fin.rotation.z = side * -0.46;
+        fin.castShadow = true;
+        f22.add(fin);
+      });
+
+      return { leftElevon, rightElevon };
+    }
+
+    function buildIntakesAndCanopy() {
+      [-1, 1].forEach(side => {
+        const intake = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.72, 3.1), ramDark);
+        intake.position.set(side * 1.05, -0.38, -2.2);
+        intake.rotation.y = side * 0.06;
+        f22.add(intake);
+
+        const lip = new THREE.Mesh(new THREE.BoxGeometry(1.24, 0.12, 0.6), bayMat);
+        lip.position.set(side * 1.05, -0.04, -3.55);
+        f22.add(lip);
+      });
+
+      // Canopi bolha
+      const canopyGeo = new THREE.CapsuleGeometry(0.56, 2.6, 8, 16);
+      canopyGeo.rotateX(Math.PI / 2);
+      const canopy = new THREE.Mesh(canopyGeo, canopyMat);
+      canopy.scale.set(0.95, 0.72, 1.0);
+      canopy.position.set(0, 0.56, -3.55);
+      canopy.rotation.x = 0.08;
+      f22.add(canopy);
+    }
+
+    // Bocais 2D vetoriais + pós-combustor
+    const plumes = [];
+    function buildNozzles() {
+      [-0.58, 0.58].forEach(x => {
+        const nozzle = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.58, 1.35), bayMat);
+        nozzle.position.set(x, -0.06, 8.9);
+        f22.add(nozzle);
+
+        const plume = new THREE.Mesh(
+          new THREE.ConeGeometry(0.32, 3.8, 12),
+          new THREE.MeshBasicMaterial({ color: 0x5cc4ff, transparent: true, opacity: 0.0 })
+        );
+        plume.rotation.x = Math.PI / 2;
+        plume.position.set(x, -0.06, 11.3);
+        f22.add(plume);
+        plumes.push(plume);
+      });
+    }
+
+    // Trem de aterragem articulado
+    const gearParts = [];
+    function buildGear() {
+      const specs = [
+        { x: 0,     y: -0.58, z: -4.9, r: 0.34, w: 0.24 },
+        { x: -1.42, y: -0.62, z:  1.1, r: 0.44, w: 0.32 },
+        { x:  1.42, y: -0.62, z:  1.1, r: 0.44, w: 0.32 }
+      ];
+      specs.forEach(s => {
+        const pivot = new THREE.Group();
+        pivot.position.set(s.x, s.y, s.z);
+
+        const strut = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.055, 1.35, 8), ramDark);
+        strut.position.y = -0.68;
+        pivot.add(strut);
+
+        const tire = new THREE.Mesh(
+          new THREE.CylinderGeometry(s.r, s.r, s.w, 18),
+          new THREE.MeshStandardMaterial({ color: 0x16191d, roughness: 0.88 })
+        );
+        tire.rotation.z = Math.PI / 2;
+        tire.position.y = -1.32;
+        pivot.add(tire);
+
+        const hub = new THREE.Mesh(new THREE.CylinderGeometry(s.r * 0.48, s.r * 0.48, s.w + 0.03, 12), ramMat);
+        hub.rotation.z = Math.PI / 2;
+        hub.position.y = -1.32;
+        pivot.add(hub);
+
+        f22.add(pivot);
+        gearParts.push(pivot);
+      });
+    }
+
+    buildFuselage();
+    const { leftElevon, rightElevon } = buildWings();
+    buildIntakesAndCanopy();
+    buildNozzles();
+    buildGear();
+
+    // Estado e controlos
+    const state = {
+      pitch: 0.09, roll: -0.24, yaw: 0,
+      speed: 165, throttle: 0.72, afterburner: false,
+      gearUp: false, cvBox: false, orbit: false, chase: true, t: 0
+    };
+
+    const keys = new Set();
+    window.addEventListener("keydown", e => {
+      keys.add(e.code);
+      if (e.code === "KeyG") toggleGear();
+      if (e.code === "KeyB") toggleAB();
+      if (e.code === "KeyV") toggleCv();
+    });
+    window.addEventListener("keyup", e => keys.delete(e.code));
+
+    const joy = document.getElementById("joy"), knob = document.getElementById("joy-knob");
+    const stick = { active: false, id: null, x: 0, y: 0 };
+    function setStick(cx, cy) {
+      const r = joy.getBoundingClientRect(), maxR = 40;
+      let dx = cx - (r.left + r.width / 2), dy = cy - (r.top + r.height / 2);
+      const d = Math.hypot(dx, dy);
+      if (d > maxR) { dx = (dx / d) * maxR; dy = (dy / d) * maxR; }
+      stick.x = dx / maxR; stick.y = dy / maxR;
+      knob.style.transform = `translate(${dx}px,${dy}px)`;
+    }
+    joy.addEventListener("pointerdown", e => { stick.active = true; stick.id = e.pointerId; joy.setPointerCapture(e.pointerId); setStick(e.clientX, e.clientY); });
+    joy.addEventListener("pointermove", e => { if (stick.active && e.pointerId === stick.id) setStick(e.clientX, e.clientY); });
+    const stopStick = () => { stick.active = false; stick.x = 0; stick.y = 0; knob.style.transform = "translate(0,0)"; };
+    joy.addEventListener("pointerup", stopStick); joy.addEventListener("pointercancel", stopStick);
+
+    let thrHold = 0;
+    const hold = (id, v) => {
+      const el = document.getElementById(id);
+      el.addEventListener("pointerdown", () => thrHold = v);
+      ["pointerup", "pointerleave", "pointercancel"].forEach(ev => el.addEventListener(ev, () => { if (thrHold === v) thrHold = 0; }));
+    };
+    hold("thr-up", 1); hold("thr-dn", -1);
+
+    function toggleGear() { state.gearUp = !state.gearUp; syncUi(); }
+    function toggleAB() { state.afterburner = !state.afterburner; syncUi(); }
+    function toggleCv() { state.cvBox = !state.cvBox; syncUi(); }
+    document.getElementById("gear-btn").addEventListener("click", toggleGear);
+    document.getElementById("ab-btn").addEventListener("click", toggleAB);
+    document.getElementById("cv-btn").addEventListener("click", toggleCv);
+    const camBtn = document.getElementById("cam-btn");
+    camBtn.addEventListener("click", () => { state.orbit = !state.orbit; camBtn.classList.toggle("active", state.orbit); });
+    const viewBtn = document.getElementById("view-btn");
+    viewBtn.addEventListener("click", () => { state.chase = !state.chase; viewBtn.textContent = state.chase ? "CHASE" : "LOW 3/4"; });
+    document.getElementById("reset-btn").addEventListener("click", () => {
+      Object.assign(state, { pitch: 0.09, roll: -0.24, yaw: 0, speed: 165, throttle: 0.72, afterburner: false, gearUp: false });
+      syncUi();
+    });
+
+    const langSel = document.getElementById("lang");
+    function syncUi() {
+      const t = I18N[langSel.value];
+      document.getElementById("gear-btn").classList.toggle("active", state.gearUp);
+      document.getElementById("ab-btn").classList.toggle("active", state.afterburner);
+      document.getElementById("cv-btn").classList.toggle("active", state.cvBox);
+      document.getElementById("reset-btn").textContent = t.reset;
+    }
+    langSel.addEventListener("change", syncUi);
+    syncUi();
+
+    function drawCvOverlay() {
+      const w = cvCanvas.width, h = cvCanvas.height;
+      cvCtx.clearRect(0, 0, w, h);
+      if (!state.cvBox) return;
+      const bx = w * 0.24 + Math.sin(state.t * 0.9) * 14;
+      const by = h * 0.28 + Math.cos(state.t * 0.7) * 10;
+      const bw = w * 0.52, bh = h * 0.42;
+      cvCtx.strokeStyle = "#eab308";
+      cvCtx.lineWidth = 2.5;
+      cvCtx.strokeRect(bx, by, bw, bh);
+      cvCtx.fillStyle = "#eab308";
+      cvCtx.fillRect(bx, by - 20, 148, 20);
+      cvCtx.fillStyle = "#10141c";
+      cvCtx.font = "700 11px ui-monospace, monospace";
+      cvCtx.fillText("aeroplane (94%)", bx + 8, by - 6);
+    }
+
+    const clock = new THREE.Clock();
+    function loop() {
+      requestAnimationFrame(loop);
+      const dt = Math.min(clock.getDelta(), 0.05);
+      state.t += dt;
+
+      const pitchIn = (keys.has("KeyW") || keys.has("ArrowUp") ? 1 : 0) - (keys.has("KeyS") || keys.has("ArrowDown") ? 1 : 0) - stick.y;
+      const rollIn  = (keys.has("KeyD") || keys.has("ArrowRight") ? 1 : 0) - (keys.has("KeyA") || keys.has("ArrowLeft") ? 1 : 0) + stick.x;
+      if (keys.has("ShiftLeft") || thrHold > 0) state.throttle = Math.min(1, state.throttle + dt * 0.5);
+      if (keys.has("ControlLeft") || thrHold < 0) state.throttle = Math.max(0.25, state.throttle - dt * 0.5);
+
+      const maxKt = state.afterburner ? 540 : 340;
+      state.speed += ((0.4 + state.throttle * 0.6) * maxKt - state.speed) * dt * 0.8;
+
+      state.pitch = THREE.MathUtils.clamp(state.pitch + pitchIn * dt * 0.7, -0.45, 0.55);
+      state.roll  = THREE.MathUtils.clamp(THREE.MathUtils.lerp(state.roll, -rollIn * 0.85, dt * 2.4), -1.15, 1.15);
+      state.yaw  -= Math.sin(state.roll) * dt * 0.5;
+
+      f22.rotation.order = "YXZ";
+      f22.rotation.set(state.pitch, state.yaw, state.roll);
+      f22.position.set(Math.sin(state.t * 0.22) * 18, Math.sin(state.t * 0.45) * 6, 0);
+
+      leftElevon.rotation.x  = -pitchIn * 0.22 - rollIn * 0.14;
+      rightElevon.rotation.x = -pitchIn * 0.22 + rollIn * 0.14;
+
+      const gearTarget = state.gearUp ? -Math.PI * 0.52 : 0;
+      gearParts.forEach(p => {
+        p.rotation.x = THREE.MathUtils.lerp(p.rotation.x, gearTarget, dt * 3.5);
+        p.visible = p.rotation.x > -1.35;
+      });
+
+      plumes.forEach(pl => {
+        pl.material.opacity = state.afterburner ? 0.78 : 0;
+        pl.scale.set(1, state.afterburner ? 1.35 + Math.sin(state.t * 42) * 0.2 : 0.1, 1);
+      });
+
+      ground.position.z += state.speed * 0.22 * dt;
+      if (ground.position.z > 1200) ground.position.z = -1200;
+
+      if (state.orbit) {
+        camera.position.set(Math.sin(state.t * 0.55) * 26, 5.5, Math.cos(state.t * 0.55) * 26);
+      } else if (state.chase) {
+        camera.position.set(0, 3.6, 22.5);
+      } else {
+        camera.position.set(13.5, 2.2, 13.5);
+      }
+      camera.lookAt(f22.position);
+
+      const t = I18N[langSel.value];
+      document.getElementById("telem").textContent = `${state.gearUp ? t.gearUp : t.gearDn} · ${Math.round(state.speed)} KT`;
+
+      drawCvOverlay();
+      renderer.render(scene, camera);
+    }
+
+    function resize() {
+      const w = window.innerWidth, h = window.innerHeight;
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      renderer.setSize(w, h);
+      const dpr = Math.min(window.devicePixelRatio, 2);
+      cvCanvas.width = w * dpr;
+      cvCanvas.height = h * dpr;
+    }
+    window.addEventListener("resize", resize);
+    resize();
+    loop();
+  </script>
+</body>
+</html>
