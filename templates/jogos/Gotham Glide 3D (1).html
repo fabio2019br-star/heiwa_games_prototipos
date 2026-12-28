@@ -1,0 +1,930 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Gotham Glide 3D — Render Evolution Simulator</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap');
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #060911;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      color: #f8fafc;
+      touch-action: none;
+    }
+
+    #game-canvas {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+      z-index: 1;
+    }
+
+    .glass {
+      background: rgba(9, 13, 24, 0.72);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid rgba(148, 163, 184, 0.18);
+    }
+
+    .stage-btn.active {
+      background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%);
+      color: #090d18;
+      border-color: rgba(254, 243, 199, 0.65);
+      box-shadow: 0 0 18px rgba(245, 158, 11, 0.45);
+      font-weight: 700;
+    }
+
+    .action-btn {
+      background: rgba(15, 23, 42, 0.78);
+      border: 1px solid rgba(148, 163, 184, 0.28);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+      transition: transform 0.12s ease, background-color 0.12s ease, border-color 0.12s ease;
+    }
+
+    .action-btn:active, .action-btn.pressed {
+      transform: scale(0.93);
+      background: rgba(245, 158, 11, 0.28);
+      border-color: rgba(245, 158, 11, 0.75);
+    }
+
+    /* Joystick virtual mobile */
+    #joystick-zone {
+      position: fixed;
+      left: 18px;
+      bottom: 18px;
+      width: 128px;
+      height: 128px;
+      border-radius: 9999px;
+      z-index: 25;
+      display: none;
+    }
+
+    #joystick-knob {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: 52px;
+      height: 52px;
+      margin-left: -26px;
+      margin-top: -26px;
+      border-radius: 9999px;
+      background: radial-gradient(circle at 30% 30%, #fbbf24, #b45309);
+      border: 2px solid rgba(255, 255, 255, 0.5);
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
+      pointer-events: none;
+    }
+
+    #mobile-actions {
+      position: fixed;
+      right: 18px;
+      bottom: 18px;
+      z-index: 25;
+      display: none;
+      gap: 12px;
+      align-items: flex-end;
+    }
+
+    @media (hover: none) and (pointer: coarse), (max-width: 900px) and (orientation: landscape) {
+      #joystick-zone.show-touch,
+      #mobile-actions.show-touch {
+        display: flex;
+      }
+    }
+  </style>
+</head>
+<body>
+  <!-- Canvas 3D principal -->
+  <canvas id="game-canvas"></canvas>
+
+  <!-- HUD Superior -->
+  <header class="fixed top-0 left-0 right-0 z-20 p-2.5 sm:p-4 pointer-events-none flex flex-col gap-2">
+    <div class="flex flex-wrap items-start justify-between gap-2">
+      <!-- Telemetria -->
+      <div class="glass rounded-2xl px-3.5 py-2 pointer-events-auto flex items-center gap-3 sm:gap-5 text-xs sm:text-sm">
+        <div>
+          <div class="text-[10px] uppercase tracking-wider text-slate-400" data-i18n="altLabel">Altitude</div>
+          <div id="hud-alt" class="font-bold text-amber-400 tabular-nums">180m</div>
+        </div>
+        <div class="h-6 w-px bg-slate-700/70"></div>
+        <div>
+          <div class="text-[10px] uppercase tracking-wider text-slate-400" data-i18n="spdLabel">Velocidade</div>
+          <div id="hud-spd" class="font-bold text-sky-300 tabular-nums">0 km/h</div>
+        </div>
+        <div class="h-6 w-px bg-slate-700/70"></div>
+        <div>
+          <div class="text-[10px] uppercase tracking-wider text-slate-400" data-i18n="distLabel">Distância</div>
+          <div id="hud-dist" class="font-bold text-emerald-300 tabular-nums">0m</div>
+        </div>
+        <div class="h-6 w-px bg-slate-700/70 hidden sm:block"></div>
+        <div class="hidden sm:block">
+          <div class="text-[10px] uppercase tracking-wider text-slate-400" data-i18n="stageLabel">Estágio</div>
+          <div id="hud-stage" class="font-bold text-white">1. Voxel / Blockout</div>
+        </div>
+      </div>
+
+      <!-- Controles de Estágio + Idioma -->
+      <div class="flex flex-wrap items-center gap-1.5 sm:gap-2 pointer-events-auto">
+        <div class="glass rounded-xl p-1 flex items-center gap-1" role="group" aria-label="Render Stages">
+          <button data-stage="1" class="stage-btn active px-2.5 py-1.5 rounded-lg text-xs border border-transparent transition">1</button>
+          <button data-stage="2" class="stage-btn px-2.5 py-1.5 rounded-lg text-xs border border-transparent transition">2</button>
+          <button data-stage="3" class="stage-btn px-2.5 py-1.5 rounded-lg text-xs border border-transparent transition">3</button>
+          <button data-stage="4" class="stage-btn px-2.5 py-1.5 rounded-lg text-xs border border-transparent transition">4</button>
+        </div>
+
+        <button id="btn-auto" class="glass px-3 py-2 rounded-xl text-xs font-semibold text-amber-300 hover:bg-slate-800/80 transition flex items-center gap-1.5">
+          <span id="auto-dot" class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+          <span data-i18n="autoEvo">Auto Evo</span>
+        </button>
+
+        <button id="btn-reset" class="glass px-3 py-2 rounded-xl text-xs font-semibold text-slate-200 hover:bg-slate-800/80 transition">
+          R
+        </button>
+
+        <div class="glass rounded-xl p-1 flex items-center gap-0.5 text-[11px] font-semibold">
+          <button data-lang="pt-BR" class="lang-btn px-2 py-1 rounded-lg bg-amber-500 text-slate-950">PT-BR</button>
+          <button data-lang="en" class="lang-btn px-2 py-1 rounded-lg text-slate-300 hover:text-white">EN</button>
+          <button data-lang="pt-PT" class="lang-btn px-2 py-1 rounded-lg text-slate-300 hover:text-white">PT-PT</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Legenda de estágio atual + dica desktop -->
+    <div class="flex items-center justify-between gap-2">
+      <div id="stage-desc" class="glass rounded-xl px-3 py-1.5 text-[11px] sm:text-xs text-slate-200 max-w-xl">
+        1. Voxel / Blockout — Protótipo em blocos sem texturas.
+      </div>
+      <div class="hidden md:block glass rounded-xl px-3 py-1.5 text-[11px] text-slate-300" data-i18n="controlsHint">
+        WASD / Setas: Voar & Mergulhar • Espaço: Impulso / Capa • 1-4: Estágios • R: Reiniciar
+      </div>
+    </div>
+  </header>
+
+  <!-- Joystick Virtual Mobile -->
+  <div id="joystick-zone" class="glass show-touch">
+    <div id="joystick-knob"></div>
+  </div>
+
+  <!-- Botões de Ação Mobile -->
+  <div id="mobile-actions" class="show-touch">
+    <button id="touch-stage" class="action-btn rounded-2xl px-3.5 py-3 text-xs font-bold text-amber-300">
+      1→4
+    </button>
+    <button id="touch-boost" class="action-btn rounded-2xl px-4 py-3.5 text-xs font-extrabold text-white">
+      BOOST
+    </button>
+    <button id="touch-reset" class="action-btn rounded-2xl px-3.5 py-3 text-xs font-bold text-slate-200">
+      R
+    </button>
+  </div>
+
+  <!-- Banner de Resultado Final no Pouso -->
+  <div id="landing-banner" class="fixed inset-0 z-30 hidden items-center justify-center p-4 bg-slate-950/55 backdrop-blur-sm">
+    <div class="glass rounded-3xl max-w-md w-full p-6 text-center border border-amber-400/35 shadow-2xl">
+      <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-500/20 border border-amber-400/40 text-amber-300 text-xs font-bold tracking-wider uppercase mb-3">
+        <span>🦇</span>
+        <span data-i18n="landingBadge">Pouso Concluído</span>
+      </div>
+      <h2 id="result-title" class="text-2xl sm:text-3xl font-black tracking-tight text-white mb-1">
+        Cavaleiro das Trevas em 4K
+      </h2>
+      <p id="result-subtitle" class="text-sm text-slate-300 mb-5">
+        Avenida de Gotham alcançada com precisão.
+      </p>
+
+      <div class="grid grid-cols-3 gap-2.5 mb-5">
+        <div class="rounded-2xl bg-slate-900/80 border border-slate-700/60 p-3">
+          <div class="text-[10px] uppercase text-slate-400" data-i18n="scoreLabel">Pontuação</div>
+          <div id="res-score" class="text-lg font-extrabold text-amber-400 tabular-nums">0</div>
+        </div>
+        <div class="rounded-2xl bg-slate-900/80 border border-slate-700/60 p-3">
+          <div class="text-[10px] uppercase text-slate-400" data-i18n="distLabel">Distância</div>
+          <div id="res-dist" class="text-lg font-extrabold text-emerald-300 tabular-nums">0m</div>
+        </div>
+        <div class="rounded-2xl bg-slate-900/80 border border-slate-700/60 p-3">
+          <div class="text-[10px] uppercase text-slate-400" data-i18n="gradeLabel">Qualidade</div>
+          <div id="res-grade" class="text-lg font-extrabold text-sky-300">S</div>
+        </div>
+      </div>
+
+      <div class="mb-5 rounded-2xl bg-gradient-to-r from-amber-500/20 via-amber-400/10 to-sky-500/20 border border-amber-400/40 px-4 py-2.5 text-sm font-bold text-amber-200">
+        💬 <span data-i18n="commentCta">Comente</span> <span class="px-2 py-0.5 rounded bg-amber-400 text-slate-950 font-black">GOTHAM</span>
+      </div>
+
+      <div class="flex items-center justify-center gap-3">
+        <button id="btn-replay" class="w-full py-3 px-5 rounded-2xl bg-gradient-to-r from-amber-500 to-amber-400 text-slate-950 font-extrabold text-sm shadow-lg shadow-amber-500/25 hover:brightness-110 transition">
+          ↻ <span data-i18n="replayBtn">Voar Novamente</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // =========================================================================
+      // 1. LOCALIZAÇÃO (PT-BR / EN / PT-PT)
+      // =========================================================================
+      const I18N = {
+        'pt-BR': {
+          altLabel: 'Altitude',
+          spdLabel: 'Velocidade',
+          distLabel: 'Distância',
+          stageLabel: 'Estágio',
+          autoEvo: 'Auto Evo',
+          controlsHint: 'WASD / Setas: Voar & Mergulhar • Espaço: Impulso / Capa • 1-4: Estágios • R: Reiniciar',
+          stages: [
+            '1. Voxel / Blockout — Protótipo em blocos sem texturas.',
+            '2. Wireframe / Clay — Malha estrutural e argila gótica.',
+            '3. Texturizado / Iluminado — Armadura PBR, janelas emissivas e névoa.',
+            '4. Chuva & Neon Final — Reflexos na avenida, raios de holofote e chuva.'
+          ],
+          stageShort: [
+            '1. Voxel / Blockout',
+            '2. Wireframe / Clay',
+            '3. Texturizado / Lit',
+            '4. Chuva & Neon Final'
+          ],
+          landingBadge: 'Pouso Concluído',
+          resultTitle: 'Cavaleiro das Trevas em 4K',
+          resultSubtitle: 'Você planou sobre Gotham e pousou na avenida.',
+          scoreLabel: 'Pontuação',
+          gradeLabel: 'Nota',
+          commentCta: 'Comente',
+          replayBtn: 'Voar Novamente'
+        },
+        'en': {
+          altLabel: 'Altitude',
+          spdLabel: 'Speed',
+          distLabel: 'Distance',
+          stageLabel: 'Stage',
+          autoEvo: 'Auto Evo',
+          controlsHint: 'WASD / Arrows: Steer & Dive • Space: Boost / Cape Flare • 1-4: Stages • R: Reset',
+          stages: [
+            '1. Voxel / Blockout — Untextured block prototype.',
+            '2. Wireframe / Clay — Structural mesh & gothic clay.',
+            '3. Textured / Lit — PBR armor, emissive windows & fog.',
+            '4. Rain & Neon Final — Avenue reflections, searchlights & rain.'
+          ],
+          stageShort: [
+            '1. Voxel / Blockout',
+            '2. Wireframe / Clay',
+            '3. Textured / Lit',
+            '4. Rain & Neon Final'
+          ],
+          landingBadge: 'Landing Complete',
+          resultTitle: 'Dark Knight Final Render',
+          resultSubtitle: 'You glided across Gotham and touched down on the avenue.',
+          scoreLabel: 'Score',
+          gradeLabel: 'Grade',
+          commentCta: 'Comment',
+          replayBtn: 'Glide Again'
+        },
+        'pt-PT': {
+          altLabel: 'Altitude',
+          spdLabel: 'Velocidade',
+          distLabel: 'Distância',
+          stageLabel: 'Fase',
+          autoEvo: 'Auto Evo',
+          controlsHint: 'WASD / Setas: Voar & Mergulhar • Espaço: Impulso / Capa • 1-4: Fases • R: Reiniciar',
+          stages: [
+            '1. Voxel / Blockout — Protótipo em blocos sem texturas.',
+            '2. Wireframe / Clay — Malha estrutural e argila gótica.',
+            '3. Texturizado / Iluminado — Armadura PBR, janelas emissivas e névoa.',
+            '4. Chuva & Neon Final — Reflexos na avenida, holofotes e chuva.'
+          ],
+          stageShort: [
+            '1. Voxel / Blockout',
+            '2. Wireframe / Clay',
+            '3. Texturizado / Lit',
+            '4. Chuva & Neon Final'
+          ],
+          landingBadge: 'Aterragem Concluída',
+          resultTitle: 'Cavaleiro das Trevas Final',
+          resultSubtitle: 'Planaste sobre Gotham e aterras-te na avenida.',
+          scoreLabel: 'Pontuação',
+          gradeLabel: 'Nota',
+          commentCta: 'Comenta',
+          replayBtn: 'Voar Novamente'
+        }
+      };
+
+      let currentLang = 'pt-BR';
+
+      function applyLanguage(lang) {
+        currentLang = I18N[lang] ? lang : 'pt-BR';
+        document.documentElement.lang = currentLang;
+        const dict = I18N[currentLang];
+
+        document.querySelectorAll('[data-i18n]').forEach((el) => {
+          const key = el.getAttribute('data-i18n');
+          if (dict[key]) el.textContent = dict[key];
+        });
+
+        document.querySelectorAll('.lang-btn').forEach((btn) => {
+          const active = btn.getAttribute('data-lang') === currentLang;
+          btn.className = active
+            ? 'lang-btn px-2 py-1 rounded-lg bg-amber-500 text-slate-950'
+            : 'lang-btn px-2 py-1 rounded-lg text-slate-300 hover:text-white';
+        });
+
+        updateStageHUD();
+      }
+
+      // =========================================================================
+      // 2. CONFIGURAÇÃO THREE.JS
+      // =========================================================================
+      const canvas = document.getElementById('game-canvas');
+      const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.15;
+
+      const scene = new THREE.Scene();
+      const fog = new THREE.FogExp2(0x162032, 0.0032);
+      scene.fog = fog;
+      scene.background = new THREE.Color(0x0b1220);
+
+      const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.5, 1600);
+
+      // Iluminação
+      const hemiLight = new THREE.HemisphereLight(0x7dd3fc, 0x0f172a, 0.85);
+      scene.add(hemiLight);
+
+      const dirLight = new THREE.DirectionalLight(0xe2e8f0, 1.35);
+      dirLight.position.set(120, 260, -140);
+      dirLight.castShadow = true;
+      dirLight.shadow.mapSize.set(1024, 1024);
+      scene.add(dirLight);
+
+      const neonWarmLight = new THREE.PointLight(0xf59e0b, 2.2, 220);
+      const neonCyanLight = new THREE.PointLight(0x38bdf8, 1.8, 220);
+      scene.add(neonWarmLight, neonCyanLight);
+
+      // Holofotes de Gotham (estágio 4)
+      const searchlightsGroup = new THREE.Group();
+      for (let i = 0; i < 4; i++) {
+        const beamGeo = new THREE.ConeGeometry(18, 260, 16, 1, true);
+        const beamMat = new THREE.MeshBasicMaterial({
+          color: 0xbae6fd,
+          transparent: true,
+          opacity: 0.09,
+          side: THREE.DoubleSide,
+          depthWrite: false
+        });
+        const beam = new THREE.Mesh(beamGeo, beamMat);
+        beam.position.set((i % 2 === 0 ? -1 : 1) * 95, 110, -220 - i * 190);
+        beam.rotation.z = (i % 2 === 0 ? -1 : 1) * 0.35;
+        searchlightsGroup.add(beam);
+      }
+      scene.add(searchlightsGroup);
+
+      // =========================================================================
+      // 3. TEXTURAS PROCEDURAIS (SEM URLS EXTERNAS)
+      // =========================================================================
+      function createBuildingTexture(emissive = false) {
+        const c = document.createElement('canvas');
+        c.width = 256;
+        c.height = 512;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = emissive ? '#090d16' : '#263042';
+        ctx.fillRect(0, 0, c.width, c.height);
+
+        for (let y = 16; y < c.height - 16; y += 24) {
+          for (let x = 14; x < c.width - 14; x += 22) {
+            const lit = Math.random() > (emissive ? 0.72 : 0.92);
+            if (lit) {
+              ctx.fillStyle = Math.random() > 0.25 ? '#fbbf24' : '#7dd3fc';
+              ctx.fillRect(x, y, 11, 14);
+            } else {
+              ctx.fillStyle = '#111827';
+              ctx.fillRect(x, y, 11, 14);
+            }
+          }
+        }
+        const tex = new THREE.CanvasTexture(c);
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.RepeatWrapping;
+        tex.repeat.set(2, 4);
+        return tex;
+      }
+
+      const buildingTex = createBuildingTexture(false);
+      const emissiveTex = createBuildingTexture(true);
+
+      // =========================================================================
+      // 4. CENÁRIO DE GOTHAM (AVENIDA + PRÉDIOS + CHUVA)
+      // =========================================================================
+      const cityGroup = new THREE.Group();
+      scene.add(cityGroup);
+
+      // Avenida principal
+      const roadGeo = new THREE.PlaneGeometry(54, 1600);
+      const roadMat = new THREE.MeshStandardMaterial({
+        color: 0x161b26,
+        roughness: 0.45,
+        metalness: 0.35
+      });
+      const road = new THREE.Mesh(roadGeo, roadMat);
+      road.rotation.x = -Math.PI / 2;
+      road.position.set(0, 0, -680);
+      road.receiveShadow = true;
+      cityGroup.add(road);
+
+      // Faixas da avenida
+      const lineGeo = new THREE.PlaneGeometry(1.1, 1500);
+      const lineMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b, transparent: true, opacity: 0.75 });
+      const centerLine = new THREE.Mesh(lineGeo, lineMat);
+      centerLine.rotation.x = -Math.PI / 2;
+      centerLine.position.set(0, 0.08, -680);
+      cityGroup.add(centerLine);
+
+      // Prédios proceduralmente dispostos ao redor da avenida
+      const buildings = [];
+      const boxGeo = new THREE.BoxGeometry(1, 1, 1);
+
+      const matVoxel = new THREE.MeshLambertMaterial({ color: 0x526075 });
+      const matWire = new THREE.MeshBasicMaterial({ color: 0x38bdf8, wireframe: true });
+      const matClay = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.85, metalness: 0.05 });
+      const matLit = new THREE.MeshStandardMaterial({
+        map: buildingTex,
+        emissiveMap: emissiveTex,
+        emissive: new THREE.Color(0xffb703),
+        emissiveIntensity: 0.65,
+        roughness: 0.6,
+        metalness: 0.25
+      });
+      const matNeon = new THREE.MeshStandardMaterial({
+        map: buildingTex,
+        emissiveMap: emissiveTex,
+        emissive: new THREE.Color(0xff9f1c),
+        emissiveIntensity: 1.35,
+        roughness: 0.22,
+        metalness: 0.75
+      });
+
+      for (let z = 60; z > -1400; z -= 42) {
+        for (let side of [-1, 1]) {
+          for (let row = 0; row < 4; row++) {
+            const distFromRoad = 44 + row * 48 + (Math.random() - 0.5) * 14;
+            const w = 26 + Math.random() * 22;
+            const d = 26 + Math.random() * 22;
+            const h = 55 + Math.random() * 190;
+
+            const mesh = new THREE.Mesh(boxGeo, matVoxel);
+            mesh.scale.set(w, h, d);
+            mesh.position.set(side * distFromRoad, h / 2, z + (Math.random() - 0.5) * 18);
+            mesh.castShadow = true;
+            mesh.receiveShadow = true;
+            cityGroup.add(mesh);
+            buildings.push(mesh);
+          }
+        }
+      }
+
+      // Rooftop inicial
+      const roofGeo = new THREE.BoxGeometry(44, 180, 44);
+      const roofMesh = new THREE.Mesh(roofGeo, matClay);
+      roofMesh.position.set(0, 90, 24);
+      cityGroup.add(roofMesh);
+
+      // Partículas de chuva
+      const rainCount = 2400;
+      const rainPositions = new Float32Array(rainCount * 3);
+      for (let i = 0; i < rainCount; i++) {
+        rainPositions[i * 3] = (Math.random() - 0.5) * 260;
+        rainPositions[i * 3 + 1] = Math.random() * 260;
+        rainPositions[i * 3 + 2] = (Math.random() - 0.5) * 320;
+      }
+      const rainGeo = new THREE.BufferGeometry();
+      rainGeo.setAttribute('position', new THREE.BufferAttribute(rainPositions, 3));
+      const rainMat = new THREE.PointsMaterial({
+        color: 0xbae6fd,
+        size: 0.9,
+        transparent: true,
+        opacity: 0.65
+      });
+      const rainPoints = new THREE.Points(rainGeo, rainMat);
+      scene.add(rainPoints);
+
+      // =========================================================================
+      // 5. MODELO 3D DO BATMAN (COM CAPA DINÂMICA)
+      // =========================================================================
+      const batmanGroup = new THREE.Group();
+      scene.add(batmanGroup);
+
+      const capeMat = new THREE.MeshStandardMaterial({
+        color: 0x111827,
+        roughness: 0.92,
+        metalness: 0.08,
+        side: THREE.DoubleSide
+      });
+      const armorMat = new THREE.MeshStandardMaterial({
+        color: 0x1e293b,
+        roughness: 0.35,
+        metalness: 0.72
+      });
+
+      // Corpo e orelhas
+      const torso = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.55, 2.2), armorMat);
+      const head = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.65, 0.75), armorMat);
+      head.position.set(0, 0.15, -1.35);
+      const earL = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.45, 4), armorMat);
+      earL.position.set(-0.2, 0.55, -1.35);
+      earL.rotation.x = -0.3;
+      const earR = earL.clone();
+      earR.position.x = 0.2;
+
+      // Capa / asas de planagem
+      const capeGeo = new THREE.PlaneGeometry(8.8, 4.6, 18, 10);
+      capeGeo.rotateX(-Math.PI / 2);
+      const capeMesh = new THREE.Mesh(capeGeo, capeMat);
+      capeMesh.position.set(0, 0.05, 0.85);
+      capeMesh.castShadow = true;
+
+      batmanGroup.add(torso, head, earL, earR, capeMesh);
+
+      // =========================================================================
+      // 6. ESTADO DO JOGO & ESTÁGIOS DE RENDERIZAÇÃO
+      // =========================================================================
+      let currentStage = 1;
+      let autoEvolution = true;
+      let landed = false;
+
+      const player = {
+        pos: new THREE.Vector3(0, 182, 10),
+        vel: new THREE.Vector3(0, -6, -42),
+        pitch: -0.14,
+        roll: 0,
+        yaw: 0,
+        distance: 0,
+        boostEnergy: 100
+      };
+
+      const input = {
+        left: false,
+        right: false,
+        up: false,
+        down: false,
+        boost: false,
+        joyX: 0,
+        joyY: 0
+      };
+
+      function setRenderStage(stage) {
+        currentStage = Math.max(1, Math.min(4, stage));
+
+        // Atualiza materiais dos prédios
+        const buildingMat =
+          currentStage === 1 ? matVoxel :
+          currentStage === 2 ? matWire :
+          currentStage === 3 ? matLit : matNeon;
+
+        for (let i = 0; i < buildings.length; i++) {
+          buildings[i].material = buildingMat;
+        }
+
+        // Atualiza capa e armadura
+        if (currentStage === 1) {
+          capeMat.wireframe = false;
+          capeMat.color.setHex(0x273244);
+          capeMat.roughness = 0.95;
+          armorMat.metalness = 0.1;
+          fog.color.setHex(0x334155);
+          fog.density = 0.0022;
+          scene.background.setHex(0x334155);
+          rainPoints.visible = false;
+          searchlightsGroup.visible = false;
+          roadMat.roughness = 0.9;
+        } else if (currentStage === 2) {
+          capeMat.wireframe = true;
+          capeMat.color.setHex(0x38bdf8);
+          fog.color.setHex(0x0f172a);
+          fog.density = 0.0026;
+          scene.background.setHex(0x0f172a);
+          rainPoints.visible = false;
+          searchlightsGroup.visible = false;
+          roadMat.roughness = 0.7;
+        } else if (currentStage === 3) {
+          capeMat.wireframe = false;
+          capeMat.color.setHex(0x1f2937);
+          capeMat.roughness = 0.78;
+          armorMat.metalness = 0.65;
+          fog.color.setHex(0x111827);
+          fog.density = 0.0032;
+          scene.background.setHex(0x111827);
+          rainPoints.visible = true;
+          rainMat.opacity = 0.22;
+          searchlightsGroup.visible = false;
+          roadMat.roughness = 0.42;
+        } else {
+          capeMat.wireframe = false;
+          capeMat.color.setHex(0x0f172a);
+          capeMat.roughness = 0.32;
+          armorMat.metalness = 0.88;
+          fog.color.setHex(0x090d18);
+          fog.density = 0.0036;
+          scene.background.setHex(0x090d18);
+          rainPoints.visible = true;
+          rainMat.opacity = 0.72;
+          searchlightsGroup.visible = true;
+          roadMat.roughness = 0.14;
+          roadMat.metalness = 0.72;
+        }
+
+        document.querySelectorAll('.stage-btn').forEach((btn) => {
+          btn.classList.toggle('active', Number(btn.dataset.stage) === currentStage);
+        });
+
+        updateStageHUD();
+      }
+
+      function updateStageHUD() {
+        const dict = I18N[currentLang];
+        const stageEl = document.getElementById('hud-stage');
+        const descEl = document.getElementById('stage-desc');
+        if (stageEl) stageEl.textContent = dict.stageShort[currentStage - 1];
+        if (descEl) descEl.textContent = dict.stages[currentStage - 1];
+      }
+
+      function resetFlight() {
+        landed = false;
+        player.pos.set(0, 182, 10);
+        player.vel.set(0, -6, -46);
+        player.pitch = -0.14;
+        player.roll = 0;
+        player.yaw = 0;
+        player.distance = 0;
+        player.boostEnergy = 100;
+        document.getElementById('landing-banner').classList.add('hidden');
+        document.getElementById('landing-banner').classList.remove('flex');
+        if (autoEvolution) setRenderStage(1);
+      }
+
+      function showLandingResult() {
+        landed = true;
+        const dist = Math.round(player.distance);
+        const stageBonus = currentStage * 450;
+        const score = Math.max(250, dist * 4 + stageBonus);
+        const grade = score >= 3600 ? 'S+' : score >= 2800 ? 'S' : score >= 2000 ? 'A' : 'B';
+
+        document.getElementById('result-title').textContent = I18N[currentLang].resultTitle;
+        document.getElementById('result-subtitle').textContent = I18N[currentLang].resultSubtitle;
+        document.getElementById('res-score').textContent = score.toLocaleString();
+        document.getElementById('res-dist').textContent = dist + 'm';
+        document.getElementById('res-grade').textContent = grade;
+
+        const banner = document.getElementById('landing-banner');
+        banner.classList.remove('hidden');
+        banner.classList.add('flex');
+      }
+
+      // =========================================================================
+      // 7. CONTROLES (DESKTOP + MOBILE)
+      // =========================================================================
+      window.addEventListener('keydown', (e) => {
+        const k = e.key.toLowerCase();
+        if (k === 'w' || e.key === 'ArrowUp') input.up = true;
+        if (k === 's' || e.key === 'ArrowDown') input.down = true;
+        if (k === 'a' || e.key === 'ArrowLeft') input.left = true;
+        if (k === 'd' || e.key === 'ArrowRight') input.right = true;
+        if (e.code === 'Space') { input.boost = true; e.preventDefault(); }
+        if (k === '1') { autoEvolution = false; syncAutoButton(); setRenderStage(1); }
+        if (k === '2') { autoEvolution = false; syncAutoButton(); setRenderStage(2); }
+        if (k === '3') { autoEvolution = false; syncAutoButton(); setRenderStage(3); }
+        if (k === '4') { autoEvolution = false; syncAutoButton(); setRenderStage(4); }
+        if (k === 'r') resetFlight();
+      });
+
+      window.addEventListener('keyup', (e) => {
+        const k = e.key.toLowerCase();
+        if (k === 'w' || e.key === 'ArrowUp') input.up = false;
+        if (k === 's' || e.key === 'ArrowDown') input.down = false;
+        if (k === 'a' || e.key === 'ArrowLeft') input.left = false;
+        if (k === 'd' || e.key === 'ArrowRight') input.right = false;
+        if (e.code === 'Space') input.boost = false;
+      });
+
+      document.querySelectorAll('.stage-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          autoEvolution = false;
+          syncAutoButton();
+          setRenderStage(Number(btn.dataset.stage));
+        });
+      });
+
+      function syncAutoButton() {
+        const dot = document.getElementById('auto-dot');
+        dot.className = autoEvolution
+          ? 'w-2 h-2 rounded-full bg-emerald-400 animate-pulse'
+          : 'w-2 h-2 rounded-full bg-slate-500';
+      }
+
+      document.getElementById('btn-auto').addEventListener('click', () => {
+        autoEvolution = !autoEvolution;
+        syncAutoButton();
+      });
+
+      document.getElementById('btn-reset').addEventListener('click', resetFlight);
+      document.getElementById('btn-replay').addEventListener('click', resetFlight);
+
+      document.querySelectorAll('.lang-btn').forEach((btn) => {
+        btn.addEventListener('click', () => applyLanguage(btn.dataset.lang));
+      });
+
+      // Joystick virtual touch
+      const joyZone = document.getElementById('joystick-zone');
+      const joyKnob = document.getElementById('joystick-knob');
+      let joyActive = false;
+      const maxRadius = 38;
+
+      function updateJoystick(clientX, clientY) {
+        const rect = joyZone.getBoundingClientRect();
+        const cx = rect.left + rect.width / 2;
+        const cy = rect.top + rect.height / 2;
+        let dx = clientX - cx;
+        let dy = clientY - cy;
+        const dist = Math.hypot(dx, dy);
+        if (dist > maxRadius) {
+          dx = (dx / dist) * maxRadius;
+          dy = (dy / dist) * maxRadius;
+        }
+        joyKnob.style.transform = `translate(${dx}px, ${dy}px)`;
+        input.joyX = dx / maxRadius;
+        input.joyY = dy / maxRadius;
+      }
+
+      joyZone.addEventListener('touchstart', (e) => {
+        joyActive = true;
+        const t = e.touches[0];
+        updateJoystick(t.clientX, t.clientY);
+      }, { passive: true });
+
+      joyZone.addEventListener('touchmove', (e) => {
+        if (!joyActive) return;
+        const t = e.touches[0];
+        updateJoystick(t.clientX, t.clientY);
+      }, { passive: true });
+
+      const endJoystick = () => {
+        joyActive = false;
+        joyKnob.style.transform = 'translate(0px, 0px)';
+        input.joyX = 0;
+        input.joyY = 0;
+      };
+      joyZone.addEventListener('touchend', endJoystick);
+      joyZone.addEventListener('touchcancel', endJoystick);
+
+      const touchBoost = document.getElementById('touch-boost');
+      touchBoost.addEventListener('touchstart', () => { input.boost = true; touchBoost.classList.add('pressed'); }, { passive: true });
+      touchBoost.addEventListener('touchend', () => { input.boost = false; touchBoost.classList.remove('pressed'); });
+
+      document.getElementById('touch-stage').addEventListener('click', () => {
+        autoEvolution = false;
+        syncAutoButton();
+        setRenderStage((currentStage % 4) + 1);
+      });
+
+      document.getElementById('touch-reset').addEventListener('click', resetFlight);
+
+      // =========================================================================
+      // 8. LOOP PRINCIPAL DE SIMULAÇÃO & RENDERIZAÇÃO
+      // =========================================================================
+      let lastTime = performance.now();
+      let elapsed = 0;
+
+      function animate(now) {
+        requestAnimationFrame(animate);
+        const dt = Math.min((now - lastTime) / 1000, 0.05);
+        lastTime = now;
+        elapsed += dt;
+
+        const steerX = (input.right ? 1 : 0) - (input.left ? 1 : 0) + input.joyX;
+        const pitchY = (input.down ? 1 : 0) - (input.up ? 1 : 0) + input.joyY;
+
+        if (!landed) {
+          const boosting = input.boost && player.boostEnergy > 2;
+          if (boosting) {
+            player.boostEnergy = Math.max(0, player.boostEnergy - dt * 32);
+          } else {
+            player.boostEnergy = Math.min(100, player.boostEnergy + dt * 14);
+          }
+
+          // Direção e física de voo
+          player.yaw -= steerX * dt * 1.15;
+          player.roll = THREE.MathUtils.lerp(player.roll, -steerX * 0.55, dt * 8);
+          player.pitch = THREE.MathUtils.lerp(player.pitch, -0.14 + pitchY * 0.34, dt * 6);
+
+          const forwardSpeed = (boosting ? 115 : 74) + Math.max(0, pitchY) * 28;
+          const descentRate = boosting ? -4 : (-11 + pitchY * 18);
+
+          player.vel.x = Math.sin(player.yaw) * forwardSpeed * 0.45 + steerX * 26;
+          player.vel.z = -Math.cos(player.yaw) * forwardSpeed;
+          player.vel.y = THREE.MathUtils.lerp(player.vel.y, descentRate, dt * 3.5);
+
+          player.pos.addScaledVector(player.vel, dt);
+          player.pos.x = THREE.MathUtils.clamp(player.pos.x, -26, 26);
+          player.distance = Math.max(0, -player.pos.z + 10);
+
+          // Evolução automática dos estágios ao longo do voo
+          if (autoEvolution) {
+            const progress = Math.min(1, player.distance / 780);
+            const targetStage = progress < 0.22 ? 1 : progress < 0.46 ? 2 : progress < 0.72 ? 3 : 4;
+            if (targetStage !== currentStage) setRenderStage(targetStage);
+          }
+
+          // Pouso na avenida
+          if (player.pos.y <= 2.2) {
+            player.pos.y = 2.2;
+            showLandingResult();
+          }
+        } else {
+          // Desaceleração suave após o pouso
+          player.vel.multiplyScalar(Math.pow(0.08, dt));
+          player.pos.addScaledVector(player.vel, dt);
+          player.pitch = THREE.MathUtils.lerp(player.pitch, 0, dt * 6);
+          player.roll = THREE.MathUtils.lerp(player.roll, 0, dt * 6);
+        }
+
+        // Atualiza Batman e ondulação procedural da capa
+        batmanGroup.position.copy(player.pos);
+        batmanGroup.rotation.set(player.pitch, player.yaw, player.roll);
+
+        const posAttr = capeGeo.attributes.position;
+        const rippleAmp = landed ? 0.14 : (input.boost ? 0.85 : 0.48);
+        for (let i = 0; i < posAttr.count; i++) {
+          const x = posAttr.getX(i);
+          const z = posAttr.getZ(i);
+          const wave = Math.sin(z * 1.15 + elapsed * 14) * rippleAmp + Math.cos(x * 0.9 + elapsed * 9) * 0.22;
+          posAttr.setY(i, wave * (0.35 + Math.abs(z) * 0.18));
+        }
+        posAttr.needsUpdate = true;
+        capeGeo.computeVertexNormals();
+
+        // Luzes dinâmicas
+        neonWarmLight.position.set(player.pos.x + 28, player.pos.y + 18, player.pos.z - 55);
+        neonCyanLight.position.set(player.pos.x - 28, player.pos.y + 24, player.pos.z - 80);
+
+        // Chuva acompanha o jogador
+        if (rainPoints.visible) {
+          const rAttr = rainGeo.attributes.position;
+          for (let i = 0; i < rainCount; i++) {
+            let y = rAttr.getY(i) - 140 * dt;
+            if (y < 0) y = 210;
+            rAttr.setY(i, y);
+            rAttr.setZ(i, player.pos.z - 160 + ((i * 37) % 260));
+            rAttr.setX(i, player.pos.x + (((i * 73) % 220) - 110));
+          }
+          rAttr.needsUpdate = true;
+        }
+
+        // Câmera em terceira pessoa
+        const camOffset = landed
+          ? new THREE.Vector3(player.pos.x * 0.6, 7.5, player.pos.z + 16)
+          : new THREE.Vector3(player.pos.x * 0.82, player.pos.y + 10.5, player.pos.z + 18);
+        camera.position.lerp(camOffset, dt * 6);
+        camera.lookAt(player.pos.x * 0.5, player.pos.y - 2.5, player.pos.z - 42);
+
+        // Atualiza HUD
+        const speedKmh = Math.round(Math.hypot(player.vel.x, player.vel.y, player.vel.z) * 3.1);
+        document.getElementById('hud-alt').textContent = Math.max(0, Math.round(player.pos.y)) + 'm';
+        document.getElementById('hud-spd').textContent = speedKmh + ' km/h';
+        document.getElementById('hud-dist').textContent = Math.round(player.distance) + 'm';
+
+        renderer.render(scene, camera);
+      }
+
+      window.addEventListener('resize', () => {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+      });
+
+      // Inicialização direta sem tela de bloqueio
+      applyLanguage('pt-BR');
+      setRenderStage(1);
+      requestAnimationFrame(animate);
+    })();
+  </script>
+</body>
+</html>

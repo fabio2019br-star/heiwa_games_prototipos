@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BATTLES IN CODE — MIDWAY 1942 Sim (Fix)</title>
+  <style>
+    :root {
+      --bg: #0c171e;
+      --panel: #0e1c24;
+      --border: #2a4654;
+      --text: #e4eef2;
+      --muted: #8ea5b0;
+      --usa: #48a8e8;
+      --jpn: #e35d52;
+      --amber: #e6b85c;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: #070d12;
+      color: var(--text);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+    .topbar {
+      width: min(520px, 96vw);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 8px;
+      font-size: 11px;
+    }
+    .controls { display: flex; gap: 6px; flex-wrap: wrap; }
+    button, select {
+      background: #13242e;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      padding: 4px 8px;
+      font-size: 11px;
+      font-family: inherit;
+      cursor: pointer;
+    }
+    button:hover { border-color: var(--amber); color: var(--amber); }
+    .frame {
+      position: relative;
+      width: min(460px, 94vw);
+      aspect-ratio: 9 / 16;
+      max-height: calc(100vh - 54px);
+      background: var(--bg);
+      border: 1px solid var(--border);
+      box-shadow: 0 20px 60px rgba(0,0,0,0.65);
+      overflow: hidden;
+    }
+    canvas { width: 100%; height: 100%; display: block; }
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <div style="color:var(--muted)">MIDWAY 1942 · 14 FASES</div>
+    <div class="controls">
+      <button id="playBtn">Pausar</button>
+      <button id="prevBtn">◀ Fase</button>
+      <button id="nextBtn">Fase ▶</button>
+      <select id="speedSel">
+        <option value="0.75">0.75x</option>
+        <option value="1" selected>1x</option>
+        <option value="1.5">1.5x</option>
+        <option value="2.5">2.5x</option>
+      </select>
+    </div>
+  </div>
+  <div class="frame">
+    <canvas id="c"></canvas>
+  </div>
+
+  <script>
+    const canvas = document.getElementById('c');
+    const ctx = canvas.getContext('2d');
+
+    const PHASES = [
+      { n: 1,  time: '04 JUN 1942', clock: 'DAWN',      view: 'atoll',  title: 'THE AMBUSH',          desc: 'Japan sends four carriers toward Midway. Three U.S. carriers wait to the northeast.', usaK:0,  jpK:0,  usaC:0, jpC:0, event: null },
+      { n: 2,  time: '04 JUN 1942', clock: '06:30',     view: 'atoll',  title: 'THE FIRST RAID',       desc: "108 Japanese aircraft attack the atoll. Eastern Island's airfield stays open.",       usaK:2,  jpK:3,  usaC:0, jpC:0, event: 'F4F WILDCAT → B5N KATE' },
+      { n: 3,  time: '04 JUN 1942', clock: '07:00',     view: 'fleet',  title: 'MIDWAY STRIKES BACK',  desc: 'Bombers from the atoll attack in small groups. They fail to hit the Japanese carriers.',usaK:2,  jpK:5,  usaC:0, jpC:0, event: 'A6M ZERO → US BOMBER' },
+      { n: 4,  time: '04 JUN 1942', clock: '07:00',     view: 'tf16',   title: 'THE AMERICAN LAUNCH',  desc: 'Enterprise and Hornet send up their planes. Yorktown launches its own strike later.',  usaK:2,  jpK:5,  usaC:0, jpC:0, event: null },
+      { n: 5,  time: '04 JUN 1942', clock: 'MORNING',   view: 'fleet',  title: 'TORPEDO EIGHT',        desc: 'All 15 torpedo planes from Hornet are lost. Only one of their crewmen survives.',    usaK:2,  jpK:16, usaC:0, jpC:0, event: 'A6M ZERO → TBD DEVASTATOR' },
+      { n: 6,  time: '04 JUN 1942', clock: 'MORNING',   view: 'fleet',  title: 'IN LOW OVER THE SEA',  desc: 'Zeros dive on U.S. torpedo bombers. No torpedo hits a Japanese carrier.',          usaK:3,  jpK:19, usaC:0, jpC:0, event: 'F4F WILDCAT → A6M ZERO' },
+      { n: 7,  time: '04 JUN 1942', clock: '10:20',     view: 'fleet',  title: 'THE DIVE BOMBERS',     desc: 'High above the fleet, three U.S. squadrons arrive within minutes of each other.',     usaK:4,  jpK:19, usaC:1, jpC:0, event: 'US / SBD → JP CARRIERS' },
+      { n: 8,  time: '04 JUN 1942', clock: '10:25',     view: 'fleet',  title: 'THREE DECKS BURN',     desc: 'Enterprise pilots hit Kaga and Akagi. Yorktown pilots hit Soryu.',                   usaK:4,  jpK:19, usaC:3, jpC:0, event: 'SBD DAUNTLESS → 3 DECKS' },
+      { n: 9,  time: '04 JUN 1942', clock: '11:00',     view: 'hiryu',  title: 'ONE CARRIER LEFT',     desc: 'Hiryu escapes the morning strikes. Her dive bombers find Yorktown.',                usaK:4,  jpK:19, usaC:3, jpC:0, event: null },
+      { n: 10, time: '04 JUN 1942', clock: 'NOON',      view: 'york',   title: 'THREE BOMB HITS',      desc: 'Wildcats intercept the first wave. Three bombs still hit Yorktown.',                usaK:8,  jpK:20, usaC:3, jpC:1, event: 'F4F WILDCAT → D3A VAL' },
+      { n: 11, time: '04 JUN 1942', clock: 'AFTERNOON', view: 'york',   title: 'THE SECOND STRIKE',    desc: 'Two torpedoes hit Yorktown on the port side. The crew abandons ship.',              usaK:11, jpK:21, usaC:3, jpC:1, event: 'B5N KATE → USS YORKTOWN' },
+      { n: 12, time: '04 JUN 1942', clock: '17:00',     view: 'hiryu',  title: 'THE LAST FLIGHT DECK', desc: 'Dive bombers from Enterprise hit Hiryu. She sinks the next morning.',               usaK:12, jpK:22, usaC:4, jpC:1, event: 'SBD DAUNTLESS → JP HIRYU' },
+      { n: 13, time: '07 JUN 1942', clock: 'MORNING',   view: 'york',   title: 'YORKTOWN GOES DOWN',   desc: 'Submarine I-168 struck her on June 6. Yorktown sinks a day later.',                usaK:12, jpK:22, usaC:4, jpC:1, event: 'I-168 TORPEDOES' },
+      { n: 14, time: '07 JUN 1942', clock: 'AFTERMATH', view: 'atoll',  title: 'THE INVASION FAILS',   desc: 'Japan loses four fleet carriers and withdraws. Midway stays in American hands.',      usaK:12, jpK:22, usaC:4, jpC:1, event: null }
+    ];
+
+    let phaseIdx = 0;
+    let phaseT = 0;
+    let playing = true;
+    let speed = 1;
+    let simSec = 0;
+    let expTimer = 0;
+    let lastW = 0, lastH = 0;
+    const explosions = [];
+
+    const playBtn = document.getElementById('playBtn');
+    const prevBtn = document.getElementById('prevBtn');
+    const nextBtn = document.getElementById('nextBtn');
+    const speedSel = document.getElementById('speedSel');
+
+    playBtn.onclick = () => { playing = !playing; playBtn.textContent = playing ? 'Pausar' : 'Retomar'; };
+    prevBtn.onclick = () => { phaseIdx = (phaseIdx - 1 + PHASES.length) % PHASES.length; phaseT = 0; };
+    nextBtn.onclick = () => { phaseIdx = (phaseIdx + 1) % PHASES.length; phaseT = 0; };
+    speedSel.onchange = () => { speed = parseFloat(speedSel.value); };
+
+    function resize() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const rect = canvas.getBoundingClientRect();
+      const w = Math.max(1, Math.round(rect.width * dpr));
+      const h = Math.max(1, Math.round(rect.height * dpr));
+      if (w !== lastW || h !== lastH) {
+        canvas.width = w;
+        canvas.height = h;
+        lastW = w;
+        lastH = h;
+      }
+    }
+    window.addEventListener('resize', resize);
+    resize();
+
+    function spawnExplosion(x, y, r = 28) {
+      if (explosions.length > 24) explosions.shift();
+      explosions.push({ x, y, r, life: 1 });
+    }
+
+    function drawRoundRect(x, y, w, h, r) {
+      ctx.beginPath();
+      ctx.moveTo(x + r, y);
+      ctx.lineTo(x + w - r, y);
+      ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+      ctx.lineTo(x + w, y + h - r);
+      ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+      ctx.lineTo(x + r, y + h);
+      ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+      ctx.lineTo(x, y + r);
+      ctx.quadraticCurveTo(x, y, x + r, y);
+      ctx.closePath();
+    }
+
+    function drawCarrier(x, y, angle, label, burning, sunk, color) {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(angle);
+      ctx.globalAlpha = sunk ? 0.35 : 1;
+      ctx.fillStyle = '#25313a';
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.6;
+      drawRoundRect(-8, -36, 16, 72, 3);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(0, -30); ctx.lineTo(0, 30); ctx.stroke();
+
+      ctx.fillStyle = '#475966';
+      ctx.fillRect(4, -10, 5, 18);
+
+      if (burning && !sunk) {
+        for (let i = 0; i < 3; i++) {
+          const fy = -18 + i * 16 + Math.sin(simSec * 7 + i) * 3;
+          const fx = Math.sin(simSec * 5 + i * 2) * 3;
+          ctx.fillStyle = i % 2 === 0 ? 'rgba(255,155,55,0.75)' : 'rgba(90,98,108,0.65)';
+          ctx.beginPath(); ctx.arc(fx, fy, 7 + i * 2, 0, Math.PI * 2); ctx.fill();
+        }
+      }
+      ctx.restore();
+
+      ctx.fillStyle = '#d7e6ed';
+      ctx.font = '10px monospace';
+      ctx.textAlign = 'left';
+      ctx.fillText(label, x + 16, y + 4);
+    }
+
+    function drawAtoll(w, h) {
+      const cx = w * 0.5, cy = h * 0.52;
+      const grad = ctx.createRadialGradient(cx, cy, 40, cx, cy, w * 0.44);
+      grad.addColorStop(0, 'rgba(72, 198, 212, 0.28)');
+      grad.addColorStop(0.72, 'rgba(72, 198, 212, 0.16)');
+      grad.addColorStop(1, 'rgba(12, 23, 30, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath(); ctx.arc(cx, cy, w * 0.44, 0, Math.PI * 2); ctx.fill();
+
+      ctx.strokeStyle = 'rgba(125, 224, 232, 0.55)';
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(cx, cy, w * 0.36, 0, Math.PI * 2); ctx.stroke();
+
+      ctx.fillStyle = '#8b7757';
+      ctx.beginPath(); ctx.ellipse(cx - 56, cy + 28, 26, 12, -0.35, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(cx + 68, cy + 44, 34, 9, 0.12, 0, Math.PI * 2); ctx.fill();
+
+      ctx.fillStyle = '#d7e6ed';
+      ctx.font = '10px monospace';
+      ctx.textAlign = 'left';
+      ctx.fillText('SAND IS.', cx - 108, cy + 16);
+      ctx.fillText('EASTERN IS.', cx + 44, cy + 68);
+      ctx.fillText('MIDWAY', cx - 18, cy - 16);
+    }
+
+    function drawHUD(p, w, h) {
+      ctx.fillStyle = 'rgba(10, 20, 27, 0.92)';
+      ctx.fillRect(0, 0, w, 112);
+      ctx.strokeStyle = 'rgba(142, 165, 176, 0.25)';
+      ctx.beginPath(); ctx.moveTo(16, 110); ctx.lineTo(w - 16, 110); ctx.stroke();
+
+      ctx.fillStyle = '#8ea5b0';
+      ctx.font = '9px monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText('SIM 00:00      BATTLES IN CODE @drustkevych      ISR / 01', w * 0.5, 18);
+
+      ctx.fillStyle = '#eef5f8';
+      ctx.font = 'bold 26px monospace';
+      ctx.fillText('MIDWAY', w * 0.5, 48);
+
+      ctx.fillStyle = '#d8b467';
+      ctx.font = '11px monospace';
+      ctx.textAlign = 'right';
+      ctx.fillText(p.time, w - 18, 46);
+
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#5bb8f5';
+      ctx.font = 'bold 12px monospace';
+      ctx.fillText('USA', 18, 72);
+      ctx.font = 'bold 22px monospace';
+      ctx.fillText(String(p.usaK).padStart(2, '0'), 54, 76);
+      ctx.font = '10px monospace';
+      ctx.fillText(`${p.usaC}/3`, 54, 93);
+
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#b9ccd4';
+      ctx.font = '11px monospace';
+      ctx.fillText('AIR KILLS  /  SIM', w * 0.5, 72);
+      ctx.fillStyle = '#8ea5b0';
+      ctx.font = '9px monospace';
+      ctx.fillText('CARRIERS HIT', w * 0.5, 92);
+
+      ctx.textAlign = 'right';
+      ctx.fillStyle = '#e7685c';
+      ctx.font = 'bold 12px monospace';
+      ctx.fillText('JAPAN', w - 18, 72);
+      ctx.font = 'bold 22px monospace';
+      ctx.fillText(String(p.jpK).padStart(2, '0'), w - 56, 76);
+      ctx.font = '10px monospace';
+      ctx.fillText(`${p.jpC}/4`, w - 56, 93);
+
+      ctx.strokeStyle = 'rgba(228, 238, 242, 0.45)';
+      ctx.lineWidth = 1.5;
+      const b = 14, m = 14;
+      const botTop = h - 134;
+      ctx.beginPath();
+      ctx.moveTo(m, 124 + b); ctx.lineTo(m, 124); ctx.lineTo(m + b, 124);
+      ctx.moveTo(w - m - b, 124); ctx.lineTo(w - m, 124); ctx.lineTo(w - m, 124 + b);
+      ctx.moveTo(m, botTop - b); ctx.lineTo(m, botTop); ctx.lineTo(m + b, botTop);
+      ctx.moveTo(w - m - b, botTop); ctx.lineTo(w - m, botTop); ctx.lineTo(w - m, botTop - b);
+      ctx.stroke();
+
+      if (p.event) {
+        ctx.fillStyle = 'rgba(14, 24, 32, 0.88)';
+        ctx.strokeStyle = 'rgba(230, 184, 92, 0.55)';
+        ctx.fillRect(w * 0.5 - 118, botTop - 42, 236, 24);
+        ctx.strokeRect(w * 0.5 - 118, botTop - 42, 236, 24);
+        ctx.fillStyle = '#f2d388';
+        ctx.font = '10px monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(p.event, w * 0.5, botTop - 26);
+      }
+
+      ctx.fillStyle = 'rgba(9, 17, 23, 0.95)';
+      ctx.fillRect(0, h - 124, w, 124);
+      ctx.fillStyle = '#8ea5b0';
+      ctx.font = '9px monospace';
+      ctx.textAlign = 'left';
+      ctx.fillText(`PHASE ${String(p.n).padStart(2,'0')} / 14`, 16, h - 104);
+      ctx.textAlign = 'right';
+      ctx.fillText('SIM / TIME = DISTANCE COMPRESSED', w - 16, h - 104);
+
+      const barW = (w - 32) / PHASES.length;
+      for (let i = 0; i < PHASES.length; i++) {
+        ctx.fillStyle = i < phaseIdx ? '#d8b467' : (i === phaseIdx ? '#f2d388' : '#263844');
+        ctx.fillRect(16 + i * barW, h - 96, barW - 2, 4);
+      }
+
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#eef5f8';
+      ctx.font = 'bold 20px monospace';
+      ctx.fillText(p.title, 16, h - 64);
+
+      ctx.fillStyle = '#b9ccd4';
+      ctx.font = '11px monospace';
+      const words = p.desc.split(' ');
+      let line = '', y = h - 42;
+      for (const word of words) {
+        const test = line ? line + ' ' + word : word;
+        if (ctx.measureText(test).width > w - 32) {
+          ctx.fillText(line, 16, y);
+          line = word;
+          y += 16;
+        } else {
+          line = test;
+        }
+      }
+      if (line) ctx.fillText(line, 16, y);
+    }
+
+    let last = performance.now();
+    function loop(now) {
+      resize();
+      const dt = Math.min(0.05, (now - last) / 1000) * speed;
+      last = now;
+      const w = canvas.width, h = canvas.height;
+
+      if (playing) {
+        simSec += dt;
+        phaseT += dt;
+        if (phaseT > 6.5) {
+          phaseT = 0;
+          phaseIdx = (phaseIdx + 1) % PHASES.length;
+        }
+        expTimer += dt;
+        if (expTimer > 0.45) {
+          expTimer = 0;
+          spawnExplosion(
+            70 + Math.random() * Math.max(40, w - 140),
+            170 + Math.random() * Math.max(40, h - 340),
+            18 + Math.random() * 24
+          );
+        }
+      }
+
+      const p = PHASES[phaseIdx];
+
+      ctx.fillStyle = '#142a38';
+      ctx.fillRect(0, 0, w, h);
+
+      ctx.strokeStyle = 'rgba(130, 195, 220, 0.07)';
+      ctx.lineWidth = 1;
+      for (let y = 120; y < h - 120; y += 22) {
+        ctx.beginPath();
+        for (let x = 0; x <= w; x += 28) {
+          const wy = y + Math.sin(x * 0.03 + simSec * 1.6 + y * 0.05) * 3;
+          if (x === 0) ctx.moveTo(x, wy); else ctx.lineTo(x, wy);
+        }
+        ctx.stroke();
+      }
+
+      if (p.view === 'atoll') {
+        drawAtoll(w, h);
+      } else if (p.view === 'fleet') {
+        drawCarrier(w * 0.25, h * 0.62, 0.22, 'JP KAGA', p.n >= 7, false, '#e35d52');
+        drawCarrier(w * 0.72, h * 0.67, 0.16, 'JP AKAGI', p.n >= 8, false, '#e35d52');
+        drawCarrier(w * 0.42, h * 0.36, 0.35, 'JP HIRYU', false, false, '#e35d52');
+        drawCarrier(w * 0.76, h * 0.40, 0.32, 'JP SORYU', p.n >= 8, false, '#e35d52');
+      } else if (p.view === 'hiryu') {
+        drawCarrier(w * 0.5, h * 0.52, 0.05, 'JP HIRYU', p.n >= 12, false, '#e35d52');
+      } else {
+        drawCarrier(w * 0.52, h * 0.52, 0.28, 'USS YORKTOWN', p.n >= 10, p.n >= 13, '#48a8e8');
+      }
+
+      for (let i = 0; i < 28; i++) {
+        const isUSA = i % 2 === 0;
+        const speedX = (isUSA ? 1 : -1) * (40 + (i % 5) * 14);
+        const ax = ((simSec * speedX + i * 73) % (w + 120) + (w + 120)) % (w + 120) - 60;
+        const ay = 155 + ((i * 47 + Math.sin(simSec * 1.4 + i) * 18) % Math.max(80, h - 330));
+        ctx.fillStyle = isUSA ? '#5bb8f5' : '#e7685c';
+        ctx.beginPath();
+        ctx.moveTo(ax, ay);
+        ctx.lineTo(ax - (isUSA ? 10 : -10), ay - 4);
+        ctx.lineTo(ax - (isUSA ? 10 : -10), ay + 4);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      for (let i = explosions.length - 1; i >= 0; i--) {
+        const ex = explosions[i];
+        ex.life -= dt * 0.85;
+        if (ex.life <= 0) { explosions.splice(i, 1); continue; }
+        const rad = ex.r * (1.4 - ex.life * 0.5);
+        const g = ctx.createRadialGradient(ex.x, ex.y, 1, ex.x, ex.y, rad);
+        g.addColorStop(0, `rgba(255, 224, 130, ${ex.life})`);
+        g.addColorStop(0.5, `rgba(235, 110, 55, ${ex.life * 0.65})`);
+        g.addColorStop(1, 'rgba(30, 35, 42, 0)');
+        ctx.fillStyle = g;
+        ctx.beginPath(); ctx.arc(ex.x, ex.y, rad, 0, Math.PI * 2); ctx.fill();
+      }
+
+      drawHUD(p, w, h);
+      requestAnimationFrame(loop);
+    }
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>

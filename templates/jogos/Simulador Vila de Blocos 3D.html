@@ -1,0 +1,926 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Simulador Vila de Blocos 3D</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/cannon.js/0.6.2/cannon.min.js"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      background: #171412;
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    #canvas-container {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    /* Sobreposição opcional estilo fotografia retro */
+    #retro-overlay {
+      pointer-events: none;
+      position: fixed;
+      inset: 0;
+      z-index: 10;
+      opacity: 0;
+      transition: opacity 0.25s ease;
+      background:
+        radial-gradient(circle at 50% 48%, rgba(255, 236, 205, 0) 46%, rgba(18, 12, 8, 0.58) 100%);
+      backdrop-filter: blur(0.8px) saturate(1.08) contrast(0.95);
+    }
+
+    #retro-overlay.active {
+      opacity: 1;
+    }
+
+    #retro-grain {
+      pointer-events: none;
+      position: fixed;
+      inset: 0;
+      z-index: 11;
+      opacity: 0;
+      transition: opacity 0.25s ease;
+      mix-blend-mode: overlay;
+    }
+
+    #retro-grain.active {
+      opacity: 0.28;
+    }
+
+    .glass-panel {
+      background: rgba(24, 20, 17, 0.78);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid rgba(255, 244, 224, 0.14);
+    }
+
+    .tool-btn.active {
+      background: rgba(200, 62, 51, 0.92);
+      color: #fff;
+      border-color: rgba(255, 220, 210, 0.45);
+    }
+
+    .mode-btn.active {
+      background: #f5efe6;
+      color: #1c1714;
+    }
+  </style>
+</head>
+<body>
+  <div id="canvas-container"></div>
+  <div id="retro-overlay" class="active"></div>
+  <canvas id="retro-grain" class="active"></canvas>
+
+  <!-- Barra superior compacta -->
+  <header class="fixed top-3 left-3 right-3 z-20 flex items-center justify-between gap-2 pointer-events-none">
+    <div class="glass-panel pointer-events-auto rounded-2xl px-3 py-2 flex items-center gap-2 text-stone-100 shadow-lg">
+      <span class="inline-block w-2.5 h-2.5 rounded-full bg-red-500"></span>
+      <span class="text-xs sm:text-sm font-semibold tracking-tight">Vila de Blocos 3D</span>
+      <span id="status-pill" class="hidden sm:inline-block text-[11px] px-2 py-0.5 rounded-full bg-white/10 text-amber-200">
+        Física ativa
+      </span>
+    </div>
+
+    <div class="flex items-center gap-1.5 pointer-events-auto">
+      <button id="btn-retro" type="button" class="glass-panel rounded-xl px-3 py-2 text-xs font-medium text-amber-100 hover:bg-white/15 active:scale-95 transition" title="Alternar filtro retro">
+        Foto Retro
+      </button>
+      <button id="btn-cam" type="button" class="glass-panel rounded-xl px-3 py-2 text-xs font-medium text-stone-100 hover:bg-white/15 active:scale-95 transition" title="Alternar câmara">
+        Nível do chão
+      </button>
+      <button id="btn-toggle-panel" type="button" class="glass-panel rounded-xl px-3 py-2 text-xs font-medium text-stone-100 hover:bg-white/15 active:scale-95 transition">
+        Controlos
+      </button>
+    </div>
+  </header>
+
+  <!-- Toast de feedback (substitui alert) -->
+  <div id="toast" class="fixed top-16 left-1/2 -translate-x-1/2 z-30 pointer-events-none opacity-0 transition-opacity duration-200 glass-panel text-amber-100 text-xs px-3.5 py-1.5 rounded-full shadow-md">
+    Pronto
+  </div>
+
+  <!-- Painel retrátil de controlos -->
+  <aside id="control-panel" class="fixed bottom-3 left-3 right-3 sm:left-auto sm:right-3 sm:top-16 sm:bottom-auto sm:w-80 z-20 glass-panel rounded-2xl p-3 text-stone-100 shadow-2xl transition-all duration-200">
+    <!-- Alternador de Modo -->
+    <div class="grid grid-cols-2 gap-1 bg-black/35 p-1 rounded-xl mb-3">
+      <button id="mode-build" type="button" class="mode-btn py-2 rounded-lg text-xs font-semibold text-stone-200 transition">
+        Construção
+      </button>
+      <button id="mode-physics" type="button" class="mode-btn active py-2 rounded-lg text-xs font-semibold text-stone-200 transition">
+        Física / Demolição
+      </button>
+    </div>
+
+    <!-- Secção Modo Construção -->
+    <div id="build-controls" class="hidden space-y-2.5">
+      <div class="text-[11px] uppercase tracking-wider text-stone-300 font-medium">Escolher peça</div>
+      <div class="grid grid-cols-2 gap-1.5">
+        <button data-piece="house" type="button" class="tool-btn active rounded-xl border border-white/15 bg-white/5 px-2.5 py-2 text-xs font-medium text-left transition">
+          🏠 Casinha
+        </button>
+        <button data-piece="brick" type="button" class="tool-btn rounded-xl border border-white/15 bg-white/5 px-2.5 py-2 text-xs font-medium text-left transition">
+          🧱 Bloco tijolo
+        </button>
+        <button data-piece="tower" type="button" class="tool-btn rounded-xl border border-white/15 bg-white/5 px-2.5 py-2 text-xs font-medium text-left transition">
+          🕰️ Torre relógio
+        </button>
+        <button data-piece="arch" type="button" class="tool-btn rounded-xl border border-white/15 bg-white/5 px-2.5 py-2 text-xs font-medium text-left transition">
+          🌉 Arco / Base
+        </button>
+      </div>
+
+      <div class="grid grid-cols-3 gap-1.5 pt-1">
+        <button id="btn-rotate-left" type="button" class="rounded-xl bg-white/10 hover:bg-white/20 py-2 text-xs font-medium transition">
+          ↺ Rodar (Q)
+        </button>
+        <button id="btn-rotate-right" type="button" class="rounded-xl bg-white/10 hover:bg-white/20 py-2 text-xs font-medium transition">
+          ↻ Rodar (E)
+        </button>
+        <button id="btn-delete-mode" type="button" class="rounded-xl bg-white/10 hover:bg-red-500/40 border border-white/10 py-2 text-xs font-medium transition">
+          🗑️ Apagar
+        </button>
+      </div>
+      <p class="text-[11px] text-stone-300 leading-snug">
+        Toque/clique no tapete para colocar. Arraste uma peça existente para mover ou ative Apagar.
+      </p>
+    </div>
+
+    <!-- Secção Modo Física -->
+    <div id="physics-controls" class="space-y-2.5">
+      <div class="grid grid-cols-2 gap-1.5">
+        <button id="btn-toggle-physics" type="button" class="rounded-xl bg-emerald-600/85 hover:bg-emerald-500 py-2 text-xs font-semibold transition">
+          Física: Ligada
+        </button>
+        <button id="btn-launch-ball" type="button" class="rounded-xl bg-amber-600/85 hover:bg-amber-500 py-2 text-xs font-semibold transition">
+          ⚽ Lançar bola
+        </button>
+      </div>
+      <div class="grid grid-cols-2 gap-1.5">
+        <button id="btn-shockwave" type="button" class="rounded-xl bg-red-600/85 hover:bg-red-500 py-2 text-xs font-semibold transition">
+          💥 Onda de choque
+        </button>
+        <button id="btn-reset" type="button" class="rounded-xl bg-white/15 hover:bg-white/25 py-2 text-xs font-semibold transition">
+          ↺ Repor vila
+        </button>
+      </div>
+      <p class="text-[11px] text-stone-300 leading-snug">
+        Arraste na cena para empurrar os blocos, ou use a câmara orbital fora das peças.
+      </p>
+    </div>
+  </aside>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // =========================================================================
+      // 1. ESTADO GLOBAL E CONFIGURAÇÃO
+      // =========================================================================
+      const state = {
+        mode: 'physics',          // 'build' | 'physics'
+        physicsEnabled: true,
+        selectedPiece: 'house',   // 'house' | 'brick' | 'tower' | 'arch'
+        buildRotation: 0,
+        deleteMode: false,
+        floorCamera: true,        // começa ao nível do chão, estilo foto
+        retroFilter: true,
+        panelOpen: true,
+        isDraggingPiece: false,
+        draggedItem: null,
+        isOrbiting: false,
+        lastPointer: { x: 0, y: 0 },
+        orbit: {
+          theta: 0.42,
+          phi: 1.36,
+          radius: 9.2,
+          target: new THREE.Vector3(0.2, 1.15, 0.3)
+        }
+      };
+
+      const PIECE_SPECS = {
+        house: { label: 'Casinha', size: [1.35, 1.15, 1.15], mass: 2.2 },
+        brick: { label: 'Bloco tijolo', size: [1.3, 0.72, 0.9], mass: 2.6 },
+        tower: { label: 'Torre relógio', size: [0.95, 2.35, 0.95], mass: 2.8 },
+        arch:  { label: 'Arco / Base', size: [1.25, 0.72, 0.85], mass: 1.9 }
+      };
+
+      // =========================================================================
+      // 2. UTILITÁRIOS DE UI
+      // =========================================================================
+      const toastEl = document.getElementById('toast');
+      let toastTimer = null;
+      function showToast(msg) {
+        toastEl.textContent = msg;
+        toastEl.classList.remove('opacity-0');
+        toastEl.classList.add('opacity-100');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => {
+          toastEl.classList.remove('opacity-100');
+          toastEl.classList.add('opacity-0');
+        }, 1600);
+      }
+
+      // =========================================================================
+      // 3. TEXTURAS PROCEDURAIS (TAPETE, TIJOLOS, JANELAS, RELÓGIO, MADEIRA)
+      // =========================================================================
+      function createCarpetTexture() {
+        const canvas = document.createElement('canvas');
+        canvas.width = 512;
+        canvas.height = 512;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#b9a38c';
+        ctx.fillRect(0, 0, 512, 512);
+
+        // Loops de tapete bouclé / felpudo
+        for (let i = 0; i < 16000; i++) {
+          const x = Math.random() * 512;
+          const y = Math.random() * 512;
+          const r = 1.2 + Math.random() * 3.2;
+          const shade = Math.random();
+          if (shade < 0.35) ctx.fillStyle = 'rgba(235, 219, 198, 0.42)';
+          else if (shade < 0.7) ctx.fillStyle = 'rgba(130, 108, 86, 0.38)';
+          else ctx.fillStyle = 'rgba(176, 152, 128, 0.35)';
+          ctx.beginPath();
+          ctx.arc(x, y, r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        const tex = new THREE.CanvasTexture(canvas);
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.RepeatWrapping;
+        tex.repeat.set(6, 6);
+        return tex;
+      }
+
+      function createHouseWallTexture() {
+        const canvas = document.createElement('canvas');
+        canvas.width = 256;
+        canvas.height = 256;
+        const ctx = canvas.getContext('2d');
+
+        // Base madeira clara
+        ctx.fillStyle = '#d9bc92';
+        ctx.fillRect(0, 0, 256, 256);
+
+        // Tijolos verdes e brancos
+        const rows = 8;
+        const cols = 4;
+        const bh = 120 / rows;
+        const bw = 256 / cols;
+        ctx.translate(0, 136);
+        for (let r = 0; r < rows; r++) {
+          const offset = (r % 2) * (bw * 0.5);
+          for (let c = -1; c <= cols; c++) {
+            const x = c * bw + offset;
+            const y = r * bh;
+            ctx.fillStyle = (r + c) % 2 === 0 ? '#2b6e52' : '#efe7d6';
+            ctx.fillRect(x + 2, y + 2, bw - 4, bh - 3);
+          }
+        }
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+
+        // Janela arqueada branca
+        ctx.fillStyle = '#f5efe2';
+        ctx.strokeStyle = '#265c45';
+        ctx.lineWidth = 6;
+        ctx.beginPath();
+        ctx.roundRect(78, 72, 100, 118, [50, 50, 4, 4]);
+        ctx.fill();
+        ctx.stroke();
+
+        // Caixilharia da janela
+        ctx.beginPath();
+        ctx.moveTo(128, 72);
+        ctx.lineTo(128, 190);
+        ctx.moveTo(78, 128);
+        ctx.lineTo(178, 128);
+        ctx.stroke();
+
+        return new THREE.CanvasTexture(canvas);
+      }
+
+      function createBrickTexture() {
+        const canvas = document.createElement('canvas');
+        canvas.width = 256;
+        canvas.height = 256;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#f0dec4';
+        ctx.fillRect(0, 0, 256, 256);
+
+        const rows = 8;
+        const cols = 4;
+        const bh = 256 / rows;
+        const bw = 256 / cols;
+        for (let r = 0; r < rows; r++) {
+          const offset = (r % 2) * (bw * 0.5);
+          for (let c = -1; c <= cols; c++) {
+            ctx.fillStyle = (r + c) % 3 === 0 ? '#c95b3b' : '#b8472b';
+            ctx.fillRect(c * bw + offset + 3, r * bh + 3, bw - 6, bh - 6);
+          }
+        }
+        return new THREE.CanvasTexture(canvas);
+      }
+
+      function createClockTowerTexture() {
+        const canvas = document.createElement('canvas');
+        canvas.width = 256;
+        canvas.height = 512;
+        const ctx = canvas.getContext('2d');
+
+        // Base de tijolos esverdeados/cinza
+        ctx.fillStyle = '#53625b';
+        ctx.fillRect(0, 0, 256, 512);
+
+        for (let r = 0; r < 16; r++) {
+          for (let c = 0; c < 4; c++) {
+            ctx.fillStyle = (r + c) % 2 === 0 ? '#78887f' : '#3c4943';
+            ctx.fillRect(c * 64 + 3, r * 32 + 3, 58, 26);
+          }
+        }
+
+        // Mostrador de relógio no topo
+        ctx.fillStyle = '#f6efe0';
+        ctx.strokeStyle = '#24221f';
+        ctx.lineWidth = 8;
+        ctx.beginPath();
+        ctx.arc(128, 125, 58, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Ponteiros
+        ctx.lineWidth = 7;
+        ctx.beginPath();
+        ctx.moveTo(128, 125);
+        ctx.lineTo(128, 82);
+        ctx.moveTo(128, 125);
+        ctx.lineTo(162, 138);
+        ctx.stroke();
+
+        return new THREE.CanvasTexture(canvas);
+      }
+
+      function updateGrainCanvas() {
+        const gc = document.getElementById('retro-grain');
+        gc.width = 160;
+        gc.height = 160;
+        const gctx = gc.getContext('2d');
+        const img = gctx.createImageData(160, 160);
+        for (let i = 0; i < img.data.length; i += 4) {
+          const v = Math.random() * 255;
+          img.data[i] = v;
+          img.data[i + 1] = v;
+          img.data[i + 2] = v;
+          img.data[i + 3] = 38;
+        }
+        gctx.putImageData(img, 0, 0);
+      }
+
+      // =========================================================================
+      // 4. CENA THREE.JS E MUNDO FÍSICO CANNON.JS
+      // =========================================================================
+      const container = document.getElementById('canvas-container');
+      const scene = new THREE.Scene();
+      scene.background = new THREE.Color('#cfc2b0');
+      scene.fog = new THREE.FogExp2('#cfc2b0', 0.032);
+
+      const camera = new THREE.PerspectiveCamera(46, window.innerWidth / window.innerHeight, 0.1, 80);
+
+      const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.05;
+      container.appendChild(renderer.domElement);
+
+      // Iluminação quente natural de sala
+      const hemiLight = new THREE.HemisphereLight('#fff6e5', '#78634e', 0.9);
+      scene.add(hemiLight);
+
+      const dirLight = new THREE.DirectionalLight('#fff0d4', 1.15);
+      dirLight.position.set(6, 9, 7);
+      dirLight.castShadow = true;
+      dirLight.shadow.mapSize.width = 1024;
+      dirLight.shadow.mapSize.height = 1024;
+      dirLight.shadow.camera.near = 1;
+      dirLight.shadow.camera.far = 28;
+      const d = 8;
+      dirLight.shadow.camera.left = -d;
+      dirLight.shadow.camera.right = d;
+      dirLight.shadow.camera.top = d;
+      dirLight.shadow.camera.bottom = -d;
+      dirLight.shadow.bias = -0.0008;
+      scene.add(dirLight);
+
+      // Mundo de física
+      const world = new CANNON.World();
+      world.gravity.set(0, -14, 0);
+      world.broadphase = new CANNON.NaiveBroadphase();
+      world.solver.iterations = 10;
+
+      const defaultMat = new CANNON.Material('default');
+      const contactMat = new CANNON.ContactMaterial(defaultMat, defaultMat, {
+        friction: 0.65,
+        restitution: 0.12
+      });
+      world.addContactMaterial(contactMat);
+
+      // Chão / Tapete
+      const carpetTex = createCarpetTexture();
+      const floorMesh = new THREE.Mesh(
+        new THREE.PlaneGeometry(26, 26),
+        new THREE.MeshStandardMaterial({ map: carpetTex, roughness: 0.95, metalness: 0.02 })
+      );
+      floorMesh.rotation.x = -Math.PI / 2;
+      floorMesh.receiveShadow = true;
+      scene.add(floorMesh);
+
+      const floorBody = new CANNON.Body({ mass: 0, material: defaultMat });
+      floorBody.addShape(new CANNON.Plane());
+      floorBody.quaternion.setFromEuler(-Math.PI / 2, 0, 0);
+      world.addBody(floorBody);
+
+      // Cenário simplificado de sala de estar ao fundo (parede + estante/móvel)
+      const roomGroup = new THREE.Group();
+      const wallMat = new THREE.MeshStandardMaterial({ color: '#d8cfb8', roughness: 0.92 });
+      const backWall = new THREE.Mesh(new THREE.BoxGeometry(28, 9, 0.3), wallMat);
+      backWall.position.set(0, 4.4, -7.2);
+      backWall.receiveShadow = true;
+      roomGroup.add(backWall);
+
+      const cabinetMat = new THREE.MeshStandardMaterial({ color: '#e6e1d6', roughness: 0.7 });
+      const cabinetBase = new THREE.Mesh(new THREE.BoxGeometry(7.2, 1.3, 1.5), cabinetMat);
+      cabinetBase.position.set(2.2, 0.65, -5.6);
+      cabinetBase.castShadow = true;
+      cabinetBase.receiveShadow = true;
+      roomGroup.add(cabinetBase);
+
+      const cabinetShelf = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.18, 1.1), cabinetMat);
+      cabinetShelf.position.set(2.6, 3.2, -5.8);
+      roomGroup.add(cabinetShelf);
+
+      const leftDesk = new THREE.Mesh(new THREE.BoxGeometry(2.6, 2.2, 1.2), new THREE.MeshStandardMaterial({ color: '#454340', roughness: 0.8 }));
+      leftDesk.position.set(-4.6, 1.1, -5.4);
+      roomGroup.add(leftDesk);
+      scene.add(roomGroup);
+
+      // Materiais reutilizáveis das peças
+      const materials = {
+        roof: new THREE.MeshStandardMaterial({ color: '#c9382b', roughness: 0.78 }),
+        wood: new THREE.MeshStandardMaterial({ color: '#cfa978', roughness: 0.82 }),
+        houseWall: new THREE.MeshStandardMaterial({ map: createHouseWallTexture(), roughness: 0.8 }),
+        brick: new THREE.MeshStandardMaterial({ map: createBrickTexture(), roughness: 0.85 }),
+        tower: new THREE.MeshStandardMaterial({ map: createClockTowerTexture(), roughness: 0.8 })
+      };
+
+      // Lista de entidades dinâmicas (mesh + body)
+      const items = [];
+
+      function buildPieceMesh(type) {
+        const group = new THREE.Group();
+
+        if (type === 'house') {
+          const body = new THREE.Mesh(new THREE.BoxGeometry(1.32, 0.76, 1.12), [
+            materials.wood, materials.wood, materials.wood, materials.wood, materials.houseWall, materials.houseWall
+          ]);
+          body.position.y = -0.18;
+          body.castShadow = true;
+          body.receiveShadow = true;
+          group.add(body);
+
+          // Telhado vermelho prismático
+          const roofShape = new THREE.Shape();
+          roofShape.moveTo(-0.74, 0);
+          roofShape.lineTo(0.74, 0);
+          roofShape.lineTo(0, 0.56);
+          roofShape.closePath();
+          const roofGeo = new THREE.ExtrudeGeometry(roofShape, { depth: 1.22, bevelEnabled: false });
+          roofGeo.translate(0, 0, -0.61);
+          const roof = new THREE.Mesh(roofGeo, materials.roof);
+          roof.position.y = 0.2;
+          roof.castShadow = true;
+          group.add(roof);
+        } else if (type === 'brick') {
+          const mesh = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.72, 0.9), materials.brick);
+          mesh.castShadow = true;
+          mesh.receiveShadow = true;
+          group.add(mesh);
+        } else if (type === 'tower') {
+          const body = new THREE.Mesh(new THREE.BoxGeometry(0.94, 1.9, 0.94), materials.tower);
+          body.position.y = -0.22;
+          body.castShadow = true;
+          body.receiveShadow = true;
+          group.add(body);
+
+          const cap = new THREE.Mesh(new THREE.ConeGeometry(0.76, 0.62, 4), materials.roof);
+          cap.rotation.y = Math.PI / 4;
+          cap.position.y = 1.03;
+          cap.castShadow = true;
+          group.add(cap);
+        } else if (type === 'arch') {
+          const p1 = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.72, 0.85), materials.wood);
+          p1.position.x = -0.44;
+          p1.castShadow = true;
+          const p2 = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.72, 0.85), materials.wood);
+          p2.position.x = 0.44;
+          p2.castShadow = true;
+          const top = new THREE.Mesh(new THREE.BoxGeometry(1.24, 0.24, 0.85), materials.wood);
+          top.position.y = 0.24;
+          top.castShadow = true;
+          group.add(p1, p2, top);
+        }
+
+        group.traverse((child) => {
+          if (child.isMesh) child.userData.itemRef = group;
+        });
+        return group;
+      }
+
+      function spawnPiece(type, pos, rotY = 0, massOverride = null) {
+        const spec = PIECE_SPECS[type] || PIECE_SPECS.brick;
+        const mesh = buildPieceMesh(type);
+        mesh.position.set(pos[0], pos[1], pos[2]);
+        mesh.rotation.y = rotY;
+        scene.add(mesh);
+
+        const body = new CANNON.Body({
+          mass: massOverride !== null ? massOverride : (state.physicsEnabled ? spec.mass : 0),
+          material: defaultMat,
+          linearDamping: 0.18,
+          angularDamping: 0.25
+        });
+        body.addShape(new CANNON.Box(new CANNON.Vec3(spec.size[0] * 0.5, spec.size[1] * 0.5, spec.size[2] * 0.5)));
+        body.position.set(pos[0], pos[1], pos[2]);
+        body.quaternion.setFromEuler(0, rotY, 0);
+        world.addBody(body);
+
+        const entry = { type, mesh, body, mass: spec.mass };
+        mesh.userData.entry = entry;
+        items.push(entry);
+        return entry;
+      }
+
+      function launchBall() {
+        const radius = 0.42;
+        const mesh = new THREE.Mesh(
+          new THREE.SphereGeometry(radius, 20, 20),
+          new THREE.MeshStandardMaterial({ color: '#d9534f', roughness: 0.4, metalness: 0.15 })
+        );
+        mesh.castShadow = true;
+
+        const dir = new THREE.Vector3();
+        camera.getWorldDirection(dir);
+        const start = camera.position.clone().addScaledVector(dir, 1.4);
+        mesh.position.copy(start);
+        scene.add(mesh);
+
+        const body = new CANNON.Body({ mass: 5.5, material: defaultMat });
+        body.addShape(new CANNON.Sphere(radius));
+        body.position.copy(start);
+        const impulseDir = state.orbit.target.clone().sub(start).normalize();
+        body.velocity.set(impulseDir.x * 13, impulseDir.y * 13 + 2.2, impulseDir.z * 13);
+        world.addBody(body);
+
+        const entry = { type: 'ball', mesh, body, mass: 5.5 };
+        mesh.userData.entry = entry;
+        items.push(entry);
+        showToast('Bola lançada!');
+      }
+
+      function applyShockwave() {
+        const center = new CANNON.Vec3(0.2, 0.3, 0.4);
+        items.forEach(({ body }) => {
+          if (body.mass <= 0) return;
+          const diff = body.position.vsub(center);
+          const dist = Math.max(diff.length(), 0.6);
+          if (dist < 7.5) {
+            diff.normalize();
+            const strength = (1 - dist / 7.5) * 14;
+            body.velocity.vadd(new CANNON.Vec3(diff.x * strength, strength * 0.65 + 3.2, diff.z * strength), body.velocity);
+          }
+        });
+        showToast('Onda de choque aplicada!');
+      }
+
+      function clearItems() {
+        items.forEach(({ mesh, body }) => {
+          scene.remove(mesh);
+          world.removeBody(body);
+        });
+        items.length = 0;
+      }
+
+      function loadInitialVillage() {
+        clearItems();
+        // Disposição inspirada na fotografia: casinhas à frente, arco/tijolos ao meio, torre ao fundo
+        spawnPiece('house', [1.45, 0.6, 1.75], -0.45);
+        spawnPiece('house', [0.35, 0.6, 2.25], -0.15);
+        spawnPiece('house', [-0.45, 0.6, 0.72], 0.12);
+        spawnPiece('arch', [-1.55, 0.38, 0.18], 0.35);
+        spawnPiece('brick', [-1.62, 0.38, -0.78], 0.08);
+        spawnPiece('brick', [-1.62, 1.12, -0.78], 0.08);
+        spawnPiece('house', [-0.65, 0.6, -0.52], -0.2);
+        spawnPiece('tower', [-1.58, 1.2, -1.85], 0.1);
+        spawnPiece('brick', [2.35, 0.38, 0.35], -0.6);
+      }
+
+      function syncPhysicsBodies() {
+        const targetMass = state.physicsEnabled ? 1 : 0;
+        items.forEach((it) => {
+          if (it.type === 'ball') return;
+          it.body.mass = targetMass ? it.mass : 0;
+          it.body.updateMassProperties();
+          it.body.velocity.set(0, 0, 0);
+          it.body.angularVelocity.set(0, 0, 0);
+        });
+        document.getElementById('status-pill').textContent = state.physicsEnabled ? 'Física ativa' : 'Física pausada';
+      }
+
+      // =========================================================================
+      // 5. CÂMARA E INTERAÇÃO (RATO + TOQUE)
+      // =========================================================================
+      function updateCamera() {
+        const { theta, phi, radius, target } = state.orbit;
+        const clampedPhi = Math.max(0.28, Math.min(Math.PI * 0.492, phi));
+        camera.position.x = target.x + radius * Math.sin(clampedPhi) * Math.sin(theta);
+        camera.position.y = target.y + radius * Math.cos(clampedPhi);
+        camera.position.z = target.z + radius * Math.sin(clampedPhi) * Math.cos(theta);
+        camera.lookAt(target);
+      }
+
+      const raycaster = new THREE.Raycaster();
+      const pointerNDC = new THREE.Vector2();
+
+      function setPointerNDC(clientX, clientY) {
+        const rect = renderer.domElement.getBoundingClientRect();
+        pointerNDC.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+        pointerNDC.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+      }
+
+      function findEntryFromHit(obj) {
+        let cur = obj;
+        while (cur) {
+          if (cur.userData && cur.userData.entry) return cur.userData.entry;
+          cur = cur.parent;
+        }
+        return null;
+      }
+
+      function onPointerDown(e) {
+        setPointerNDC(e.clientX, e.clientY);
+        raycaster.setFromCamera(pointerNDC, camera);
+
+        const meshList = items.map((i) => i.mesh);
+        const hits = raycaster.intersectObjects(meshList, true);
+
+        if (state.mode === 'build') {
+          if (state.deleteMode && hits.length > 0) {
+            const entry = findEntryFromHit(hits[0].object);
+            if (entry) {
+              scene.remove(entry.mesh);
+              world.removeBody(entry.body);
+              const idx = items.indexOf(entry);
+              if (idx >= 0) items.splice(idx, 1);
+              showToast('Peça removida');
+              return;
+            }
+          }
+
+          if (hits.length > 0) {
+            const entry = findEntryFromHit(hits[0].object);
+            if (entry) {
+              state.isDraggingPiece = true;
+              state.draggedItem = entry;
+              entry.body.mass = 0;
+              entry.body.updateMassProperties();
+              return;
+            }
+          }
+
+          const floorHits = raycaster.intersectObject(floorMesh);
+          if (floorHits.length > 0) {
+            const p = floorHits[0].point;
+            const spec = PIECE_SPECS[state.selectedPiece];
+            spawnPiece(state.selectedPiece, [p.x, spec.size[1] * 0.5, p.z], state.buildRotation);
+            showToast(`${spec.label} colocada`);
+            return;
+          }
+        } else if (hits.length > 0 && state.physicsEnabled) {
+          const entry = findEntryFromHit(hits[0].object);
+          if (entry && entry.body.mass > 0) {
+            const dir = new THREE.Vector3();
+            camera.getWorldDirection(dir);
+            entry.body.velocity.vadd(new CANNON.Vec3(dir.x * 5.5, 2.8, dir.z * 5.5), entry.body.velocity);
+            return;
+          }
+        }
+
+        state.isOrbiting = true;
+        state.lastPointer = { x: e.clientX, y: e.clientY };
+      }
+
+      function onPointerMove(e) {
+        if (state.isDraggingPiece && state.draggedItem) {
+          setPointerNDC(e.clientX, e.clientY);
+          raycaster.setFromCamera(pointerNDC, camera);
+          const floorHits = raycaster.intersectObject(floorMesh);
+          if (floorHits.length > 0) {
+            const p = floorHits[0].point;
+            const spec = PIECE_SPECS[state.draggedItem.type] || PIECE_SPECS.brick;
+            state.draggedItem.body.position.set(p.x, spec.size[1] * 0.5, p.z);
+            state.draggedItem.body.velocity.set(0, 0, 0);
+            state.draggedItem.body.angularVelocity.set(0, 0, 0);
+          }
+          return;
+        }
+
+        if (!state.isOrbiting) return;
+        const dx = e.clientX - state.lastPointer.x;
+        const dy = e.clientY - state.lastPointer.y;
+        state.lastPointer = { x: e.clientX, y: e.clientY };
+
+        state.orbit.theta -= dx * 0.008;
+        state.orbit.phi -= dy * 0.0065;
+        updateCamera();
+      }
+
+      function onPointerUp() {
+        if (state.isDraggingPiece && state.draggedItem) {
+          const spec = PIECE_SPECS[state.draggedItem.type] || PIECE_SPECS.brick;
+          state.draggedItem.body.mass = state.physicsEnabled ? spec.mass : 0;
+          state.draggedItem.body.updateMassProperties();
+        }
+        state.isDraggingPiece = false;
+        state.draggedItem = null;
+        state.isOrbiting = false;
+      }
+
+      renderer.domElement.addEventListener('pointerdown', onPointerDown);
+      window.addEventListener('pointermove', onPointerMove);
+      window.addEventListener('pointerup', onPointerUp);
+      renderer.domElement.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        state.orbit.radius = Math.max(4.5, Math.min(18, state.orbit.radius + e.deltaY * 0.006));
+        updateCamera();
+      }, { passive: false });
+
+      // Atalhos de teclado (Q / E para rodar)
+      window.addEventListener('keydown', (e) => {
+        if (e.key === 'q' || e.key === 'Q') {
+          state.buildRotation -= Math.PI / 4;
+          showToast('Rotação -45°');
+        } else if (e.key === 'e' || e.key === 'E') {
+          state.buildRotation += Math.PI / 4;
+          showToast('Rotação +45°');
+        }
+      });
+
+      // =========================================================================
+      // 6. LIGAÇÃO DE BOTÕES DA INTERFACE
+      // =========================================================================
+      const modeBuildBtn = document.getElementById('mode-build');
+      const modePhysicsBtn = document.getElementById('mode-physics');
+      const buildControls = document.getElementById('build-controls');
+      const physicsControls = document.getElementById('physics-controls');
+      const panelEl = document.getElementById('control-panel');
+
+      function setMode(newMode) {
+        state.mode = newMode;
+        modeBuildBtn.classList.toggle('active', newMode === 'build');
+        modePhysicsBtn.classList.toggle('active', newMode === 'physics');
+        buildControls.classList.toggle('hidden', newMode !== 'build');
+        physicsControls.classList.toggle('hidden', newMode !== 'physics');
+        showToast(newMode === 'build' ? 'Modo Construção' : 'Modo Física / Demolição');
+      }
+
+      modeBuildBtn.addEventListener('click', () => setMode('build'));
+      modePhysicsBtn.addEventListener('click', () => setMode('physics'));
+
+      document.querySelectorAll('.tool-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          document.querySelectorAll('.tool-btn').forEach((b) => b.classList.remove('active'));
+          btn.classList.add('active');
+          state.selectedPiece = btn.dataset.piece;
+          state.deleteMode = false;
+          document.getElementById('btn-delete-mode').classList.remove('bg-red-600');
+        });
+      });
+
+      document.getElementById('btn-rotate-left').addEventListener('click', () => {
+        state.buildRotation -= Math.PI / 4;
+        showToast('Rodado -45°');
+      });
+      document.getElementById('btn-rotate-right').addEventListener('click', () => {
+        state.buildRotation += Math.PI / 4;
+        showToast('Rodado +45°');
+      });
+      document.getElementById('btn-delete-mode').addEventListener('click', (e) => {
+        state.deleteMode = !state.deleteMode;
+        e.currentTarget.classList.toggle('bg-red-600', state.deleteMode);
+        showToast(state.deleteMode ? 'Modo Apagar ativo' : 'Modo Colocar ativo');
+      });
+
+      const togglePhysBtn = document.getElementById('btn-toggle-physics');
+      togglePhysBtn.addEventListener('click', () => {
+        state.physicsEnabled = !state.physicsEnabled;
+        togglePhysBtn.textContent = state.physicsEnabled ? 'Física: Ligada' : 'Física: Pausada';
+        togglePhysBtn.classList.toggle('bg-emerald-600/85', state.physicsEnabled);
+        togglePhysBtn.classList.toggle('bg-stone-600/85', !state.physicsEnabled);
+        syncPhysicsBodies();
+      });
+
+      document.getElementById('btn-launch-ball').addEventListener('click', launchBall);
+      document.getElementById('btn-shockwave').addEventListener('click', applyShockwave);
+      document.getElementById('btn-reset').addEventListener('click', () => {
+        loadInitialVillage();
+        showToast('Vila reposta');
+      });
+
+      const camBtn = document.getElementById('btn-cam');
+      camBtn.addEventListener('click', () => {
+        state.floorCamera = !state.floorCamera;
+        if (state.floorCamera) {
+          state.orbit.phi = 1.36;
+          state.orbit.radius = 9.2;
+          state.orbit.target.set(0.2, 1.15, 0.3);
+          camBtn.textContent = 'Nível do chão';
+        } else {
+          state.orbit.phi = 0.72;
+          state.orbit.radius = 12.2;
+          state.orbit.target.set(0, 0.6, 0);
+          camBtn.textContent = 'Vista orbital';
+        }
+        updateCamera();
+      });
+
+      const retroBtn = document.getElementById('btn-retro');
+      retroBtn.addEventListener('click', () => {
+        state.retroFilter = !state.retroFilter;
+        document.getElementById('retro-overlay').classList.toggle('active', state.retroFilter);
+        document.getElementById('retro-grain').classList.toggle('active', state.retroFilter);
+        showToast(state.retroFilter ? 'Filtro retro ligado' : 'Filtro retro desligado');
+      });
+
+      document.getElementById('btn-toggle-panel').addEventListener('click', () => {
+        state.panelOpen = !state.panelOpen;
+        panelEl.classList.toggle('hidden', !state.panelOpen);
+      });
+
+      // Redimensionamento responsivo
+      window.addEventListener('resize', () => {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+      });
+
+      // =========================================================================
+      // 7. LOOP PRINCIPAL
+      // =========================================================================
+      updateGrainCanvas();
+      loadInitialVillage();
+      updateCamera();
+
+      let lastTime = performance.now();
+      function animate(now) {
+        requestAnimationFrame(animate);
+        const dt = Math.min((now - lastTime) / 1000, 0.05);
+        lastTime = now;
+
+        if (state.physicsEnabled) {
+          world.step(1 / 60, dt, 3);
+        }
+
+        for (let i = 0; i < items.length; i++) {
+          const { mesh, body } = items[i];
+          mesh.position.set(body.position.x, body.position.y, body.position.z);
+          mesh.quaternion.set(body.quaternion.x, body.quaternion.y, body.quaternion.z, body.quaternion.w);
+        }
+
+        renderer.render(scene, camera);
+      }
+      requestAnimationFrame(animate);
+    })();
+  </script>
+</body>
+</html>

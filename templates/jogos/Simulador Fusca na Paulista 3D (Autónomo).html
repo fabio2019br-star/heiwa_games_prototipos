@@ -1,0 +1,1125 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Fusca na Paulista 3D — Simulador Interativo</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #060913;
+      color: #f8fafc;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      user-select: none;
+      touch-action: none;
+    }
+
+    #canvas-host {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 1;
+    }
+
+    #canvas-host canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    /* Motion blur azulado suave controlado por velocidade */
+    #motion-blur-overlay {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 10;
+      opacity: 0;
+      transition: opacity 0.16s ease-out;
+      background:
+        radial-gradient(circle at 50% 50%, rgba(255, 255, 255, 0) 44%, rgba(59, 130, 246, 0.14) 76%, rgba(29, 99, 220, 0.28) 100%),
+        repeating-linear-gradient(
+          90deg,
+          rgba(147, 197, 253, 0.04) 0px,
+          rgba(147, 197, 253, 0.0) 14px,
+          rgba(29, 99, 220, 0.06) 28px
+        );
+      mix-blend-mode: screen;
+      backdrop-filter: blur(0px);
+    }
+
+    /* Toast discreto */
+    #toast {
+      position: fixed;
+      left: 50%;
+      bottom: 5.5rem;
+      transform: translateX(-50%) translateY(12px);
+      z-index: 40;
+      opacity: 0;
+      pointer-events: none;
+      transition: all 0.22s ease;
+    }
+
+    #toast.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    /* Botões táteis */
+    .touch-btn {
+      background: rgba(9, 14, 28, 0.78);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      backdrop-filter: blur(12px);
+      box-shadow: 0 10px 25px rgba(0, 0, 0, 0.45);
+      transition: transform 0.08s ease, background 0.12s ease;
+    }
+
+    .touch-btn:active,
+    .touch-btn.active {
+      transform: scale(0.94);
+      background: rgba(29, 99, 220, 0.78);
+      border-color: rgba(147, 197, 253, 0.45);
+    }
+
+    /* Scrollbar fina no painel */
+    #control-drawer::-webkit-scrollbar {
+      width: 6px;
+    }
+    #control-drawer::-webkit-scrollbar-thumb {
+      background: rgba(148, 163, 184, 0.3);
+      border-radius: 9999px;
+    }
+  </style>
+</head>
+<body>
+  <!-- Contentor WebGL -->
+  <div id="canvas-host"></div>
+
+  <!-- Overlay de Motion Blur -->
+  <div id="motion-blur-overlay"></div>
+
+  <!-- Toast de feedback -->
+  <div id="toast" class="rounded-xl bg-slate-950/90 border border-blue-400/30 px-4 py-2 text-xs font-medium text-blue-100 shadow-2xl backdrop-blur-md"></div>
+
+  <!-- Diagnóstico global de erros (só aparece se houver erro real) -->
+  <div id="error-overlay" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-slate-950/90 p-4 backdrop-blur-md">
+    <div class="w-full max-w-lg rounded-2xl border border-rose-500/40 bg-slate-900 p-5 shadow-2xl">
+      <div class="flex items-center gap-2.5 text-rose-400 font-semibold text-sm mb-2">
+        <span class="inline-block h-2.5 w-2.5 rounded-full bg-rose-500"></span>
+        Erro de diagnóstico do simulador 3D
+      </div>
+      <p id="error-summary" class="text-xs text-slate-300 mb-3"></p>
+      <pre id="error-stack" class="max-h-48 overflow-auto rounded-xl bg-black/60 p-3 text-[11px] text-rose-200 font-mono whitespace-pre-wrap"></pre>
+      <div class="mt-4 flex justify-end gap-2">
+        <button id="btn-reload" class="rounded-xl bg-blue-600 hover:bg-blue-500 px-4 py-2 text-xs font-semibold text-white transition">
+          Recarregar
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- HUD Superior -->
+  <header class="pointer-events-none fixed top-0 inset-x-0 z-20 flex flex-wrap items-start justify-between gap-3 p-3 sm:p-4">
+    <div class="pointer-events-auto flex items-center gap-3 rounded-2xl bg-slate-950/75 border border-white/10 backdrop-blur-xl px-4 py-2.5 shadow-2xl">
+      <span class="h-2.5 w-2.5 rounded-full bg-[#1d63dc] shadow-[0_0_14px_#1d63dc]"></span>
+      <div>
+        <div class="text-sm font-semibold tracking-tight leading-none">Fusca na Paulista 3D</div>
+        <div id="hud-meta" class="text-[11px] text-slate-400 mt-1">
+          <span id="hud-speed" class="font-mono text-blue-300">45 km/h</span>
+          <span class="mx-1.5">•</span>
+          <span id="hud-cam">Câmara: Seguimento</span>
+          <span class="mx-1.5">•</span>
+          <span id="hud-fps" class="font-mono text-slate-300">-- FPS</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="pointer-events-auto flex items-center gap-2">
+      <button id="btn-camera" class="rounded-xl bg-slate-950/80 hover:bg-slate-900 border border-white/10 backdrop-blur-xl px-3.5 py-2.5 text-xs font-medium transition">
+        Câmara (C)
+      </button>
+      <button id="btn-toggle-hud" class="rounded-xl bg-[#1d63dc] hover:bg-blue-500 border border-blue-300/30 backdrop-blur-xl px-4 py-2.5 text-xs font-semibold shadow-lg transition">
+        Controles
+      </button>
+    </div>
+  </header>
+
+  <!-- Painel Lateral de Controlos -->
+  <aside id="control-drawer" class="fixed top-20 right-3 sm:right-4 z-30 w-[calc(100vw-1.5rem)] max-w-sm max-h-[calc(100vh-11rem)] overflow-y-auto rounded-2xl bg-slate-950/85 border border-white/10 backdrop-blur-2xl p-4 shadow-2xl transition-all duration-200">
+    <!-- Presets -->
+    <div class="mb-4">
+      <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">Presets de Evolução</div>
+      <div class="grid grid-cols-3 gap-2">
+        <button data-preset="low" class="preset-btn rounded-xl bg-white/5 hover:bg-white/15 border border-white/10 py-2 px-2 text-xs font-medium transition">
+          Low-Poly (0/8)
+        </button>
+        <button data-preset="mid" class="preset-btn rounded-xl bg-white/5 hover:bg-white/15 border border-white/10 py-2 px-2 text-xs font-medium transition">
+          Meio Caminho
+        </button>
+        <button data-preset="full" class="preset-btn rounded-xl bg-[#1d63dc] hover:bg-blue-500 border border-blue-300/30 py-2 px-2 text-xs font-semibold transition">
+          Full (8/8)
+        </button>
+      </div>
+    </div>
+
+    <!-- Velocidade de cruzeiro -->
+    <div class="mb-4">
+      <div class="flex justify-between text-xs mb-1.5">
+        <span class="text-slate-300">Velocidade de Cruzeiro</span>
+        <span id="val-speed" class="font-mono text-blue-300">45 km/h</span>
+      </div>
+      <input id="slider-speed" type="range" min="0" max="140" value="45" class="w-full accent-[#1d63dc] cursor-pointer" />
+    </div>
+
+    <!-- 8 Interruptores Individuais -->
+    <div class="mb-3">
+      <div class="flex items-center justify-between mb-2">
+        <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">8 Pilares Visuais</span>
+        <span id="effects-counter" class="text-[11px] font-mono text-blue-300">8/8 ativos</span>
+      </div>
+      <div id="effects-list" class="space-y-1.5"></div>
+    </div>
+
+    <!-- Atalhos e diagnóstico -->
+    <div class="rounded-xl bg-white/5 border border-white/10 p-3 text-[11px] text-slate-300 space-y-1">
+      <div><kbd class="px-1.5 py-0.5 rounded bg-black/50">WASD</kbd> / <kbd class="px-1.5 py-0.5 rounded bg-black/50">Setas</kbd> conduzir • <kbd class="px-1.5 py-0.5 rounded bg-black/50">Espaço</kbd> travar</div>
+      <div><kbd class="px-1.5 py-0.5 rounded bg-black/50">C</kbd> câmara • <kbd class="px-1.5 py-0.5 rounded bg-black/50">R</kbd> repor posição</div>
+      <div id="fallback-notice" class="pt-1 text-amber-300 hidden"></div>
+    </div>
+  </aside>
+
+  <!-- Controlos Táteis Inferiores -->
+  <div class="pointer-events-none fixed bottom-3 inset-x-3 sm:inset-x-4 z-20 flex items-end justify-between gap-3">
+    <div class="pointer-events-auto flex gap-2">
+      <button id="touch-left" class="touch-btn w-14 h-14 rounded-2xl text-lg font-semibold flex items-center justify-center">◀</button>
+      <button id="touch-right" class="touch-btn w-14 h-14 rounded-2xl text-lg font-semibold flex items-center justify-center">▶</button>
+    </div>
+
+    <div class="pointer-events-auto flex gap-2">
+      <button id="touch-brake" class="touch-btn px-4 h-14 rounded-2xl text-xs font-semibold flex items-center justify-center">TRAVAR</button>
+      <button id="touch-gas" class="touch-btn px-5 h-14 rounded-2xl text-xs font-semibold bg-[#1d63dc]/80 flex items-center justify-center">ACELERAR</button>
+    </div>
+  </div>
+
+  <!-- Carregamento robusto de Three.js (ESM com fallback automático para UMD) -->
+  <script>
+    (function () {
+      'use strict';
+
+      // =========================================================================
+      // 1. CAPTURA GLOBAL DE ERROS
+      // =========================================================================
+      const errorOverlay = document.getElementById('error-overlay');
+      const errorSummary = document.getElementById('error-summary');
+      const errorStack = document.getElementById('error-stack');
+      const btnReload = document.getElementById('btn-reload');
+
+      btnReload.addEventListener('click', () => window.location.reload());
+
+      function showFatalError(title, err) {
+        errorSummary.textContent = title;
+        errorStack.textContent = (err && (err.stack || err.message)) || String(err || 'Erro desconhecido');
+        errorOverlay.classList.remove('hidden');
+      }
+
+      window.addEventListener('error', (ev) => {
+        if (ev && ev.error) {
+          showFatalError('Ocorreu uma exceção em tempo de execução:', ev.error);
+        } else if (ev && ev.message) {
+          showFatalError('Erro de script detetado:', new Error(ev.message));
+        }
+      });
+
+      window.addEventListener('unhandledrejection', (ev) => {
+        showFatalError('Promessa rejeitada sem tratamento:', ev.reason);
+      });
+
+      // =========================================================================
+      // 2. UTILITÁRIOS DE CARREGAMENTO CDN
+      // =========================================================================
+      function loadScript(src) {
+        return new Promise((resolve, reject) => {
+          const s = document.createElement('script');
+          s.src = src;
+          s.async = true;
+          s.onload = () => resolve(true);
+          s.onerror = () => reject(new Error('Falha ao carregar: ' + src));
+          document.head.appendChild(s);
+        });
+      }
+
+      async function ensureThreeLoaded() {
+        if (window.THREE) return window.THREE;
+
+        const threeCdns = [
+          'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js',
+          'https://unpkg.com/three@0.160.0/build/three.min.js'
+        ];
+
+        let lastErr = null;
+        for (const url of threeCdns) {
+          try {
+            await loadScript(url);
+            if (window.THREE) break;
+          } catch (e) {
+            lastErr = e;
+          }
+        }
+        if (!window.THREE) {
+          throw lastErr || new Error('Não foi possível carregar o Three.js via CDN.');
+        }
+
+        // Tenta carregar pós-processamento opcional (EffectComposer + UnrealBloomPass)
+        const postBase = [
+          'https://cdn.jsdelivr.net/npm/three@0.160.0/examples/js/postprocessing/',
+          'https://unpkg.com/three@0.160.0/examples/js/postprocessing/'
+        ];
+
+        for (const base of postBase) {
+          try {
+            await loadScript(base + 'EffectComposer.js');
+            await loadScript(base + 'RenderPass.js');
+            await loadScript(base + 'ShaderPass.js');
+            await loadScript(base + 'UnrealBloomPass.js');
+            break;
+          } catch (_) {
+            // Fallback silencioso para renderização direta com overlay HDR
+          }
+        }
+
+        return window.THREE;
+      }
+
+      // =========================================================================
+      // 3. ESTADO E DEFINIÇÃO DOS 8 PILARES
+      // =========================================================================
+      const EFFECTS_META = [
+        { id: 'proceduralGeo', label: '1. Procedural Geometry', desc: 'Curvas do Fusca azul vs low-poly' },
+        { id: 'emissiveLight', label: '2. Emissive Lighting', desc: 'Faróis, lanternas e neons acesos' },
+        { id: 'planarReflections', label: '3. Wet Road Reflections', desc: 'Asfalto molhado com reflexos estáveis' },
+        { id: 'gpuParticles', label: '4. GPU Particles', desc: 'Chuva em tempo real por pontos' },
+        { id: 'volumetricLight', label: '5. Volumetric Light', desc: 'Feixes de luz dos faróis' },
+        { id: 'pbrMaterials', label: '6. PBR Materials', desc: 'Verniz, metal e ambiente HDR' },
+        { id: 'hdrBloom', label: '7. HDR Bloom', desc: 'Halo luminoso nas fontes intensas' },
+        { id: 'motionBlur', label: '8. Motion Blur', desc: 'Desfoque azulado por velocidade' }
+      ];
+
+      const state = {
+        cruiseSpeedKmh: 45,
+        cameraMode: 0, // 0: Seguimento, 1: Lateral, 2: Panorâmica
+        effects: {
+          proceduralGeo: true,
+          emissiveLight: true,
+          planarReflections: true,
+          gpuParticles: true,
+          volumetricLight: true,
+          pbrMaterials: true,
+          hdrBloom: true,
+          motionBlur: true
+        }
+      };
+
+      const CAM_NAMES = ['Seguimento', 'Lateral', 'Panorâmica'];
+      const FUSCA_BLUE = 0x1d63dc;
+
+      // =========================================================================
+      // 4. UI E CONTROLES
+      // =========================================================================
+      const effectsListEl = document.getElementById('effects-list');
+      const effectsCounterEl = document.getElementById('effects-counter');
+      const sliderSpeed = document.getElementById('slider-speed');
+      const valSpeed = document.getElementById('val-speed');
+      const hudSpeed = document.getElementById('hud-speed');
+      const hudCam = document.getElementById('hud-cam');
+      const hudFps = document.getElementById('hud-fps');
+      const drawer = document.getElementById('control-drawer');
+      const fallbackNotice = document.getElementById('fallback-notice');
+      const motionOverlay = document.getElementById('motion-blur-overlay');
+      const toastEl = document.getElementById('toast');
+
+      let toastTimer = null;
+      function showToast(msg) {
+        toastEl.textContent = msg;
+        toastEl.classList.add('show');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => toastEl.classList.remove('show'), 1600);
+      }
+
+      function buildEffectsUI() {
+        effectsListEl.innerHTML = '';
+        for (const meta of EFFECTS_META) {
+          const row = document.createElement('label');
+          row.className = 'flex items-center justify-between gap-3 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 px-3 py-2 cursor-pointer transition';
+          row.innerHTML = `
+            <div>
+              <div class="text-xs font-medium text-slate-100">${meta.label}</div>
+              <div class="text-[10px] text-slate-400">${meta.desc}</div>
+            </div>
+            <input type="checkbox" data-effect="${meta.id}" class="h-4 w-4 accent-[#1d63dc] rounded cursor-pointer" ${state.effects[meta.id] ? 'checked' : ''} />
+          `;
+          const cb = row.querySelector('input');
+          cb.addEventListener('change', () => {
+            state.effects[meta.id] = cb.checked;
+            applyEffectsState();
+          });
+          effectsListEl.appendChild(row);
+        }
+      }
+
+      function syncCheckboxesFromState() {
+        const inputs = effectsListEl.querySelectorAll('input[data-effect]');
+        inputs.forEach((cb) => {
+          const id = cb.getAttribute('data-effect');
+          cb.checked = Boolean(state.effects[id]);
+        });
+        const activeCount = Object.values(state.effects).filter(Boolean).length;
+        effectsCounterEl.textContent = `${activeCount}/8 ativos`;
+      }
+
+      // =========================================================================
+      // 5. INICIALIZAÇÃO DA CENA 3D
+      // =========================================================================
+      async function initSimulator() {
+        const THREE = await ensureThreeLoaded();
+        const host = document.getElementById('canvas-host');
+
+        const renderer = new THREE.WebGLRenderer({
+          antialias: true,
+          powerPreference: 'high-performance'
+        });
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        renderer.toneMappingExposure = 1.12;
+        host.innerHTML = '';
+        host.appendChild(renderer.domElement);
+
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x070d1d);
+        scene.fog = new THREE.FogExp2(0x0a1328, 0.014);
+
+        const camera = new THREE.PerspectiveCamera(
+          52,
+          window.innerWidth / window.innerHeight,
+          0.1,
+          360
+        );
+        camera.position.set(6.5, 2.5, 8.5);
+
+        // Environment map procedural estável (PMREMGenerator)
+        let envRT = null;
+        try {
+          const pmrem = new THREE.PMREMGenerator(renderer);
+          const envScene = new THREE.Scene();
+          envScene.background = new THREE.Color(0x0b152b);
+          const panelGeo = new THREE.PlaneGeometry(18, 5);
+          const neonColors = [0x38bdf8, 0xf472b6, 0x60a5fa, 0xfbbf24, 0x818cf8];
+          neonColors.forEach((col, i) => {
+            const m = new THREE.MeshBasicMaterial({ color: col, side: THREE.DoubleSide });
+            const p = new THREE.Mesh(panelGeo, m);
+            p.position.set((i - 2) * 14, 7, -14);
+            p.lookAt(0, 0, 0);
+            envScene.add(p);
+          });
+          envRT = pmrem.fromScene(envScene, 0.04);
+          scene.environment = envRT.texture;
+          pmrem.dispose();
+        } catch (_) {
+          scene.environment = null;
+        }
+
+        // Iluminação
+        const hemiLight = new THREE.HemisphereLight(0x8ab4f8, 0x0b1020, 0.9);
+        scene.add(hemiLight);
+
+        const dirLight = new THREE.DirectionalLight(0xc7dcff, 1.35);
+        dirLight.position.set(16, 28, 14);
+        dirLight.castShadow = true;
+        dirLight.shadow.mapSize.set(1024, 1024);
+        dirLight.shadow.camera.near = 2;
+        dirLight.shadow.camera.far = 90;
+        const d = 26;
+        dirLight.shadow.camera.left = -d;
+        dirLight.shadow.camera.right = d;
+        dirLight.shadow.camera.top = d;
+        dirLight.shadow.camera.bottom = -d;
+        scene.add(dirLight);
+
+        // =====================================================================
+        // 6. AVENIDA PAULISTA (CHÃO MOLHADO, FAIXAS, PRÉDIOS E NEONS)
+        // =====================================================================
+        const ROAD_WIDTH = 16;
+        const SEGMENT_LEN = 220;
+
+        // Textura procedural para asfalto molhado com marcas e poças
+        function createRoadTexture() {
+          const c = document.createElement('canvas');
+          c.width = 512;
+          c.height = 512;
+          const ctx = c.getContext('2d');
+          ctx.fillStyle = '#0e1424';
+          ctx.fillRect(0, 0, 512, 512);
+
+          // Granulado e poças azuladas
+          for (let i = 0; i < 2600; i++) {
+            const x = Math.random() * 512;
+            const y = Math.random() * 512;
+            const v = 16 + Math.floor(Math.random() * 28);
+            ctx.fillStyle = `rgb(${v},${v + 6},${v + 18})`;
+            ctx.fillRect(x, y, 2, 2);
+          }
+
+          // Faixas da avenida
+          ctx.fillStyle = 'rgba(226, 232, 240, 0.72)';
+          ctx.fillRect(168, 0, 6, 512);
+          ctx.fillRect(338, 0, 6, 512);
+
+          ctx.fillStyle = 'rgba(250, 204, 21, 0.85)';
+          for (let y = 0; y < 512; y += 64) {
+            ctx.fillRect(253, y + 8, 6, 36);
+          }
+
+          const tex = new THREE.CanvasTexture(c);
+          tex.wrapS = THREE.RepeatWrapping;
+          tex.wrapT = THREE.RepeatWrapping;
+          tex.repeat.set(1, 18);
+          return tex;
+        }
+
+        const roadTex = createRoadTexture();
+        const roadMatPBR = new THREE.MeshStandardMaterial({
+          map: roadTex,
+          roughness: 0.16,
+          metalness: 0.65,
+          envMapIntensity: 1.45
+        });
+        const roadMatFlat = new THREE.MeshBasicMaterial({
+          map: roadTex,
+          color: 0x64748b
+        });
+
+        const roadMesh = new THREE.Mesh(
+          new THREE.PlaneGeometry(ROAD_WIDTH, SEGMENT_LEN),
+          roadMatPBR
+        );
+        roadMesh.rotation.x = -Math.PI / 2;
+        roadMesh.receiveShadow = true;
+        scene.add(roadMesh);
+
+        // Calçadas
+        const sidewalkMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.85 });
+        [-1, 1].forEach((side) => {
+          const sw = new THREE.Mesh(new THREE.BoxGeometry(6, 0.35, SEGMENT_LEN), sidewalkMat);
+          sw.position.set(side * (ROAD_WIDTH / 2 + 3), 0.175, 0);
+          sw.receiveShadow = true;
+          scene.add(sw);
+        });
+
+        // Prédios e letreiros emissivos recicláveis
+        const buildingsGroup = new THREE.Group();
+        scene.add(buildingsGroup);
+
+        const neonMaterials = [];
+        const buildingBlocks = [];
+        const signTitles = ['PAULISTA', 'JAZZ', 'CAFÉ 24H', 'TEATRO', 'DISCOS', 'HOTEL', 'CINEMA', 'LIVROS'];
+        const signPalette = [0x38bdf8, 0xf472b6, 0x60a5fa, 0x22d3ee, 0xc084fc, 0xfbbf24];
+
+        function makeSignTexture(text, colorHex) {
+          const c = document.createElement('canvas');
+          c.width = 256;
+          c.height = 64;
+          const ctx = c.getContext('2d');
+          ctx.fillStyle = '#070b16';
+          ctx.fillRect(0, 0, 256, 64);
+          const hex = '#' + colorHex.toString(16).padStart(6, '0');
+          ctx.strokeStyle = hex;
+          ctx.lineWidth = 4;
+          ctx.strokeRect(4, 4, 248, 56);
+          ctx.fillStyle = hex;
+          ctx.font = 'bold 28px Inter, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(text, 128, 33);
+          return new THREE.CanvasTexture(c);
+        }
+
+        const SPACING = 18;
+        const COUNT_PER_SIDE = 12;
+
+        for (let side of [-1, 1]) {
+          for (let i = 0; i < COUNT_PER_SIDE; i++) {
+            const h = 14 + ((i * 7 + (side > 0 ? 5 : 2)) % 24);
+            const w = 11 + ((i * 3) % 5);
+            const z = (i - COUNT_PER_SIDE / 2) * SPACING;
+            const x = side * (ROAD_WIDTH / 2 + 7.5);
+
+            const bMat = new THREE.MeshStandardMaterial({
+              color: i % 3 === 0 ? 0x172554 : 0x111827,
+              roughness: 0.65,
+              metalness: 0.25
+            });
+            const bMesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, SPACING - 2.2), bMat);
+            bMesh.position.set(x, h / 2, z);
+            bMesh.castShadow = true;
+            bMesh.receiveShadow = true;
+            buildingsGroup.add(bMesh);
+
+            const col = signPalette[(i + (side > 0 ? 2 : 0)) % signPalette.length];
+            const signTex = makeSignTexture(signTitles[(i + (side > 0 ? 3 : 0)) % signTitles.length], col);
+            const signMat = new THREE.MeshStandardMaterial({
+              map: signTex,
+              emissive: new THREE.Color(col),
+              emissiveMap: signTex,
+              emissiveIntensity: 1.8,
+              roughness: 0.3
+            });
+            neonMaterials.push(signMat);
+
+            const sign = new THREE.Mesh(new THREE.BoxGeometry(0.35, 2.2, 8.5), signMat);
+            sign.position.set(side * (ROAD_WIDTH / 2 + 1.8), 4.6 + (i % 3) * 3.5, z);
+            buildingsGroup.add(sign);
+
+            buildingBlocks.push({ mesh: bMesh, sign, baseZ: z, side });
+          }
+        }
+
+        // =====================================================================
+        // 7. FUSCA AZUL (MODO PROCEDURAL / PBR E MODO LOW-POLY)
+        // =====================================================================
+        const carRoot = new THREE.Group();
+        scene.add(carRoot);
+
+        // Materiais do Fusca azul (0x1d63dc)
+        const paintPBR = new THREE.MeshPhysicalMaterial({
+          color: FUSCA_BLUE,
+          metalness: 0.38,
+          roughness: 0.16,
+          clearcoat: 1.0,
+          clearcoatRoughness: 0.06,
+          envMapIntensity: 1.65
+        });
+
+        const paintLowPoly = new THREE.MeshBasicMaterial({
+          color: FUSCA_BLUE,
+          flatShading: true
+        });
+
+        const chromeMat = new THREE.MeshStandardMaterial({
+          color: 0xe2e8f0,
+          metalness: 0.95,
+          roughness: 0.12
+        });
+
+        const glassMat = new THREE.MeshPhysicalMaterial({
+          color: 0x0f172a,
+          metalness: 0.1,
+          roughness: 0.05,
+          transmission: 0.35,
+          transparent: true,
+          opacity: 0.78
+        });
+
+        const tireMat = new THREE.MeshStandardMaterial({
+          color: 0x0f172a,
+          roughness: 0.85,
+          metalness: 0.05
+        });
+
+        const headlightMat = new THREE.MeshStandardMaterial({
+          color: 0xfffbeb,
+          emissive: new THREE.Color(0xfef08a),
+          emissiveIntensity: 2.8
+        });
+
+        const taillightMat = new THREE.MeshStandardMaterial({
+          color: 0xef4444,
+          emissive: new THREE.Color(0xff1e1e),
+          emissiveIntensity: 2.2
+        });
+
+        // Grupo Procedural (curvas suaves)
+        const proceduralGroup = new THREE.Group();
+        carRoot.add(proceduralGroup);
+
+        const chassisBase = new THREE.Mesh(new THREE.BoxGeometry(1.62, 0.45, 3.65), paintPBR);
+        chassisBase.position.set(0, 0.62, 0);
+        chassisBase.castShadow = true;
+        proceduralGroup.add(chassisBase);
+
+        const hood = new THREE.Mesh(new THREE.SphereGeometry(0.92, 24, 18), paintPBR);
+        hood.scale.set(0.88, 0.48, 1.15);
+        hood.position.set(0, 0.78, 1.05);
+        hood.castShadow = true;
+        proceduralGroup.add(hood);
+
+        const rearDeck = new THREE.Mesh(new THREE.SphereGeometry(0.94, 24, 18), paintPBR);
+        rearDeck.scale.set(0.9, 0.56, 1.12);
+        rearDeck.position.set(0, 0.88, -1.08);
+        rearDeck.castShadow = true;
+        proceduralGroup.add(rearDeck);
+
+        const cabin = new THREE.Mesh(new THREE.SphereGeometry(0.88, 24, 18), glassMat);
+        cabin.scale.set(0.84, 0.64, 1.12);
+        cabin.position.set(0, 1.32, -0.14);
+        proceduralGroup.add(cabin);
+
+        const roofCap = new THREE.Mesh(new THREE.SphereGeometry(0.82, 24, 16), paintPBR);
+        roofCap.scale.set(0.82, 0.36, 1.04);
+        roofCap.position.set(0, 1.56, -0.18);
+        roofCap.castShadow = true;
+        proceduralGroup.add(roofCap);
+
+        // Para-choques cromados
+        [-1.95, 1.95].forEach((zPos) => {
+          const bumper = new THREE.Mesh(new THREE.BoxGeometry(1.68, 0.14, 0.16), chromeMat);
+          bumper.position.set(0, 0.48, zPos);
+          proceduralGroup.add(bumper);
+        });
+
+        // Grupo Low-Poly (0/8)
+        const lowPolyGroup = new THREE.Group();
+        carRoot.add(lowPolyGroup);
+        lowPolyGroup.visible = false;
+
+        const lpBody = new THREE.Mesh(new THREE.BoxGeometry(1.65, 0.65, 3.6), paintLowPoly);
+        lpBody.position.set(0, 0.72, 0);
+        lowPolyGroup.add(lpBody);
+
+        const lpCabin = new THREE.Mesh(new THREE.BoxGeometry(1.35, 0.65, 1.7), new THREE.MeshBasicMaterial({ color: 0x38bdf8 }));
+        lpCabin.position.set(0, 1.35, -0.1);
+        lowPolyGroup.add(lpCabin);
+
+        // Rodas (partilhadas entre modos)
+        const wheels = [];
+        const wheelCoords = [
+          [-0.86, 0.38, 1.2],
+          [0.86, 0.38, 1.2],
+          [-0.86, 0.38, -1.2],
+          [0.86, 0.38, -1.2]
+        ];
+        wheelCoords.forEach(([wx, wy, wz]) => {
+          const pivot = new THREE.Group();
+          pivot.position.set(wx, wy, wz);
+          const tire = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.38, 0.26, 16), tireMat);
+          tire.rotation.z = Math.PI / 2;
+          tire.castShadow = true;
+          pivot.add(tire);
+
+          const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.28, 12), chromeMat);
+          hub.rotation.z = Math.PI / 2;
+          pivot.add(hub);
+
+          carRoot.add(pivot);
+          wheels.push(pivot);
+        });
+
+        // Faróis, lanternas e feixes volumétricos
+        const headMeshes = [];
+        const tailMeshes = [];
+        const spotLights = [];
+        const beamMeshes = [];
+
+        [-0.58, 0.58].forEach((hx) => {
+          const hMesh = new THREE.Mesh(new THREE.SphereGeometry(0.16, 14, 12), headlightMat);
+          hMesh.position.set(hx, 0.82, 1.86);
+          carRoot.add(hMesh);
+          headMeshes.push(hMesh);
+
+          const spot = new THREE.SpotLight(0xfff3c4, 18, 38, Math.PI / 6.5, 0.55, 1.2);
+          spot.position.set(hx, 0.84, 1.9);
+          const target = new THREE.Object3D();
+          target.position.set(hx * 1.15, 0, 16);
+          carRoot.add(target);
+          spot.target = target;
+          carRoot.add(spot);
+          spotLights.push(spot);
+
+          const beamGeo = new THREE.ConeGeometry(2.6, 13, 18, 1, true);
+          beamGeo.translate(0, -6.5, 0);
+          beamGeo.rotateX(Math.PI / 2);
+          const beamMat = new THREE.MeshBasicMaterial({
+            color: 0xfef08a,
+            transparent: true,
+            opacity: 0.085,
+            depthWrite: false,
+            blending: THREE.AdditiveBlending,
+            side: THREE.DoubleSide
+          });
+          const beam = new THREE.Mesh(beamGeo, beamMat);
+          beam.position.set(hx, 0.82, 1.92);
+          carRoot.add(beam);
+          beamMeshes.push(beam);
+        });
+
+        [-0.64, 0.64].forEach((tx) => {
+          const tMesh = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.14, 0.08), taillightMat);
+          tMesh.position.set(tx, 0.86, -1.94);
+          carRoot.add(tMesh);
+          tailMeshes.push(tMesh);
+        });
+
+        // =====================================================================
+        // 8. PARTÍCULAS GPU (CHUVA)
+        // =====================================================================
+        const RAIN_COUNT = 2800;
+        const rainPositions = new Float32Array(RAIN_COUNT * 3);
+        for (let i = 0; i < RAIN_COUNT; i++) {
+          rainPositions[i * 3] = (Math.random() - 0.5) * 44;
+          rainPositions[i * 3 + 1] = Math.random() * 24;
+          rainPositions[i * 3 + 2] = (Math.random() - 0.5) * 60;
+        }
+        const rainGeo = new THREE.BufferGeometry();
+        rainGeo.setAttribute('position', new THREE.BufferAttribute(rainPositions, 3));
+        const rainMat = new THREE.PointsMaterial({
+          color: 0x93c5fd,
+          size: 0.16,
+          transparent: true,
+          opacity: 0.68,
+          depthWrite: false
+        });
+        const rainPoints = new THREE.Points(rainGeo, rainMat);
+        scene.add(rainPoints);
+
+        // =====================================================================
+        // 9. PÓS-PROCESSAMENTO (HDR BLOOM OPCIONAL COM FALLBACK)
+        // =====================================================================
+        let composer = null;
+        let bloomPass = null;
+        let useComposer = false;
+
+        try {
+          if (
+            window.THREE &&
+            THREE.EffectComposer &&
+            THREE.RenderPass &&
+            THREE.UnrealBloomPass
+          ) {
+            composer = new THREE.EffectComposer(renderer);
+            const renderPass = new THREE.RenderPass(scene, camera);
+            composer.addPass(renderPass);
+
+            bloomPass = new THREE.UnrealBloomPass(
+              new THREE.Vector2(window.innerWidth, window.innerHeight),
+              0.55,
+              0.35,
+              0.82
+            );
+            composer.addPass(bloomPass);
+            useComposer = true;
+          } else {
+            fallbackNotice.textContent = 'Nota: pós-processamento Bloom em modo de compatibilidade nativo.';
+            fallbackNotice.classList.remove('hidden');
+          }
+        } catch (_) {
+          useComposer = false;
+          fallbackNotice.textContent = 'Nota: fallback direto WebGL ativo sem Bloom externo.';
+          fallbackNotice.classList.remove('hidden');
+        }
+
+        // =====================================================================
+        // 10. APLICAÇÃO DOS 8 EFEITOS E PRESETS
+        // =====================================================================
+        function applyEffectsState() {
+          const ef = state.effects;
+
+          // 1. Procedural Geometry
+          proceduralGroup.visible = ef.proceduralGeo;
+          lowPolyGroup.visible = !ef.proceduralGeo;
+
+          // 2. Emissive Lighting
+          neonMaterials.forEach((m) => {
+            m.emissiveIntensity = ef.emissiveLight ? 1.85 : 0.0;
+          });
+          headlightMat.emissiveIntensity = ef.emissiveLight ? 2.8 : 0.0;
+          taillightMat.emissiveIntensity = ef.emissiveLight ? 2.2 : 0.0;
+          spotLights.forEach((s) => {
+            s.intensity = ef.emissiveLight ? 18 : 0;
+          });
+
+          // 3. Wet Road Reflections (estável, sem Reflector)
+          roadMesh.material = ef.planarReflections ? roadMatPBR : roadMatFlat;
+          if (ef.planarReflections) {
+            roadMatPBR.roughness = 0.16;
+            roadMatPBR.metalness = 0.65;
+            roadMatPBR.envMapIntensity = 1.5;
+          }
+
+          // 4. GPU Particles
+          rainPoints.visible = ef.gpuParticles;
+
+          // 5. Volumetric Light
+          beamMeshes.forEach((b) => {
+            b.visible = ef.volumetricLight && ef.emissiveLight;
+          });
+
+          // 6. PBR Materials
+          scene.environment = ef.pbrMaterials && envRT ? envRT.texture : null;
+          paintPBR.clearcoat = ef.pbrMaterials ? 1.0 : 0.0;
+          paintPBR.envMapIntensity = ef.pbrMaterials ? 1.65 : 0.25;
+
+          // 7. HDR Bloom
+          if (bloomPass) {
+            bloomPass.enabled = ef.hdrBloom;
+          }
+
+          // 8. Motion Blur
+          if (!ef.motionBlur) {
+            motionOverlay.style.opacity = '0';
+          }
+
+          syncCheckboxesFromState();
+        }
+
+        function applyPreset(name) {
+          if (name === 'low') {
+            Object.keys(state.effects).forEach((k) => { state.effects[k] = false; });
+            showToast('Preset Low-Poly (0/8)');
+          } else if (name === 'mid') {
+            state.effects = {
+              proceduralGeo: true,
+              emissiveLight: true,
+              planarReflections: true,
+              gpuParticles: true,
+              volumetricLight: false,
+              pbrMaterials: false,
+              hdrBloom: false,
+              motionBlur: false
+            };
+            showToast('Preset Meio Caminho (4/8)');
+          } else {
+            Object.keys(state.effects).forEach((k) => { state.effects[k] = true; });
+            showToast('Preset Full (8/8)');
+          }
+          applyEffectsState();
+        }
+
+        document.querySelectorAll('.preset-btn').forEach((btn) => {
+          btn.addEventListener('click', () => applyPreset(btn.dataset.preset));
+        });
+
+        sliderSpeed.addEventListener('input', () => {
+          state.cruiseSpeedKmh = Number(sliderSpeed.value);
+          valSpeed.textContent = `${state.cruiseSpeedKmh} km/h`;
+        });
+
+        document.getElementById('btn-toggle-hud').addEventListener('click', () => {
+          drawer.classList.toggle('hidden');
+        });
+
+        document.getElementById('btn-camera').addEventListener('click', () => {
+          state.cameraMode = (state.cameraMode + 1) % CAM_NAMES.length;
+          hudCam.textContent = `Câmara: ${CAM_NAMES[state.cameraMode]}`;
+          showToast(`Câmara: ${CAM_NAMES[state.cameraMode]}`);
+        });
+
+        // =====================================================================
+        // 11. INPUT (TECLADO + TOQUE)
+        // =====================================================================
+        const keys = { left: false, right: false, gas: false, brake: false };
+
+        window.addEventListener('keydown', (e) => {
+          const k = e.key.toLowerCase();
+          if (k === 'a' || e.key === 'ArrowLeft') keys.left = true;
+          if (k === 'd' || e.key === 'ArrowRight') keys.right = true;
+          if (k === 'w' || e.key === 'ArrowUp') keys.gas = true;
+          if (k === 's' || e.key === 'ArrowDown' || e.code === 'Space') keys.brake = true;
+          if (k === 'c') {
+            state.cameraMode = (state.cameraMode + 1) % CAM_NAMES.length;
+            hudCam.textContent = `Câmara: ${CAM_NAMES[state.cameraMode]}`;
+          }
+          if (k === 'r') {
+            carState.posX = 0;
+            carState.steer = 0;
+            carState.speed = state.cruiseSpeedKmh / 3.6;
+            showToast('Posição reposta');
+          }
+        });
+
+        window.addEventListener('keyup', (e) => {
+          const k = e.key.toLowerCase();
+          if (k === 'a' || e.key === 'ArrowLeft') keys.left = false;
+          if (k === 'd' || e.key === 'ArrowRight') keys.right = false;
+          if (k === 'w' || e.key === 'ArrowUp') keys.gas = false;
+          if (k === 's' || e.key === 'ArrowDown' || e.code === 'Space') keys.brake = false;
+        });
+
+        function bindTouch(id, prop) {
+          const el = document.getElementById(id);
+          const on = (ev) => { ev.preventDefault(); keys[prop] = true; el.classList.add('active'); };
+          const off = (ev) => { ev.preventDefault(); keys[prop] = false; el.classList.remove('active'); };
+          el.addEventListener('pointerdown', on);
+          el.addEventListener('pointerup', off);
+          el.addEventListener('pointercancel', off);
+          el.addEventListener('pointerleave', off);
+        }
+        bindTouch('touch-left', 'left');
+        bindTouch('touch-right', 'right');
+        bindTouch('touch-gas', 'gas');
+        bindTouch('touch-brake', 'brake');
+
+        // =====================================================================
+        // 12. LOOP PRINCIPAL DE SIMULAÇÃO
+        // =====================================================================
+        const carState = {
+          posX: 0,
+          steer: 0,
+          speed: state.cruiseSpeedKmh / 3.6,
+          scroll: 0
+        };
+
+        let lastTime = performance.now();
+        let fpsAccum = 0;
+        let fpsFrames = 0;
+
+        buildEffectsUI();
+        applyEffectsState();
+
+        function animate(now) {
+          requestAnimationFrame(animate);
+
+          const dt = Math.min((now - lastTime) / 1000, 0.05);
+          lastTime = now;
+
+          // FPS
+          fpsAccum += dt;
+          fpsFrames++;
+          if (fpsAccum >= 0.5) {
+            hudFps.textContent = `${Math.round(fpsFrames / fpsAccum)} FPS`;
+            fpsAccum = 0;
+            fpsFrames = 0;
+          }
+
+          // Dinâmica do carro
+          const targetSpeed = keys.brake
+            ? 0
+            : keys.gas
+              ? Math.max(state.cruiseSpeedKmh / 3.6 + 14, 24)
+              : state.cruiseSpeedKmh / 3.6;
+
+          carState.speed += (targetSpeed - carState.speed) * Math.min(dt * 3.2, 1);
+
+          const steerInput = (keys.left ? 1 : 0) - (keys.right ? 1 : 0);
+          carState.steer += (steerInput - carState.steer) * Math.min(dt * 7.5, 1);
+
+          carState.posX += carState.steer * dt * (4.8 + carState.speed * 0.14);
+          carState.posX = Math.max(-5.2, Math.min(5.2, carState.posX));
+
+          carRoot.position.x = carState.posX;
+          carRoot.rotation.y = carState.steer * 0.14;
+          carRoot.rotation.z = -carState.steer * 0.045;
+
+          const moveDelta = carState.speed * dt;
+          carState.scroll += moveDelta;
+
+          // Rolagem do asfalto e prédios
+          roadTex.offset.y = -(carState.scroll * 0.14) % 1;
+
+          const totalSpan = COUNT_PER_SIDE * SPACING;
+          for (const item of buildingBlocks) {
+            let z = ((item.baseZ - carState.scroll) % totalSpan);
+            if (z < -totalSpan / 2) z += totalSpan;
+            if (z > totalSpan / 2) z -= totalSpan;
+            item.mesh.position.z = z;
+            item.sign.position.z = z;
+          }
+
+          // Rotação das rodas
+          const wheelSpin = moveDelta / 0.38;
+          wheels.forEach((w, idx) => {
+            w.children[0].rotation.x += wheelSpin;
+            if (idx < 2) w.rotation.y = carState.steer * 0.32;
+          });
+
+          // Chuva GPU
+          if (state.effects.gpuParticles) {
+            const posAttr = rainGeo.getAttribute('position');
+            for (let i = 0; i < RAIN_COUNT; i++) {
+              let y = posAttr.getY(i) - dt * 28;
+              let x = posAttr.getX(i) - dt * 3.5;
+              if (y < 0) {
+                y = 24;
+                x = (Math.random() - 0.5) * 44;
+              }
+              posAttr.setXY(i, x, y);
+            }
+            posAttr.needsUpdate = true;
+          }
+
+          // HUD velocidade e Motion Blur azulado
+          const kmh = Math.round(carState.speed * 3.6);
+          hudSpeed.textContent = `${kmh} km/h`;
+
+          if (state.effects.motionBlur) {
+            const blurFactor = Math.max(0, Math.min((kmh - 35) / 105, 1));
+            motionOverlay.style.opacity = (blurFactor * 0.72).toFixed(3);
+          }
+
+          // Câmaras
+          if (state.cameraMode === 0) {
+            camera.position.lerp(
+              new THREE.Vector3(carState.posX * 0.75 + 4.4, 2.35, -7.2),
+              Math.min(dt * 5.5, 1)
+            );
+            camera.lookAt(carState.posX * 0.6, 1.05, 5.5);
+          } else if (state.cameraMode === 1) {
+            camera.position.lerp(
+              new THREE.Vector3(carState.posX + 7.2, 1.85, 0.2),
+              Math.min(dt * 5.5, 1)
+            );
+            camera.lookAt(carState.posX, 0.95, 0);
+          } else {
+            const t = now * 0.00035;
+            camera.position.set(
+              carState.posX + Math.sin(t) * 9.5,
+              4.2 + Math.cos(t * 1.4) * 1.2,
+              Math.cos(t) * 9.5
+            );
+            camera.lookAt(carState.posX, 1.0, 0);
+          }
+
+          if (useComposer && composer) {
+            composer.render();
+          } else {
+            renderer.render(scene, camera);
+          }
+        }
+
+        window.addEventListener('resize', () => {
+          const w = window.innerWidth;
+          const h = window.innerHeight;
+          camera.aspect = w / h;
+          camera.updateProjectionMatrix();
+          renderer.setSize(w, h);
+          if (composer) {
+            composer.setSize(w, h);
+          }
+          if (bloomPass) {
+            bloomPass.resolution.set(w, h);
+          }
+        });
+
+        requestAnimationFrame(animate);
+      }
+
+      // Arranque seguro
+      initSimulator().catch((err) => {
+        showFatalError('Falha ao inicializar o simulador 3D:', err);
+      });
+    })();
+  </script>
+</body>
+</html>

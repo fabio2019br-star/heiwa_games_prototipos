@@ -1,0 +1,887 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Simulador F-22 Rio de Janeiro — 8 Camadas + Áudio Procedural</title>
+  <style>
+    :root {
+      --bg: #070b12;
+      --panel: rgba(10, 16, 28, 0.84);
+      --border: rgba(120, 185, 255, 0.22);
+      --accent: #38bdf8;
+      --accent-2: #fb923c;
+      --text: #e6f0ff;
+      --muted: #8fa6c4;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%; height: 100%; overflow: hidden;
+      background: var(--bg); color: var(--text);
+      font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      user-select: none;
+    }
+    #canvas-wrap { position: fixed; inset: 0; z-index: 1; }
+    canvas { display: block; width: 100%; height: 100%; }
+
+    /* HUD */
+    #hud { position: fixed; inset: 0; pointer-events: none; z-index: 10; }
+    .hud-top-left {
+      position: absolute; top: 14px; left: 14px;
+      display: flex; gap: 10px; align-items: center;
+      background: var(--panel); border: 1px solid var(--border);
+      backdrop-filter: blur(8px); padding: 8px 12px; border-radius: 10px;
+      font-size: 12px; letter-spacing: 0.04em;
+    }
+    .badge {
+      padding: 2px 7px; border-radius: 6px; font-weight: 700;
+      background: rgba(56, 189, 248, 0.16); color: var(--accent);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+    }
+    .badge.ab {
+      background: rgba(251, 146, 60, 0.22); color: #fdba74;
+      border-color: rgba(251, 146, 60, 0.55);
+    }
+    .hud-telemetry {
+      position: absolute; bottom: 16px; left: 16px;
+      display: grid; grid-template-columns: repeat(4, auto); gap: 14px;
+      background: var(--panel); border: 1px solid var(--border);
+      backdrop-filter: blur(8px); padding: 10px 14px; border-radius: 12px;
+      font-variant-numeric: tabular-nums; font-size: 12px;
+    }
+    .t-item span { display: block; color: var(--muted); font-size: 10px; text-transform: uppercase; }
+    .t-item strong { font-size: 15px; color: var(--text); }
+
+    #horizon-wrap {
+      position: fixed; left: 50%; top: 50%;
+      width: 220px; height: 220px; transform: translate(-50%, -50%);
+      pointer-events: none; z-index: 8; opacity: 0.72;
+    }
+    #radar {
+      position: fixed; right: 16px; bottom: 16px;
+      width: 138px; height: 138px; border-radius: 50%;
+      background: radial-gradient(circle, rgba(16, 42, 66, 0.78) 0%, rgba(6, 12, 22, 0.92) 100%);
+      border: 1px solid var(--border); pointer-events: none; z-index: 10;
+      box-shadow: 0 0 24px rgba(0,0,0,0.45);
+    }
+
+    /* Menu minimizável */
+    #menu-chip {
+      position: fixed; top: 14px; right: 14px; z-index: 25;
+      background: var(--panel); border: 1px solid var(--border);
+      color: var(--text); padding: 8px 14px; border-radius: 10px;
+      cursor: pointer; font-size: 12px; font-weight: 600;
+      backdrop-filter: blur(8px); display: flex; align-items: center; gap: 8px;
+      transition: border-color 0.15s ease, transform 0.15s ease;
+    }
+    #menu-chip:hover { border-color: var(--accent); transform: translateY(-1px); }
+    #menu-panel {
+      position: fixed; top: 56px; right: 14px; width: 300px; max-height: calc(100vh - 76px);
+      overflow-y: auto; z-index: 24;
+      background: var(--panel); border: 1px solid var(--border);
+      backdrop-filter: blur(12px); border-radius: 14px; padding: 14px;
+      display: none; flex-direction: column; gap: 12px;
+      box-shadow: 0 18px 45px rgba(0,0,0,0.55);
+    }
+    #menu-panel.open { display: flex; }
+    .panel-head {
+      display: flex; justify-content: space-between; align-items: center;
+      border-bottom: 1px solid var(--border); padding-bottom: 8px;
+    }
+    .panel-head h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--accent); }
+    .btn-mini {
+      background: rgba(255,255,255,0.06); border: 1px solid var(--border);
+      color: var(--text); border-radius: 7px; padding: 4px 8px; font-size: 11px; cursor: pointer;
+    }
+    .btn-mini:hover { border-color: var(--accent); }
+    .layer-list { display: grid; gap: 6px; }
+    .layer-row {
+      display: flex; align-items: center; justify-content: space-between;
+      background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.06);
+      padding: 6px 9px; border-radius: 8px; font-size: 12px; cursor: pointer;
+    }
+    .layer-row input { accent-color: var(--accent); cursor: pointer; }
+    .ctrl-group { display: grid; gap: 6px; font-size: 12px; }
+    .ctrl-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    input[type="range"] { flex: 1; accent-color: var(--accent); }
+    .help-text { font-size: 11px; color: var(--muted); line-height: 1.45; }
+
+    /* Fallback / Context Lost */
+    #fallback {
+      position: fixed; inset: 0; z-index: 50; display: none;
+      align-items: center; justify-content: center; padding: 24px;
+      background: rgba(6, 10, 18, 0.96); text-align: center;
+    }
+    #fallback.show { display: flex; }
+    .fb-card {
+      max-width: 440px; background: var(--panel); border: 1px solid var(--border);
+      border-radius: 14px; padding: 24px; display: grid; gap: 12px;
+    }
+    .fb-card button {
+      background: var(--accent); color: #04101c; border: none; border-radius: 8px;
+      padding: 10px 14px; font-weight: 700; cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <div id="canvas-wrap"></div>
+
+  <canvas id="horizon-wrap" width="220" height="220"></canvas>
+  <canvas id="radar" width="138" height="138"></canvas>
+
+  <div id="hud">
+    <div class="hud-top-left">
+      <strong>F-22 RIO</strong>
+      <span id="cam-badge" class="badge">CAM: 3ª PESSOA</span>
+      <span id="ab-badge" class="badge" style="display:none;">AFTERBURNER</span>
+      <span id="fps-readout" style="color:var(--muted);">-- FPS</span>
+    </div>
+    <div class="hud-telemetry">
+      <div class="t-item"><span>Velocidade</span><strong id="t-spd">0 kt</strong></div>
+      <div class="t-item"><span>Altitude</span><strong id="t-alt">0 m</strong></div>
+      <div class="t-item"><span>Throttle</span><strong id="t-thr">0%</strong></div>
+      <div class="t-item"><span>Rumo</span><strong id="t-hdg">000°</strong></div>
+    </div>
+  </div>
+
+  <!-- Menu começa MINIMIZADO por padrão -->
+  <button id="menu-chip" type="button" aria-expanded="false" title="Abrir/Minimizar menu (M / H)">
+    <span>Menu ▸</span>
+  </button>
+
+  <aside id="menu-panel" aria-label="Controlos do simulador">
+    <div class="panel-head">
+      <h2>8 Camadas &amp; Áudio</h2>
+      <button id="btn-minimize" class="btn-mini" type="button">Minimizar</button>
+    </div>
+
+    <div class="ctrl-group">
+      <div class="ctrl-row">
+        <button id="btn-audio" class="btn-mini" type="button" style="flex:1;padding:7px;font-weight:700;">Som F-22: LIGAR</button>
+        <button id="btn-low" class="btn-mini" type="button" style="padding:7px;">Modo Leve: OFF</button>
+      </div>
+      <div class="ctrl-row">
+        <label for="vol-slider">Volume</label>
+        <input id="vol-slider" type="range" min="0" max="1" step="0.02" value="0.45" />
+        <span id="vol-val">45%</span>
+      </div>
+      <div class="ctrl-row">
+        <label for="sun-slider">Ângulo Solar</label>
+        <input id="sun-slider" type="range" min="5" max="80" step="1" value="28" />
+        <span id="sun-val">28°</span>
+      </div>
+    </div>
+
+    <div class="layer-list" id="layer-list"></div>
+
+    <div class="ctrl-group">
+      <div class="ctrl-row">
+        <button id="btn-cam" class="btn-mini" type="button" style="flex:1;">Câmara (C)</button>
+        <button id="btn-reset" class="btn-mini" type="button" style="flex:1;">Reset Voo</button>
+      </div>
+      <p class="help-text">
+        <strong>W/S ou ↑/↓:</strong> Pitch · <strong>A/D ou ←/→:</strong> Roll · <strong>Q/E:</strong> Yaw<br/>
+        <strong>Shift/R:</strong> +Throttle · <strong>Ctrl/F:</strong> -Throttle · <strong>C:</strong> Câmara · <strong>M/H:</strong> Menu
+      </p>
+    </div>
+  </aside>
+
+  <div id="fallback">
+    <div class="fb-card">
+      <h3>Contexto WebGL indisponível ou perdido</h3>
+      <p id="fb-msg" class="help-text">O navegador bloqueou ou perdeu o contexto gráfico 3D.</p>
+      <button id="btn-reload" type="button">Recarregar Simulador</button>
+    </div>
+  </div>
+
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://unpkg.com/three@0.169.0/build/three.module.js"
+    }
+  }
+  </script>
+  <script type="module">
+    import * as THREE from 'three';
+
+    // ---------- UI & Menu Minimizável ----------
+    const menuChip = document.getElementById('menu-chip');
+    const menuPanel = document.getElementById('menu-panel');
+    const btnMinimize = document.getElementById('btn-minimize');
+    let menuOpen = false;
+
+    function setMenuOpen(open) {
+      menuOpen = open;
+      menuPanel.classList.toggle('open', menuOpen);
+      menuChip.setAttribute('aria-expanded', String(menuOpen));
+      menuChip.innerHTML = menuOpen ? '<span>Menu ▾</span>' : '<span>Menu ▸</span>';
+    }
+    menuChip.addEventListener('click', () => setMenuOpen(!menuOpen));
+    btnMinimize.addEventListener('click', () => setMenuOpen(false));
+
+    // ---------- Áudio Procedural F-22 (Web Audio API) ----------
+    class F22Audio {
+      constructor() {
+        this.ctx = null;
+        this.master = null;
+        this.enabled = false;
+        this.volume = 0.45;
+        this.osc1 = null;
+        this.osc2 = null;
+        this.subOsc = null;
+        this.noiseFilter = null;
+        this.windFilter = null;
+        this.abGain = null;
+      }
+      init() {
+        if (this.ctx) return;
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return;
+        this.ctx = new AudioCtx();
+        this.master = this.ctx.createGain();
+        this.master.gain.value = 0;
+        this.master.connect(this.ctx.destination);
+
+        // Turbina / compressor (harmônicos)
+        this.osc1 = this.ctx.createOscillator();
+        this.osc1.type = 'sawtooth';
+        this.osc1.frequency.value = 92;
+        const g1 = this.ctx.createGain();
+        g1.gain.value = 0.08;
+        const f1 = this.ctx.createBiquadFilter();
+        f1.type = 'bandpass';
+        f1.frequency.value = 340;
+        f1.Q.value = 2.2;
+        this.osc1.connect(f1); f1.connect(g1); g1.connect(this.master);
+
+        this.osc2 = this.ctx.createOscillator();
+        this.osc2.type = 'triangle';
+        this.osc2.frequency.value = 184;
+        const g2 = this.ctx.createGain();
+        g2.gain.value = 0.06;
+        this.osc2.connect(g2); g2.connect(this.master);
+
+        // Sub-grave / afterburner rumble
+        this.subOsc = this.ctx.createOscillator();
+        this.subOsc.type = 'sine';
+        this.subOsc.frequency.value = 44;
+        this.abGain = this.ctx.createGain();
+        this.abGain.gain.value = 0.05;
+        this.subOsc.connect(this.abGain); this.abGain.connect(this.master);
+
+        // Ruído branco para jato e vento
+        const bufferSize = this.ctx.sampleRate * 2;
+        const noiseBuffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+        const data = noiseBuffer.getChannelData(0);
+        for (let i = 0; i < bufferSize; i++) data[i] = Math.random() * 2 - 1;
+
+        const jetNoise = this.ctx.createBufferSource();
+        jetNoise.buffer = noiseBuffer;
+        jetNoise.loop = true;
+        this.noiseFilter = this.ctx.createBiquadFilter();
+        this.noiseFilter.type = 'lowpass';
+        this.noiseFilter.frequency.value = 620;
+        const jetGain = this.ctx.createGain();
+        jetGain.gain.value = 0.24;
+        jetNoise.connect(this.noiseFilter); this.noiseFilter.connect(jetGain); jetGain.connect(this.master);
+
+        const windNoise = this.ctx.createBufferSource();
+        windNoise.buffer = noiseBuffer;
+        windNoise.loop = true;
+        this.windFilter = this.ctx.createBiquadFilter();
+        this.windFilter.type = 'bandpass';
+        this.windFilter.frequency.value = 900;
+        windNoise.Q.value = 0.8;
+        const windGain = this.ctx.createGain();
+        windGain.gain.value = 0.09;
+        windNoise.connect(this.windFilter); this.windFilter.connect(windGain); windGain.connect(this.master);
+
+        this.osc1.start();
+        this.osc2.start();
+        this.subOsc.start();
+        jetNoise.start();
+        windNoise.start();
+      }
+      toggle() {
+        this.init();
+        if (!this.ctx) return false;
+        if (this.ctx.state === 'suspended') this.ctx.resume();
+        this.enabled = !this.enabled;
+        const now = this.ctx.currentTime;
+        this.master.gain.cancelScheduledValues(now);
+        this.master.gain.setTargetAtTime(this.enabled ? this.volume : 0, now, 0.08);
+        return this.enabled;
+      }
+      setVolume(v) {
+        this.volume = v;
+        if (this.ctx && this.enabled) {
+          this.master.gain.setTargetAtTime(v, this.ctx.currentTime, 0.05);
+        }
+      }
+      update(throttle, speedNorm, afterburner) {
+        if (!this.ctx || !this.enabled) return;
+        const now = this.ctx.currentTime;
+        const rpm = 0.35 + throttle * 0.65 + (afterburner ? 0.25 : 0);
+        this.osc1.frequency.setTargetAtTime(75 + rpm * 125, now, 0.08);
+        this.osc2.frequency.setTargetAtTime(150 + rpm * 240, now, 0.08);
+        this.subOsc.frequency.setTargetAtTime(38 + rpm * 34, now, 0.08);
+        this.abGain.gain.setTargetAtTime(afterburner ? 0.34 : 0.06 + throttle * 0.08, now, 0.08);
+        this.noiseFilter.frequency.setTargetAtTime(420 + rpm * 1850 + (afterburner ? 1200 : 0), now, 0.09);
+        this.windFilter.frequency.setTargetAtTime(550 + speedNorm * 2400, now, 0.09);
+      }
+    }
+    const f22Audio = new F22Audio();
+
+    const btnAudio = document.getElementById('btn-audio');
+    const volSlider = document.getElementById('vol-slider');
+    const volVal = document.getElementById('vol-val');
+    btnAudio.addEventListener('click', () => {
+      const on = f22Audio.toggle();
+      btnAudio.textContent = on ? 'Som F-22: LIGADO' : 'Som F-22: LIGAR';
+    });
+    volSlider.addEventListener('input', () => {
+      const v = parseFloat(volSlider.value);
+      f22Audio.setVolume(v);
+      volVal.textContent = `${Math.round(v * 100)}%`;
+    });
+
+    // ---------- Fallback WebGL ----------
+    const wrap = document.getElementById('canvas-wrap');
+    const fallbackEl = document.getElementById('fallback');
+    const fbMsg = document.getElementById('fb-msg');
+    document.getElementById('btn-reload').addEventListener('click', () => location.reload());
+
+    let renderer;
+    try {
+      renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    } catch (e) {
+      fbMsg.textContent = 'Não foi possível inicializar o WebGL neste dispositivo.';
+      fallbackEl.classList.add('show');
+      throw e;
+    }
+
+    let lowMode = false;
+    function applyRendererQuality() {
+      const cap = lowMode ? 1.0 : 1.5;
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, cap));
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = lowMode ? THREE.BasicShadowMap : THREE.PCFSoftShadowMap;
+    }
+    applyRendererQuality();
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.08;
+    wrap.appendChild(renderer.domElement);
+
+    renderer.domElement.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault();
+      fbMsg.textContent = 'O contexto WebGL foi perdido (ex.: falta de memória na GPU).';
+      fallbackEl.classList.add('show');
+    });
+
+    // ---------- Cena & Iluminação (Camada 6: Sombras projetadas) ----------
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x6da6d8);
+    scene.fog = new THREE.FogExp2(0x88b8de, 0.00028);
+
+    const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.4, 9000);
+
+    const hemiLight = new THREE.HemisphereLight(0xbce0ff, 0x2c3b2f, 0.9);
+    scene.add(hemiLight);
+
+    const sunLight = new THREE.DirectionalLight(0xfff1d6, 2.3);
+    sunLight.castShadow = true;
+    sunLight.shadow.mapSize.set(2048, 2048);
+    sunLight.shadow.camera.near = 50;
+    sunLight.shadow.camera.far = 2800;
+    const d = 950;
+    sunLight.shadow.camera.left = -d; sunLight.shadow.camera.right = d;
+    sunLight.shadow.camera.top = d; sunLight.shadow.camera.bottom = -d;
+    sunLight.shadow.bias = -0.0005;
+    scene.add(sunLight);
+
+    function setSunAngle(deg) {
+      const rad = THREE.MathUtils.degToRad(deg);
+      const dist = 1350;
+      sunLight.position.set(Math.cos(rad) * dist * 0.7, Math.sin(rad) * dist, -dist * 0.55);
+    }
+    setSunAngle(28);
+
+    const sunSlider = document.getElementById('sun-slider');
+    const sunVal = document.getElementById('sun-val');
+    sunSlider.addEventListener('input', () => {
+      const deg = parseFloat(sunSlider.value);
+      sunVal.textContent = `${deg}°`;
+      setSunAngle(deg);
+    });
+
+    // ---------- Camada 7: PMREM Environment Map (gerado 1x) ----------
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const envScene = new THREE.Scene();
+    envScene.background = new THREE.Color(0x9bc7ed);
+    const envGeo = new THREE.SphereGeometry(20, 16, 12);
+    const envMat = new THREE.MeshBasicMaterial({ color: 0xfff5dc, side: THREE.BackSide });
+    envScene.add(new THREE.Mesh(envGeo, envMat));
+    const envRT = pmrem.fromScene(envScene, 0.04);
+    scene.environment = envRT.texture;
+    scene.environmentIntensity = 0.85;
+    pmrem.dispose();
+
+    // ---------- Funções de Relevo do Rio (Camada 1: LiDAR / MDT) ----------
+    function terrainHeight(x, z) {
+      // Baía de Guanabara a nordeste / leste
+      const bayFactor = Math.max(0, Math.min(1, (x * 0.55 + z * 0.45 + 320) / 780));
+      let h = -28 * bayFactor;
+
+      // Corcovado
+      const dxC = x - 80, dzC = z + 260;
+      h += 245 * Math.exp(-(dxC * dxC + dzC * dzC) / (2 * 150 * 150));
+
+      // Pão de Açúcar
+      const dxP = x + 360, dzP = z + 110;
+      h += 155 * Math.exp(-(dxP * dxP + dzP * dzP) / (2 * 68 * 68));
+
+      // Morros secundários
+      const dxM1 = x + 120, dzM1 = z - 340;
+      h += 125 * Math.exp(-(dxM1 * dxM1 + dzM1 * dzM1) / (2 * 130 * 130));
+
+      const dxM2 = x - 440, dzM2 = z - 220;
+      h += 110 * Math.exp(-(dxM2 * dxM2 + dzM2 * dzM2) / (2 * 120 * 120));
+
+      // Ondulação orgânica
+      h += Math.sin(x * 0.008) * Math.cos(z * 0.008) * 16;
+      return h;
+    }
+
+    // Camada 2: Ortofoto procedural
+    function makeOrthoTexture() {
+      const c = document.createElement('canvas');
+      c.width = 512; c.height = 512;
+      const g = c.getContext('2d');
+      g.fillStyle = '#3b6e4c';
+      g.fillRect(0, 0, 512, 512);
+      // Malha viária / quarteirões
+      g.strokeStyle = 'rgba(215, 205, 180, 0.25)';
+      g.lineWidth = 1;
+      for (let i = 0; i < 512; i += 16) {
+        g.beginPath(); g.moveTo(i, 0); g.lineTo(i, 512); g.stroke();
+        g.beginPath(); g.moveTo(0, i); g.lineTo(512, i); g.stroke();
+      }
+      // Faixa de areia / orla
+      g.fillStyle = '#d9c596';
+      g.fillRect(0, 340, 512, 26);
+      const tex = new THREE.CanvasTexture(c);
+      tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(6, 6);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      return tex;
+    }
+
+    // Camada 5: Fachadas 3D procedural
+    function makeFacadeTexture() {
+      const c = document.createElement('canvas');
+      c.width = 256; c.height = 256;
+      const g = c.getContext('2d');
+      g.fillStyle = '#cfd8e3';
+      g.fillRect(0, 0, 256, 256);
+      for (let y = 10; y < 248; y += 22) {
+        for (let x = 10; x < 248; x += 26) {
+          const lit = Math.random() > 0.72;
+          g.fillStyle = lit ? '#ffe699' : '#23384d';
+          g.fillRect(x, y, 16, 13);
+          g.strokeStyle = '#9fb0c4';
+          g.strokeRect(x, y, 16, 13);
+        }
+      }
+      const tex = new THREE.CanvasTexture(c);
+      tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+      tex.colorSpace = THREE.SRGBColorSpace;
+      return tex;
+    }
+
+    const orthoTex = makeOrthoTexture();
+    const facadeTex = makeFacadeTexture();
+
+    // Terreno (Camada 1 + Camada 2)
+    const terrainGeo = new THREE.PlaneGeometry(4600, 4600, 140, 140);
+    terrainGeo.rotateX(-Math.PI / 2);
+    const pos = terrainGeo.attributes.position;
+    const colors = new Float32Array(pos.count * 3);
+    const col = new THREE.Color();
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const z = pos.getZ(i);
+      const h = terrainHeight(x, z);
+      pos.setY(i, h);
+      if (h < 2) col.setHex(0x1b4965);
+      else if (h < 10) col.setHex(0xd8c393);
+      else if (h < 110) col.setHex(0x3a6b4c);
+      else col.setHex(0x6b7280);
+      colors[i * 3] = col.r; colors[i * 3 + 1] = col.g; colors[i * 3 + 2] = col.b;
+    }
+    terrainGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    terrainGeo.computeVertexNormals();
+
+    const terrainMat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      map: orthoTex,
+      roughness: 0.92,
+      metalness: 0.02
+    });
+    const terrainMesh = new THREE.Mesh(terrainGeo, terrainMat);
+    terrainMesh.receiveShadow = true;
+    scene.add(terrainMesh);
+
+    // Camada 8: Shader Oceânico multicamada (ondas FFT-like)
+    const oceanUniforms = {
+      uTime: { value: 0 },
+      uSunDir: { value: new THREE.Vector3(0.5, 0.6, -0.4).normalize() }
+    };
+    const oceanMat = new THREE.ShaderMaterial({
+      uniforms: oceanUniforms,
+      transparent: true,
+      vertexShader: `
+        uniform float uTime;
+        varying vec3 vWorldPos;
+        void main() {
+          vec3 p = position;
+          float w1 = sin(p.x * 0.035 + uTime * 1.4) * cos(p.z * 0.03 + uTime * 1.1);
+          float w2 = sin((p.x + p.z) * 0.08 - uTime * 2.2) * 0.45;
+          p.y += (w1 + w2) * 2.2;
+          vec4 wp = modelMatrix * vec4(p, 1.0);
+          vWorldPos = wp.xyz;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: `
+        uniform float uTime;
+        uniform vec3 uSunDir;
+        varying vec3 vWorldPos;
+        void main() {
+          float n1 = sin(vWorldPos.x * 0.07 + uTime * 1.8) * cos(vWorldPos.z * 0.065 - uTime * 1.5);
+          float n2 = sin(vWorldPos.x * 0.19 - uTime * 2.7) * 0.5;
+          vec3 normal = normalize(vec3(n1 * 0.16, 1.0, n2 * 0.16));
+          vec3 viewDir = normalize(cameraPosition - vWorldPos);
+          vec3 halfVec = normalize(uSunDir + viewDir);
+          float spec = pow(max(dot(normal, halfVec), 0.0), 96.0);
+          float fresnel = pow(1.0 - max(dot(viewDir, normal), 0.0), 3.0);
+          vec3 deep = vec3(0.03, 0.18, 0.31);
+          vec3 skyRef = vec3(0.45, 0.72, 0.92);
+          vec3 col = mix(deep, skyRef, fresnel * 0.65) + vec3(1.0, 0.94, 0.8) * spec * 0.9;
+          gl_FragColor = vec4(col, 0.88);
+        }
+      `
+    });
+    const oceanMesh = new THREE.Mesh(new THREE.PlaneGeometry(5200, 5200, 64, 64), oceanMat);
+    oceanMesh.rotation.x = -Math.PI / 2;
+    oceanMesh.position.y = 1.5;
+    scene.add(oceanMesh);
+
+    // Camada 3: Copas / Vegetação instanciada
+    const treeCount = 700;
+    const treeGeo = new THREE.ConeGeometry(8, 22, 6);
+    const treeMat = new THREE.MeshStandardMaterial({ color: 0x2d6a4f, roughness: 0.85 });
+    const treeInst = new THREE.InstancedMesh(treeGeo, treeMat, treeCount);
+    treeInst.castShadow = true;
+    const dummy = new THREE.Object3D();
+    let placedTrees = 0;
+    for (let i = 0; i < treeCount * 2 && placedTrees < treeCount; i++) {
+      const x = (Math.random() - 0.5) * 1800;
+      const z = (Math.random() - 0.5) * 1800;
+      const h = terrainHeight(x, z);
+      if (h > 14 && h < 195) {
+        dummy.position.set(x, h + 7, z);
+        const s = 0.7 + Math.random() * 1.1;
+        dummy.scale.set(s, s * (0.8 + Math.random() * 0.6), s);
+        dummy.rotation.y = Math.random() * Math.PI * 2;
+        dummy.updateMatrix();
+        treeInst.setMatrixAt(placedTrees++, dummy.matrix);
+      }
+    }
+    treeInst.count = placedTrees;
+    scene.add(treeInst);
+
+    // Camada 4 & 5: Edifícios extrudados + Fachadas 3D
+    const bldgCount = 520;
+    const bldgGeo = new THREE.BoxGeometry(1, 1, 1);
+    const bldgMat = new THREE.MeshStandardMaterial({
+      map: facadeTex,
+      roughness: 0.55,
+      metalness: 0.15
+    });
+    const bldgInst = new THREE.InstancedMesh(bldgGeo, bldgMat, bldgCount);
+    bldgInst.castShadow = true;
+    bldgInst.receiveShadow = true;
+    let placedBldgs = 0;
+    for (let i = 0; i < bldgCount * 3 && placedBldgs < bldgCount; i++) {
+      const x = (Math.random() - 0.5) * 1300;
+      const z = (Math.random() - 0.5) * 1300;
+      const h = terrainHeight(x, z);
+      if (h > 5 && h < 42) {
+        const w = 14 + Math.random() * 24;
+        const d = 14 + Math.random() * 24;
+        const bh = 18 + Math.random() * 78;
+        dummy.position.set(x, h + bh * 0.5 - 2, z);
+        dummy.scale.set(w, bh, d);
+        dummy.rotation.set(0, (Math.floor(Math.random() * 4) * Math.PI) / 2, 0);
+        dummy.updateMatrix();
+        bldgInst.setMatrixAt(placedBldgs++, dummy.matrix);
+      }
+    }
+    bldgInst.count = placedBldgs;
+    scene.add(bldgInst);
+
+    // Marcos: Cristo Redentor & Pão de Açúcar
+    const landmarks = new THREE.Group();
+    const cristoBase = new THREE.Mesh(
+      new THREE.CylinderGeometry(7, 11, 24, 10),
+      new THREE.MeshStandardMaterial({ color: 0xd1d5db, roughness: 0.7 })
+    );
+    const ch = terrainHeight(80, -260);
+    cristoBase.position.set(80, ch + 12, -260);
+    const cristoArms = new THREE.Mesh(new THREE.BoxGeometry(34, 4.5, 4.5), cristoBase.material);
+    cristoArms.position.set(80, ch + 21, -260);
+    landmarks.add(cristoBase, cristoArms);
+
+    const ph = terrainHeight(-360, -110);
+    const sugarPeak = new THREE.Mesh(
+      new THREE.ConeGeometry(42, 95, 12),
+      new THREE.MeshStandardMaterial({ color: 0x7c8590, roughness: 0.85 })
+    );
+    sugarPeak.position.set(-360, ph + 35, -110);
+    landmarks.add(sugarPeak);
+    scene.add(landmarks);
+
+    // ---------- Caça F-22 (Camada 7: Reflexos no metal) ----------
+    const f22 = new THREE.Group();
+    const hullMat = new THREE.MeshStandardMaterial({
+      color: 0x7d8896,
+      metalness: 0.88,
+      roughness: 0.24
+    });
+    const fuselage = new THREE.Mesh(new THREE.ConeGeometry(1.7, 14.5, 6), hullMat);
+    fuselage.rotation.x = Math.PI / 2;
+    f22.add(fuselage);
+
+    const wing = new THREE.Mesh(new THREE.BoxGeometry(11.5, 0.35, 4.6), hullMat);
+    wing.position.set(0, -0.1, 0.8);
+    f22.add(wing);
+
+    const tailL = new THREE.Mesh(new THREE.BoxGeometry(0.28, 2.5, 2.8), hullMat);
+    tailL.position.set(-2.1, 1.1, 4.8); tailL.rotation.z = 0.35;
+    const tailR = tailL.clone(); tailR.position.x = 2.1; tailR.rotation.z = -0.35;
+    f22.add(tailL, tailR);
+
+    const flameMat = new THREE.MeshBasicMaterial({ color: 0xff8c24, transparent: true, opacity: 0.9 });
+    const flameL = new THREE.Mesh(new THREE.ConeGeometry(0.65, 5.2, 8), flameMat);
+    flameL.rotation.x = Math.PI / 2; flameL.position.set(-0.7, 0, 9.4);
+    const flameR = flameL.clone(); flameR.position.x = 0.7;
+    f22.add(flameL, flameR);
+
+    f22.position.set(0, 260, 620);
+    scene.add(f22);
+
+    // ---------- Toggles das 8 Camadas ----------
+    const layers = [
+      { id: 1, name: '1. Relevo LiDAR (MDT)', obj: terrainMesh, enabled: true },
+      { id: 2, name: '2. Ortofoto Georref.', obj: null, enabled: true },
+      { id: 3, name: '3. Altura das Copas', obj: treeInst, enabled: true },
+      { id: 4, name: '4. Extrusão Prédios', obj: bldgInst, enabled: true },
+      { id: 5, name: '5. Fachadas 3D', obj: null, enabled: true },
+      { id: 6, name: '6. Sombras Projetadas', obj: null, enabled: true },
+      { id: 7, name: '7. Reflexos Metal F-22', obj: null, enabled: true },
+      { id: 8, name: '8. Ondas Shader Oceano', obj: oceanMesh, enabled: true },
+    ];
+    const layerListEl = document.getElementById('layer-list');
+    layers.forEach((layer) => {
+      const row = document.createElement('label');
+      row.className = 'layer-row';
+      row.innerHTML = `<span>${layer.name}</span><input type="checkbox" ${layer.enabled ? 'checked' : ''} />`;
+      const cb = row.querySelector('input');
+      cb.addEventListener('change', () => {
+        layer.enabled = cb.checked;
+        if (layer.obj) layer.obj.visible = layer.enabled;
+        if (layer.id === 2) { terrainMat.map = layer.enabled ? orthoTex : null; terrainMat.needsUpdate = true; }
+        if (layer.id === 5) { bldgMat.map = layer.enabled ? facadeTex : null; bldgMat.needsUpdate = true; }
+        if (layer.id === 6) { sunLight.castShadow = layer.enabled; }
+        if (layer.id === 7) {
+          hullMat.metalness = layer.enabled ? 0.88 : 0.05;
+          hullMat.roughness = layer.enabled ? 0.24 : 0.85;
+          scene.environmentIntensity = layer.enabled ? 0.85 : 0.0;
+        }
+      });
+      layerListEl.appendChild(row);
+    });
+
+    // Modo Leve
+    const btnLow = document.getElementById('btn-low');
+    btnLow.addEventListener('click', () => {
+      lowMode = !lowMode;
+      btnLow.textContent = `Modo Leve: ${lowMode ? 'ON' : 'OFF'}`;
+      treeInst.count = lowMode ? Math.min(placedTrees, 220) : placedTrees;
+      bldgInst.count = lowMode ? Math.min(placedBldgs, 200) : placedBldgs;
+      applyRendererQuality();
+    });
+
+    // ---------- Controlos de Voo & Câmaras ----------
+    const keys = {};
+    window.addEventListener('keydown', (e) => {
+      keys[e.code] = true;
+      if (e.code === 'KeyM' || e.code === 'KeyH') setMenuOpen(!menuOpen);
+      if (e.code === 'KeyC') cycleCamera();
+    });
+    window.addEventListener('keyup', (e) => { keys[e.code] = false; });
+
+    const camModes = ['3ª PESSOA', 'COCKPIT', 'CINEMÁTICA'];
+    let camIdx = 0;
+    const camBadge = document.getElementById('cam-badge');
+    function cycleCamera() {
+      camIdx = (camIdx + 1) % camModes.length;
+      camBadge.textContent = `CAM: ${camModes[camIdx]}`;
+    }
+    document.getElementById('btn-cam').addEventListener('click', cycleCamera);
+
+    let speed = 135;
+    let throttle = 0.55;
+    const euler = new THREE.Euler(0, 0, 0, 'YXZ');
+    const forward = new THREE.Vector3();
+    const desiredCamPos = new THREE.Vector3();
+
+    function resetFlight() {
+      f22.position.set(0, 260, 620);
+      euler.set(0, 0, 0, 'YXZ');
+      f22.quaternion.setFromEuler(euler);
+      speed = 135;
+      throttle = 0.55;
+    }
+    document.getElementById('btn-reset').addEventListener('click', resetFlight);
+
+    // HUD Horizon & Radar
+    const hzCanvas = document.getElementById('horizon-wrap');
+    const hzCtx = hzCanvas.getContext('2d');
+    const radarCanvas = document.getElementById('radar');
+    const radarCtx = radarCanvas.getContext('2d');
+
+    function drawHUD(pitch, roll, headingDeg) {
+      hzCtx.clearRect(0, 0, 220, 220);
+      hzCtx.save();
+      hzCtx.translate(110, 110);
+      hzCtx.rotate(-roll);
+      hzCtx.strokeStyle = 'rgba(56, 189, 248, 0.78)';
+      hzCtx.lineWidth = 1.6;
+      const py = pitch * 110;
+      hzCtx.beginPath();
+      hzCtx.moveTo(-62, py); hzCtx.lineTo(-18, py);
+      hzCtx.moveTo(18, py); hzCtx.lineTo(62, py);
+      hzCtx.stroke();
+      hzCtx.restore();
+
+      radarCtx.clearRect(0, 0, 138, 138);
+      radarCtx.strokeStyle = 'rgba(56, 189, 248, 0.28)';
+      radarCtx.beginPath(); radarCtx.arc(69, 69, 58, 0, Math.PI * 2); radarCtx.stroke();
+      const px = 69 + (f22.position.x / 1200) * 54;
+      const pz = 69 + (f22.position.z / 1200) * 54;
+      radarCtx.fillStyle = '#38bdf8';
+      radarCtx.beginPath(); radarCtx.arc(px, pz, 4, 0, Math.PI * 2); radarCtx.fill();
+      radarCtx.fillStyle = '#fb923c';
+      radarCtx.fillRect(69 + (80 / 1200) * 54 - 2, 69 + (-260 / 1200) * 54 - 2, 4, 4);
+      radarCtx.fillRect(69 + (-360 / 1200) * 54 - 2, 69 + (-110 / 1200) * 54 - 2, 4, 4);
+      void headingDeg;
+    }
+
+    // ---------- Loop Principal Anti-Travamento ----------
+    let lastTime = performance.now();
+    let fpsAccum = 0, fpsFrames = 0;
+    const fpsEl = document.getElementById('fps-readout');
+    const tSpd = document.getElementById('t-spd');
+    const tAlt = document.getElementById('t-alt');
+    const tThr = document.getElementById('t-thr');
+    const tHdg = document.getElementById('t-hdg');
+    const abBadge = document.getElementById('ab-badge');
+
+    function animate(now) {
+      requestAnimationFrame(animate);
+      const dt = Math.min(0.05, (now - lastTime) / 1000);
+      lastTime = now;
+
+      try {
+        // Throttle
+        if (keys['ShiftLeft'] || keys['ShiftRight'] || keys['KeyR']) throttle = Math.min(1, throttle + dt * 0.65);
+        if (keys['ControlLeft'] || keys['ControlRight'] || keys['KeyF']) throttle = Math.max(0.1, throttle - dt * 0.65);
+
+        const afterburner = throttle > 0.85;
+        const pitchIn = (keys['KeyW'] || keys['ArrowUp'] ? 1 : 0) - (keys['KeyS'] || keys['ArrowDown'] ? 1 : 0);
+        const rollIn = (keys['KeyD'] || keys['ArrowRight'] ? 1 : 0) - (keys['KeyA'] || keys['ArrowLeft'] ? 1 : 0);
+        const yawIn = (keys['KeyQ'] ? 1 : 0) - (keys['KeyE'] ? 1 : 0);
+
+        euler.x = THREE.MathUtils.clamp(euler.x + pitchIn * dt * 1.15, -1.15, 1.15);
+        euler.z = THREE.MathUtils.clamp(euler.z - rollIn * dt * 1.75, -1.45, 1.45);
+        euler.y -= (yawIn * 0.85 + Math.sin(euler.z) * 0.65) * dt;
+        f22.quaternion.setFromEuler(euler);
+
+        const targetSpeed = 65 + throttle * 220 + (afterburner ? 65 : 0);
+        speed += (targetSpeed - speed) * Math.min(1, dt * 2.2);
+
+        forward.set(0, 0, -1).applyQuaternion(f22.quaternion);
+        f22.position.addScaledVector(forward, speed * dt);
+
+        const groundH = Math.max(4, terrainHeight(f22.position.x, f22.position.z) + 6);
+        if (f22.position.y < groundH) f22.position.y = groundH;
+
+        // Afterburner visual
+        const fScale = afterburner ? 1.1 + Math.sin(now * 0.05) * 0.25 : 0.22;
+        flameL.visible = flameR.visible = throttle > 0.35;
+        flameL.scale.set(1, fScale, 1);
+        flameR.scale.set(1, fScale, 1);
+
+        // Câmeras
+        if (camIdx === 0) {
+          desiredCamPos.set(0, 6.5, 24).applyQuaternion(f22.quaternion).add(f22.position);
+          camera.position.lerp(desiredCamPos, Math.min(1, dt * 7));
+          camera.lookAt(f22.position.x + forward.x * 35, f22.position.y + forward.y * 35 + 1.5, f22.position.z + forward.z * 35);
+        } else if (camIdx === 1) {
+          desiredCamPos.set(0, 1.6, -2.6).applyQuaternion(f22.quaternion).add(f22.position);
+          camera.position.copy(desiredCamPos);
+          camera.lookAt(f22.position.clone().addScaledVector(forward, 80));
+        } else {
+          const angle = now * 0.00025;
+          desiredCamPos.set(f22.position.x + Math.cos(angle) * 48, f22.position.y + 18, f22.position.z + Math.sin(angle) * 48);
+          camera.position.lerp(desiredCamPos, Math.min(1, dt * 3));
+          camera.lookAt(f22.position);
+        }
+
+        // Shader oceânico & áudio
+        oceanUniforms.uTime.value = now * 0.001;
+        oceanUniforms.uSunDir.value.copy(sunLight.position).normalize();
+        f22Audio.update(throttle, THREE.MathUtils.clamp((speed - 65) / 280, 0, 1), afterburner);
+
+        // Telemetria
+        const hdg = ((THREE.MathUtils.radToDeg(-euler.y) % 360) + 360) % 360;
+        tSpd.textContent = `${Math.round(speed * 1.4)} kt`;
+        tAlt.textContent = `${Math.round(f22.position.y)} m`;
+        tThr.textContent = `${Math.round(throttle * 100)}%`;
+        tHdg.textContent = `${String(Math.round(hdg)).padStart(3, '0')}°`;
+        abBadge.style.display = afterburner ? 'inline-block' : 'none';
+        drawHUD(euler.x, euler.z, hdg);
+
+        renderer.render(scene, camera);
+
+        fpsAccum += dt; fpsFrames++;
+        if (fpsAccum >= 0.5) {
+          fpsEl.textContent = `${Math.round(fpsFrames / fpsAccum)} FPS`;
+          fpsAccum = 0; fpsFrames = 0;
+        }
+      } catch (err) {
+        console.error('Erro no loop de renderização:', err);
+      }
+    }
+    requestAnimationFrame(animate);
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+  </script>
+</body>
+</html>

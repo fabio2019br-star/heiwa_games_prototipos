@@ -295,6 +295,16 @@ const JOGOS = [
     "category": "Editores & Ferramentas"
   },
   {
+    "name": "Gotham Glide 3D (1)",
+    "file": "Gotham Glide 3D (1).html",
+    "category": "Editores & Ferramentas"
+  },
+  {
+    "name": "Gotham Glide 3D — Wet Avenue & Cape Edition (1)",
+    "file": "Gotham Glide 3D — Wet Avenue & Cape Edition (1).html",
+    "category": "Editores & Ferramentas"
+  },
+  {
     "name": "Guardião Do Portal De Lótus 3D",
     "file": "Guardião do Portal de Lótus 3D.html",
     "category": "Editores & Ferramentas"
@@ -372,6 +382,11 @@ const JOGOS = [
   {
     "name": "Llm Extension Analyzer Simulator",
     "file": "LLM Extension Analyzer Simulator.html",
+    "category": "Editores & Ferramentas"
+  },
+  {
+    "name": "Laboratório 3D Mundo Aberto — Three.Js (1)",
+    "file": "Laboratório 3D Mundo Aberto — Three.js (1).html",
     "category": "Editores & Ferramentas"
   },
   {
@@ -528,6 +543,11 @@ const JOGOS = [
     "name": "Proactus 3D Cyber Defense",
     "file": "Proactus 3D Cyber Defense.html",
     "category": "Táticos & Militares"
+  },
+  {
+    "name": "Protótipo Ponto Eletrónico (Dados Mascarados)",
+    "file": "Protótipo Ponto Eletrónico (Dados Mascarados).html",
+    "category": "Editores & Ferramentas"
   },
   {
     "name": "Radinho Calhambeque — Radio Garden",
@@ -770,6 +790,11 @@ const JOGOS = [
     "category": "Editores & Ferramentas"
   },
   {
+    "name": "Simulador Fusca Na Paulista 3D (Autónomo)",
+    "file": "Simulador Fusca na Paulista 3D (Autónomo).html",
+    "category": "Editores & Ferramentas"
+  },
+  {
     "name": "Simulador Google Meet",
     "file": "Simulador Google Meet.html",
     "category": "Simuladores de Apps"
@@ -777,6 +802,11 @@ const JOGOS = [
   {
     "name": "Simulador Gémeo Digital Ferroviário",
     "file": "Simulador Gémeo Digital Ferroviário.html",
+    "category": "Editores & Ferramentas"
+  },
+  {
+    "name": "Simulador Histórico — Hiroshima (06 Aug 1945)",
+    "file": "Simulador Histórico — Hiroshima (06 AUG 1945).html",
     "category": "Editores & Ferramentas"
   },
   {
@@ -838,6 +868,11 @@ const JOGOS = [
     "name": "Simulador Vtol Furtivo 3D",
     "file": "Simulador VTOL Furtivo 3D.html",
     "category": "Drones & UAV"
+  },
+  {
+    "name": "Simulador Vila De Blocos 3D",
+    "file": "Simulador Vila de Blocos 3D.html",
+    "category": "Editores & Ferramentas"
   },
   {
     "name": "Simulador De Combate A Incêndios Aéreos",
@@ -1165,6 +1200,16 @@ const JOGOS = [
     "category": "Editores & Ferramentas"
   },
   {
+    "name": "Ctps Digital Sim Mascarado (1)",
+    "file": "ctps-digital-sim-mascarado (1).html",
+    "category": "Editores & Ferramentas"
+  },
+  {
+    "name": "Cyber City Simulator Ultra",
+    "file": "cyber-city-simulator-ultra.html",
+    "category": "Editores & Ferramentas"
+  },
+  {
     "name": "Cybercop Batalha 3D",
     "file": "cybercop_batalha_3d.html",
     "category": "Editores & Ferramentas"
@@ -1242,6 +1287,31 @@ const JOGOS = [
   {
     "name": "Excursoes Vale Silicio",
     "file": "excursoes_vale_silicio.html",
+    "category": "Editores & Ferramentas"
+  },
+  {
+    "name": "F22 Canyon 13Prompts V2 Fixed Download",
+    "file": "f22-canyon-13prompts-v2-fixed-download.html",
+    "category": "Editores & Ferramentas"
+  },
+  {
+    "name": "F22 Raptor Cloud Canyon V2",
+    "file": "f22-raptor-cloud-canyon-v2.html",
+    "category": "Editores & Ferramentas"
+  },
+  {
+    "name": "F22 Raptor Cloud Canyon V3 Restored (1)",
+    "file": "f22-raptor-cloud-canyon-v3-restored (1).html",
+    "category": "Editores & Ferramentas"
+  },
+  {
+    "name": "F22 Raptor Cloud Canyon V3",
+    "file": "f22-raptor-cloud-canyon-v3.html",
+    "category": "Editores & Ferramentas"
+  },
+  {
+    "name": "F22 Raptor Simulator (1)",
+    "file": "f22-raptor-simulator (1).html",
     "category": "Editores & Ferramentas"
   },
   {
@@ -1502,6 +1572,11 @@ const JOGOS = [
   {
     "name": "Metro Neon Sp",
     "file": "metro_neon_sp.html",
+    "category": "Editores & Ferramentas"
+  },
+  {
+    "name": "Midway 1942 Simulator (1)",
+    "file": "midway-1942-simulator (1).html",
     "category": "Editores & Ferramentas"
   },
   {
@@ -1840,6 +1915,11 @@ const JOGOS = [
     "category": "Simuladores de Apps"
   },
   {
+    "name": "Simulador F22 Rio (1)",
+    "file": "simulador_f22_rio (1).html",
+    "category": "Editores & Ferramentas"
+  },
+  {
     "name": "Simulador Fpv Fibra Leve",
     "file": "simulador_fpv_fibra_leve.html",
     "category": "Drones & UAV"
@@ -2007,6 +2087,11 @@ const JOGOS = [
   {
     "name": "Wolverine Vs Carnage Simulador M U G E N Yolo",
     "file": "wolverine_vs_carnage_simulador_m_u_g_e_n_yolo.html",
+    "category": "Editores & Ferramentas"
+  },
+  {
+    "name": "Workspace Agent Studio Sim (2)",
+    "file": "workspace-agent-studio-sim (2).html",
     "category": "Editores & Ferramentas"
   },
   {
