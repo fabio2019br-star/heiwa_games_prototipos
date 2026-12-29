@@ -1,0 +1,927 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Simulador 3D - Máquina de Corte a Laser CNC</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Three.js e OrbitControls -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+    <style>
+        * {
+            box-sizing: border-box;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #111827;
+            font-family: 'Inter', sans-serif;
+        }
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+        .font-mono-tech {
+            font-family: 'JetBrains Mono', monospace;
+        }
+        /* Estilo Glassmorphism Industrial */
+        .cnc-panel {
+            background: rgba(15, 23, 42, 0.82);
+            border: 1px solid rgba(148, 163, 184, 0.25);
+            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.45);
+            backdrop-filter: blur(8px);
+        }
+        /* Sliders customizados */
+        input[type="range"] {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 100%;
+            height: 6px;
+            background: #334155;
+            border-radius: 999px;
+            outline: none;
+        }
+        input[type="range"]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 16px;
+            height: 16px;
+            border-radius: 50%;
+            background: #38bdf8;
+            border: 2px solid #0f172a;
+            cursor: pointer;
+            box-shadow: 0 0 8px rgba(56, 189, 248, 0.7);
+        }
+        /* Scrollbar discreta para o painel em telas menores */
+        .panel-scroll::-webkit-scrollbar {
+            width: 5px;
+        }
+        .panel-scroll::-webkit-scrollbar-thumb {
+            background: #475569;
+            border-radius: 10px;
+        }
+        @keyframes blinkStatus {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.4; }
+        }
+        .blink-dot {
+            animation: blinkStatus 1s infinite ease-in-out;
+        }
+    </style>
+</head>
+<body class="text-slate-100">
+    <!-- Container 3D -->
+    <div id="canvas-container" class="w-full h-full relative"></div>
+
+    <!-- HUD de Status em Tempo Real (Canto Superior Esquerdo) -->
+    <div class="fixed top-3 left-3 z-20 cnc-panel rounded-xl p-3 sm:p-4 w-[210px] sm:w-[250px] pointer-events-none">
+        <div class="flex items-center justify-between border-b border-slate-700/80 pb-2 mb-2.5">
+            <div class="text-[11px] font-bold uppercase tracking-wider text-slate-300">Laser CNC • Industrial</div>
+            <div class="flex items-center gap-1.5">
+                <span id="status-dot" class="w-2.5 h-2.5 rounded-full bg-emerald-400"></span>
+                <span id="status-text" class="text-[10px] font-bold uppercase text-emerald-400">Pronta</span>
+            </div>
+        </div>
+
+        <!-- Coordenadas X, Y, Z -->
+        <div class="grid grid-cols-3 gap-1.5 mb-2.5 text-center">
+            <div class="bg-slate-900/70 rounded-lg py-1.5 border border-slate-700/60">
+                <div class="text-[9px] text-slate-400 font-semibold">EIXO X</div>
+                <div id="coord-x" class="font-mono-tech text-xs font-bold text-sky-400">0.0</div>
+            </div>
+            <div class="bg-slate-900/70 rounded-lg py-1.5 border border-slate-700/60">
+                <div class="text-[9px] text-slate-400 font-semibold">EIXO Y</div>
+                <div id="coord-y" class="font-mono-tech text-xs font-bold text-sky-400">0.0</div>
+            </div>
+            <div class="bg-slate-900/70 rounded-lg py-1.5 border border-slate-700/60">
+                <div class="text-[9px] text-slate-400 font-semibold">EIXO Z</div>
+                <div id="coord-z" class="font-mono-tech text-xs font-bold text-amber-400">2.0</div>
+            </div>
+        </div>
+
+        <!-- Progresso e Temperatura -->
+        <div class="space-y-2">
+            <div>
+                <div class="flex justify-between text-[10px] mb-1">
+                    <span class="text-slate-400 uppercase font-semibold">Progresso</span>
+                    <span id="progress-text" class="font-mono-tech font-bold text-slate-200">0%</span>
+                </div>
+                <div class="w-full h-2 bg-slate-800 rounded-full overflow-hidden">
+                    <div id="progress-bar" class="h-full bg-gradient-to-r from-sky-500 to-cyan-300 transition-all duration-100" style="width: 0%;"></div>
+                </div>
+            </div>
+            <div class="flex justify-between items-center text-[11px] bg-slate-900/60 rounded-lg px-2.5 py-1.5 border border-slate-700/50">
+                <span class="text-slate-400">Temp. Corte</span>
+                <span id="temp-text" class="font-mono-tech font-bold text-orange-400">28 °C</span>
+            </div>
+        </div>
+    </div>
+
+    <!-- Botão de Alternar Painel (Mobile/Compacto) -->
+    <button id="toggle-panel-btn" class="fixed top-3 right-3 z-30 cnc-panel rounded-xl px-3 py-2 text-xs font-semibold text-sky-300 flex items-center gap-1.5 sm:hidden cursor-pointer">
+        <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4" />
+        </svg>
+        Controles
+    </button>
+
+    <!-- Painel de Controles Interativo (Lado Direito) -->
+    <div id="control-panel" class="fixed top-14 sm:top-3 right-3 z-20 cnc-panel rounded-xl p-3.5 w-[260px] max-h-[calc(100vh-4rem)] overflow-y-auto panel-scroll hidden sm:block space-y-3.5">
+        <!-- Ações Principais -->
+        <div class="grid grid-cols-2 gap-2">
+            <button id="btn-start-pause" class="bg-sky-600 hover:bg-sky-500 active:scale-95 text-white font-semibold text-xs py-2.5 px-3 rounded-lg transition flex items-center justify-center gap-1.5 shadow-lg shadow-sky-900/40 cursor-pointer">
+                <span id="btn-start-label">Iniciar Corte</span>
+            </button>
+            <button id="btn-reset" class="bg-slate-700 hover:bg-slate-600 active:scale-95 text-slate-100 font-semibold text-xs py-2.5 px-3 rounded-lg transition cursor-pointer">
+                Resetar Chapa
+            </button>
+        </div>
+
+        <!-- Câmera Rápida e Modo Manual -->
+        <div class="grid grid-cols-2 gap-2">
+            <button id="btn-camera" class="bg-slate-800 hover:bg-slate-700 border border-slate-600/80 text-slate-200 font-medium text-[11px] py-2 px-2 rounded-lg transition cursor-pointer">
+                📷 Foco no Laser
+            </button>
+            <button id="btn-manual" class="bg-slate-800 hover:bg-slate-700 border border-slate-600/80 text-slate-200 font-medium text-[11px] py-2 px-2 rounded-lg transition cursor-pointer">
+                🕹️ Manual: OFF
+            </button>
+        </div>
+
+        <!-- Pad de Controle Manual (aparece quando ativo) -->
+        <div id="manual-pad" class="hidden bg-slate-900/80 border border-slate-700 rounded-lg p-2.5">
+            <div class="text-[10px] text-center uppercase tracking-wider text-sky-400 font-semibold mb-2">Mover Cabeçote (X / Y)</div>
+            <div class="grid grid-cols-3 gap-1.5 max-w-[140px] mx-auto">
+                <div></div>
+                <button data-dir="up" class="manual-btn bg-slate-700 hover:bg-sky-600 active:scale-95 rounded py-1.5 text-xs font-bold">▲</button>
+                <div></div>
+                <button data-dir="left" class="manual-btn bg-slate-700 hover:bg-sky-600 active:scale-95 rounded py-1.5 text-xs font-bold">◄</button>
+                <button data-dir="center" class="manual-btn bg-slate-800 hover:bg-amber-600 active:scale-95 rounded py-1.5 text-[10px] font-bold">0,0</button>
+                <button data-dir="right" class="manual-btn bg-slate-700 hover:bg-sky-600 active:scale-95 rounded py-1.5 text-xs font-bold">►</button>
+                <div></div>
+                <button data-dir="down" class="manual-btn bg-slate-700 hover:bg-sky-600 active:scale-95 rounded py-1.5 text-xs font-bold">▼</button>
+                <div></div>
+            </div>
+        </div>
+
+        <!-- Padrão de Corte -->
+        <div>
+            <label class="block text-[10px] uppercase tracking-wider text-slate-400 font-semibold mb-1.5">Padrão de Corte</label>
+            <select id="select-pattern" class="w-full bg-slate-900 border border-slate-600 rounded-lg px-2.5 py-2 text-xs text-slate-100 focus:outline-none focus:border-sky-400">
+                <option value="square">Quadrado Industrial</option>
+                <option value="circle">Círculo Perfeito</option>
+                <option value="star">Estrela 5 Pontas</option>
+                <option value="gear">Engrenagem CNC</option>
+                <option value="line">Linha Reta</option>
+            </select>
+        </div>
+
+        <!-- Material da Chapa -->
+        <div>
+            <label class="block text-[10px] uppercase tracking-wider text-slate-400 font-semibold mb-1.5">Material da Chapa</label>
+            <select id="select-material" class="w-full bg-slate-900 border border-slate-600 rounded-lg px-2.5 py-2 text-xs text-slate-100 focus:outline-none focus:border-sky-400">
+                <option value="carbon">Aço Carbono (Escuro)</option>
+                <option value="stainless">Aço Inox (Escovado)</option>
+                <option value="aluminum">Alumínio (Claro)</option>
+            </select>
+        </div>
+
+        <!-- Velocidade de Corte -->
+        <div>
+            <div class="flex justify-between text-[11px] mb-1">
+                <span class="text-slate-400 font-medium">Velocidade</span>
+                <span id="val-speed" class="font-mono-tech text-sky-400 font-bold">1.0x</span>
+            </div>
+            <input id="range-speed" type="range" min="0.3" max="2.5" step="0.1" value="1.0">
+        </div>
+
+        <!-- Potência do Laser -->
+        <div>
+            <div class="flex justify-between text-[11px] mb-1">
+                <span class="text-slate-400 font-medium">Potência do Laser</span>
+                <span id="val-power" class="font-mono-tech text-orange-400 font-bold">75%</span>
+            </div>
+            <input id="range-power" type="range" min="20" max="100" step="5" value="75">
+        </div>
+    </div>
+
+    <!-- Dica discreta inferior -->
+    <div class="fixed bottom-3 left-1/2 -translate-x-1/2 z-10 pointer-events-none hidden md:block">
+        <div class="cnc-panel rounded-full px-4 py-1 text-[11px] text-slate-300/90">
+            Arraste para girar a câmera • Scroll para zoom • Clique direito para mover
+        </div>
+    </div>
+
+    <script>
+        // ============================================================
+        // CONFIGURAÇÕES E ESTADO DO SIMULADOR
+        // ============================================================
+        let scene, camera, renderer, controls;
+        let gantryGroup, laserHeadGroup, laserBeam, meltPoint, laserLight;
+        let sheetMesh, cutCanvas, cutCtx, cutTexture;
+        let sparks = [];
+
+        const TABLE_WIDTH = 16;   // Eixo X da mesa (comprimento)
+        const TABLE_DEPTH = 9;    // Eixo Z da mesa (largura / Y CNC)
+        const SHEET_W = 12.6;
+        const SHEET_D = 6.8;
+        const SHEET_Y = 2.08;     // Altura da superfície da chapa
+
+        const sim = {
+            running: false,
+            manualMode: false,
+            cameraFocusLaser: false,
+            pattern: 'square',
+            material: 'carbon',
+            speed: 1.0,
+            power: 75,
+            pathPoints: [],
+            progress: 0, // 0 a 1
+            headX: 0,
+            headZ: 0,
+            headY: 2.0, // Altura visual Z do cabeçote
+            temp: 28,
+            manualDir: null
+        };
+
+        // Elementos DOM
+        const statusDot = document.getElementById('status-dot');
+        const statusText = document.getElementById('status-text');
+        const coordX = document.getElementById('coord-x');
+        const coordY = document.getElementById('coord-y');
+        const coordZ = document.getElementById('coord-z');
+        const progressText = document.getElementById('progress-text');
+        const progressBar = document.getElementById('progress-bar');
+        const tempText = document.getElementById('temp-text');
+        const btnStartPause = document.getElementById('btn-start-pause');
+        const btnStartLabel = document.getElementById('btn-start-label');
+        const btnManual = document.getElementById('btn-manual');
+        const manualPad = document.getElementById('manual-pad');
+        const btnCamera = document.getElementById('btn-camera');
+
+        // Definições de materiais da chapa
+        const sheetMaterials = {
+            carbon: { base: '#333b44', grain: 'rgba(15, 23, 42, 0.25)', metalness: 0.72, roughness: 0.45 },
+            stainless: { base: '#9aa5b1', grain: 'rgba(255, 255, 255, 0.18)', metalness: 0.9, roughness: 0.24 },
+            aluminum: { base: '#cbd5e1', grain: 'rgba(100, 116, 139, 0.14)', metalness: 0.8, roughness: 0.3 }
+        };
+
+        // ============================================================
+        // TEXTURA DINÂMICA DA CHAPA (DESENHA O CORTE EM TEMPO REAL)
+        // ============================================================
+        function initSheetCanvas() {
+            cutCanvas = document.createElement('canvas');
+            cutCanvas.width = 1024;
+            cutCanvas.height = 512;
+            cutCtx = cutCanvas.getContext('2d');
+            cutTexture = new THREE.CanvasTexture(cutCanvas);
+            drawCleanSheet();
+        }
+
+        function drawCleanSheet() {
+            const mat = sheetMaterials[sim.material];
+            cutCtx.fillStyle = mat.base;
+            cutCtx.fillRect(0, 0, cutCanvas.width, cutCanvas.height);
+
+            // Efeito metálico escovado
+            cutCtx.fillStyle = mat.grain;
+            for (let i = 0; i < 600; i++) {
+                const y = Math.random() * cutCanvas.height;
+                const h = Math.random() * 2 + 0.5;
+                cutCtx.fillRect(0, y, cutCanvas.width, h);
+            }
+
+            // Grade sutil de referência CNC
+            cutCtx.strokeStyle = 'rgba(255, 255, 255, 0.05)';
+            cutCtx.lineWidth = 1;
+            for (let x = 0; x < cutCanvas.width; x += 64) {
+                cutCtx.beginPath();
+                cutCtx.moveTo(x, 0);
+                cutCtx.lineTo(x, cutCanvas.height);
+                cutCtx.stroke();
+            }
+            for (let y = 0; y < cutCanvas.height; y += 64) {
+                cutCtx.beginPath();
+                cutCtx.moveTo(0, y);
+                cutCtx.lineTo(cutCanvas.width, y);
+                cutCtx.stroke();
+            }
+            cutTexture.needsUpdate = true;
+        }
+
+        function markCutOnSheet(worldX, worldZ, isLaserOn) {
+            if (!isLaserOn) return;
+            const u = (worldX + SHEET_W / 2) / SHEET_W;
+            const v = (worldZ + SHEET_D / 2) / SHEET_D;
+            if (u < 0 || u > 1 || v < 0 || v > 1) return;
+
+            const px = u * cutCanvas.width;
+            const py = v * cutCanvas.height;
+
+            // Halo alaranjado térmico ao redor da fenda
+            const glowRadius = 5 + (sim.power / 100) * 6;
+            const grad = cutCtx.createRadialGradient(px, py, 1, px, py, glowRadius);
+            grad.addColorStop(0, 'rgba(255, 190, 60, 0.95)');
+            grad.addColorStop(0.5, 'rgba(234, 88, 12, 0.45)');
+            grad.addColorStop(1, 'rgba(15, 23, 42, 0)');
+            cutCtx.fillStyle = grad;
+            cutCtx.beginPath();
+            cutCtx.arc(px, py, glowRadius, 0, Math.PI * 2);
+            cutCtx.fill();
+
+            // Fenda preta central do corte
+            cutCtx.fillStyle = '#090d16';
+            cutCtx.beginPath();
+            cutCtx.arc(px, py, 3.2, 0, Math.PI * 2);
+            cutCtx.fill();
+
+            cutTexture.needsUpdate = true;
+        }
+
+        // ============================================================
+        // GERAÇÃO DOS PADRÕES DE CORTE CNC
+        // ============================================================
+        function generatePatternPoints(type) {
+            const pts = [];
+            const pushLoop = (arr) => {
+                for (let i = 0; i < arr.length; i++) pts.push(arr[i]);
+            };
+
+            if (type === 'square') {
+                const s = 2.4;
+                pts.push({ x: -s, z: -s * 0.85 });
+                pts.push({ x: s, z: -s * 0.85 });
+                pts.push({ x: s, z: s * 0.85 });
+                pts.push({ x: -s, z: s * 0.85 });
+                pts.push({ x: -s, z: -s * 0.85 });
+            } else if (type === 'circle') {
+                const r = 2.4;
+                const steps = 64;
+                for (let i = 0; i <= steps; i++) {
+                    const a = (i / steps) * Math.PI * 2;
+                    pts.push({ x: Math.cos(a) * r, z: Math.sin(a) * r * 0.88 });
+                }
+            } else if (type === 'star') {
+                const spikes = 5;
+                const outerR = 2.6;
+                const innerR = 1.1;
+                for (let i = 0; i <= spikes * 2; i++) {
+                    const r = i % 2 === 0 ? outerR : innerR;
+                    const a = (i / (spikes * 2)) * Math.PI * 2 - Math.PI / 2;
+                    pts.push({ x: Math.cos(a) * r, z: Math.sin(a) * r * 0.9 });
+                }
+            } else if (type === 'gear') {
+                const teeth = 12;
+                const outerR = 2.55;
+                const innerR = 1.95;
+                const steps = teeth * 4;
+                for (let i = 0; i <= steps; i++) {
+                    const phase = i % 4;
+                    const r = (phase === 1 || phase === 2) ? outerR : innerR;
+                    const a = (i / steps) * Math.PI * 2;
+                    pts.push({ x: Math.cos(a) * r, z: Math.sin(a) * r * 0.9 });
+                }
+            } else if (type === 'line') {
+                pts.push({ x: -4.8, z: 0 });
+                pts.push({ x: 4.8, z: 0 });
+            }
+
+            // Subdivide segmentos para movimento super suave
+            const smooth = [];
+            for (let i = 0; i < pts.length - 1; i++) {
+                const p0 = pts[i];
+                const p1 = pts[i + 1];
+                const dist = Math.hypot(p1.x - p0.x, p1.z - p0.z);
+                const segs = Math.max(4, Math.ceil(dist * 12));
+                for (let s = 0; s < segs; s++) {
+                    const t = s / segs;
+                    smooth.push({
+                        x: p0.x + (p1.x - p0.x) * t,
+                        z: p0.z + (p1.z - p0.z) * t
+                    });
+                }
+            }
+            smooth.push(pts[pts.length - 1]);
+            return smooth;
+        }
+
+        // ============================================================
+        // CONSTRUÇÃO DA FÁBRICA E MÁQUINA CNC 3D
+        // ============================================================
+        function init() {
+            const container = document.getElementById('canvas-container');
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x18202c);
+            scene.fog = new THREE.FogExp2(0x18202c, 0.012);
+
+            camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 180);
+            camera.position.set(16, 13, 18);
+
+            renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            renderer.shadowMap.enabled = true;
+            renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+            container.appendChild(renderer.domElement);
+
+            controls = new THREE.OrbitControls(camera, renderer.domElement);
+            controls.enableDamping = true;
+            controls.dampingFactor = 0.06;
+            controls.target.set(0, 2.2, 0);
+            controls.maxPolarAngle = Math.PI / 2 - 0.04;
+            controls.minDistance = 4;
+            controls.maxDistance = 45;
+
+            initSheetCanvas();
+            setupLights();
+            buildFactoryEnvironment();
+            buildCNCMachine();
+
+            sim.pathPoints = generatePatternPoints(sim.pattern);
+            moveHeadTo(sim.pathPoints[0].x, sim.pathPoints[0].z, 2.0);
+            updateHUD();
+            setupEvents();
+
+            window.addEventListener('resize', onWindowResize);
+        }
+
+        function setupLights() {
+            const hemi = new THREE.HemisphereLight(0xdbeafe, 0x334155, 0.85);
+            scene.add(hemi);
+
+            const dir = new THREE.DirectionalLight(0xffffff, 1.05);
+            dir.position.set(14, 24, 14);
+            dir.castShadow = true;
+            dir.shadow.mapSize.width = 1024;
+            dir.shadow.mapSize.height = 1024;
+            const d = 18;
+            dir.shadow.camera.left = -d;
+            dir.shadow.camera.right = d;
+            dir.shadow.camera.top = d;
+            dir.shadow.camera.bottom = -d;
+            scene.add(dir);
+
+            const rim = new THREE.DirectionalLight(0x38bdf8, 0.45);
+            rim.position.set(-18, 12, -16);
+            scene.add(rim);
+        }
+
+        function buildFactoryEnvironment() {
+            // Piso industrial cinza/azul de oficina
+            const floorGeo = new THREE.PlaneGeometry(120, 120);
+            const floorMat = new THREE.MeshStandardMaterial({
+                color: 0x2c3645,
+                roughness: 0.72,
+                metalness: 0.15
+            });
+            const floor = new THREE.Mesh(floorGeo, floorMat);
+            floor.rotation.x = -Math.PI / 2;
+            floor.receiveShadow = true;
+            scene.add(floor);
+
+            // Faixa de segurança amarela no piso ao redor da máquina
+            const borderGeo = new THREE.RingGeometry(11.6, 12.1, 4);
+            const borderMat = new THREE.MeshBasicMaterial({ color: 0xeab308, side: THREE.DoubleSide });
+            const safety = new THREE.Mesh(borderGeo, borderMat);
+            safety.rotation.x = -Math.PI / 2;
+            safety.rotation.z = Math.PI / 4;
+            safety.scale.set(1.25, 0.85, 1);
+            safety.position.y = 0.02;
+            scene.add(safety);
+
+            // Grade sutil industrial no piso
+            const grid = new THREE.GridHelper(60, 30, 0x475569, 0x242e3b);
+            grid.position.y = 0.01;
+            scene.add(grid);
+        }
+
+        function buildCNCMachine() {
+            const matBase = new THREE.MeshStandardMaterial({ color: 0x3b4859, roughness: 0.5, metalness: 0.65 });
+            const matDarkMetal = new THREE.MeshStandardMaterial({ color: 0x1e2530, roughness: 0.4, metalness: 0.8 });
+            const matRail = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.2, metalness: 0.92 });
+            const matRed = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.35, metalness: 0.5 });
+
+            // Base metálica pesada
+            const base = new THREE.Mesh(new THREE.BoxGeometry(TABLE_WIDTH, 1.7, TABLE_DEPTH), matBase);
+            base.position.y = 0.85;
+            base.castShadow = true;
+            base.receiveShadow = true;
+            scene.add(base);
+
+            // Pés niveladores
+            const footGeo = new THREE.CylinderGeometry(0.35, 0.45, 0.25, 12);
+            const footCoords = [
+                [-7.2, -3.8], [7.2, -3.8], [-7.2, 3.8], [7.2, 3.8], [0, -3.8], [0, 3.8]
+            ];
+            footCoords.forEach(([fx, fz]) => {
+                const foot = new THREE.Mesh(footGeo, matDarkMetal);
+                foot.position.set(fx, 0.125, fz);
+                scene.add(foot);
+            });
+
+            // Mesa / grelha de corte (ripas transversais)
+            const slatsCount = 24;
+            for (let i = 0; i < slatsCount; i++) {
+                const x = -SHEET_W / 2 - 0.5 + (i / (slatsCount - 1)) * (SHEET_W + 1.0);
+                const slat = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.28, TABLE_DEPTH - 1.2), matDarkMetal);
+                slat.position.set(x, 1.84, 0);
+                scene.add(slat);
+            }
+
+            // Chapa de aço com textura dinâmica de corte
+            const sMatCfg = sheetMaterials[sim.material];
+            const sheetMat = new THREE.MeshStandardMaterial({
+                map: cutTexture,
+                metalness: sMatCfg.metalness,
+                roughness: sMatCfg.roughness
+            });
+            sheetMesh = new THREE.Mesh(new THREE.BoxGeometry(SHEET_W, 0.16, SHEET_D), sheetMat);
+            sheetMesh.position.y = 2.0;
+            sheetMesh.receiveShadow = true;
+            sheetMesh.castShadow = true;
+            scene.add(sheetMesh);
+
+            // Trilhos lineares do eixo X (frente e fundo)
+            for (let side of [-1, 1]) {
+                const rail = new THREE.Mesh(new THREE.BoxGeometry(TABLE_WIDTH - 0.4, 0.22, 0.28), matRail);
+                rail.position.set(0, 1.95, side * (TABLE_DEPTH / 2 - 0.25));
+                scene.add(rail);
+            }
+
+            // Painel de controle lateral (gabinete CNC)
+            const cabinet = new THREE.Mesh(new THREE.BoxGeometry(1.4, 3.6, 2.2), matBase);
+            cabinet.position.set(TABLE_WIDTH / 2 + 1.1, 1.8, 2.2);
+            cabinet.castShadow = true;
+            scene.add(cabinet);
+
+            const screen = new THREE.Mesh(
+                new THREE.PlaneGeometry(1.1, 0.8),
+                new THREE.MeshBasicMaterial({ color: 0x0ea5e9 })
+            );
+            screen.position.set(TABLE_WIDTH / 2 + 1.82, 2.65, 2.2);
+            screen.rotation.y = Math.PI / 2;
+            scene.add(screen);
+
+            // PÓRTICO MÓVEL (GANTRY - EIXO X)
+            gantryGroup = new THREE.Group();
+            for (let side of [-1, 1]) {
+                const leg = new THREE.Mesh(new THREE.BoxGeometry(0.95, 2.7, 0.65), matDarkMetal);
+                leg.position.set(0, 3.2, side * (TABLE_DEPTH / 2 - 0.25));
+                leg.castShadow = true;
+                gantryGroup.add(leg);
+            }
+            const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.85, TABLE_DEPTH + 0.1), matBase);
+            bridge.position.set(0, 4.35, 0);
+            bridge.castShadow = true;
+            gantryGroup.add(bridge);
+
+            // Trilho linear no pórtico (Eixo Y)
+            const yRail = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.2, TABLE_DEPTH - 0.8), matRail);
+            yRail.position.set(0.46, 4.35, 0);
+            gantryGroup.add(yRail);
+
+            // Detalhe lateral vermelho industrial no pórtico
+            const redStripe = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.14, TABLE_DEPTH + 0.12), matRed);
+            redStripe.position.set(0, 4.78, 0);
+            gantryGroup.add(redStripe);
+
+            scene.add(gantryGroup);
+
+            // CABEÇOTE DE CORTE A LASER (EIXO Y e Z)
+            laserHeadGroup = new THREE.Group();
+
+            const carriage = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.9, 0.9), matDarkMetal);
+            carriage.position.set(0.75, 4.35, 0);
+            laserHeadGroup.add(carriage);
+
+            // Corpo do cabeçote (detalhe vermelho e preto como nas máquinas reais)
+            const headBody = new THREE.Mesh(new THREE.BoxGeometry(0.55, 1.45, 0.62), matRed);
+            headBody.position.set(0.95, 3.45, 0);
+            headBody.castShadow = true;
+            laserHeadGroup.add(headBody);
+
+            const nozzle = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.65, 16), matDarkMetal);
+            nozzle.rotation.x = Math.PI;
+            nozzle.position.set(0.95, 2.48, 0);
+            laserHeadGroup.add(nozzle);
+
+            // Feixe de laser brilhante
+            const beamGeo = new THREE.CylinderGeometry(0.035, 0.055, 0.48, 8);
+            const beamMat = new THREE.MeshBasicMaterial({
+                color: 0xffedd5,
+                transparent: true,
+                opacity: 0.95
+            });
+            laserBeam = new THREE.Mesh(beamGeo, beamMat);
+            laserBeam.position.set(0.95, 2.28, 0);
+            laserBeam.visible = false;
+            laserHeadGroup.add(laserBeam);
+
+            // Ponto de fusão incandescente na chapa
+            meltPoint = new THREE.Mesh(
+                new THREE.SphereGeometry(0.16, 12, 12),
+                new THREE.MeshBasicMaterial({ color: 0xff9e00 })
+            );
+            meltPoint.position.set(0.95, SHEET_Y + 0.02, 0);
+            meltPoint.visible = false;
+            laserHeadGroup.add(meltPoint);
+
+            // Luz pontual dinâmica do corte
+            laserLight = new THREE.PointLight(0xff7700, 0, 8);
+            laserLight.position.set(0.95, SHEET_Y + 0.35, 0);
+            laserHeadGroup.add(laserLight);
+
+            gantryGroup.add(laserHeadGroup);
+        }
+
+        function moveHeadTo(x, z, headHeight = 2.0) {
+            sim.headX = Math.max(-SHEET_W / 2 + 0.3, Math.min(SHEET_W / 2 - 0.3, x));
+            sim.headZ = Math.max(-SHEET_D / 2 + 0.3, Math.min(SHEET_D / 2 - 0.3, z));
+            sim.headY = headHeight;
+
+            // O bico está deslocado +0.95 no eixo X do gantry
+            gantryGroup.position.x = sim.headX - 0.95;
+            laserHeadGroup.position.z = sim.headZ;
+        }
+
+        // ============================================================
+        // PARTÍCULAS DE FAÍSCAS COM GRAVIDADE
+        // ============================================================
+        function spawnSparks(worldX, worldZ) {
+            const count = Math.ceil((sim.power / 100) * 6);
+            for (let i = 0; i < count; i++) {
+                const s = new THREE.Mesh(
+                    new THREE.BoxGeometry(0.05, 0.05, 0.14),
+                    new THREE.MeshBasicMaterial({
+                        color: Math.random() > 0.35 ? 0xfef08a : 0xf97316
+                    })
+                );
+                s.position.set(worldX, SHEET_Y + 0.05, worldZ);
+                const angle = Math.random() * Math.PI * 2;
+                const spd = 2.0 + Math.random() * 4.5 * (sim.power / 75);
+                const vel = new THREE.Vector3(
+                    Math.cos(angle) * spd,
+                    2.5 + Math.random() * 4.5,
+                    Math.sin(angle) * spd
+                );
+                scene.add(s);
+                sparks.push({ mesh: s, vel, life: 0.25 + Math.random() * 0.35 });
+            }
+        }
+
+        // ============================================================
+        // ATUALIZAÇÃO DA INTERFACE HUD
+        // ============================================================
+        function updateHUD() {
+            coordX.textContent = (sim.headX * 10).toFixed(1);
+            coordY.textContent = (sim.headZ * 10).toFixed(1);
+            coordZ.textContent = (sim.running ? 0.2 : 2.0).toFixed(1);
+
+            const pct = Math.round(sim.progress * 100);
+            progressText.textContent = pct + '%';
+            progressBar.style.width = pct + '%';
+            tempText.textContent = Math.round(sim.temp) + ' °C';
+
+            if (sim.running) {
+                statusText.textContent = 'Cortando';
+                statusText.className = 'text-[10px] font-bold uppercase text-orange-400';
+                statusDot.className = 'w-2.5 h-2.5 rounded-full bg-orange-400 blink-dot';
+                btnStartLabel.textContent = 'Pausar Corte';
+                btnStartPause.classList.remove('bg-sky-600', 'hover:bg-sky-500');
+                btnStartPause.classList.add('bg-amber-600', 'hover:bg-amber-500');
+            } else if (sim.progress > 0 && sim.progress < 1) {
+                statusText.textContent = 'Pausada';
+                statusText.className = 'text-[10px] font-bold uppercase text-amber-400';
+                statusDot.className = 'w-2.5 h-2.5 rounded-full bg-amber-400';
+                btnStartLabel.textContent = 'Retomar';
+                btnStartPause.classList.remove('bg-amber-600', 'hover:bg-amber-500');
+                btnStartPause.classList.add('bg-sky-600', 'hover:bg-sky-500');
+            } else {
+                statusText.textContent = sim.progress >= 1 ? 'Concluído' : 'Pronta';
+                statusText.className = 'text-[10px] font-bold uppercase text-emerald-400';
+                statusDot.className = 'w-2.5 h-2.5 rounded-full bg-emerald-400';
+                btnStartLabel.textContent = 'Iniciar Corte';
+                btnStartPause.classList.remove('bg-amber-600', 'hover:bg-amber-500');
+                btnStartPause.classList.add('bg-sky-600', 'hover:bg-sky-500');
+            }
+        }
+
+        // ============================================================
+        // EVENTOS DOS CONTROLES
+        // ============================================================
+        function setupEvents() {
+            // Iniciar / Pausar
+            btnStartPause.addEventListener('click', () => {
+                if (sim.manualMode) toggleManualMode(false);
+                if (sim.progress >= 1) {
+                    sim.progress = 0;
+                    drawCleanSheet();
+                }
+                sim.running = !sim.running;
+                updateHUD();
+            });
+
+            // Resetar Chapa
+            document.getElementById('btn-reset').addEventListener('click', () => {
+                sim.running = false;
+                sim.progress = 0;
+                sim.temp = 28;
+                drawCleanSheet();
+                sim.pathPoints = generatePatternPoints(sim.pattern);
+                moveHeadTo(sim.pathPoints[0].x, sim.pathPoints[0].z, 2.0);
+                updateHUD();
+            });
+
+            // Seletor de Padrão
+            document.getElementById('select-pattern').addEventListener('change', e => {
+                sim.pattern = e.target.value;
+                sim.running = false;
+                sim.progress = 0;
+                drawCleanSheet();
+                sim.pathPoints = generatePatternPoints(sim.pattern);
+                moveHeadTo(sim.pathPoints[0].x, sim.pathPoints[0].z, 2.0);
+                updateHUD();
+            });
+
+            // Seletor de Material
+            document.getElementById('select-material').addEventListener('change', e => {
+                sim.material = e.target.value;
+                const cfg = sheetMaterials[sim.material];
+                sheetMesh.material.metalness = cfg.metalness;
+                sheetMesh.material.roughness = cfg.roughness;
+                drawCleanSheet();
+            });
+
+            // Velocidade
+            document.getElementById('range-speed').addEventListener('input', e => {
+                sim.speed = parseFloat(e.target.value);
+                document.getElementById('val-speed').textContent = sim.speed.toFixed(1) + 'x';
+            });
+
+            // Potência
+            document.getElementById('range-power').addEventListener('input', e => {
+                sim.power = parseInt(e.target.value, 10);
+                document.getElementById('val-power').textContent = sim.power + '%';
+            });
+
+            // Botão Câmera Rápida
+            btnCamera.addEventListener('click', () => {
+                sim.cameraFocusLaser = !sim.cameraFocusLaser;
+                btnCamera.textContent = sim.cameraFocusLaser ? '🎥 Visão Geral' : '📷 Foco no Laser';
+                if (!sim.cameraFocusLaser) {
+                    camera.position.set(16, 13, 18);
+                    controls.target.set(0, 2.2, 0);
+                }
+            });
+
+            // Controle Manual
+            const toggleManualMode = (force) => {
+                sim.manualMode = typeof force === 'boolean' ? force : !sim.manualMode;
+                if (sim.manualMode) sim.running = false;
+                btnManual.textContent = sim.manualMode ? '🕹️ Manual: ON' : '🕹️ Manual: OFF';
+                btnManual.classList.toggle('border-sky-400', sim.manualMode);
+                manualPad.classList.toggle('hidden', !sim.manualMode);
+                updateHUD();
+            };
+            btnManual.addEventListener('click', () => toggleManualMode());
+
+            document.querySelectorAll('.manual-btn').forEach(btn => {
+                const dir = btn.dataset.dir;
+                const start = (e) => {
+                    e.preventDefault();
+                    if (dir === 'center') {
+                        moveHeadTo(0, 0, 2.0);
+                        updateHUD();
+                    } else {
+                        sim.manualDir = dir;
+                    }
+                };
+                const stop = () => { sim.manualDir = null; };
+                btn.addEventListener('mousedown', start);
+                btn.addEventListener('touchstart', start, { passive: false });
+                window.addEventListener('mouseup', stop);
+                btn.addEventListener('touchend', stop);
+            });
+
+            // Abrir/fechar painel no celular
+            document.getElementById('toggle-panel-btn').addEventListener('click', () => {
+                document.getElementById('control-panel').classList.toggle('hidden');
+            });
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        // ============================================================
+        // LOOP DE ANIMAÇÃO
+        // ============================================================
+        const clock = new THREE.Clock();
+
+        function animate() {
+            requestAnimationFrame(animate);
+            const dt = Math.min(clock.getDelta(), 0.05);
+
+            let laserActive = false;
+
+            // Movimento automático seguindo o padrão
+            if (sim.running && sim.pathPoints.length > 1) {
+                laserActive = true;
+                sim.progress += dt * 0.14 * sim.speed;
+                if (sim.progress >= 1) {
+                    sim.progress = 1;
+                    sim.running = false;
+                }
+                const fIdx = sim.progress * (sim.pathPoints.length - 1);
+                const i0 = Math.floor(fIdx);
+                const i1 = Math.min(sim.pathPoints.length - 1, i0 + 1);
+                const frac = fIdx - i0;
+                const px = sim.pathPoints[i0].x + (sim.pathPoints[i1].x - sim.pathPoints[i0].x) * frac;
+                const pz = sim.pathPoints[i0].z + (sim.pathPoints[i1].z - sim.pathPoints[i0].z) * frac;
+
+                moveHeadTo(px, pz, 0.2);
+                markCutOnSheet(px, pz, true);
+                spawnSparks(px, pz);
+
+                // Temperatura estimada baseada na potência
+                const targetTemp = 450 + (sim.power / 100) * 1150;
+                sim.temp += (targetTemp - sim.temp) * Math.min(1, dt * 4);
+                updateHUD();
+            } else {
+                // Movimento manual X/Y
+                if (sim.manualMode && sim.manualDir) {
+                    const spd = 4.2 * dt;
+                    let nx = sim.headX;
+                    let nz = sim.headZ;
+                    if (sim.manualDir === 'left') nx -= spd;
+                    if (sim.manualDir === 'right') nx += spd;
+                    if (sim.manualDir === 'up') nz -= spd;
+                    if (sim.manualDir === 'down') nz += spd;
+                    moveHeadTo(nx, nz, 2.0);
+                    updateHUD();
+                }
+                // Resfriamento gradual
+                if (sim.temp > 28) {
+                    sim.temp = Math.max(28, sim.temp - dt * 220);
+                    tempText.textContent = Math.round(sim.temp) + ' °C';
+                }
+            }
+
+            // Brilho do feixe laser
+            laserBeam.visible = laserActive;
+            meltPoint.visible = laserActive;
+            if (laserActive) {
+                const powerScale = 0.6 + (sim.power / 100) * 0.9;
+                laserLight.intensity = (2.5 + Math.random() * 1.5) * powerScale;
+                meltPoint.scale.setScalar(0.8 + Math.random() * 0.5 * powerScale);
+            } else {
+                laserLight.intensity = 0;
+            }
+
+            // Atualiza física das faíscas
+            for (let i = sparks.length - 1; i >= 0; i--) {
+                const p = sparks[i];
+                p.life -= dt;
+                if (p.life <= 0) {
+                    scene.remove(p.mesh);
+                    sparks.splice(i, 1);
+                    continue;
+                }
+                p.vel.y -= 14 * dt;
+                p.mesh.position.addScaledVector(p.vel, dt);
+                if (p.mesh.position.y < SHEET_Y + 0.02) {
+                    p.mesh.position.y = SHEET_Y + 0.02;
+                    p.vel.y *= -0.3;
+                }
+                p.mesh.scale.setScalar(Math.max(0.05, p.life * 2));
+            }
+
+            // Câmera focada no cabeçote
+            if (sim.cameraFocusLaser) {
+                const target = new THREE.Vector3(sim.headX, SHEET_Y + 0.5, sim.headZ);
+                controls.target.lerp(target, Math.min(1, dt * 5));
+                const desiredPos = new THREE.Vector3(sim.headX + 4.5, 5.2, sim.headZ + 5.5);
+                camera.position.lerp(desiredPos, Math.min(1, dt * 3.5));
+            }
+
+            controls.update();
+            renderer.render(scene, camera);
+        }
+
+        window.onload = function () {
+            init();
+            animate();
+        };
+    </script>
+</body>
+</html>

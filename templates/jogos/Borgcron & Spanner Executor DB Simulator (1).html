@@ -1,0 +1,717 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Borgcron & Spanner Executor DB Simulator</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
+
+    :root {
+      --bg-chrome: #1e2229;
+      --bg-app: #262b33;
+      --bg-panel: #2f3540;
+      --bg-row: #353b47;
+      --bg-row-hover: #3d4452;
+      --border-subtle: #475061;
+      --text-main: #e6ebf2;
+      --text-muted: #9aa5b6;
+    }
+
+    body {
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      background-color: var(--bg-app);
+      color: var(--text-main);
+      margin: 0;
+      overflow-x: hidden;
+    }
+
+    .font-mono-code {
+      font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+    }
+
+    /* Status tile colors inspired by Borgcron dashboard */
+    .tile-success { background-color: #3f7d36; border-color: #6ab05a; color: #e9f9e5; }
+    .tile-pending { background-color: #2f5e8a; border-color: #63a4e0; color: #e5f2ff; }
+    .tile-overrun { background-color: #8c6428; border-color: #d69d43; color: #fff4df; }
+    .tile-failure { background-color: #8c3434; border-color: #de6868; color: #ffe8e8; }
+
+    .status-tile {
+      width: 20px;
+      height: 20px;
+      font-size: 10px;
+      line-height: 1;
+      border-width: 1px;
+      border-radius: 3px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 700;
+      cursor: pointer;
+      transition: transform 0.1s ease, filter 0.1s ease;
+      user-select: none;
+    }
+
+    .status-tile:hover {
+      transform: scale(1.18);
+      filter: brightness(1.15);
+      z-index: 10;
+    }
+
+    .highlight-alert-card {
+      border: 2px solid #c94a4a;
+      box-shadow: 0 0 0 1px rgba(201, 74, 74, 0.35), 0 8px 24px rgba(0, 0, 0, 0.35);
+    }
+
+    /* Custom subtle scrollbar */
+    ::-webkit-scrollbar { width: 8px; height: 8px; }
+    ::-webkit-scrollbar-track { background: #1e2229; }
+    ::-webkit-scrollbar-thumb { background: #4a5364; border-radius: 4px; }
+    ::-webkit-scrollbar-thumb:hover { background: #5e697d; }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- Top Chrome-like Browser & Dashboard Header -->
+  <header class="bg-[#1e2229] border-b border-[#3a414f] sticky top-0 z-30">
+    <!-- Mock Browser Address Bar -->
+    <div class="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-b border-[#2e3440]">
+      <div class="flex items-center gap-2 min-w-0 flex-1">
+        <div class="flex items-center gap-1.5 mr-1">
+          <span class="w-3 h-3 rounded-full bg-[#e05a5a] inline-block"></span>
+          <span class="w-3 h-3 rounded-full bg-[#e0b04b] inline-block"></span>
+          <span class="w-3 h-3 rounded-full bg-[#5cb85c] inline-block"></span>
+        </div>
+        <div class="flex items-center gap-2 bg-[#14171c] border border-[#3a414f] rounded-md px-3 py-1 text-xs font-mono-code text-slate-300 flex-1 max-w-xl truncate">
+          <span class="text-emerald-400">●</span>
+          <span class="truncate">borgcron-dashboard.sim.local</span>
+          <span class="ml-auto text-[10px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">SIMULATOR</span>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2">
+        <button id="langToggle" class="px-2.5 py-1 text-xs font-medium rounded bg-[#2d3340] hover:bg-[#3a4252] border border-[#495264] text-slate-200 transition">
+          PT / EN
+        </button>
+      </div>
+    </div>
+
+    <!-- Dashboard Controls & Navigation Tabs -->
+    <div class="flex flex-wrap items-center justify-between gap-3 px-3 py-2 bg-[#232831]">
+      <!-- View Switcher Tabs -->
+      <nav class="flex items-center gap-1 bg-[#181c22] p-1 rounded-lg border border-[#38404f]" role="tablist">
+        <button data-tab="borgcron" class="tab-btn px-3 py-1.5 text-xs font-semibold rounded-md transition bg-[#3b4454] text-white" id="tab-borgcron">
+          Borgcron Dashboard
+        </button>
+        <button data-tab="spanner" class="tab-btn px-3 py-1.5 text-xs font-semibold rounded-md transition text-slate-300 hover:text-white" id="tab-spanner">
+          Spanner Executor DB
+        </button>
+        <button data-tab="combined" class="tab-btn px-3 py-1.5 text-xs font-semibold rounded-md transition text-slate-300 hover:text-white" id="tab-combined">
+          Vista Combinada
+        </button>
+      </nav>
+
+      <!-- Search, Simulation Actions, Auto-refresh -->
+      <div class="flex flex-wrap items-center gap-2 flex-1 sm:flex-initial justify-end">
+        <input
+          id="searchInput"
+          type="text"
+          placeholder="Filtrar célula ou DB..."
+          class="bg-[#181c22] border border-[#3f4757] rounded-md px-3 py-1.5 text-xs text-slate-100 placeholder-slate-400 focus:outline-none focus:border-sky-400 w-44 sm:w-56"
+        />
+
+        <button id="simRunBtn" class="px-3 py-1.5 text-xs font-semibold rounded-md bg-emerald-600/90 hover:bg-emerald-500 text-white border border-emerald-400/40 transition active:scale-95">
+          ▶ Simular Execução
+        </button>
+
+        <button id="injectFailBtn" class="px-3 py-1.5 text-xs font-semibold rounded-md bg-rose-700/90 hover:bg-rose-600 text-white border border-rose-400/40 transition active:scale-95">
+          ⚡ Injetar Falha
+        </button>
+
+        <label class="flex items-center gap-1.5 text-xs text-slate-300 bg-[#181c22] border border-[#3f4757] rounded-md px-2.5 py-1.5 cursor-pointer select-none">
+          <input id="autoRefreshToggle" type="checkbox" class="accent-sky-400" />
+          <span id="autoRefreshLabel">Auto-refresh</span>
+        </label>
+      </div>
+    </div>
+  </header>
+
+  <!-- Toast / Status Banner (replaces alert) -->
+  <div id="toastBanner" class="hidden mx-3 mt-3 px-4 py-2 rounded-md border text-xs font-medium flex items-center justify-between bg-[#2b3545] border-sky-400/50 text-sky-100">
+    <span id="toastText"></span>
+    <button id="toastClose" class="text-slate-300 hover:text-white ml-4">✕</button>
+  </div>
+
+  <!-- Main Content -->
+  <main class="flex-1 p-3 sm:p-4 space-y-5 max-w-[1440px] w-full mx-auto">
+    <!-- BORGCRON SECTION -->
+    <section id="borgcronSection" class="space-y-2">
+      <div class="flex flex-wrap items-center justify-between gap-2 px-1">
+        <div class="flex items-center gap-2">
+          <h2 class="text-sm font-semibold tracking-wide text-slate-100" id="borgcronTitle">Borgcron Jobs — Executor Cleaner</h2>
+          <span id="borgcronCount" class="text-[11px] font-mono-code px-2 py-0.5 rounded bg-[#363d4a] text-slate-300"></span>
+        </div>
+        <div class="text-[11px] text-slate-400 font-mono-code" id="lastSyncText">Sync: --:--:--</div>
+      </div>
+
+      <div id="borgcronList" class="bg-[#2c323d] border border-[#414a5b] rounded-lg overflow-hidden divide-y divide-[#3c4452]"></div>
+
+      <!-- Bottom Legend Bar -->
+      <div class="bg-[#232831] border border-[#3d4554] rounded-lg px-3 py-2 flex flex-wrap items-center justify-between gap-3 text-[11px] text-slate-300">
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="font-semibold text-slate-400 mr-1" id="legendLabel">Legenda:</span>
+          <span class="inline-flex items-center gap-1"><span class="status-tile tile-success !w-4 !h-4 !text-[9px]">✓</span> success</span>
+          <span class="inline-flex items-center gap-1"><span class="status-tile tile-pending !w-4 !h-4 !text-[9px]">◷</span> pending</span>
+          <span class="inline-flex items-center gap-1"><span class="status-tile tile-overrun !w-4 !h-4 !text-[9px]">!</span> overrun</span>
+          <span class="inline-flex items-center gap-1"><span class="status-tile tile-failure !w-4 !h-4 !text-[9px]">✕</span> failure/unknown</span>
+          <span class="inline-flex items-center gap-1"><span class="status-tile tile-success !w-4 !h-4 !text-[9px]">L</span> launch</span>
+          <span class="inline-flex items-center gap-1"><span class="status-tile tile-pending !w-4 !h-4 !text-[9px]">P</span> push</span>
+          <span class="inline-flex items-center gap-1"><span class="status-tile tile-success !w-4 !h-4 !text-[9px]">E</span> enabled</span>
+          <span class="inline-flex items-center gap-1"><span class="status-tile tile-overrun !w-4 !h-4 !text-[9px]">D</span> disabled</span>
+          <span class="inline-flex items-center gap-1"><span class="status-tile tile-failure !w-4 !h-4 !text-[9px]">R</span> removed</span>
+        </div>
+        <div class="flex items-center gap-2">
+          <span id="refreshEveryLabel" class="text-slate-400">Atualizar a cada</span>
+          <select id="refreshIntervalSelect" class="bg-[#181c22] border border-[#444d5e] rounded px-2 py-0.5 text-xs text-slate-200">
+            <option value="2000">2s</option>
+            <option value="5000" selected>5s</option>
+            <option value="10000">10s</option>
+          </select>
+        </div>
+      </div>
+    </section>
+
+    <!-- SPANNER EXECUTOR DB SECTION -->
+    <section id="spannerSection" class="space-y-2 hidden">
+      <div class="flex flex-wrap items-center justify-between gap-2 px-1">
+        <h2 class="text-sm font-semibold tracking-wide text-slate-100" id="spannerTitle">Spanner Executor DB — Cleanup Tasks</h2>
+        <span class="text-[11px] font-mono-code text-slate-400">namespace: gaia · policy: AUTO DELETE</span>
+      </div>
+
+      <div id="spannerList" class="bg-[#2c323d] border border-[#414a5b] rounded-lg overflow-hidden divide-y divide-[#3c4452]"></div>
+    </section>
+  </main>
+
+  <!-- Hover Tooltip for Borgcron Tiles -->
+  <div id="tileTooltip" class="fixed pointer-events-none hidden z-50 bg-[#14181f] border border-[#566278] rounded-md px-3 py-2 text-[11px] font-mono-code text-slate-100 shadow-xl max-w-xs"></div>
+
+  <!-- Slide-over Drawer for Spanner DB Details / Database -->
+  <div id="drawerBackdrop" class="fixed inset-0 bg-black/60 hidden z-40 flex justify-end">
+    <aside id="drawerPanel" class="w-full max-w-md bg-[#222730] border-l border-[#454f62] h-full p-5 flex flex-col justify-between overflow-y-auto shadow-2xl">
+      <div class="space-y-4">
+        <div class="flex items-start justify-between gap-3 border-b border-[#3a4252] pb-3">
+          <div>
+            <div id="drawerModeBadge" class="text-[10px] font-mono-code uppercase px-2 py-0.5 rounded bg-sky-500/20 text-sky-300 inline-block mb-1">DETAILS</div>
+            <h3 id="drawerTitle" class="text-sm font-mono-code font-semibold text-white break-all"></h3>
+          </div>
+          <button id="drawerClose" class="text-slate-400 hover:text-white text-lg leading-none p-1">✕</button>
+        </div>
+
+        <div id="drawerBody" class="space-y-3 text-xs"></div>
+      </div>
+
+      <div class="pt-4 border-t border-[#3a4252] flex items-center justify-between gap-2">
+        <button id="dryRunBtn" class="flex-1 py-2 px-3 rounded-md bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold transition">
+          Executar Dry-Run Cleanup
+        </button>
+        <button id="drawerCloseFooter" class="py-2 px-3 rounded-md bg-[#343b49] hover:bg-[#414a5b] text-slate-200 text-xs font-medium transition">
+          Fechar
+        </button>
+      </div>
+    </aside>
+  </div>
+
+  <script>
+    /**
+     * Application State & Mock Datasets
+     * All data is simulated locally for demonstration purposes.
+     */
+    const state = {
+      lang: 'pt',
+      tab: 'borgcron',
+      search: '',
+      autoRefresh: false,
+      refreshMs: 5000,
+      timerId: null,
+      selectedSpannerId: null,
+      borgcronJobs: [
+        { id: 'fl', cell: 'fl', name: 'apphosting-stats/fl/prod-appengine_asia-southeast2_executor_cleaner.borgcron.borg', expanded: false, alert: false, meta: { spec: '? * * * *', tz: 'UTC', nextExec: '2026-12-29 15:00:00 UTC', state: 'Enabled', configState: 'Enabled (not set)', overrunPolicy: 'allowtocomplete', liveCl: '782893865', pusherStatus: 'Pusher CL: 782893865 Pushed Successfully.', gclVersion: 'GCL2' }, tiles: [] },
+        { id: 'gd', cell: 'gd', name: 'apphosting-stats/gd/prod-appengine_us-east7_executor_cleaner.borgcron.borg', expanded: false, alert: false, meta: { spec: '? * * * *', tz: 'UTC', nextExec: '2026-12-29 15:05:00 UTC', state: 'Enabled', configState: 'Enabled (not set)', overrunPolicy: 'allowtocomplete', liveCl: '782893865', pusherStatus: 'Pusher CL: 782893865 Pushed Successfully.', gclVersion: 'GCL2' }, tiles: [] },
+        { id: 'ha', cell: 'ha', name: 'apphosting-stats/ha/prod-appengine_asia-south1_executor_cleaner.borgcron.borg', expanded: false, alert: false, meta: { spec: '? * * * *', tz: 'UTC', nextExec: '2026-12-29 15:10:00 UTC', state: 'Enabled', configState: 'Enabled (not set)', overrunPolicy: 'allowtocomplete', liveCl: '782893865', pusherStatus: 'Pusher CL: 782893865 Pushed Successfully.', gclVersion: 'GCL2' }, tiles: [] },
+        { id: 'hd', cell: 'hd', name: 'apphosting-stats/hd/prod-appengine_northamerica-northeast1_executor_cleaner.borgcron.borg', expanded: false, alert: false, meta: { spec: '? * * * *', tz: 'UTC', nextExec: '2026-12-29 15:15:00 UTC', state: 'Enabled', configState: 'Enabled (not set)', overrunPolicy: 'allowtocomplete', liveCl: '782893865', pusherStatus: 'Pusher CL: 782893865 Pushed Successfully.', gclVersion: 'GCL2' }, tiles: [] },
+        { id: 'hg', cell: 'hg', name: 'apphosting-stats/hg/prod-appengine_us-west2_executor_cleaner.borgcron.borg', expanded: false, alert: false, meta: { spec: '? * * * *', tz: 'UTC', nextExec: '2026-12-29 15:20:00 UTC', state: 'Enabled', configState: 'Enabled (not set)', overrunPolicy: 'allowtocomplete', liveCl: '782893865', pusherStatus: 'Pusher CL: 782893865 Pushed Successfully.', gclVersion: 'GCL2' }, tiles: [] },
+        { id: 'hj', cell: 'hj', name: 'apphosting-stats/hj/prod-appengine_asia-east2_executor_cleaner.borgcron.borg', expanded: false, alert: false, meta: { spec: '? * * * *', tz: 'UTC', nextExec: '2026-12-29 15:25:00 UTC', state: 'Enabled', configState: 'Enabled (not set)', overrunPolicy: 'allowtocomplete', liveCl: '782893865', pusherStatus: 'Pusher CL: 782893865 Pushed Successfully.', gclVersion: 'GCL2' }, tiles: [] },
+        { id: 'hq', cell: 'hq', name: 'apphosting-stats/hq/prod-appengine_asia-northeast2_executor_cleaner.borgcron.borg', expanded: false, alert: false, meta: { spec: '? * * * *', tz: 'UTC', nextExec: '2026-12-29 15:30:00 UTC', state: 'Enabled', configState: 'Enabled (not set)', overrunPolicy: 'allowtocomplete', liveCl: '782893865', pusherStatus: 'Pusher CL: 782893865 Pushed Successfully.', gclVersion: 'GCL2' }, tiles: [] },
+        { id: 'hw', cell: 'hw', name: 'apphosting-stats/hw/prod-appengine_europe-west6_executor_cleaner.borgcron.borg', expanded: false, alert: false, meta: { spec: '? * * * *', tz: 'UTC', nextExec: '2026-12-29 15:35:00 UTC', state: 'Enabled', configState: 'Enabled (not set)', overrunPolicy: 'allowtocomplete', liveCl: '782893865', pusherStatus: 'Pusher CL: 782893865 Pushed Successfully.', gclVersion: 'GCL2' }, tiles: [] },
+        { id: 'ow', cell: 'ow', name: 'apphosting-stats/ow/prod-appengine_paxos_executor_cleaner.borgcron.borg', expanded: true, alert: true, meta: { spec: '? * * * *', tz: 'UTC', nextExec: '2026-12-29 15:00:00 UTC', state: 'Enabled', configState: 'Enabled (not set)', overrunPolicy: 'allowtocomplete', liveCl: '782893865', pusherStatus: 'Pusher CL: 782893865 Pushed Successfully.', gclVersion: 'GCL2' }, tiles: [] },
+        { id: 'pl', cell: 'pl', name: 'apphosting-stats/pl/prod-appengine_us-west1_executor_cleaner.borgcron.borg', expanded: false, alert: false, meta: { spec: '? * * * *', tz: 'UTC', nextExec: '2026-12-29 15:40:00 UTC', state: 'Enabled', configState: 'Enabled (not set)', overrunPolicy: 'allowtocomplete', liveCl: '782893865', pusherStatus: 'Pusher CL: 782893865 Pushed Successfully.', gclVersion: 'GCL2' }, tiles: [] },
+        { id: 'sa', cell: 'sa', name: 'apphosting-stats/sa/prod-appengine_asia-southeast1_executor_cleaner.borgcron.borg', expanded: false, alert: false, meta: { spec: '? * * * *', tz: 'UTC', nextExec: '2026-12-29 15:45:00 UTC', state: 'Enabled', configState: 'Enabled (not set)', overrunPolicy: 'allowtocomplete', liveCl: '782893865', pusherStatus: 'Pusher CL: 782893865 Pushed Successfully.', gclVersion: 'GCL2' }, tiles: [] },
+        { id: 'tk', cell: 'tk', name: 'apphosting-stats/tk/prod-appengine_asia-east1_executor_cleaner.borgcron.borg', expanded: false, alert: false, meta: { spec: '? * * * *', tz: 'UTC', nextExec: '2026-12-29 15:50:00 UTC', state: 'Enabled', configState: 'Enabled (not set)', overrunPolicy: 'allowtocomplete', liveCl: '782893865', pusherStatus: 'Pusher CL: 782893865 Pushed Successfully.', gclVersion: 'GCL2' }, tiles: [] },
+        { id: 'vr', cell: 'vr', name: 'apphosting-stats/vr/prod-appengine_us-central1_executor_cleaner.borgcron.borg', expanded: false, alert: false, meta: { spec: '? * * * *', tz: 'UTC', nextExec: '2026-12-29 15:55:00 UTC', state: 'Enabled', configState: 'Enabled (not set)', overrunPolicy: 'allowtocomplete', liveCl: '782893865', pusherStatus: 'Pusher CL: 782893865 Pushed Successfully.', gclVersion: 'GCL2' }, tiles: [] }
+      ],
+      spannerDbs: [
+        { id: 'east4', path: '/span/global/cloud-tasks-executor-spanner-db:prod-us-east4', namespace: 'gaia', policy: 'AUTO DELETE', lastRun: '2026/12/29 11:18:09 PST (21 HOURS AGO)', processed: 48525, total: 2088777, shards: 16, cpuPct: 42, status: 'warn' },
+        { id: 'east7', path: '/span/global/cloud-tasks-executor-spanner-db:prod-us-east7', namespace: 'gaia', policy: 'AUTO DELETE', lastRun: '2026/12/29 11:18:09 PST (21 HOURS AGO)', processed: 124, total: 28209, shards: 4, cpuPct: 14, status: 'ok' },
+        { id: 'south1', path: '/span/global/cloud-tasks-executor-spanner-db:prod-us-south1', namespace: 'gaia', policy: 'AUTO DELETE', lastRun: '2026/12/29 11:18:09 PST (21 HOURS AGO)', processed: 0, total: 0, shards: 2, cpuPct: 5, status: 'ok' },
+        { id: 'west1', path: '/span/global/cloud-tasks-executor-spanner-db:prod-us-west1', namespace: 'gaia', policy: 'AUTO DELETE', lastRun: '2026/12/29 11:18:09 PST (21 HOURS AGO)', processed: 1839985558, total: 1921448280, shards: 64, cpuPct: 89, status: 'crit' },
+        { id: 'west2', path: '/span/global/cloud-tasks-executor-spanner-db:prod-us-west2', namespace: 'gaia', policy: 'AUTO DELETE', lastRun: '2026/12/29 11:18:09 PST (21 HOURS AGO)', processed: 260, total: 6772513, shards: 8, cpuPct: 28, status: 'warn' },
+        { id: 'west3', path: '/span/global/cloud-tasks-executor-spanner-db:prod-us-west3', namespace: 'gaia', policy: 'AUTO DELETE', lastRun: '2026/12/29 11:18:09 PST (21 HOURS AGO)', processed: 100, total: 11593, shards: 4, cpuPct: 19, status: 'ok' },
+        { id: 'west4', path: '/span/global/cloud-tasks-executor-spanner-db:prod-us-west4', namespace: 'gaia', policy: 'AUTO DELETE', lastRun: '2026/12/29 11:18:09 PST (21 HOURS AGO)', processed: 154, total: 43621, shards: 6, cpuPct: 22, status: 'ok' }
+      ]
+    };
+
+    const i18n = {
+      pt: {
+        borgcronTab: 'Borgcron Dashboard',
+        spannerTab: 'Spanner Executor DB',
+        combinedTab: 'Vista Combinada',
+        searchPlaceholder: 'Filtrar célula ou DB...',
+        simRun: '▶ Simular Execução',
+        injectFail: '⚡ Injetar Falha',
+        autoRefresh: 'Auto-refresh',
+        borgcronTitle: 'Borgcron Jobs — Executor Cleaner',
+        spannerTitle: 'Spanner Executor DB — Tarefas de Limpeza',
+        legend: 'Legenda:',
+        refreshEvery: 'Atualizar a cada',
+        lastCell: 'Última célula Borg',
+        lastSpec: 'Última especificação de tempo',
+        lastTz: 'Último fuso horário',
+        nextExec: 'Próxima execução',
+        state: 'Estado',
+        configState: 'Estado na config',
+        overrunPolicy: 'Política de Overrun',
+        liveCl: 'Live CL',
+        pusherStatus: 'Estado do Pusher',
+        gclVersion: 'Versão GCL',
+        latestLinks: 'Ligações recentes',
+        databaseBtn: 'DATABASE',
+        detailsBtn: 'DETAILS',
+        dryRun: 'Executar Dry-Run Cleanup',
+        close: 'Fechar',
+        outOf: 'de'
+      },
+      en: {
+        borgcronTab: 'Borgcron Dashboard',
+        spannerTab: 'Spanner Executor DB',
+        combinedTab: 'Combined View',
+        searchPlaceholder: 'Filter cell or DB...',
+        simRun: '▶ Simulate Run',
+        injectFail: '⚡ Inject Failure',
+        autoRefresh: 'Auto-refresh',
+        borgcronTitle: 'Borgcron Jobs — Executor Cleaner',
+        spannerTitle: 'Spanner Executor DB — Cleanup Tasks',
+        legend: 'Legend:',
+        refreshEvery: 'Refresh every',
+        lastCell: 'Last Borg cell',
+        lastSpec: 'Last time specification',
+        lastTz: 'Last timezone',
+        nextExec: 'Next execution',
+        state: 'State',
+        configState: 'State in config',
+        overrunPolicy: 'Overrun Policy',
+        liveCl: 'Live CL',
+        pusherStatus: 'Pusher Status',
+        gclVersion: 'GCL Version',
+        latestLinks: 'Latest links',
+        databaseBtn: 'DATABASE',
+        detailsBtn: 'DETAILS',
+        dryRun: 'Run Dry-Run Cleanup',
+        close: 'Close',
+        outOf: 'out of'
+      }
+    };
+
+    const STATUS_CYCLE = ['success', 'pending', 'overrun', 'failure'];
+    const BADGE_CYCLE = ['L', 'P', 'E', 'D', 'R'];
+
+    function randomTile(isAlertCell, idx) {
+      const r = Math.random();
+      let status = 'success';
+      if (isAlertCell) {
+        if (r < 0.34) status = 'failure';
+        else if (r < 0.68) status = 'overrun';
+        else if (r < 0.88) status = 'success';
+        else status = 'pending';
+      } else {
+        if (r < 0.84) status = 'success';
+        else if (r < 0.91) status = 'overrun';
+        else if (r < 0.96) status = 'failure';
+        else status = 'pending';
+      }
+
+      const badge = status === 'failure' && Math.random() < 0.25 ? 'R' : 'L';
+      const duration = (Math.random() * 14 + 0.8).toFixed(1) + 's';
+      const exitCode = status === 'success' ? 0 : status === 'overrun' ? 124 : 1;
+      const hour = String(Math.floor(idx / 2) % 24).padStart(2, '0');
+      const min = String((idx * 15) % 60).padStart(2, '0');
+
+      return {
+        status,
+        badge,
+        timestamp: `2026-12-29 ${hour}:${min} UTC`,
+        duration,
+        exitCode
+      };
+    }
+
+    function initTiles() {
+      state.borgcronJobs.forEach(job => {
+        const count = job.alert ? 88 : 22;
+        job.tiles = Array.from({ length: count }, (_, i) => randomTile(job.alert, i));
+      });
+    }
+
+    function showToast(msg) {
+      const banner = document.getElementById('toastBanner');
+      document.getElementById('toastText').textContent = msg;
+      banner.classList.remove('hidden');
+    }
+
+    function updateTimestamp() {
+      const now = new Date();
+      document.getElementById('lastSyncText').textContent = 'Sync: ' + now.toTimeString().slice(0, 8);
+    }
+
+    function applyTranslations() {
+      const t = i18n[state.lang];
+      document.getElementById('tab-borgcron').textContent = t.borgcronTab;
+      document.getElementById('tab-spanner').textContent = t.spannerTab;
+      document.getElementById('tab-combined').textContent = t.combinedTab;
+      document.getElementById('searchInput').placeholder = t.searchPlaceholder;
+      document.getElementById('simRunBtn').textContent = t.simRun;
+      document.getElementById('injectFailBtn').textContent = t.injectFail;
+      document.getElementById('autoRefreshLabel').textContent = t.autoRefresh;
+      document.getElementById('borgcronTitle').textContent = t.borgcronTitle;
+      document.getElementById('spannerTitle').textContent = t.spannerTitle;
+      document.getElementById('legendLabel').textContent = t.legend;
+      document.getElementById('refreshEveryLabel').textContent = t.refreshEvery;
+      document.getElementById('dryRunBtn').textContent = t.dryRun;
+      document.getElementById('drawerCloseFooter').textContent = t.close;
+    }
+
+    function renderTabs() {
+      const borgSection = document.getElementById('borgcronSection');
+      const spanSection = document.getElementById('spannerSection');
+
+      document.querySelectorAll('.tab-btn').forEach(btn => {
+        const active = btn.dataset.tab === state.tab;
+        btn.classList.toggle('bg-[#3b4454]', active);
+        btn.classList.toggle('text-white', active);
+        btn.classList.toggle('text-slate-300', !active);
+      });
+
+      borgSection.classList.toggle('hidden', state.tab === 'spanner');
+      spanSection.classList.toggle('hidden', state.tab === 'borgcron');
+    }
+
+    function renderBorgcron() {
+      const t = i18n[state.lang];
+      const q = state.search.trim().toLowerCase();
+      const filtered = state.borgcronJobs.filter(j =>
+        j.name.toLowerCase().includes(q) || j.cell.toLowerCase().includes(q)
+      );
+
+      document.getElementById('borgcronCount').textContent = `${filtered.length} / ${state.borgcronJobs.length}`;
+      const container = document.getElementById('borgcronList');
+      container.innerHTML = '';
+
+      filtered.forEach(job => {
+        const wrapper = document.createElement('div');
+        wrapper.className = job.alert ? 'highlight-alert-card bg-[#323844] my-1.5 rounded-md' : 'bg-[#2e3440]';
+
+        // Row header
+        const row = document.createElement('div');
+        row.className = 'flex flex-col lg:flex-row lg:items-center justify-between gap-2 px-3 py-2.5 hover:bg-[#38404f] transition';
+
+        const left = document.createElement('div');
+        left.className = 'flex items-center gap-2 min-w-0 lg:w-[44%]';
+        const caret = document.createElement('button');
+        caret.className = 'text-slate-300 hover:text-white font-mono-code text-xs w-5 h-5 flex items-center justify-center rounded bg-[#232831]';
+        caret.textContent = job.expanded ? '▾' : '▸';
+        caret.addEventListener('click', () => {
+          job.expanded = !job.expanded;
+          renderBorgcron();
+        });
+
+        const title = document.createElement('span');
+        title.className = 'font-mono-code text-xs text-slate-100 truncate cursor-pointer';
+        title.textContent = job.name;
+        title.title = job.name;
+        title.addEventListener('click', () => {
+          job.expanded = !job.expanded;
+          renderBorgcron();
+        });
+
+        const cellBadge = document.createElement('span');
+        cellBadge.className = 'text-[11px] font-mono-code px-1.5 py-0.5 rounded bg-[#1f242d] text-slate-300 shrink-0';
+        cellBadge.textContent = job.cell;
+
+        left.append(caret, title);
+
+        const rightMeta = document.createElement('div');
+        rightMeta.className = 'flex items-center gap-2 flex-1';
+
+        const grid = document.createElement('div');
+        grid.className = 'flex flex-wrap gap-1 flex-1';
+
+        job.tiles.forEach((tile, idx) => {
+          const el = document.createElement('button');
+          el.type = 'button';
+          el.className = `status-tile tile-${tile.status}`;
+          el.textContent = tile.badge;
+
+          el.addEventListener('mouseenter', (e) => {
+            const tip = document.getElementById('tileTooltip');
+            tip.innerHTML = `
+              <div class="font-semibold text-white">${job.cell} #${idx + 1}</div>
+              <div>status: <span class="text-sky-300">${tile.status}</span> (${tile.badge})</div>
+              <div>time: ${tile.timestamp}</div>
+              <div>duration: ${tile.duration} · exit: ${tile.exitCode}</div>
+              <div class="text-slate-400 mt-1">Click to cycle state</div>
+            `;
+            tip.style.left = Math.min(window.innerWidth - 220, e.clientX + 12) + 'px';
+            tip.style.top = Math.min(window.innerHeight - 120, e.clientY + 12) + 'px';
+            tip.classList.remove('hidden');
+          });
+          el.addEventListener('mouseleave', () => {
+            document.getElementById('tileTooltip').classList.add('hidden');
+          });
+          el.addEventListener('click', () => {
+            const nextIdx = (STATUS_CYCLE.indexOf(tile.status) + 1) % STATUS_CYCLE.length;
+            tile.status = STATUS_CYCLE[nextIdx];
+            tile.badge = BADGE_CYCLE[(BADGE_CYCLE.indexOf(tile.badge) + 1) % BADGE_CYCLE.length];
+            tile.exitCode = tile.status === 'success' ? 0 : 1;
+            renderBorgcron();
+          });
+
+          grid.appendChild(el);
+        });
+
+        rightMeta.append(cellBadge, grid);
+        row.append(left, rightMeta);
+        wrapper.appendChild(row);
+
+        // Expanded Inspector Panel
+        if (job.expanded) {
+          const panel = document.createElement('div');
+          panel.className = 'px-4 py-3 bg-[#242933] border-t border-[#3d4554] grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-1.5 text-xs';
+          const entries = [
+            [t.lastCell, job.cell],
+            [t.lastSpec, job.meta.spec],
+            [t.lastTz, job.meta.tz],
+            [t.nextExec, job.meta.nextExec],
+            [t.state, job.meta.state],
+            [t.configState, job.meta.configState],
+            [t.overrunPolicy, job.meta.overrunPolicy],
+            [t.liveCl, job.meta.liveCl],
+            [t.pusherStatus, job.meta.pusherStatus],
+            [t.gclVersion, job.meta.gclVersion]
+          ];
+
+          entries.forEach(([label, val]) => {
+            const line = document.createElement('div');
+            line.className = 'flex items-center justify-between gap-3 py-0.5 border-b border-[#313846]';
+            line.innerHTML = `<span class="text-slate-400">${label}:</span><span class="font-mono-code text-slate-100 text-right">${val}</span>`;
+            panel.appendChild(line);
+          });
+
+          const linksLine = document.createElement('div');
+          linksLine.className = 'md:col-span-2 pt-1.5 flex items-center gap-3 text-sky-400';
+          linksLine.innerHTML = `<span class="text-slate-400">${t.latestLinks}:</span><a href="#borgcron" class="hover:underline">Borgcron master</a><span>·</span><a href="#borgcron" class="hover:underline">Code search</a>`;
+          panel.appendChild(linksLine);
+
+          wrapper.appendChild(panel);
+        }
+
+        container.appendChild(wrapper);
+      });
+    }
+
+    function renderSpanner() {
+      const t = i18n[state.lang];
+      const q = state.search.trim().toLowerCase();
+      const filtered = state.spannerDbs.filter(db => db.path.toLowerCase().includes(q));
+      const container = document.getElementById('spannerList');
+      container.innerHTML = '';
+
+      filtered.forEach(db => {
+        const ratio = db.total > 0 ? db.processed / db.total : 0;
+        const ratioColor = ratio > 0.7 ? 'text-rose-400 font-semibold' : ratio > 0.01 ? 'text-amber-300' : 'text-slate-300';
+        const dotColor = db.status === 'crit' ? 'bg-rose-400' : db.status === 'warn' ? 'bg-amber-400' : 'bg-lime-400';
+
+        const row = document.createElement('div');
+        row.className = 'px-4 py-3 hover:bg-[#363d4b] transition space-y-2';
+
+        row.innerHTML = `
+          <div class="font-mono-code text-xs text-slate-200 truncate">${db.path}</div>
+          <div class="flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div class="flex flex-wrap items-center gap-4 sm:gap-6">
+              <span class="inline-flex items-center gap-2 font-medium text-slate-100">
+                <span class="w-2.5 h-2.5 rounded-full ${dotColor}"></span> Task
+              </span>
+              <span class="font-mono-code text-slate-300">${db.namespace}</span>
+              <span class="font-mono-code text-[11px] px-2 py-0.5 rounded bg-[#232831] text-slate-300 border border-[#3d4657]">${db.policy}</span>
+              <span class="font-mono-code text-[11px] text-slate-400">${db.lastRun}</span>
+            </div>
+            <div class="flex items-center gap-3 ml-auto">
+              <span class="font-mono-code text-xs ${ratioColor}">
+                ${db.processed.toLocaleString()} ${t.outOf} ${db.total.toLocaleString()}
+              </span>
+              <button data-db-action="database" data-id="${db.id}" class="px-3 py-1 rounded bg-[#464f61] hover:bg-[#566176] text-white text-[11px] font-semibold tracking-wide transition">
+                ${t.databaseBtn}
+              </button>
+              <button data-db-action="details" data-id="${db.id}" class="px-2 py-1 rounded text-sky-400 hover:bg-sky-500/10 text-[11px] font-semibold tracking-wide transition">
+                ${t.detailsBtn}
+              </button>
+            </div>
+          </div>
+        `;
+
+        container.appendChild(row);
+      });
+
+      container.querySelectorAll('button[data-db-action]').forEach(btn => {
+        btn.addEventListener('click', () => openDrawer(btn.dataset.id, btn.dataset.dbAction));
+      });
+    }
+
+    function openDrawer(id, mode) {
+      const db = state.spannerDbs.find(d => d.id === id);
+      if (!db) return;
+      state.selectedSpannerId = id;
+
+      const pct = db.total > 0 ? Math.min(100, (db.processed / db.total) * 100).toFixed(2) : '100.00';
+      document.getElementById('drawerModeBadge').textContent = mode.toUpperCase();
+      document.getElementById('drawerTitle').textContent = db.path;
+
+      document.getElementById('drawerBody').innerHTML = `
+        <div class="bg-[#1b1f27] border border-[#363e4d] rounded-md p-3 space-y-2 font-mono-code">
+          <div class="flex justify-between"><span class="text-slate-400">Namespace:</span><span>${db.namespace}</span></div>
+          <div class="flex justify-between"><span class="text-slate-400">Policy:</span><span>${db.policy}</span></div>
+          <div class="flex justify-between"><span class="text-slate-400">Shards:</span><span>${db.shards}</span></div>
+          <div class="flex justify-between"><span class="text-slate-400">CPU Load:</span><span>${db.cpuPct}%</span></div>
+        </div>
+        <div class="space-y-1.5">
+          <div class="flex justify-between text-xs">
+            <span class="text-slate-300 font-medium">Cleanup Progress</span>
+            <span class="font-mono-code text-sky-300">${pct}%</span>
+          </div>
+          <div class="w-full h-2.5 bg-[#181c22] rounded-full overflow-hidden border border-[#38404f]">
+            <div class="h-full bg-sky-400 transition-all duration-300" style="width: ${pct}%"></div>
+          </div>
+        </div>
+        <div class="bg-[#1b1f27] border border-[#363e4d] rounded-md p-3 font-mono-code text-[11px] text-slate-300 space-y-1">
+          <div class="text-slate-400"># Simulated query / endpoint</div>
+          <div>SELECT COUNT(*) FROM ExecutorTasks WHERE ttl_expired = true;</div>
+        </div>
+      `;
+
+      document.getElementById('drawerBackdrop').classList.remove('hidden');
+    }
+
+    function simulateRun(injectFailure = false) {
+      state.borgcronJobs.forEach(job => {
+        const nextTile = randomTile(injectFailure ? true : job.alert, Math.floor(Math.random() * 96));
+        if (injectFailure && job.alert) {
+          nextTile.status = 'failure';
+          nextTile.badge = 'R';
+          nextTile.exitCode = 1;
+        }
+        job.tiles.shift();
+        job.tiles.push(nextTile);
+      });
+
+      state.spannerDbs.forEach(db => {
+        if (db.total > 0) {
+          const delta = Math.floor(db.total * (injectFailure ? 0.01 : 0.04));
+          db.processed = Math.min(db.total, db.processed + delta);
+        }
+        db.cpuPct = Math.min(99, Math.max(5, db.cpuPct + (injectFailure ? 12 : -4)));
+      });
+
+      updateTimestamp();
+      renderBorgcron();
+      renderSpanner();
+      showToast(
+        injectFailure
+          ? (state.lang === 'pt' ? 'Falha simulada injetada nos ciclos recentes.' : 'Simulated failure injected into recent runs.')
+          : (state.lang === 'pt' ? 'Nova execução simulada concluída.' : 'Simulated run completed.')
+      );
+    }
+
+    function setupAutoRefresh() {
+      if (state.timerId) {
+        clearInterval(state.timerId);
+        state.timerId = null;
+      }
+      if (state.autoRefresh) {
+        state.timerId = setInterval(() => simulateRun(false), state.refreshMs);
+      }
+    }
+
+    // Event Bindings
+    document.querySelectorAll('.tab-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.tab = btn.dataset.tab;
+        renderTabs();
+      });
+    });
+
+    document.getElementById('searchInput').addEventListener('input', (e) => {
+      state.search = e.target.value;
+      renderBorgcron();
+      renderSpanner();
+    });
+
+    document.getElementById('simRunBtn').addEventListener('click', () => simulateRun(false));
+    document.getElementById('injectFailBtn').addEventListener('click', () => simulateRun(true));
+
+    document.getElementById('autoRefreshToggle').addEventListener('change', (e) => {
+      state.autoRefresh = e.target.checked;
+      setupAutoRefresh();
+    });
+
+    document.getElementById('refreshIntervalSelect').addEventListener('change', (e) => {
+      state.refreshMs = Number(e.target.value);
+      setupAutoRefresh();
+    });
+
+    document.getElementById('langToggle').addEventListener('click', () => {
+      state.lang = state.lang === 'pt' ? 'en' : 'pt';
+      applyTranslations();
+      renderBorgcron();
+      renderSpanner();
+    });
+
+    document.getElementById('toastClose').addEventListener('click', () => {
+      document.getElementById('toastBanner').classList.add('hidden');
+    });
+
+    const closeDrawer = () => document.getElementById('drawerBackdrop').classList.add('hidden');
+    document.getElementById('drawerClose').addEventListener('click', closeDrawer);
+    document.getElementById('drawerCloseFooter').addEventListener('click', closeDrawer);
+    document.getElementById('drawerBackdrop').addEventListener('click', (e) => {
+      if (e.target.id === 'drawerBackdrop') closeDrawer();
+    });
+
+    document.getElementById('dryRunBtn').addEventListener('click', () => {
+      const db = state.spannerDbs.find(d => d.id === state.selectedSpannerId);
+      if (!db) return;
+      const freed = Math.floor((db.total - db.processed) * 0.15);
+      db.processed = Math.min(db.total, db.processed + freed);
+      renderSpanner();
+      openDrawer(db.id, 'details');
+      showToast(state.lang === 'pt' ? `Dry-run concluído em ${db.path}.` : `Dry-run completed on ${db.path}.`);
+    });
+
+    // Boot
+    initTiles();
+    applyTranslations();
+    renderTabs();
+    renderBorgcron();
+    renderSpanner();
+    updateTimestamp();
+  </script>
+</body>
+</html>

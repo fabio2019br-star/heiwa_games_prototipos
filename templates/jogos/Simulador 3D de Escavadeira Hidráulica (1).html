@@ -1,0 +1,858 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Simulador 3D - Escavadeira Hidráulica</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Three.js e OrbitControls -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+    <style>
+        * {
+            box-sizing: border-box;
+            user-select: none;
+            -webkit-user-select: none;
+            touch-action: none;
+        }
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #1e293b;
+            font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        }
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+        .hud-glass {
+            background: rgba(15, 23, 42, 0.78);
+            border: 1px solid rgba(250, 204, 21, 0.35);
+            box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+            backdrop-filter: blur(8px);
+        }
+        .ctrl-btn {
+            background: rgba(30, 41, 59, 0.88);
+            border: 1px solid rgba(148, 163, 184, 0.35);
+            color: #f8fafc;
+            border-radius: 10px;
+            font-size: 11px;
+            font-weight: 700;
+            padding: 8px 10px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            transition: background 0.12s, transform 0.08s, border-color 0.12s;
+        }
+        .ctrl-btn:active, .ctrl-btn.pressed {
+            background: #eab308;
+            color: #0f172a;
+            border-color: #fef08a;
+            transform: scale(0.95);
+        }
+    </style>
+</head>
+<body class="text-slate-100">
+    <!-- Container 3D -->
+    <div id="canvas-container" class="w-full h-full relative"></div>
+
+    <!-- HUD Superior Esquerdo: Informações da Máquina e Material Escavado -->
+    <div class="fixed top-3 left-3 z-20 flex flex-col gap-2 max-w-[260px]">
+        <div class="hud-glass rounded-xl p-3">
+            <div class="flex items-center justify-between gap-2">
+                <div>
+                    <div class="text-[10px] uppercase tracking-wider text-yellow-400 font-bold">Modelo Selecionado</div>
+                    <div id="model-name" class="text-sm sm:text-base font-extrabold text-white leading-tight">Komatsu PC240</div>
+                </div>
+                <span class="px-2 py-0.5 rounded bg-yellow-400/20 border border-yellow-400/40 text-yellow-300 text-[10px] font-bold whitespace-nowrap">
+                    $10.000 FOB
+                </span>
+            </div>
+
+            <div class="mt-2.5 pt-2 border-t border-slate-700/80 flex items-center justify-between">
+                <span class="text-[11px] text-slate-300 font-medium">Material Escavado</span>
+                <span id="excavated-tons" class="text-sm font-extrabold text-emerald-400 font-mono">0.0 t</span>
+            </div>
+
+            <div class="mt-2 flex items-center justify-between text-[10px] text-slate-400">
+                <span>Caçamba: <strong id="bucket-status" class="text-amber-300">Vazia</strong></span>
+                <span>Câmera: <strong id="camera-mode-label" class="text-sky-300">Livre</strong></span>
+            </div>
+        </div>
+    </div>
+
+    <!-- Botão de Recolher/Expandir Painel Lateral -->
+    <button id="toggle-panel-btn" class="fixed top-3 right-3 z-30 hud-glass rounded-xl px-3 py-2 text-xs font-bold text-yellow-300 hover:bg-slate-800/90 cursor-pointer flex items-center gap-1.5">
+        <span id="toggle-panel-icon">▼</span> Painel
+    </button>
+
+    <!-- Painel de Opções Recolhível (Canto Superior Direito) -->
+    <div id="side-panel" class="fixed top-14 right-3 z-20 hud-glass rounded-xl p-3 w-[225px] flex flex-col gap-2">
+        <button id="btn-switch-skin" class="w-full py-2 px-3 rounded-lg bg-yellow-500 hover:bg-yellow-400 text-slate-950 font-bold text-xs transition cursor-pointer">
+            Trocar para Volvo EC
+        </button>
+
+        <div class="grid grid-cols-2 gap-1.5">
+            <button id="btn-camera" class="py-2 px-2 rounded-lg bg-slate-700 hover:bg-slate-600 text-white font-semibold text-[11px] transition cursor-pointer">
+                📷 Câmera
+            </button>
+            <button id="btn-reset" class="py-2 px-2 rounded-lg bg-slate-700 hover:bg-slate-600 text-white font-semibold text-[11px] transition cursor-pointer">
+                ↺ Resetar
+            </button>
+        </div>
+
+        <button id="btn-dump" class="w-full py-1.5 px-2 rounded-lg bg-emerald-700/80 hover:bg-emerald-600 text-white font-semibold text-[11px] transition cursor-pointer">
+            Despejar Caçamba (Espaço)
+        </button>
+
+        <div class="mt-1 pt-2 border-t border-slate-700/80 text-[10px] text-slate-300 space-y-1 leading-snug">
+            <div class="font-bold text-yellow-300 uppercase tracking-wide mb-1">Atalhos (Teclado)</div>
+            <div class="flex justify-between"><span>Esteiras</span><span class="font-mono text-slate-100">W A S D</span></div>
+            <div class="flex justify-between"><span>Girar Cabine</span><span class="font-mono text-slate-100">Q / E</span></div>
+            <div class="flex justify-between"><span>Braço (Boom)</span><span class="font-mono text-slate-100">↑ / ↓</span></div>
+            <div class="flex justify-between"><span>Antebraço (Stick)</span><span class="font-mono text-slate-100">← / →</span></div>
+            <div class="flex justify-between"><span>Concha (Bucket)</span><span class="font-mono text-slate-100">Z / X</span></div>
+        </div>
+    </div>
+
+    <!-- Controles Virtuais na Tela (Mobile / Mouse) -->
+    <!-- Lado Esquerdo: Esteiras e Rotação da Cabine -->
+    <div class="fixed bottom-3 left-3 z-20 flex flex-col gap-1.5">
+        <div class="hud-glass rounded-xl p-2 flex flex-col gap-1.5">
+            <div class="text-[9px] uppercase tracking-wider text-center text-yellow-300 font-bold">Esteiras &amp; Cabine</div>
+            <div class="grid grid-cols-3 gap-1">
+                <button class="ctrl-btn" data-action="swingLeft" title="Girar Cabine Esquerda">↺ Cab</button>
+                <button class="ctrl-btn" data-action="driveForward" title="Avançar">▲</button>
+                <button class="ctrl-btn" data-action="swingRight" title="Girar Cabine Direita">Cab ↻</button>
+                <button class="ctrl-btn" data-action="turnLeft" title="Girar Chassi Esquerda">◄</button>
+                <button class="ctrl-btn" data-action="driveBackward" title="Recuar">▼</button>
+                <button class="ctrl-btn" data-action="turnRight" title="Girar Chassi Direita">►</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Lado Direito: Braço (Boom), Antebraço (Stick) e Concha (Bucket) -->
+    <div class="fixed bottom-3 right-3 z-20 flex flex-col gap-1.5">
+        <div class="hud-glass rounded-xl p-2 flex flex-col gap-1.5">
+            <div class="text-[9px] uppercase tracking-wider text-center text-yellow-300 font-bold">Hidráulica</div>
+            <div class="grid grid-cols-3 gap-1">
+                <button class="ctrl-btn" data-action="boomUp">Boom ▲</button>
+                <button class="ctrl-btn" data-action="stickOut">Stick ▲</button>
+                <button class="ctrl-btn" data-action="bucketClose">Fechar</button>
+                <button class="ctrl-btn" data-action="boomDown">Boom ▼</button>
+                <button class="ctrl-btn" data-action="stickIn">Stick ▼</button>
+                <button class="ctrl-btn" data-action="bucketOpen">Abrir</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // ============================================================
+        // CONFIGURAÇÕES E ESTADO GLOBAL DO SIMULADOR
+        // ============================================================
+        let scene, camera, renderer, controls;
+        let excavator; // Objeto controlável completo
+        let soilBlocks = []; // Blocos de terra escaváveis
+        let dirtMounds = [];
+
+        const state = {
+            skin: 'komatsu', // 'komatsu' | 'volvo'
+            cameraMode: 0,   // 0: Livre/Orbital, 1: Cabine, 2: Foco na Concha
+            excavatedTons: 0,
+            bucketLoad: [],  // Blocos atualmente dentro da concha
+            maxBucketLoad: 4,
+            // Cinemática da escavadeira
+            posX: 0,
+            posZ: 4,
+            chassisYaw: 0,
+            turretYaw: 0,
+            boomAngle: 0.45,   // radianos
+            stickAngle: -0.95, // radianos
+            bucketAngle: -0.5  // radianos
+        };
+
+        const actions = {
+            driveForward: false,
+            driveBackward: false,
+            turnLeft: false,
+            turnRight: false,
+            swingLeft: false,
+            swingRight: false,
+            boomUp: false,
+            boomDown: false,
+            stickOut: false,
+            stickIn: false,
+            bucketOpen: false,
+            bucketClose: false
+        };
+
+        const keys = {};
+
+        // Definições de cores das skins inspiradas no vídeo
+        const SKINS = {
+            komatsu: {
+                name: 'Komatsu PC240',
+                btnLabel: 'Trocar para Volvo EC',
+                primary: 0xf0b400,    // Amarelo Komatsu
+                secondary: 0x1e242b,  // Cinza chumbo escuro
+                accent: 0x1d4ed8,     // Faixa azul Komatsu
+                boom: 0xf0b400,
+                stick: 0xf0b400
+            },
+            volvo: {
+                name: 'Volvo EC350',
+                btnLabel: 'Trocar para Komatsu PC240',
+                primary: 0x1a1e24,    // Preto Volvo
+                secondary: 0xf0b400,  // Amarelo Volvo
+                accent: 0xef4444,     // Detalhe vermelho
+                boom: 0x1a1e24,
+                stick: 0x1a1e24
+            }
+        };
+
+        // ============================================================
+        // TEXTURA PROCEDURAL DE CHÃO (CONCRETO + TERRA DO PÁTIO)
+        // ============================================================
+        function createYardTexture() {
+            const canvas = document.createElement('canvas');
+            canvas.width = 512;
+            canvas.height = 512;
+            const ctx = canvas.getContext('2d');
+
+            ctx.fillStyle = '#9ca3af';
+            ctx.fillRect(0, 0, 512, 512);
+
+            // Granulação de concreto/poeira
+            for (let i = 0; i < 6500; i++) {
+                const x = Math.random() * 512;
+                const y = Math.random() * 512;
+                const c = Math.random() > 0.5 ? 'rgba(120, 113, 108, 0.22)' : 'rgba(229, 231, 235, 0.18)';
+                ctx.fillStyle = c;
+                ctx.fillRect(x, y, 2, 2);
+            }
+
+            // Juntas de dilatação do concreto
+            ctx.strokeStyle = 'rgba(71, 85, 105, 0.35)';
+            ctx.lineWidth = 2;
+            for (let p = 0; p < 512; p += 128) {
+                ctx.beginPath();
+                ctx.moveTo(p, 0); ctx.lineTo(p, 512);
+                ctx.moveTo(0, p); ctx.lineTo(512, p);
+                ctx.stroke();
+            }
+
+            const tex = new THREE.CanvasTexture(canvas);
+            tex.wrapS = THREE.RepeatWrapping;
+            tex.wrapT = THREE.RepeatWrapping;
+            tex.repeat.set(14, 14);
+            return tex;
+        }
+
+        // ============================================================
+        // CRIAÇÃO DE UMA ESCAVADEIRA PROCEDURAL DETALHADA
+        // ============================================================
+        function buildExcavator(skinKey, isPlayer = false) {
+            const s = SKINS[skinKey];
+            const root = new THREE.Group();
+
+            const matPrimary = new THREE.MeshStandardMaterial({ color: s.primary, roughness: 0.38, metalness: 0.35 });
+            const matSecondary = new THREE.MeshStandardMaterial({ color: s.secondary, roughness: 0.5, metalness: 0.45 });
+            const matAccent = new THREE.MeshStandardMaterial({ color: s.accent, roughness: 0.4, metalness: 0.2 });
+            const matBoom = new THREE.MeshStandardMaterial({ color: s.boom, roughness: 0.4, metalness: 0.35 });
+            const matStick = new THREE.MeshStandardMaterial({ color: s.stick, roughness: 0.4, metalness: 0.35 });
+            const matDark = new THREE.MeshStandardMaterial({ color: 0x171a1f, roughness: 0.78, metalness: 0.35 });
+            const matChrome = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.18, metalness: 0.92 });
+            const matGlass = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.1, metalness: 0.9, transparent: true, opacity: 0.85 });
+
+            // --- CHASSI E ESTEIRAS (UNDERCARRIAGE) ---
+            const undercarriage = new THREE.Group();
+            const trackLength = 5.4;
+            const trackWidth = 0.85;
+            const trackHeight = 0.95;
+
+            for (const side of [-1, 1]) {
+                const trackGroup = new THREE.Group();
+                trackGroup.position.set(side * 1.45, trackHeight / 2, 0);
+
+                // Corpo central da esteira
+                const belt = new THREE.Mesh(
+                    new THREE.BoxGeometry(trackWidth, trackHeight, trackLength - 0.9),
+                    matDark
+                );
+                belt.castShadow = true;
+                belt.receiveShadow = true;
+                trackGroup.add(belt);
+
+                // Rodas dentadas / guias nas pontas
+                for (const end of [-1, 1]) {
+                    const roller = new THREE.Mesh(
+                        new THREE.CylinderGeometry(trackHeight / 2, trackHeight / 2, trackWidth * 0.98, 16),
+                        matDark
+                    );
+                    roller.rotation.z = Math.PI / 2;
+                    roller.position.z = end * ((trackLength - 0.9) / 2);
+                    roller.castShadow = true;
+                    trackGroup.add(roller);
+                }
+
+                // Sapatas (garras da esteira)
+                for (let z = -2.2; z <= 2.2; z += 0.44) {
+                    const padTop = new THREE.Mesh(new THREE.BoxGeometry(trackWidth + 0.06, 0.08, 0.18), matSecondary);
+                    padTop.position.set(0, trackHeight / 2 + 0.02, z);
+                    trackGroup.add(padTop);
+                }
+
+                undercarriage.add(trackGroup);
+            }
+
+            // Viga central (H-frame)
+            const centerFrame = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.45, 2.2), matDark);
+            centerFrame.position.set(0, 0.72, 0);
+            centerFrame.castShadow = true;
+            undercarriage.add(centerFrame);
+
+            // Anel de giro
+            const slewRing = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.15, 0.3, 24), matDark);
+            slewRing.position.set(0, 1.08, 0);
+            undercarriage.add(slewRing);
+
+            root.add(undercarriage);
+
+            // --- TORRE GIRATÓRIA (TURRET / CABINE / MOTOR) ---
+            const turret = new THREE.Group();
+            turret.position.set(0, 1.22, 0);
+            root.add(turret);
+
+            // Base da plataforma giratória
+            const deck = new THREE.Mesh(new THREE.BoxGeometry(3.0, 0.55, 4.1), matPrimary);
+            deck.position.set(0, 0.28, 0.25);
+            deck.castShadow = true;
+            deck.receiveShadow = true;
+            turret.add(deck);
+
+            // Contrapeso traseiro e compartimento do motor
+            const counterweight = new THREE.Mesh(new THREE.BoxGeometry(2.96, 1.35, 1.35), matPrimary);
+            counterweight.position.set(0, 1.05, 1.65);
+            counterweight.castShadow = true;
+            turret.add(counterweight);
+
+            const engineHood = new THREE.Mesh(new THREE.BoxGeometry(2.7, 1.15, 2.0), matSecondary);
+            engineHood.position.set(0, 1.05, 0.55);
+            engineHood.castShadow = true;
+            turret.add(engineHood);
+
+            // Faixa lateral decorativa
+            const stripe = new THREE.Mesh(new THREE.BoxGeometry(3.04, 0.26, 3.6), matAccent);
+            stripe.position.set(0, 0.72, 0.42);
+            turret.add(stripe);
+
+            // Escapamento do motor
+            const exhaust = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.9, 10), matDark);
+            exhaust.position.set(0.65, 2.0, 1.0);
+            turret.add(exhaust);
+
+            // Cabine do operador (lado esquerdo)
+            const cabGroup = new THREE.Group();
+            cabGroup.position.set(-0.92, 0.56, -0.78);
+
+            const cabBody = new THREE.Mesh(new THREE.BoxGeometry(1.18, 1.95, 1.95), matDark);
+            cabBody.position.set(0, 0.98, 0);
+            cabBody.castShadow = true;
+            cabGroup.add(cabBody);
+
+            // Vidros escuros
+            const frontGlass = new THREE.Mesh(new THREE.BoxGeometry(1.05, 1.45, 0.08), matGlass);
+            frontGlass.position.set(0, 1.05, -0.97);
+            cabGroup.add(frontGlass);
+
+            const sideGlass = new THREE.Mesh(new THREE.BoxGeometry(1.2, 1.2, 1.55), matGlass);
+            sideGlass.position.set(0, 1.15, -0.05);
+            cabGroup.add(sideGlass);
+
+            // Teto da cabine
+            const cabRoof = new THREE.Mesh(new THREE.BoxGeometry(1.24, 0.16, 2.02), matPrimary);
+            cabRoof.position.set(0, 1.98, 0);
+            cabGroup.add(cabRoof);
+
+            // Ponto de referência para câmera da cabine
+            const cabCamAnchor = new THREE.Object3D();
+            cabCamAnchor.position.set(0, 1.35, -0.15);
+            cabGroup.add(cabCamAnchor);
+
+            turret.add(cabGroup);
+
+            // --- BRAÇO PRINCIPAL (BOOM) ---
+            const boomPivot = new THREE.Group();
+            boomPivot.position.set(0.42, 0.95, -1.15);
+            turret.add(boomPivot);
+
+            const boomLength = 5.4;
+            const boomMesh = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.85, boomLength), matBoom);
+            boomMesh.position.set(0, 0.2, -boomLength / 2);
+            boomMesh.castShadow = true;
+            boomPivot.add(boomMesh);
+
+            // Cilindros hidráulicos duplos do Boom (decorativos)
+            for (const side of [-0.45, 0.45]) {
+                const cylBody = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 2.3, 10), matDark);
+                cylBody.rotation.x = Math.PI / 2 - 0.18;
+                cylBody.position.set(side, -0.45, -1.2);
+                boomPivot.add(cylBody);
+
+                const cylRod = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 1.9, 10), matChrome);
+                cylRod.rotation.x = Math.PI / 2 - 0.18;
+                cylRod.position.set(side, -0.25, -2.3);
+                boomPivot.add(cylRod);
+            }
+
+            // --- ANTEBRAÇO (STICK / DIPPER) ---
+            const stickPivot = new THREE.Group();
+            stickPivot.position.set(0, 0.22, -boomLength);
+            boomPivot.add(stickPivot);
+
+            const stickLength = 3.7;
+            const stickMesh = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.6, stickLength), matStick);
+            stickMesh.position.set(0, 0, -stickLength / 2);
+            stickMesh.castShadow = true;
+            stickPivot.add(stickMesh);
+
+            // Cilindro hidráulico superior do Stick
+            const stickCyl = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 2.0, 10), matDark);
+            stickCyl.rotation.x = Math.PI / 2;
+            stickCyl.position.set(0, 0.65, 0.85);
+            stickPivot.add(stickCyl);
+
+            const stickRod = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 1.8, 10), matChrome);
+            stickRod.rotation.x = Math.PI / 2;
+            stickRod.position.set(0, 0.65, -0.2);
+            stickPivot.add(stickRod);
+
+            // --- CONCHA (BUCKET) ---
+            const bucketPivot = new THREE.Group();
+            bucketPivot.position.set(0, -0.05, -stickLength);
+            stickPivot.add(bucketPivot);
+
+            const bucketBack = new THREE.Mesh(new THREE.BoxGeometry(1.45, 0.95, 0.16), matDark);
+            bucketBack.position.set(0, -0.35, -0.2);
+            bucketBack.castShadow = true;
+            bucketPivot.add(bucketBack);
+
+            const bucketBottom = new THREE.Mesh(new THREE.BoxGeometry(1.45, 0.16, 1.2), matDark);
+            bucketBottom.position.set(0, -0.8, -0.75);
+            bucketBottom.castShadow = true;
+            bucketPivot.add(bucketBottom);
+
+            for (const side of [-0.66, 0.66]) {
+                const sidePlate = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.85, 1.15), matDark);
+                sidePlate.position.set(side, -0.42, -0.72);
+                bucketPivot.add(sidePlate);
+            }
+
+            // Dentes da concha
+            for (let i = -2; i <= 2; i++) {
+                const tooth = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.35, 6), matChrome);
+                tooth.rotation.x = -Math.PI / 2;
+                tooth.position.set(i * 0.28, -0.78, -1.48);
+                bucketPivot.add(tooth);
+            }
+
+            // Ponto de referência no interior da concha (para captura de terra)
+            const bucketAnchor = new THREE.Object3D();
+            bucketAnchor.position.set(0, -0.48, -0.75);
+            bucketPivot.add(bucketAnchor);
+
+            return {
+                root,
+                turret,
+                boomPivot,
+                stickPivot,
+                bucketPivot,
+                cabCamAnchor,
+                bucketAnchor,
+                mats: { matPrimary, matSecondary, matAccent, matBoom, matStick }
+            };
+        }
+
+        function applySkin(ex, skinKey) {
+            const s = SKINS[skinKey];
+            ex.mats.matPrimary.color.setHex(s.primary);
+            ex.mats.matSecondary.color.setHex(s.secondary);
+            ex.mats.matAccent.color.setHex(s.accent);
+            ex.mats.matBoom.color.setHex(s.boom);
+            ex.mats.matStick.color.setHex(s.stick);
+        }
+
+        // ============================================================
+        // AMBIENTE: PÁTIO DE MÁQUINAS, MONTES DE TERRA E ESCAVADEIRAS AO FUNDO
+        // ============================================================
+        function buildYardEnvironment() {
+            // Chão de concreto do pátio
+            const ground = new THREE.Mesh(
+                new THREE.PlaneGeometry(140, 140),
+                new THREE.MeshStandardMaterial({ map: createYardTexture(), roughness: 0.9, metalness: 0.05 })
+            );
+            ground.rotation.x = -Math.PI / 2;
+            ground.receiveShadow = true;
+            scene.add(ground);
+
+            // Área de terra batida / escavação na frente da máquina
+            const dirtPad = new THREE.Mesh(
+                new THREE.CircleGeometry(14, 32),
+                new THREE.MeshStandardMaterial({ color: 0x6b4f35, roughness: 1.0 })
+            );
+            dirtPad.rotation.x = -Math.PI / 2;
+            dirtPad.position.set(0, 0.02, -8.5);
+            dirtPad.receiveShadow = true;
+            scene.add(dirtPad);
+
+            // Montes de terra decorativos
+            const moundMat = new THREE.MeshStandardMaterial({ color: 0x7c5839, roughness: 0.95 });
+            const moundCoords = [
+                { x: -3.2, z: -7.5, r: 3.4, h: 1.6 },
+                { x: 2.5, z: -8.5, r: 4.0, h: 1.9 },
+                { x: 0.0, z: -12.0, r: 4.5, h: 2.2 }
+            ];
+            moundCoords.forEach(m => {
+                const mesh = new THREE.Mesh(new THREE.ConeGeometry(m.r, m.h, 16), moundMat);
+                mesh.position.set(m.x, m.h / 2, m.z);
+                mesh.receiveShadow = true;
+                mesh.castShadow = true;
+                scene.add(mesh);
+                dirtMounds.push(mesh);
+            });
+
+            // Prédio/Galpão industrial simples ao fundo
+            const buildingMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.7 });
+            const bldg = new THREE.Mesh(new THREE.BoxGeometry(65, 16, 12), buildingMat);
+            bldg.position.set(0, 8, -34);
+            scene.add(bldg);
+
+            // Escavadeiras estacionadas ao fundo (como no vídeo)
+            const parkedConfigs = [
+                { skin: 'komatsu', x: -12, z: -18, yaw: 0.4 },
+                { skin: 'volvo', x: 11, z: -17, yaw: -0.5 },
+                { skin: 'komatsu', x: 22, z: -20, yaw: -0.7 }
+            ];
+            parkedConfigs.forEach(cfg => {
+                const p = buildExcavator(cfg.skin, false);
+                p.root.position.set(cfg.x, 0, cfg.z);
+                p.root.rotation.y = cfg.yaw;
+                p.boomPivot.rotation.x = 0.65;
+                p.stickPivot.rotation.x = -1.1;
+                p.bucketPivot.rotation.x = -0.4;
+                scene.add(p.root);
+            });
+
+            spawnSoilBlocks();
+        }
+
+        function spawnSoilBlocks() {
+            // Remove blocos antigos
+            soilBlocks.forEach(b => {
+                if (b.mesh.parent) b.mesh.parent.remove(b.mesh);
+            });
+            soilBlocks = [];
+            state.bucketLoad = [];
+
+            const colors = [0x8b5e34, 0x6f4e37, 0x9a6b3e, 0x5c4033];
+            for (let i = 0; i < 24; i++) {
+                const size = 0.45 + Math.random() * 0.25;
+                const mesh = new THREE.Mesh(
+                    new THREE.DodecahedronGeometry(size, 0),
+                    new THREE.MeshStandardMaterial({
+                        color: colors[i % colors.length],
+                        roughness: 0.92
+                    })
+                );
+                const angle = Math.random() * Math.PI * 2;
+                const dist = Math.random() * 5.2;
+                mesh.position.set(Math.cos(angle) * dist, 0.35 + (i % 3) * 0.25, -7.2 + Math.sin(angle) * (dist * 0.5));
+                mesh.castShadow = true;
+                mesh.receiveShadow = true;
+                scene.add(mesh);
+
+                soilBlocks.push({
+                    mesh,
+                    grabbed: false,
+                    tons: Number((0.4 + Math.random() * 0.4).toFixed(1))
+                });
+            }
+        }
+
+        // ============================================================
+        // INICIALIZAÇÃO THREE.JS
+        // ============================================================
+        function init() {
+            const container = document.getElementById('canvas-container');
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0xcbd5e1);
+            scene.fog = new THREE.FogExp2(0xcbd5e1, 0.011);
+
+            camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 200);
+            camera.position.set(11, 7.5, 13);
+
+            renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            renderer.shadowMap.enabled = true;
+            renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+            container.appendChild(renderer.domElement);
+
+            controls = new THREE.OrbitControls(camera, renderer.domElement);
+            controls.enableDamping = true;
+            controls.dampingFactor = 0.06;
+            controls.maxPolarAngle = Math.PI / 2 - 0.03;
+            controls.minDistance = 4;
+            controls.maxDistance = 40;
+            controls.target.set(0, 2, 0);
+
+            // Iluminação de fim de tarde dourada (como no vídeo)
+            const hemi = new THREE.HemisphereLight(0xfef3c7, 0x475569, 0.85);
+            scene.add(hemi);
+
+            const sun = new THREE.DirectionalLight(0xfff1cc, 1.2);
+            sun.position.set(18, 28, 16);
+            sun.castShadow = true;
+            sun.shadow.mapSize.width = 1024;
+            sun.shadow.mapSize.height = 1024;
+            const d = 28;
+            sun.shadow.camera.left = -d;
+            sun.shadow.camera.right = d;
+            sun.shadow.camera.top = d;
+            sun.shadow.camera.bottom = -d;
+            scene.add(sun);
+
+            buildYardEnvironment();
+
+            excavator = buildExcavator(state.skin, true);
+            excavator.root.position.set(state.posX, 0, state.posZ);
+            scene.add(excavator.root);
+
+            setupEvents();
+            updateHUD();
+            window.addEventListener('resize', onWindowResize);
+        }
+
+        // ============================================================
+        // EVENTOS E CONTROLES
+        // ============================================================
+        function setupEvents() {
+            window.addEventListener('keydown', e => {
+                keys[e.code] = true;
+                if (e.code === 'Space') {
+                    e.preventDefault();
+                    dumpBucket();
+                }
+            });
+            window.addEventListener('keyup', e => {
+                keys[e.code] = false;
+            });
+
+            // Botões virtuais na tela (mouse e touch)
+            document.querySelectorAll('.ctrl-btn').forEach(btn => {
+                const action = btn.dataset.action;
+                const start = (e) => {
+                    e.preventDefault();
+                    actions[action] = true;
+                    btn.classList.add('pressed');
+                };
+                const end = () => {
+                    actions[action] = false;
+                    btn.classList.remove('pressed');
+                };
+                btn.addEventListener('mousedown', start);
+                btn.addEventListener('touchstart', start, { passive: false });
+                window.addEventListener('mouseup', end);
+                btn.addEventListener('touchend', end);
+                btn.addEventListener('touchcancel', end);
+            });
+
+            // Troca de skin (Komatsu <-> Volvo)
+            document.getElementById('btn-switch-skin').addEventListener('click', () => {
+                state.skin = state.skin === 'komatsu' ? 'volvo' : 'komatsu';
+                applySkin(excavator, state.skin);
+                document.getElementById('model-name').textContent = SKINS[state.skin].name;
+                document.getElementById('btn-switch-skin').textContent = SKINS[state.skin].btnLabel;
+            });
+
+            // Alternar Câmera
+            document.getElementById('btn-camera').addEventListener('click', () => {
+                state.cameraMode = (state.cameraMode + 1) % 3;
+                const labels = ['Livre', 'Cabine', 'Concha'];
+                document.getElementById('camera-mode-label').textContent = labels[state.cameraMode];
+                controls.enabled = (state.cameraMode === 0);
+            });
+
+            // Resetar
+            document.getElementById('btn-reset').addEventListener('click', () => {
+                state.posX = 0;
+                state.posZ = 4;
+                state.chassisYaw = 0;
+                state.turretYaw = 0;
+                state.boomAngle = 0.45;
+                state.stickAngle = -0.95;
+                state.bucketAngle = -0.5;
+                state.excavatedTons = 0;
+                spawnSoilBlocks();
+                updateHUD();
+            });
+
+            // Despejar caçamba
+            document.getElementById('btn-dump').addEventListener('click', dumpBucket);
+
+            // Recolher / Expandir painel
+            const panel = document.getElementById('side-panel');
+            const toggleIcon = document.getElementById('toggle-panel-icon');
+            document.getElementById('toggle-panel-btn').addEventListener('click', () => {
+                const isHidden = panel.classList.toggle('hidden');
+                toggleIcon.textContent = isHidden ? '▶' : '▼';
+            });
+        }
+
+        function dumpBucket() {
+            if (state.bucketLoad.length === 0) return;
+            const worldPos = new THREE.Vector3();
+            excavator.bucketAnchor.getWorldPosition(worldPos);
+
+            state.bucketLoad.forEach(b => {
+                scene.attach(b.mesh);
+                b.mesh.position.set(
+                    worldPos.x + (Math.random() - 0.5) * 0.6,
+                    Math.max(0.35, worldPos.y - 0.6),
+                    worldPos.z + (Math.random() - 0.5) * 0.6
+                );
+                b.grabbed = false;
+            });
+            state.bucketLoad = [];
+            updateHUD();
+        }
+
+        function updateHUD() {
+            document.getElementById('excavated-tons').textContent = state.excavatedTons.toFixed(1) + ' t';
+            const bStatus = document.getElementById('bucket-status');
+            if (state.bucketLoad.length === 0) {
+                bStatus.textContent = 'Vazia';
+                bStatus.className = 'text-amber-300';
+            } else {
+                bStatus.textContent = `${state.bucketLoad.length} bloco(s)`;
+                bStatus.className = 'text-emerald-400';
+            }
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        // ============================================================
+        // LOOP DE FÍSICA, ESCAVAÇÃO E RENDERIZAÇÃO
+        // ============================================================
+        const clock = new THREE.Clock();
+
+        function animate() {
+            requestAnimationFrame(animate);
+            const dt = Math.min(clock.getDelta(), 0.05);
+
+            // Movimento das esteiras
+            const moveFwd = (actions.driveForward || keys['KeyW']) ? 1 : 0;
+            const moveBack = (actions.driveBackward || keys['KeyS']) ? 1 : 0;
+            const turnL = (actions.turnLeft || keys['KeyA']) ? 1 : 0;
+            const turnR = (actions.turnRight || keys['KeyD']) ? 1 : 0;
+
+            if (turnL || turnR) {
+                state.chassisYaw += (turnL - turnR) * 1.1 * dt;
+            }
+            if (moveFwd || moveBack) {
+                const spd = 4.2 * (moveFwd - moveBack);
+                state.posX -= Math.sin(state.chassisYaw) * spd * dt;
+                state.posZ -= Math.cos(state.chassisYaw) * spd * dt;
+                // Limites do pátio
+                state.posX = Math.max(-24, Math.min(24, state.posX));
+                state.posZ = Math.max(-20, Math.min(22, state.posZ));
+            }
+
+            // Rotação da cabine (turret)
+            const swingL = (actions.swingLeft || keys['KeyQ']) ? 1 : 0;
+            const swingR = (actions.swingRight || keys['KeyE']) ? 1 : 0;
+            if (swingL || swingR) {
+                state.turretYaw += (swingL - swingR) * 1.2 * dt;
+            }
+
+            // Articulação hidráulica
+            const boomUp = (actions.boomUp || keys['ArrowUp']) ? 1 : 0;
+            const boomDown = (actions.boomDown || keys['ArrowDown']) ? 1 : 0;
+            state.boomAngle = Math.max(-0.45, Math.min(1.05, state.boomAngle + (boomUp - boomDown) * 0.9 * dt));
+
+            const stickOut = (actions.stickOut || keys['ArrowRight']) ? 1 : 0;
+            const stickIn = (actions.stickIn || keys['ArrowLeft']) ? 1 : 0;
+            state.stickAngle = Math.max(-1.85, Math.min(-0.15, state.stickAngle + (stickOut - stickIn) * 1.1 * dt));
+
+            const bClose = (actions.bucketClose || keys['KeyZ']) ? 1 : 0;
+            const bOpen = (actions.bucketOpen || keys['KeyX']) ? 1 : 0;
+            state.bucketAngle = Math.max(-1.5, Math.min(0.6, state.bucketAngle + (bOpen - bClose) * 1.6 * dt));
+
+            // Aplicar transformações na escavadeira
+            excavator.root.position.set(state.posX, 0, state.posZ);
+            excavator.root.rotation.y = state.chassisYaw;
+            excavator.turret.rotation.y = state.turretYaw;
+            excavator.boomPivot.rotation.x = state.boomAngle;
+            excavator.stickPivot.rotation.x = state.stickAngle;
+            excavator.bucketPivot.rotation.x = state.bucketAngle;
+
+            // Lógica simples de escavação (capturar blocos quando a concha abaixa perto deles e fecha)
+            const bucketWorldPos = new THREE.Vector3();
+            excavator.bucketAnchor.getWorldPosition(bucketWorldPos);
+
+            if (bClose && state.bucketLoad.length < state.maxBucketLoad && bucketWorldPos.y < 1.8) {
+                for (const b of soilBlocks) {
+                    if (b.grabbed) continue;
+                    const dist = bucketWorldPos.distanceTo(b.mesh.position);
+                    if (dist < 1.85) {
+                        b.grabbed = true;
+                        excavator.bucketAnchor.attach(b.mesh);
+                        b.mesh.position.set(
+                            (Math.random() - 0.5) * 0.5,
+                            0.1,
+                            (Math.random() - 0.5) * 0.3
+                        );
+                        state.bucketLoad.push(b);
+                        state.excavatedTons += b.tons;
+                        updateHUD();
+                        if (state.bucketLoad.length >= state.maxBucketLoad) break;
+                    }
+                }
+            }
+
+            // Atualizar modos de câmera
+            if (state.cameraMode === 1) {
+                // Visão da Cabine
+                const cabPos = new THREE.Vector3();
+                excavator.cabCamAnchor.getWorldPosition(cabPos);
+                camera.position.lerp(cabPos, Math.min(1, dt * 8));
+                camera.lookAt(bucketWorldPos);
+            } else if (state.cameraMode === 2) {
+                // Foco na Concha
+                const focusPos = new THREE.Vector3(bucketWorldPos.x + 5, bucketWorldPos.y + 3.2, bucketWorldPos.z + 5.5);
+                camera.position.lerp(focusPos, Math.min(1, dt * 5));
+                camera.lookAt(bucketWorldPos);
+            } else {
+                controls.update();
+            }
+
+            renderer.render(scene, camera);
+        }
+
+        window.onload = function () {
+            init();
+            animate();
+        };
+    </script>
+</body>
+</html>

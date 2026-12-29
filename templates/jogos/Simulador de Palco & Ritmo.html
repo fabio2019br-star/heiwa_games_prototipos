@@ -1,0 +1,869 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Simulador de Palco &amp; Ritmo</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;900&display=swap');
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #07050c;
+      color: #f8fafc;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      touch-action: manipulation;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+
+    #stage-canvas {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+    }
+
+    .glass-panel {
+      background: rgba(12, 9, 22, 0.72);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+    }
+
+    @keyframes popFeedback {
+      0% { transform: translate(-50%, -20%) scale(0.75); opacity: 0; }
+      20% { transform: translate(-50%, -50%) scale(1.12); opacity: 1; }
+      100% { transform: translate(-50%, -110%) scale(0.95); opacity: 0; }
+    }
+
+    .feedback-pop {
+      animation: popFeedback 0.65s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+
+    .caption-shadow {
+      text-shadow: 0 2px 14px rgba(0, 0, 0, 0.92), 0 0 28px rgba(236, 72, 153, 0.45);
+    }
+  </style>
+</head>
+<body>
+  <div class="relative w-full h-full overflow-hidden">
+    <!-- Canvas principal do palco em perspetiva de plateia -->
+    <canvas id="stage-canvas"></canvas>
+
+    <!-- Faixa superior discreta: estado, pontuação e botão de painel -->
+    <div class="pointer-events-none fixed top-0 left-0 right-0 z-20 flex items-start justify-between p-2.5 sm:p-4 gap-2">
+      <div class="pointer-events-auto flex items-center gap-2 flex-wrap">
+        <button
+          id="btn-audio"
+          type="button"
+          class="glass-panel rounded-full px-3 py-1.5 text-xs sm:text-sm font-semibold flex items-center gap-1.5 active:scale-95 transition"
+          aria-label="Ativar ou desativar som"
+        >
+          <span id="audio-icon">🔇</span>
+          <span id="audio-label">Som OFF</span>
+        </button>
+
+        <div id="hud-rhythm" class="glass-panel rounded-full px-3 py-1.5 text-xs sm:text-sm font-semibold hidden items-center gap-2.5">
+          <span>PTS <strong id="score-val" class="text-pink-300">0</strong></span>
+          <span class="opacity-40">|</span>
+          <span>x<strong id="combo-val" class="text-cyan-300">0</strong></span>
+        </div>
+      </div>
+
+      <div class="pointer-events-auto flex items-center gap-2">
+        <button
+          id="btn-strobe"
+          type="button"
+          class="glass-panel rounded-full px-3 py-1.5 text-xs sm:text-sm font-semibold active:scale-95 transition"
+          title="Disparar estroboscópio"
+        >
+          ⚡ Flash
+        </button>
+        <button
+          id="btn-toggle-panel"
+          type="button"
+          class="glass-panel rounded-full px-3.5 py-1.5 text-xs sm:text-sm font-semibold active:scale-95 transition"
+          aria-expanded="false"
+        >
+          🎛️ Controlos
+        </button>
+      </div>
+    </div>
+
+    <!-- Painel colapsável de presets, BPM e modo de ritmo -->
+    <aside
+      id="control-panel"
+      class="glass-panel fixed top-14 right-2.5 sm:right-4 z-30 w-[min(92vw,310px)] rounded-2xl p-3.5 hidden flex-col gap-3 shadow-2xl"
+    >
+      <div class="flex items-center justify-between">
+        <span class="text-xs font-bold uppercase tracking-wider text-pink-300">Configuração do Palco</span>
+        <button id="btn-close-panel" type="button" class="text-xs text-slate-300 hover:text-white px-2 py-0.5 rounded-lg bg-white/10">Fechar</button>
+      </div>
+
+      <div>
+        <label class="block text-xs text-slate-300 mb-1.5">Preset de Iluminação</label>
+        <div class="grid grid-cols-2 gap-1.5" id="preset-buttons">
+          <button data-preset="neon" class="preset-btn rounded-xl px-2.5 py-1.5 text-xs font-semibold bg-pink-500/30 border border-pink-400/60">Neon Live</button>
+          <button data-preset="cyber" class="preset-btn rounded-xl px-2.5 py-1.5 text-xs font-semibold bg-white/10 border border-white/10">Cyber Cyan</button>
+          <button data-preset="curse" class="preset-btn rounded-xl px-2.5 py-1.5 text-xs font-semibold bg-white/10 border border-white/10">Maldição</button>
+          <button data-preset="strobe" class="preset-btn rounded-xl px-2.5 py-1.5 text-xs font-semibold bg-white/10 border border-white/10">Rave Strobe</button>
+        </div>
+      </div>
+
+      <div>
+        <div class="flex justify-between text-xs text-slate-300 mb-1">
+          <span>Velocidade (BPM)</span>
+          <strong id="bpm-val" class="text-white">138</strong>
+        </div>
+        <input id="bpm-slider" type="range" min="95" max="185" value="138" class="w-full accent-pink-500" />
+      </div>
+
+      <div class="flex items-center justify-between pt-1 border-t border-white/10">
+        <div>
+          <div class="text-xs font-semibold">Modo Jogo de Ritmo</div>
+          <div class="text-[11px] text-slate-400">Toque ou Espaço/Setas no tempo</div>
+        </div>
+        <button
+          id="btn-rhythm-mode"
+          type="button"
+          class="rounded-full px-3 py-1 text-xs font-bold bg-white/15 border border-white/20 transition"
+        >
+          OFF
+        </button>
+      </div>
+    </aside>
+
+    <!-- Faixa de legendas sincronizadas / interativas -->
+    <div class="pointer-events-none fixed inset-x-0 bottom-20 sm:bottom-24 z-20 flex flex-col items-center px-3 text-center">
+      <div class="relative w-full max-w-xl flex flex-col items-center">
+        <div id="feedback-layer" class="relative h-6 w-full"></div>
+        <div
+          id="caption-main"
+          class="caption-shadow text-xl sm:text-3xl font-black tracking-tight text-white transition-transform duration-75"
+        >
+          Poku Poku...
+        </div>
+        <div id="caption-sub" class="text-xs sm:text-sm font-semibold text-pink-200/90 tracking-wide mt-0.5">
+          Do it this way
+        </div>
+
+        <!-- Barra de alvo de ritmo (visível apenas no modo de jogo) -->
+        <div
+          id="rhythm-track"
+          class="pointer-events-auto mt-2.5 w-full max-w-md h-8 rounded-full glass-panel relative overflow-hidden hidden items-center justify-center cursor-pointer"
+          title="Toque aqui ou prima ESPAÇO no tempo"
+        >
+          <div class="absolute inset-y-1 left-1/2 -translate-x-1/2 w-14 rounded-full border-2 border-pink-400/90 bg-pink-500/20"></div>
+          <div id="rhythm-pulse-dot" class="w-3.5 h-3.5 rounded-full bg-cyan-300 shadow-[0_0_12px_#67e8f9] transition-transform"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Barra inferior de comandos táteis / prompts rápidos -->
+    <div class="fixed bottom-2.5 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5 sm:gap-2 px-2 w-full max-w-xl justify-center">
+      <button data-cue="0" class="cue-btn glass-panel flex-1 max-w-[125px] rounded-xl py-2 px-2 text-[11px] sm:text-xs font-bold active:scale-90 transition border-pink-400/40">
+        Poku Poku
+      </button>
+      <button data-cue="1" class="cue-btn glass-panel flex-1 max-w-[125px] rounded-xl py-2 px-2 text-[11px] sm:text-xs font-bold active:scale-90 transition border-cyan-400/40">
+        Do it
+      </button>
+      <button data-cue="2" class="cue-btn glass-panel flex-1 max-w-[125px] rounded-xl py-2 px-2 text-[11px] sm:text-xs font-bold active:scale-90 transition border-amber-400/40">
+        Heave-ho
+      </button>
+      <button data-cue="3" class="cue-btn glass-panel flex-1 max-w-[125px] rounded-xl py-2 px-2 text-[11px] sm:text-xs font-bold active:scale-90 transition border-fuchsia-400/40">
+        Yaah!
+      </button>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // --- Configuração e estado global ---
+      const canvas = document.getElementById('stage-canvas');
+      const ctx = canvas.getContext('2d');
+
+      const PRESETS = {
+        neon:   { primary: '#ec4899', secondary: '#38bdf8', stageTint: '#2a0d2e', strobeRate: 0.08 },
+        cyber:  { primary: '#06b6d4', secondary: '#a855f7', stageTint: '#081b2e', strobeRate: 0.12 },
+        curse:  { primary: '#ef4444', secondary: '#10b981', stageTint: '#1f080d', strobeRate: 0.20 },
+        strobe: { primary: '#f8fafc', secondary: '#f43f5e', stageTint: '#171124', strobeRate: 0.42 }
+      };
+
+      const CUES = [
+        { main: 'Poku Poku...', sub: 'Do it this way', accent: '#f472b6', pose: 'wave' },
+        { main: 'Do it this way', sub: 'Este ritmo manda', accent: '#38bdf8', pose: 'point' },
+        { main: 'Heave-ho!', sub: 'Ei! Ei! Ei! Ei!', accent: '#fbbf24', pose: 'raise' },
+        { main: 'Yaah! (呪)', sub: 'Com uma maldição', accent: '#fb7185', pose: 'scream' }
+      ];
+
+      const state = {
+        width: 0,
+        height: 0,
+        dpr: Math.min(window.devicePixelRatio || 1, 2),
+        bpm: 138,
+        preset: 'neon',
+        beatPhase: 0,        // 0..1 dentro de cada batida
+        beatCount: 0,
+        lastFrameTime: performance.now(),
+        flashEnergy: 0,      // 0..1 para estroboscópio
+        crowdHype: 0.5,      // 0..1 energia do público
+        activeCue: 0,
+        cueTimer: 0,
+        rhythmMode: false,
+        score: 0,
+        combo: 0,
+        hitWindowFlash: 0,
+        audioEnabled: false,
+        audioCtx: null,
+        nextNoteTime: 0,
+        schedulerId: null,
+        cameraOffset: { x: 0, y: 0 },
+        mirrorDots: [],
+        crowd: []
+      };
+
+      // --- Inicialização de elementos visuais ---
+      function initSceneEntities() {
+        state.mirrorDots = Array.from({ length: 48 }, (_, i) => ({
+          angle: (i / 48) * Math.PI * 2,
+          radius: 0.14 + (i % 5) * 0.18,
+          speed: (i % 2 === 0 ? 1 : -1) * (0.35 + (i % 3) * 0.18),
+          size: 2.5 + (i % 4) * 1.4,
+          hueShift: (i * 29) % 360
+        }));
+
+        state.crowd = Array.from({ length: 34 }, (_, i) => ({
+          xNorm: (i + 0.5) / 34,
+          row: i % 3, // 0 frente, 1 meio, 2 fundo
+          phase: Math.random() * Math.PI * 2,
+          armRaised: Math.random() > 0.35,
+          scale: 0.78 + (i % 3) * 0.22 + (Math.random() * 0.12)
+        }));
+      }
+
+      function resizeCanvas() {
+        state.dpr = Math.min(window.devicePixelRatio || 1, 2);
+        state.width = window.innerWidth;
+        state.height = window.innerHeight;
+        canvas.width = Math.floor(state.width * state.dpr);
+        canvas.height = Math.floor(state.height * state.dpr);
+        ctx.setTransform(state.dpr, 0, 0, state.dpr, 0, 0);
+      }
+
+      // --- Web Audio API (sintetizador + batida opcional) ---
+      function ensureAudio() {
+        if (!state.audioCtx) {
+          const AudioContext = window.AudioContext || window.webkitAudioContext;
+          state.audioCtx = new AudioContext();
+        }
+        if (state.audioCtx.state === 'suspended') {
+          state.audioCtx.resume();
+        }
+      }
+
+      function playKick(time) {
+        const ctxAudio = state.audioCtx;
+        const osc = ctxAudio.createOscillator();
+        const gain = ctxAudio.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(145, time);
+        osc.frequency.exponentialRampToValueAtTime(42, time + 0.13);
+        gain.gain.setValueAtTime(0.32, time);
+        gain.gain.exponentialRampToValueAtTime(0.001, time + 0.16);
+        osc.connect(gain);
+        gain.connect(ctxAudio.destination);
+        osc.start(time);
+        osc.stop(time + 0.17);
+      }
+
+      function playHat(time, accent) {
+        const ctxAudio = state.audioCtx;
+        const bufferSize = Math.floor(ctxAudio.sampleRate * 0.04);
+        const buffer = ctxAudio.createBuffer(1, bufferSize, ctxAudio.sampleRate);
+        const data = buffer.getChannelData(0);
+        for (let i = 0; i < bufferSize; i++) {
+          data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufferSize * 0.35));
+        }
+        const noise = ctxAudio.createBufferSource();
+        noise.buffer = buffer;
+
+        const filter = ctxAudio.createBiquadFilter();
+        filter.type = 'highpass';
+        filter.frequency.value = 6800;
+
+        const gain = ctxAudio.createGain();
+        gain.gain.value = accent ? 0.11 : 0.05;
+
+        noise.connect(filter);
+        filter.connect(gain);
+        gain.connect(ctxAudio.destination);
+        noise.start(time);
+      }
+
+      function playCueSynth(cueIndex) {
+        if (!state.audioEnabled || !state.audioCtx) return;
+        const now = state.audioCtx.currentTime;
+        const notes = [440, 587.33, 659.25, 880];
+        const osc = state.audioCtx.createOscillator();
+        const gain = state.audioCtx.createGain();
+        osc.type = cueIndex === 3 ? 'sawtooth' : 'triangle';
+        osc.frequency.setValueAtTime(notes[cueIndex % notes.length], now);
+        osc.frequency.exponentialRampToValueAtTime(notes[cueIndex % notes.length] * 1.25, now + 0.12);
+        gain.gain.setValueAtTime(0.09, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+        osc.connect(gain);
+        gain.connect(state.audioCtx.destination);
+        osc.start(now);
+        osc.stop(now + 0.19);
+      }
+
+      function startAudioScheduler() {
+        stopAudioScheduler();
+        ensureAudio();
+        state.nextNoteTime = state.audioCtx.currentTime + 0.04;
+        let step = 0;
+
+        state.schedulerId = window.setInterval(() => {
+          if (!state.audioEnabled || !state.audioCtx) return;
+          const secondsPerBeat = 60 / state.bpm;
+          const stepDur = secondsPerBeat / 2; // colcheias
+
+          while (state.nextNoteTime < state.audioCtx.currentTime + 0.12) {
+            if (step % 2 === 0) playKick(state.nextNoteTime);
+            playHat(state.nextNoteTime, step % 4 === 2);
+            step = (step + 1) % 8;
+            state.nextNoteTime += stepDur;
+          }
+        }, 25);
+      }
+
+      function stopAudioScheduler() {
+        if (state.schedulerId !== null) {
+          clearInterval(state.schedulerId);
+          state.schedulerId = null;
+        }
+      }
+
+      // --- UI, legendas e feedback de ritmo ---
+      const captionMain = document.getElementById('caption-main');
+      const captionSub = document.getElementById('caption-sub');
+      const feedbackLayer = document.getElementById('feedback-layer');
+      const scoreVal = document.getElementById('score-val');
+      const comboVal = document.getElementById('combo-val');
+
+      function showFeedback(text, colorClass) {
+        const el = document.createElement('div');
+        el.className = `feedback-pop absolute left-1/2 top-1/2 text-sm sm:text-base font-black tracking-wide ${colorClass}`;
+        el.textContent = text;
+        feedbackLayer.appendChild(el);
+        el.addEventListener('animationend', () => el.remove(), { once: true });
+      }
+
+      function triggerCue(index, fromPlayerInput = false) {
+        const cue = CUES[index % CUES.length];
+        state.activeCue = index % CUES.length;
+        state.cueTimer = 1.0;
+        state.crowdHype = Math.min(1, state.crowdHype + 0.18);
+
+        if (index === 3) {
+          state.flashEnergy = Math.max(state.flashEnergy, 0.85);
+        } else {
+          state.flashEnergy = Math.max(state.flashEnergy, 0.35);
+        }
+
+        captionMain.textContent = cue.main;
+        captionSub.textContent = cue.sub;
+        captionMain.style.color = cue.accent;
+        captionMain.style.transform = 'scale(1.12)';
+        setTimeout(() => {
+          captionMain.style.transform = 'scale(1)';
+        }, 90);
+
+        playCueSynth(index);
+
+        if (fromPlayerInput && state.rhythmMode) {
+          // Distância ao centro da batida (0 = perfeito, 0.5 = contratempo)
+          const dist = Math.min(state.beatPhase, 1 - state.beatPhase);
+          if (dist < 0.16) {
+            state.combo += 1;
+            const pts = 100 * Math.min(8, Math.max(1, Math.floor(state.combo / 4) + 1));
+            state.score += pts;
+            state.hitWindowFlash = 1;
+            showFeedback(`PERFEITO! +${pts}`, 'text-cyan-300');
+          } else if (dist < 0.30) {
+            state.combo += 1;
+            const pts = 50;
+            state.score += pts;
+            state.hitWindowFlash = 0.6;
+            showFeedback(`BOM! +${pts}`, 'text-amber-300');
+          } else {
+            state.combo = 0;
+            showFeedback('FORA DO TEMPO', 'text-rose-400');
+          }
+          scoreVal.textContent = state.score;
+          comboVal.textContent = state.combo;
+        }
+      }
+
+      // --- Renderização em Canvas ---
+      function drawStageBackground(preset, pulse) {
+        const w = state.width;
+        const h = state.height;
+        const stageBottom = h * 0.68;
+
+        // Fundo do clube / cortinas
+        const grad = ctx.createLinearGradient(0, 0, 0, h);
+        grad.addColorStop(0, '#07050c');
+        grad.addColorStop(0.45, preset.stageTint);
+        grad.addColorStop(1, '#050409');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, w, h);
+
+        // Feixes volumétricos do teto para o palco
+        ctx.save();
+        ctx.globalCompositeOperation = 'screen';
+        const beamCount = 5;
+        for (let i = 0; i < beamCount; i++) {
+          const originX = w * (0.14 + (i / (beamCount - 1)) * 0.72);
+          const sway = Math.sin(state.beatCount * 0.55 + i * 1.1) * (w * 0.08);
+          const targetX = originX + sway;
+          const color = i % 2 === 0 ? preset.primary : preset.secondary;
+
+          const beamGrad = ctx.createLinearGradient(originX, 0, targetX, stageBottom);
+          beamGrad.addColorStop(0, hexWithAlpha(color, 0.28 + pulse * 0.22));
+          beamGrad.addColorStop(1, hexWithAlpha(color, 0));
+
+          ctx.fillStyle = beamGrad;
+          ctx.beginPath();
+          ctx.moveTo(originX - 18, 0);
+          ctx.lineTo(originX + 18, 0);
+          ctx.lineTo(targetX + w * 0.14, stageBottom);
+          ctx.lineTo(targetX - w * 0.14, stageBottom);
+          ctx.closePath();
+          ctx.fill();
+        }
+        ctx.restore();
+
+        // Palco elevado
+        ctx.fillStyle = '#120c1d';
+        ctx.fillRect(0, stageBottom - 16, w, h - stageBottom + 16);
+
+        // Borda iluminada do palco
+        const edgeGrad = ctx.createLinearGradient(0, stageBottom - 18, 0, stageBottom + 4);
+        edgeGrad.addColorStop(0, hexWithAlpha(preset.primary, 0.7 + pulse * 0.3));
+        edgeGrad.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = edgeGrad;
+        ctx.fillRect(0, stageBottom - 18, w, 22);
+
+        // Baterista discreto ao fundo à esquerda
+        const drumX = w * 0.22 + state.cameraOffset.x * 0.35;
+        const drumY = stageBottom - 36;
+        ctx.fillStyle = 'rgba(20, 16, 30, 0.9)';
+        ctx.beginPath();
+        ctx.arc(drumX, drumY - 26, 13, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillRect(drumX - 16, drumY - 12, 32, 34);
+        ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(drumX - 24, drumY + 2, 48, 18);
+      }
+
+      function drawDiscoBall(preset, pulse) {
+        const w = state.width;
+        const h = state.height;
+        const cx = w * 0.26 + state.cameraOffset.x * 0.4;
+        const cy = Math.max(76, h * 0.17) + state.cameraOffset.y * 0.3;
+        const radius = Math.min(w, h) * 0.065;
+
+        // Reflexos espalhados pelo espaço
+        ctx.save();
+        ctx.globalCompositeOperation = 'screen';
+        const time = performance.now() * 0.001;
+        for (const dot of state.mirrorDots) {
+          const ang = dot.angle + time * dot.speed;
+          const dist = Math.max(w, h) * dot.radius * (0.65 + pulse * 0.15);
+          const dx = cx + Math.cos(ang) * dist;
+          const dy = cy + Math.sin(ang) * dist * 0.65;
+          const alpha = 0.22 + 0.38 * Math.abs(Math.sin(time * 3 + dot.hueShift));
+          ctx.fillStyle = `hsla(${(dot.hueShift + state.beatCount * 24) % 360}, 95%, 72%, ${alpha})`;
+          ctx.beginPath();
+          ctx.arc(dx, dy, dot.size * (0.8 + pulse * 0.4), 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+
+        // Fio da bola de espelhos
+        ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(cx, 0);
+        ctx.lineTo(cx, cy - radius);
+        ctx.stroke();
+
+        // Corpo esférico com grelha de espelhos
+        const ballGrad = ctx.createRadialGradient(cx - radius * 0.3, cy - radius * 0.3, radius * 0.1, cx, cy, radius);
+        ballGrad.addColorStop(0, '#ffffff');
+        ballGrad.addColorStop(0.55, '#cbd5e1');
+        ballGrad.addColorStop(1, '#334155');
+
+        ctx.fillStyle = ballGrad;
+        ctx.beginPath();
+        ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+        ctx.clip();
+        const spin = (time * 38) % 18;
+        ctx.strokeStyle = 'rgba(15, 23, 42, 0.45)';
+        ctx.lineWidth = 1;
+        for (let y = -radius; y <= radius; y += 9) {
+          ctx.beginPath();
+          ctx.moveTo(cx - radius, cy + y);
+          ctx.lineTo(cx + radius, cy + y);
+          ctx.stroke();
+        }
+        for (let x = -radius + spin; x <= radius; x += 11) {
+          ctx.beginPath();
+          ctx.moveTo(cx + x, cy - radius);
+          ctx.lineTo(cx + x, cy + radius);
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        // Brilho pulsante em torno da bola
+        ctx.strokeStyle = hexWithAlpha(preset.secondary, 0.35 + pulse * 0.4);
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(cx, cy, radius + 4 + pulse * 4, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      function drawVocalist(preset, pulse) {
+        const w = state.width;
+        const h = state.height;
+        const stageBottom = h * 0.68;
+        const bounce = Math.abs(Math.sin(state.beatPhase * Math.PI)) * (10 + pulse * 8);
+        const cx = w * 0.54 + state.cameraOffset.x;
+        const baseY = stageBottom - 6 - bounce;
+        const scale = Math.min(w / 560, h / 760, 1.25);
+
+        ctx.save();
+        ctx.translate(cx, baseY);
+        ctx.scale(scale, scale);
+
+        // Aura de palco atrás da vocalista
+        const aura = ctx.createRadialGradient(0, -110, 12, 0, -110, 150);
+        aura.addColorStop(0, hexWithAlpha(preset.primary, 0.45 + pulse * 0.25));
+        aura.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = aura;
+        ctx.beginPath();
+        ctx.arc(0, -110, 150, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Pernas / saia estampada
+        ctx.fillStyle = '#2d1638';
+        ctx.beginPath();
+        ctx.moveTo(-36, -68);
+        ctx.lineTo(36, -68);
+        ctx.lineTo(48, 0);
+        ctx.lineTo(-48, 0);
+        ctx.closePath();
+        ctx.fill();
+
+        // Casaco / torso
+        ctx.fillStyle = '#f472b6';
+        ctx.beginPath();
+        ctx.roundRect(-42, -138, 84, 74, 18);
+        ctx.fill();
+
+        // Braço esquerdo com microfone
+        ctx.strokeStyle = '#fbcfe8';
+        ctx.lineWidth = 18;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(-32, -124);
+        ctx.lineTo(-14, -158);
+        ctx.stroke();
+
+        // Microfone
+        ctx.fillStyle = '#1e293b';
+        ctx.beginPath();
+        ctx.arc(-10, -168, 9, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Braço direito conforme a pose do cue
+        const pose = CUES[state.activeCue].pose;
+        const armSwing = Math.sin(state.beatPhase * Math.PI * 2) * 14;
+        ctx.strokeStyle = '#f9a8d4';
+        ctx.lineWidth = 19;
+        ctx.beginPath();
+        ctx.moveTo(34, -122);
+        if (pose === 'raise' || pose === 'scream') {
+          ctx.lineTo(78, -225 - pulse * 14);
+        } else if (pose === 'point') {
+          ctx.lineTo(106, -156 + armSwing * 0.4);
+        } else {
+          ctx.lineTo(84 + armSwing, -182);
+        }
+        ctx.stroke();
+
+        // Cabeça e cabelo com maria-chiquinhas
+        ctx.fillStyle = '#fde68a';
+        ctx.beginPath();
+        ctx.arc(0, -178, 28, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = '#fdf2f8';
+        ctx.beginPath();
+        ctx.arc(-32, -182, 17, 0, Math.PI * 2);
+        ctx.arc(32, -182, 17, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.restore();
+      }
+
+      function drawCrowd(pulse) {
+        const w = state.width;
+        const h = state.height;
+        const time = performance.now() * 0.001;
+
+        for (let row = 2; row >= 0; row--) {
+          const baseY = h * (0.76 + row * 0.11) + state.cameraOffset.y * (0.6 + row * 0.25);
+          const rowItems = state.crowd.filter((c) => c.row === row);
+
+          for (const person of rowItems) {
+            const x = person.xNorm * w + state.cameraOffset.x * (0.7 + row * 0.2);
+            const bob = Math.abs(Math.sin(time * (state.bpm / 60) * Math.PI + person.phase)) * (10 + state.crowdHype * 12);
+            const y = baseY - bob;
+            const r = (16 + row * 6) * person.scale;
+
+            ctx.fillStyle = row === 0 ? '#06040a' : row === 1 ? '#0c0814' : '#140e22';
+
+            // Braço levantado
+            if (person.armRaised) {
+              const wave = Math.sin(time * 7 + person.phase) * 7;
+              ctx.strokeStyle = ctx.fillStyle;
+              ctx.lineWidth = r * 0.55;
+              ctx.lineCap = 'round';
+              ctx.beginPath();
+              ctx.moveTo(x + r * 0.35, y + r * 0.4);
+              ctx.lineTo(x + r * 0.55 + wave, y - r * 1.45 - pulse * 5);
+              ctx.stroke();
+            }
+
+            // Cabeça e ombros
+            ctx.beginPath();
+            ctx.arc(x, y, r * 0.72, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.beginPath();
+            ctx.ellipse(x, y + r * 1.45, r * 1.25, r * 1.05, 0, Math.PI, 0, false);
+            ctx.fill();
+          }
+        }
+      }
+
+      function drawStrobeOverlay(preset) {
+        if (state.flashEnergy <= 0.01) return;
+        ctx.save();
+        ctx.fillStyle = preset === PRESETS.strobe
+          ? `rgba(255, 255, 255, ${state.flashEnergy * 0.72})`
+          : hexWithAlpha(preset.secondary, state.flashEnergy * 0.36);
+        ctx.fillRect(0, 0, state.width, state.height);
+        ctx.restore();
+      }
+
+      function hexWithAlpha(hex, alpha) {
+        const clean = hex.replace('#', '');
+        const r = parseInt(clean.substring(0, 2), 16);
+        const g = parseInt(clean.substring(2, 4), 16);
+        const b = parseInt(clean.substring(4, 6), 16);
+        return `rgba(${r}, ${g}, ${b}, ${Math.max(0, Math.min(1, alpha))})`;
+      }
+
+      // --- Loop principal ---
+      function render(now) {
+        const dt = Math.min(0.05, (now - state.lastFrameTime) / 1000);
+        state.lastFrameTime = now;
+
+        const beatsPerSec = state.bpm / 60;
+        const prevPhase = state.beatPhase;
+        state.beatPhase += dt * beatsPerSec;
+
+        if (state.beatPhase >= 1) {
+          state.beatPhase -= 1;
+          state.beatCount += 1;
+
+          // Disparo automático ocasional de estroboscópio conforme o preset
+          const presetObj = PRESETS[state.preset];
+          if (Math.random() < presetObj.strobeRate) {
+            state.flashEnergy = Math.max(state.flashEnergy, 0.65);
+          }
+
+          // Rotação suave de legendas quando o jogador não está a forçar um cue
+          if (state.cueTimer <= 0 && state.beatCount % 4 === 0) {
+            triggerCue((state.activeCue + 1) % CUES.length, false);
+          }
+        }
+
+        if (state.cueTimer > 0) state.cueTimer = Math.max(0, state.cueTimer - dt);
+        state.flashEnergy = Math.max(0, state.flashEnergy - dt * 3.8);
+        state.crowdHype = Math.max(0.35, state.crowdHype - dt * 0.06);
+        state.hitWindowFlash = Math.max(0, state.hitWindowFlash - dt * 2.5);
+
+        // Pulso rítmico da barra de ritmo
+        const pulseDot = document.getElementById('rhythm-pulse-dot');
+        if (state.rhythmMode && pulseDot) {
+          const offset = (state.beatPhase - 0.5) * 180;
+          pulseDot.style.transform = `translateX(${offset}px) scale(${1 + (1 - Math.abs(state.beatPhase - 0.5) * 2) * 0.35})`;
+        }
+
+        const preset = PRESETS[state.preset];
+        const pulse = Math.pow(1 - state.beatPhase, 2.2);
+
+        drawStageBackground(preset, pulse);
+        drawDiscoBall(preset, pulse);
+        drawVocalist(preset, pulse);
+        drawCrowd(pulse);
+        drawStrobeOverlay(preset);
+
+        requestAnimationFrame(render);
+      }
+
+      // --- Controlos táteis, rato e teclado ---
+      const panel = document.getElementById('control-panel');
+      const btnTogglePanel = document.getElementById('btn-toggle-panel');
+      const btnClosePanel = document.getElementById('btn-close-panel');
+      const btnAudio = document.getElementById('btn-audio');
+      const audioIcon = document.getElementById('audio-icon');
+      const audioLabel = document.getElementById('audio-label');
+      const btnStrobe = document.getElementById('btn-strobe');
+      const bpmSlider = document.getElementById('bpm-slider');
+      const bpmVal = document.getElementById('bpm-val');
+      const btnRhythmMode = document.getElementById('btn-rhythm-mode');
+      const hudRhythm = document.getElementById('hud-rhythm');
+      const rhythmTrack = document.getElementById('rhythm-track');
+
+      function setPanelOpen(open) {
+        panel.classList.toggle('hidden', !open);
+        panel.classList.toggle('flex', open);
+        btnTogglePanel.setAttribute('aria-expanded', String(open));
+      }
+
+      btnTogglePanel.addEventListener('click', () => setPanelOpen(panel.classList.contains('hidden')));
+      btnClosePanel.addEventListener('click', () => setPanelOpen(false));
+
+      btnAudio.addEventListener('click', () => {
+        state.audioEnabled = !state.audioEnabled;
+        if (state.audioEnabled) {
+          startAudioScheduler();
+          audioIcon.textContent = '🔊';
+          audioLabel.textContent = 'Som ON';
+        } else {
+          stopAudioScheduler();
+          audioIcon.textContent = '🔇';
+          audioLabel.textContent = 'Som OFF';
+        }
+      });
+
+      btnStrobe.addEventListener('click', () => {
+        state.flashEnergy = 1;
+        state.crowdHype = Math.min(1, state.crowdHype + 0.12);
+      });
+
+      bpmSlider.addEventListener('input', (e) => {
+        state.bpm = Number(e.target.value);
+        bpmVal.textContent = String(state.bpm);
+      });
+
+      document.querySelectorAll('.preset-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const key = btn.dataset.preset;
+          if (!PRESETS[key]) return;
+          state.preset = key;
+          document.querySelectorAll('.preset-btn').forEach((b) => {
+            b.className = 'preset-btn rounded-xl px-2.5 py-1.5 text-xs font-semibold bg-white/10 border border-white/10';
+          });
+          btn.className = 'preset-btn rounded-xl px-2.5 py-1.5 text-xs font-semibold bg-pink-500/30 border border-pink-400/60';
+        });
+      });
+
+      btnRhythmMode.addEventListener('click', () => {
+        state.rhythmMode = !state.rhythmMode;
+        btnRhythmMode.textContent = state.rhythmMode ? 'ON' : 'OFF';
+        btnRhythmMode.className = state.rhythmMode
+          ? 'rounded-full px-3 py-1 text-xs font-bold bg-pink-500 text-white transition'
+          : 'rounded-full px-3 py-1 text-xs font-bold bg-white/15 border border-white/20 transition';
+        hudRhythm.classList.toggle('hidden', !state.rhythmMode);
+        hudRhythm.classList.toggle('flex', state.rhythmMode);
+        rhythmTrack.classList.toggle('hidden', !state.rhythmMode);
+        rhythmTrack.classList.toggle('flex', state.rhythmMode);
+      });
+
+      document.querySelectorAll('.cue-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          triggerCue(Number(btn.dataset.cue), true);
+        });
+      });
+
+      rhythmTrack.addEventListener('click', () => {
+        triggerCue(state.activeCue, true);
+      });
+
+      // Câmara suave por arrasto/toque no canvas
+      let dragging = false;
+      let dragStart = { x: 0, y: 0 };
+
+      canvas.addEventListener('pointerdown', (e) => {
+        dragging = true;
+        dragStart = { x: e.clientX - state.cameraOffset.x, y: e.clientY - state.cameraOffset.y };
+      });
+      window.addEventListener('pointermove', (e) => {
+        if (!dragging) return;
+        const maxX = state.width * 0.08;
+        const maxY = state.height * 0.05;
+        state.cameraOffset.x = Math.max(-maxX, Math.min(maxX, e.clientX - dragStart.x));
+        state.cameraOffset.y = Math.max(-maxY, Math.min(maxY, e.clientY - dragStart.y));
+      });
+      window.addEventListener('pointerup', () => {
+        dragging = false;
+      });
+
+      // Atalhos de teclado
+      window.addEventListener('keydown', (e) => {
+        if (e.repeat) return;
+        if (e.code === 'Digit1') triggerCue(0, true);
+        else if (e.code === 'Digit2') triggerCue(1, true);
+        else if (e.code === 'Digit3') triggerCue(2, true);
+        else if (e.code === 'Digit4') triggerCue(3, true);
+        else if (e.code === 'Space') {
+          e.preventDefault();
+          triggerCue(state.activeCue, true);
+        } else if (e.code === 'KeyF') {
+          state.flashEnergy = 1;
+        } else if (e.code === 'ArrowLeft') {
+          state.cameraOffset.x = Math.max(-state.width * 0.08, state.cameraOffset.x - 24);
+        } else if (e.code === 'ArrowRight') {
+          state.cameraOffset.x = Math.min(state.width * 0.08, state.cameraOffset.x + 24);
+        }
+      });
+
+      window.addEventListener('resize', resizeCanvas);
+
+      // Arranque direto sem ecrã de boas-vindas
+      resizeCanvas();
+      initSceneEntities();
+      requestAnimationFrame(render);
+    })();
+  </script>
+</body>
+</html>

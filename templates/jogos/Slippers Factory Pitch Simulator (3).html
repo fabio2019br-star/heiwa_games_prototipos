@@ -1,0 +1,1168 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Slippers Factory Pitch Simulator</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;700;800;900&display=swap" rel="stylesheet" />
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      background: #1b1815;
+      color: #f6efe2;
+      overflow-x: hidden;
+      user-select: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    /* Screen shake during BIG PROBLEM phase */
+    @keyframes shakeHard {
+      0%, 100% { transform: translate(0, 0) rotate(0deg); }
+      15% { transform: translate(-5px, 3px) rotate(-0.4deg); }
+      30% { transform: translate(5px, -3px) rotate(0.4deg); }
+      45% { transform: translate(-4px, -2px) rotate(-0.25deg); }
+      60% { transform: translate(4px, 3px) rotate(0.25deg); }
+      75% { transform: translate(-3px, 2px) rotate(-0.15deg); }
+    }
+    .shake-active {
+      animation: shakeHard 0.24s infinite;
+    }
+
+    /* Retro arcade bevels */
+    .arcade-panel {
+      background: linear-gradient(180deg, rgba(44, 38, 33, 0.96), rgba(29, 25, 22, 0.98));
+      border: 2px solid #594a3c;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 232, 163, 0.14);
+    }
+
+    .arcade-btn {
+      transition: transform 0.08s ease, box-shadow 0.08s ease, filter 0.15s ease;
+      box-shadow: 0 4px 0 rgba(0, 0, 0, 0.45);
+    }
+    .arcade-btn:active {
+      transform: translateY(3px);
+      box-shadow: 0 1px 0 rgba(0, 0, 0, 0.45);
+    }
+
+    /* Custom range slider */
+    input[type="range"] {
+      accent-color: #eab308;
+      cursor: pointer;
+    }
+
+    canvas#simCanvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+  <!-- Top Bar: Discreet language switcher & quick status -->
+  <header class="w-full px-3 py-2 sm:px-5 border-b border-[#463a2f] bg-[#211c18]/95 flex flex-wrap items-center justify-between gap-2 z-20">
+    <div class="flex items-center gap-2.5 min-w-0">
+      <span class="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-[#eab308] text-[#1f1912] font-black text-sm shadow">👟</span>
+      <div class="truncate">
+        <span id="appTitle" class="font-extrabold text-sm sm:text-base tracking-tight text-[#fde047]">Slippers Factory Pitch Sim</span>
+        <span class="hidden md:inline text-xs text-[#c7b8a5] ml-2">0.0s – 13.4s B2B Yard Arcade</span>
+      </div>
+    </div>
+
+    <div class="flex items-center gap-1.5 sm:gap-2">
+      <!-- Sound toggle -->
+      <button id="muteBtn" type="button" class="arcade-btn px-2.5 py-1 rounded-lg bg-[#382f27] hover:bg-[#493d33] text-xs font-bold text-[#f6efe2] border border-[#685746]">
+        🔊 SFX
+      </button>
+      <!-- Language Selector -->
+      <div class="inline-flex rounded-lg bg-[#161310] p-0.5 border border-[#4a3e33]" role="group" aria-label="Language">
+        <button data-lang="pt" class="lang-btn px-2.5 py-1 rounded-md text-xs font-extrabold transition">PT</button>
+        <button data-lang="en" class="lang-btn px-2.5 py-1 rounded-md text-xs font-extrabold transition">EN</button>
+        <button data-lang="zh" class="lang-btn px-2.5 py-1 rounded-md text-xs font-extrabold transition">中文</button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Responsive Workspace -->
+  <main class="flex-1 w-full max-w-[1440px] mx-auto p-2.5 sm:p-4 grid grid-cols-1 lg:grid-cols-12 gap-3 sm:gap-4 items-start">
+    <!-- Left / Center: Canvas Stage & Timeline -->
+    <section class="lg:col-span-7 xl:col-span-8 flex flex-col gap-3">
+      <div id="stageWrapper" class="relative w-full aspect-[4/5] sm:aspect-[16/11] max-h-[68vh] rounded-2xl overflow-hidden border-2 border-[#6a5743] shadow-2xl bg-[#6e6a63]">
+        <canvas id="simCanvas"></canvas>
+
+        <!-- Toast / Message Box (replaces alert/confirm) -->
+        <div id="toastBox" class="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 px-4 py-1.5 rounded-full bg-[#191512]/90 border border-[#facc15]/70 text-[#fef08a] text-xs sm:text-sm font-extrabold tracking-wide opacity-0 transition-opacity duration-200 whitespace-nowrap shadow-lg"></div>
+      </div>
+
+      <!-- Timeline & Pitch Meter -->
+      <div class="arcade-panel rounded-2xl p-3 sm:p-4 flex flex-col gap-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <button id="playPauseBtn" type="button" class="arcade-btn px-3 py-1.5 rounded-xl bg-[#eab308] hover:bg-[#facc15] text-[#1a1510] text-xs sm:text-sm font-black">
+              ⏸ Pause
+            </button>
+            <button id="replayBtn" type="button" class="arcade-btn px-3 py-1.5 rounded-xl bg-[#3d332a] hover:bg-[#504337] text-[#f6efe2] text-xs sm:text-sm font-bold border border-[#6e5c4a]">
+              ↺ Replay 13.4s
+            </button>
+            <label class="inline-flex items-center gap-1.5 text-xs font-bold text-[#d8c8b4] cursor-pointer ml-1">
+              <input id="autoLoopToggle" type="checkbox" checked class="rounded" />
+              <span id="autoLoopLabel">Auto-Loop</span>
+            </label>
+          </div>
+
+          <div class="flex items-center gap-3 text-xs sm:text-sm font-mono font-extrabold">
+            <span id="phaseBadge" class="px-2.5 py-0.5 rounded-full bg-[#382f27] text-[#fde047] border border-[#6b5946]">PHASE 1</span>
+            <span id="timeReadout" class="text-[#f6efe2]">0.0s / 13.4s</span>
+          </div>
+        </div>
+
+        <!-- Scrubber bar -->
+        <div class="relative">
+          <input id="timelineSlider" type="range" min="0" max="13.4" step="0.05" value="0" class="w-full h-2.5 rounded-lg bg-[#231e1a]" />
+          <div class="flex justify-between text-[10px] sm:text-[11px] font-bold text-[#b8a792] mt-1 px-0.5">
+            <span>0s Boyfriend</span>
+            <span>3.2s Girlfriend</span>
+            <span class="text-[#f87171]">6.2s BIG PROBLEM</span>
+            <span class="text-[#4ade80]">9.6s Factory Pitch</span>
+          </div>
+        </div>
+
+        <!-- Crisis vs Pitch Meter -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+          <div>
+            <div class="flex justify-between text-xs font-extrabold mb-1">
+              <span id="crisisLabel" class="text-[#fca5a5]">🔥 Big Problem Meter</span>
+              <span id="crisisValue" class="text-[#f87171]">0%</span>
+            </div>
+            <div class="w-full h-3 rounded-full bg-[#171310] overflow-hidden border border-[#4f3934]">
+              <div id="crisisBar" class="h-full bg-gradient-to-r from-[#f59e0b] via-[#ef4444] to-[#dc2626] transition-all duration-100" style="width: 0%"></div>
+            </div>
+          </div>
+          <div>
+            <div class="flex justify-between text-xs font-extrabold mb-1">
+              <span id="moneyLabel" class="text-[#86efac]">💰 Deal Momentum</span>
+              <span id="moneyMomentumVal" class="text-[#4ade80]">0%</span>
+            </div>
+            <div class="w-full h-3 rounded-full bg-[#171310] overflow-hidden border border-[#2f4d3b]">
+              <div id="momentumBar" class="h-full bg-gradient-to-r from-[#10b981] to-[#fde047] transition-all duration-100" style="width: 0%"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Touch / Keyboard Yard Controls -->
+        <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#42372d]">
+          <span id="moveHint" class="text-xs text-[#c7b8a5]">Mover na pista (WASD / Setas):</span>
+          <div class="flex items-center gap-1.5">
+            <button data-dir="left" type="button" class="move-btn arcade-btn w-10 h-9 rounded-xl bg-[#3a3028] hover:bg-[#4d4035] font-black text-sm border border-[#6e5c4a]">◀</button>
+            <button data-dir="up" type="button" class="move-btn arcade-btn w-10 h-9 rounded-xl bg-[#3a3028] hover:bg-[#4d4035] font-black text-sm border border-[#6e5c4a]">▲</button>
+            <button data-dir="down" type="button" class="move-btn arcade-btn w-10 h-9 rounded-xl bg-[#3a3028] hover:bg-[#4d4035] font-black text-sm border border-[#6e5c4a]">▼</button>
+            <button data-dir="right" type="button" class="move-btn arcade-btn w-10 h-9 rounded-xl bg-[#3a3028] hover:bg-[#4d4035] font-black text-sm border border-[#6e5c4a]">▶</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Right: B2B Slippers Factory Control Panel -->
+    <aside class="lg:col-span-5 xl:col-span-4 arcade-panel rounded-2xl p-3.5 sm:p-4 flex flex-col gap-3.5">
+      <div class="flex items-center justify-between border-b border-[#463a2f] pb-2.5">
+        <div>
+          <h2 id="factoryTitle" class="text-base sm:text-lg font-black text-[#fde047]">🏭 Fábrica de Chinelos B2B</h2>
+          <p id="factorySubtitle" class="text-xs text-[#c7b8a5]">Fechar contratos e despachar camiões</p>
+        </div>
+        <span class="px-2 py-1 rounded-lg bg-[#2a3b2e] text-[#86efac] text-[11px] font-extrabold border border-[#3d6146]">LIVE</span>
+      </div>
+
+      <!-- Real-time KPIs -->
+      <div class="grid grid-cols-3 gap-2">
+        <div class="rounded-xl bg-[#1b1714] p-2.5 border border-[#45392e]">
+          <div id="kpiRevenueLabel" class="text-[10px] uppercase tracking-wider text-[#b8a792] font-bold">Receita</div>
+          <div id="kpiRevenue" class="text-sm sm:text-base font-black text-[#4ade80] mt-0.5">$0</div>
+        </div>
+        <div class="rounded-xl bg-[#1b1714] p-2.5 border border-[#45392e]">
+          <div id="kpiTrucksLabel" class="text-[10px] uppercase tracking-wider text-[#b8a792] font-bold">Camiões</div>
+          <div id="kpiTrucks" class="text-sm sm:text-base font-black text-[#fde047] mt-0.5">0</div>
+        </div>
+        <div class="rounded-xl bg-[#1b1714] p-2.5 border border-[#45392e]">
+          <div id="kpiClientsLabel" class="text-[10px] uppercase tracking-wider text-[#b8a792] font-bold">Clientes</div>
+          <div id="kpiClients" class="text-sm sm:text-base font-black text-[#93c5fd] mt-0.5">0</div>
+        </div>
+      </div>
+
+      <!-- B2B Parameters -->
+      <div class="space-y-3 bg-[#1c1815]/80 rounded-xl p-3 border border-[#3e3329]">
+        <div>
+          <div class="flex justify-between text-xs font-bold mb-1">
+            <span id="moqLabel" class="text-[#e7dccb]">MOQ (pares / pedido)</span>
+            <span id="moqVal" class="text-[#fde047] font-mono">2,000</span>
+          </div>
+          <input id="moqSlider" type="range" min="500" max="20000" step="500" value="2000" class="w-full" />
+        </div>
+
+        <div>
+          <div class="flex justify-between text-xs font-bold mb-1">
+            <span id="costLabel" class="text-[#e7dccb]">Custo unitário ($)</span>
+            <span id="costVal" class="text-[#fca5a5] font-mono">$1.20</span>
+          </div>
+          <input id="costSlider" type="range" min="0.50" max="4.50" step="0.10" value="1.20" class="w-full" />
+        </div>
+
+        <div>
+          <div class="flex justify-between text-xs font-bold mb-1">
+            <span id="marginLabel" class="text-[#e7dccb]">Margem (%)</span>
+            <span id="marginVal" class="text-[#86efac] font-mono">45%</span>
+          </div>
+          <input id="marginSlider" type="range" min="10" max="120" step="5" value="45" class="w-full" />
+        </div>
+
+        <div class="flex items-center justify-between text-xs pt-1 border-t border-[#362d24]">
+          <span id="unitProfitLabel" class="text-[#b8a792]">Lucro estimado / encomenda:</span>
+          <span id="unitProfitVal" class="font-mono font-extrabold text-[#4ade80]">$1,080</span>
+        </div>
+      </div>
+
+      <!-- Primary Pitch Actions -->
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+        <button id="callFactoryBtn" type="button" class="arcade-btn py-3 px-3 rounded-xl bg-gradient-to-b from-[#22c55e] to-[#15803d] hover:brightness-110 text-white font-black text-sm tracking-tight">
+          📞 Call Factory / Fechar
+        </button>
+        <button id="dispatchTruckBtn" type="button" class="arcade-btn py-3 px-3 rounded-xl bg-gradient-to-b from-[#ef4444] to-[#b91c1c] hover:brightness-110 text-white font-black text-sm tracking-tight">
+          🚚 Despachar Camião
+        </button>
+      </div>
+
+      <!-- Script Beat Reference -->
+      <div class="rounded-xl bg-[#181411] border border-[#3d3228] p-3 text-xs space-y-1.5">
+        <div class="font-extrabold text-[#fde047] uppercase tracking-wider text-[10px]" id="scriptHeader">Roteiro Sincronizado</div>
+        <div class="flex items-center justify-between text-[#d6c7b4]">
+          <span>0.0–3.2s</span>
+          <span id="beat1Text">No boyfriend, no problem</span>
+        </div>
+        <div class="flex items-center justify-between text-[#d6c7b4]">
+          <span>3.2–6.2s</span>
+          <span id="beat2Text">No girlfriend, no problem</span>
+        </div>
+        <div class="flex items-center justify-between text-[#fca5a5] font-bold">
+          <span>6.2–9.6s</span>
+          <span id="beat3Text">No client — BIG, BIG, BIG PROBLEM!</span>
+        </div>
+        <div class="flex items-center justify-between text-[#86efac] font-bold">
+          <span>9.6–13.4s</span>
+          <span id="beat4Text">Slippers factory! Let's get money!</span>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // =========================================================
+      // 1. LOCALIZATION (PT / EN / ZH)
+      // =========================================================
+      const I18N = {
+        pt: {
+          title: 'Slippers Factory Pitch Sim',
+          pause: '⏸ Pausar',
+          play: '▶ Tocar',
+          replay: '↺ Repetir 13.4s',
+          autoLoop: 'Auto-Loop',
+          crisis: '🔥 Medidor de Crise',
+          momentum: '💰 Ritmo de Fecho',
+          moveHint: 'Mover na pista (WASD / Setas):',
+          factoryTitle: '🏭 Fábrica de Chinelos B2B',
+          factorySub: 'Converter clientes e despachar camiões',
+          revenue: 'Receita',
+          trucks: 'Camiões',
+          clients: 'Clientes',
+          moq: 'MOQ (pares / pedido)',
+          cost: 'Custo unitário ($)',
+          margin: 'Margem (%)',
+          unitProfit: 'Lucro estimado / contrato:',
+          callFactory: '📞 Chamar Fábrica / Fechar',
+          dispatchTruck: '🚚 Despachar Camião',
+          scriptHeader: 'Roteiro Sincronizado',
+          toastDeal: 'Contrato fechado! Clientes convertidos.',
+          toastNoStock: 'Sem encomendas prontas para despachar!',
+          toastDispatch: 'Camião vermelho despachado!',
+          beats: [
+            { en: 'No boyfriend', zh: '没有男朋友', pt: 'Sem namorado, sem problema' },
+            { en: 'No problem', zh: '没有男朋友', pt: 'Sem problema!' },
+            { en: 'No girlfriend', zh: '没有女朋友', pt: 'Sem namorada, sem problema' },
+            { en: 'No problem', zh: '没有女朋友', pt: 'Sem problema!' },
+            { en: 'No client', zh: '没有客户就有很大的问题了', pt: 'Sem cliente' },
+            { en: 'big, big, big', zh: '很大的问题！', pt: 'GRANDE, GRANDE, GRANDE' },
+            { en: 'problem', zh: '问题来了！', pt: 'PROBLEMA!' },
+            { en: 'if you need', zh: '如果你需要拖鞋工厂', pt: 'Se precisas de fábrica' },
+            { en: 'slippers factory', zh: '拖鞋工厂 🏭', pt: 'de chinelos,' },
+            { en: 'please call me', zh: '请打电话给我 ☎️', pt: 'liga-me agora!' },
+            { en: "let's get money", zh: '让我们一起赚钱吧', pt: 'Vamos ganhar dinheiro' },
+            { en: 'together', zh: '一起发财！💰', pt: 'juntos!' }
+          ],
+          phases: ['FASE 1 · SEM STRESS', 'FASE 2 · TRANQUILO', 'FASE 3 · BIG PROBLEM!', 'FASE 4 · PITCH B2B']
+        },
+        en: {
+          title: 'Slippers Factory Pitch Sim',
+          pause: '⏸ Pause',
+          play: '▶ Play',
+          replay: '↺ Replay 13.4s',
+          autoLoop: 'Auto-Loop',
+          crisis: '🔥 Big Problem Meter',
+          momentum: '💰 Deal Momentum',
+          moveHint: 'Move in yard (WASD / Arrows):',
+          factoryTitle: '🏭 Slippers Factory B2B',
+          factorySub: 'Convert clients & dispatch trucks',
+          revenue: 'Revenue',
+          trucks: 'Trucks',
+          clients: 'Clients',
+          moq: 'MOQ (pairs / order)',
+          cost: 'Unit cost ($)',
+          margin: 'Margin (%)',
+          unitProfit: 'Est. profit / deal:',
+          callFactory: '📞 Call Factory / Close',
+          dispatchTruck: '🚚 Dispatch Truck',
+          scriptHeader: 'Synced Script',
+          toastDeal: 'Deal closed! Clients converted.',
+          toastNoStock: 'No queued orders ready to dispatch!',
+          toastDispatch: 'Red truck dispatched!',
+          beats: [
+            { en: 'No boyfriend', zh: '没有男朋友', pt: 'Sem namorado' },
+            { en: 'No problem', zh: '没有男朋友', pt: 'Sem problema' },
+            { en: 'No girlfriend', zh: '没有女朋友', pt: 'Sem namorada' },
+            { en: 'No problem', zh: '没有女朋友', pt: 'Sem problema' },
+            { en: 'No client', zh: '没有客户就有很大的问题了', pt: 'Sem cliente' },
+            { en: 'big, big, big', zh: '很大的问题！', pt: 'grande, grande, grande' },
+            { en: 'problem', zh: '问题来了！', pt: 'problema' },
+            { en: 'if you need', zh: '如果你需要拖鞋工厂', pt: 'se precisas de' },
+            { en: 'slippers factory', zh: '拖鞋工厂 🏭', pt: 'fábrica de chinelos' },
+            { en: 'please call me', zh: '请打电话给我 ☎️', pt: 'por favor liga-me' },
+            { en: "let's get money", zh: '让我们一起赚钱吧', pt: 'vamos ganhar dinheiro' },
+            { en: 'together', zh: '一起发财！💰', pt: 'juntos' }
+          ],
+          phases: ['PHASE 1 · CHILL', 'PHASE 2 · CHILL', 'PHASE 3 · BIG PROBLEM!', 'PHASE 4 · FACTORY PITCH']
+        },
+        zh: {
+          title: '拖鞋工厂招商模拟器',
+          pause: '⏸ 暂停',
+          play: '▶ 播放',
+          replay: '↺ 重播 13.4s',
+          autoLoop: '自动循环',
+          crisis: '🔥 危机指数',
+          momentum: '💰 成交势头',
+          moveHint: '厂区移动 (WASD / 方向键):',
+          factoryTitle: '🏭 拖鞋工厂 B2B 控制台',
+          factorySub: '转化客户并调度货车',
+          revenue: '营收',
+          trucks: '货车',
+          clients: '客户',
+          moq: '起订量 MOQ (双/单)',
+          cost: '单位成本 ($)',
+          margin: '利润率 (%)',
+          unitProfit: '预计单笔利润:',
+          callFactory: '📞 联系工厂 / 签单',
+          dispatchTruck: '🚚 调度红卡车',
+          scriptHeader: '同步脚本',
+          toastDeal: '签单成功！客户已转化。',
+          toastNoStock: '暂无待发订单！',
+          toastDispatch: '红色货车已发车！',
+          beats: [
+            { en: 'No boyfriend', zh: '没有男朋友', pt: 'Sem namorado' },
+            { en: 'No problem', zh: '没有男朋友', pt: 'Sem problema' },
+            { en: 'No girlfriend', zh: '没有女朋友', pt: 'Sem namorada' },
+            { en: 'No problem', zh: '没有女朋友', pt: 'Sem problema' },
+            { en: 'No client', zh: '没有客户就有很大的问题了', pt: 'Sem cliente' },
+            { en: 'big, big, big', zh: '很大的问题！', pt: 'BIG problem' },
+            { en: 'problem', zh: '问题来了！', pt: 'PROBLEMA!' },
+            { en: 'if you need', zh: '如果你需要拖鞋工厂', pt: 'Fábrica de chinelos' },
+            { en: 'slippers factory', zh: '拖鞋工厂 🏭', pt: 'Slippers Factory' },
+            { en: 'please call me', zh: '请打电话给我 ☎️', pt: 'Liga-me!' },
+            { en: "let's get money", zh: '让我们一起赚钱吧', pt: 'Vamos ganhar dinheiro' },
+            { en: 'together', zh: '一起发财！💰', pt: 'Juntos!' }
+          ],
+          phases: ['阶段 1 · 没问题', '阶段 2 · 没问题', '阶段 3 · 大问题！', '阶段 4 · 工厂招商']
+        }
+      };
+
+      // Timeline beats totaling 13.4s
+      const BEATS = [
+        { start: 0.0, end: 1.6, gesture: 'wave1', phase: 0 },
+        { start: 1.6, end: 3.2, gesture: 'nod', phase: 0 },
+        { start: 3.2, end: 4.8, gesture: 'wave1', phase: 1 },
+        { start: 4.8, end: 6.2, gesture: 'nod', phase: 1 },
+        { start: 6.2, end: 7.2, gesture: 'point', phase: 2 },
+        { start: 7.2, end: 8.5, gesture: 'big', phase: 2 },
+        { start: 8.5, end: 9.6, gesture: 'shock', phase: 2 },
+        { start: 9.6, end: 10.4, gesture: 'hair', phase: 3 },
+        { start: 10.4, end: 11.2, gesture: 'factory', phase: 3 },
+        { start: 11.2, end: 12.0, gesture: 'call', phase: 3 },
+        { start: 12.0, end: 12.7, gesture: 'heart', phase: 3 },
+        { start: 12.7, end: 13.4, gesture: 'fist', phase: 3 }
+      ];
+      const DURATION = 13.4;
+
+      // =========================================================
+      // 2. WEB AUDIO API SYNTHESIZER (NO EXTERNAL ASSETS)
+      // =========================================================
+      class SynthAudio {
+        constructor() {
+          this.ctx = null;
+          this.muted = false;
+        }
+        ensure() {
+          if (this.muted) return null;
+          if (!this.ctx) {
+            const AudioCtx = window.AudioContext || window.webkitAudioContext;
+            if (AudioCtx) this.ctx = new AudioCtx();
+          }
+          if (this.ctx && this.ctx.state === 'suspended') {
+            this.ctx.resume().catch(() => {});
+          }
+          return this.ctx;
+        }
+        tone(freq, dur, type = 'triangle', gainVal = 0.08, delay = 0) {
+          const ctx = this.ensure();
+          if (!ctx) return;
+          try {
+            const now = ctx.currentTime + delay;
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            osc.type = type;
+            osc.frequency.setValueAtTime(freq, now);
+            gain.gain.setValueAtTime(0.0001, now);
+            gain.gain.exponentialRampToValueAtTime(gainVal, now + 0.015);
+            gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+            osc.connect(gain);
+            gain.connect(ctx.destination);
+            osc.start(now);
+            osc.stop(now + dur + 0.02);
+          } catch (_) {}
+        }
+        playBeat(idx) {
+          if (idx === 4 || idx === 5 || idx === 6) {
+            this.tone(150 - idx * 12, 0.22, 'sawtooth', 0.09);
+            this.tone(440, 0.08, 'square', 0.03, 0.05);
+          } else if (idx >= 9) {
+            this.tone(523.25 + (idx - 9) * 110, 0.14, 'triangle', 0.07);
+          } else {
+            this.tone(330 + (idx % 2) * 55, 0.09, 'sine', 0.05);
+          }
+        }
+        playCash() {
+          this.tone(880, 0.09, 'triangle', 0.08, 0);
+          this.tone(1318.5, 0.18, 'triangle', 0.09, 0.07);
+        }
+        playHorn() {
+          this.tone(185, 0.26, 'sawtooth', 0.08, 0);
+          this.tone(233, 0.26, 'sawtooth', 0.07, 0.04);
+        }
+      }
+
+      // =========================================================
+      // 3. STATE & DOM REFERENCES
+      // =========================================================
+      const synth = new SynthAudio();
+      const canvas = document.getElementById('simCanvas');
+      const ctx = canvas.getContext('2d');
+      const stageWrapper = document.getElementById('stageWrapper');
+
+      const state = {
+        lang: 'pt',
+        time: 0,
+        playing: true,
+        autoLoop: true,
+        lastBeatIdx: -1,
+        crisis: 0,
+        momentum: 0,
+        revenue: 0,
+        trucks: 0,
+        clients: 0,
+        queuedOrders: 0,
+        moq: 2000,
+        cost: 1.2,
+        margin: 45,
+        // Character yard position (normalized -1..1 for X, 0..1 for walk progress)
+        charX: 0,
+        charOffsetY: 0,
+        keys: { left: false, right: false, up: false, down: false },
+        // Animated trucks & clients
+        redTruckX: 0.56,
+        dispatchingTruck: null, // { x, y, progress }
+        particles: [],
+        clientsList: []
+      };
+
+      // Seed fleeing/converting clients
+      for (let i = 0; i < 7; i++) {
+        state.clientsList.push({
+          x: 0.12 + i * 0.13,
+          y: 0.68 + (i % 2) * 0.06,
+          vx: (i % 2 === 0 ? 1 : -1) * 0.08,
+          converted: false,
+          fleeing: false,
+          phase: i * 1.1
+        });
+      }
+
+      // DOM elements
+      const els = {
+        appTitle: document.getElementById('appTitle'),
+        muteBtn: document.getElementById('muteBtn'),
+        playPauseBtn: document.getElementById('playPauseBtn'),
+        replayBtn: document.getElementById('replayBtn'),
+        autoLoopToggle: document.getElementById('autoLoopToggle'),
+        autoLoopLabel: document.getElementById('autoLoopLabel'),
+        phaseBadge: document.getElementById('phaseBadge'),
+        timeReadout: document.getElementById('timeReadout'),
+        timelineSlider: document.getElementById('timelineSlider'),
+        crisisLabel: document.getElementById('crisisLabel'),
+        crisisValue: document.getElementById('crisisValue'),
+        crisisBar: document.getElementById('crisisBar'),
+        moneyLabel: document.getElementById('moneyLabel'),
+        moneyMomentumVal: document.getElementById('moneyMomentumVal'),
+        momentumBar: document.getElementById('momentumBar'),
+        moveHint: document.getElementById('moveHint'),
+        factoryTitle: document.getElementById('factoryTitle'),
+        factorySubtitle: document.getElementById('factorySubtitle'),
+        kpiRevenueLabel: document.getElementById('kpiRevenueLabel'),
+        kpiTrucksLabel: document.getElementById('kpiTrucksLabel'),
+        kpiClientsLabel: document.getElementById('kpiClientsLabel'),
+        kpiRevenue: document.getElementById('kpiRevenue'),
+        kpiTrucks: document.getElementById('kpiTrucks'),
+        kpiClients: document.getElementById('kpiClients'),
+        moqLabel: document.getElementById('moqLabel'),
+        costLabel: document.getElementById('costLabel'),
+        marginLabel: document.getElementById('marginLabel'),
+        unitProfitLabel: document.getElementById('unitProfitLabel'),
+        moqSlider: document.getElementById('moqSlider'),
+        costSlider: document.getElementById('costSlider'),
+        marginSlider: document.getElementById('marginSlider'),
+        moqVal: document.getElementById('moqVal'),
+        costVal: document.getElementById('costVal'),
+        marginVal: document.getElementById('marginVal'),
+        unitProfitVal: document.getElementById('unitProfitVal'),
+        callFactoryBtn: document.getElementById('callFactoryBtn'),
+        dispatchTruckBtn: document.getElementById('dispatchTruckBtn'),
+        scriptHeader: document.getElementById('scriptHeader'),
+        beat1Text: document.getElementById('beat1Text'),
+        beat2Text: document.getElementById('beat2Text'),
+        beat3Text: document.getElementById('beat3Text'),
+        beat4Text: document.getElementById('beat4Text'),
+        toastBox: document.getElementById('toastBox')
+      };
+
+      let toastTimer = null;
+      function showToast(msg) {
+        els.toastBox.textContent = msg;
+        els.toastBox.classList.remove('opacity-0');
+        els.toastBox.classList.add('opacity-100');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => {
+          els.toastBox.classList.remove('opacity-100');
+          els.toastBox.classList.add('opacity-0');
+        }, 1800);
+      }
+
+      function computeDealEconomics() {
+        const unitPrice = state.cost * (1 + state.margin / 100);
+        const revenue = state.moq * unitPrice;
+        const profit = state.moq * (unitPrice - state.cost);
+        return { revenue, profit };
+      }
+
+      function applyLocalization() {
+        const t = I18N[state.lang];
+        els.appTitle.textContent = t.title;
+        els.playPauseBtn.textContent = state.playing ? t.pause : t.play;
+        els.replayBtn.textContent = t.replay;
+        els.autoLoopLabel.textContent = t.autoLoop;
+        els.crisisLabel.textContent = t.crisis;
+        els.moneyLabel.textContent = t.momentum;
+        els.moveHint.textContent = t.moveHint;
+        els.factoryTitle.textContent = t.factoryTitle;
+        els.factorySubtitle.textContent = t.factorySub;
+        els.kpiRevenueLabel.textContent = t.revenue;
+        els.kpiTrucksLabel.textContent = t.trucks;
+        els.kpiClientsLabel.textContent = t.clients;
+        els.moqLabel.textContent = t.moq;
+        els.costLabel.textContent = t.cost;
+        els.marginLabel.textContent = t.margin;
+        els.unitProfitLabel.textContent = t.unitProfit;
+        els.callFactoryBtn.textContent = t.callFactory;
+        els.dispatchTruckBtn.textContent = t.dispatchTruck;
+        els.scriptHeader.textContent = t.scriptHeader;
+
+        els.beat1Text.textContent = t.beats[0][state.lang];
+        els.beat2Text.textContent = t.beats[2][state.lang];
+        els.beat3Text.textContent = t.beats[4][state.lang] + ' — ' + t.beats[5][state.lang];
+        els.beat4Text.textContent = t.beats[8][state.lang] + ' · ' + t.beats[10][state.lang];
+
+        document.querySelectorAll('.lang-btn').forEach((btn) => {
+          const active = btn.dataset.lang === state.lang;
+          btn.className = 'lang-btn px-2.5 py-1 rounded-md text-xs font-extrabold transition ' +
+            (active ? 'bg-[#eab308] text-[#1a1510]' : 'text-[#c7b8a5] hover:text-white');
+        });
+      }
+
+      function updateUI() {
+        const { profit } = computeDealEconomics();
+        els.moqVal.textContent = state.moq.toLocaleString();
+        els.costVal.textContent = '$' + state.cost.toFixed(2);
+        els.marginVal.textContent = state.margin + '%';
+        els.unitProfitVal.textContent = '$' + Math.round(profit).toLocaleString();
+
+        els.kpiRevenue.textContent = '$' + Math.round(state.revenue).toLocaleString();
+        els.kpiTrucks.textContent = String(state.trucks);
+        els.kpiClients.textContent = String(state.clients);
+
+        const beatIdx = getCurrentBeatIndex(state.time);
+        const phase = BEATS[beatIdx].phase;
+        els.phaseBadge.textContent = I18N[state.lang].phases[phase];
+        els.phaseBadge.className = 'px-2.5 py-0.5 rounded-full text-xs font-extrabold border ' +
+          (phase === 2
+            ? 'bg-[#4d1919] text-[#fca5a5] border-[#ef4444]'
+            : phase === 3
+              ? 'bg-[#193b27] text-[#86efac] border-[#22c55e]'
+              : 'bg-[#382f27] text-[#fde047] border-[#6b5946]');
+
+        els.timeReadout.textContent = state.time.toFixed(1) + 's / 13.4s';
+        els.timelineSlider.value = String(state.time);
+
+        const crisisPct = Math.round(state.crisis);
+        const momentumPct = Math.round(state.momentum);
+        els.crisisValue.textContent = crisisPct + '%';
+        els.crisisBar.style.width = crisisPct + '%';
+        els.moneyMomentumVal.textContent = momentumPct + '%';
+        els.momentumBar.style.width = momentumPct + '%';
+
+        stageWrapper.classList.toggle('shake-active', phase === 2 && state.playing);
+      }
+
+      function getCurrentBeatIndex(t) {
+        for (let i = 0; i < BEATS.length; i++) {
+          if (t >= BEATS[i].start && t < BEATS[i].end) return i;
+        }
+        return BEATS.length - 1;
+      }
+
+      function spawnParticles(x, y, color, count = 12) {
+        for (let i = 0; i < count; i++) {
+          const angle = Math.random() * Math.PI * 2;
+          const speed = 40 + Math.random() * 140;
+          state.particles.push({
+            x, y,
+            vx: Math.cos(angle) * speed,
+            vy: Math.sin(angle) * speed - 40,
+            life: 0.7 + Math.random() * 0.5,
+            maxLife: 1.2,
+            color,
+            size: 3 + Math.random() * 4
+          });
+        }
+      }
+
+      function closeFactoryDeal() {
+        const { revenue } = computeDealEconomics();
+        state.revenue += revenue;
+        state.clients += Math.max(1, Math.round(state.moq / 1000));
+        state.queuedOrders += 1;
+        state.crisis = Math.max(0, state.crisis - 26);
+        state.momentum = Math.min(100, state.momentum + 22);
+
+        state.clientsList.forEach((c, i) => {
+          if (i % 2 === 0 || state.momentum > 50) {
+            c.converted = true;
+            c.fleeing = false;
+          }
+        });
+
+        synth.playCash();
+        spawnParticles(canvas.width * 0.5, canvas.height * 0.45, '#fde047', 18);
+        showToast(I18N[state.lang].toastDeal);
+        updateUI();
+      }
+
+      function dispatchTruck() {
+        if (state.queuedOrders <= 0 && state.momentum < 15) {
+          showToast(I18N[state.lang].toastNoStock);
+          return;
+        }
+        state.queuedOrders = Math.max(0, state.queuedOrders - 1);
+        state.trucks += 1;
+        state.momentum = Math.min(100, state.momentum + 10);
+        state.dispatchingTruck = { progress: 0 };
+        synth.playHorn();
+        spawnParticles(canvas.width * 0.62, canvas.height * 0.34, '#ef4444', 14);
+        showToast(I18N[state.lang].toastDispatch);
+        updateUI();
+      }
+
+      // =========================================================
+      // 4. EVENT BINDINGS (TOUCH, KEYBOARD, SLIDERS, RESIZE)
+      // =========================================================
+      function resizeCanvas() {
+        const rect = stageWrapper.getBoundingClientRect();
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = Math.max(300, Math.floor(rect.width * dpr));
+        canvas.height = Math.max(300, Math.floor(rect.height * dpr));
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+      window.addEventListener('resize', resizeCanvas);
+      resizeCanvas();
+
+      document.querySelectorAll('.lang-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.lang = btn.dataset.lang;
+          applyLocalization();
+          updateUI();
+        });
+      });
+
+      els.muteBtn.addEventListener('click', () => {
+        synth.muted = !synth.muted;
+        els.muteBtn.textContent = synth.muted ? '🔇 Muted' : '🔊 SFX';
+      });
+
+      els.playPauseBtn.addEventListener('click', () => {
+        state.playing = !state.playing;
+        els.playPauseBtn.textContent = state.playing ? I18N[state.lang].pause : I18N[state.lang].play;
+        updateUI();
+      });
+
+      els.replayBtn.addEventListener('click', () => {
+        state.time = 0;
+        state.lastBeatIdx = -1;
+        state.playing = true;
+        els.playPauseBtn.textContent = I18N[state.lang].pause;
+        updateUI();
+      });
+
+      els.autoLoopToggle.addEventListener('change', (e) => {
+        state.autoLoop = e.target.checked;
+      });
+
+      els.timelineSlider.addEventListener('input', (e) => {
+        state.time = parseFloat(e.target.value) || 0;
+        state.lastBeatIdx = getCurrentBeatIndex(state.time) - 1;
+        updateUI();
+      });
+
+      els.moqSlider.addEventListener('input', (e) => { state.moq = Number(e.target.value); updateUI(); });
+      els.costSlider.addEventListener('input', (e) => { state.cost = Number(e.target.value); updateUI(); });
+      els.marginSlider.addEventListener('input', (e) => { state.margin = Number(e.target.value); updateUI(); });
+
+      els.callFactoryBtn.addEventListener('click', closeFactoryDeal);
+      els.dispatchTruckBtn.addEventListener('click', dispatchTruck);
+
+      // Keyboard movement
+      window.addEventListener('keydown', (e) => {
+        const k = e.key.toLowerCase();
+        if (k === 'arrowleft' || k === 'a') state.keys.left = true;
+        if (k === 'arrowright' || k === 'd') state.keys.right = true;
+        if (k === 'arrowup' || k === 'w') state.keys.up = true;
+        if (k === 'arrowdown' || k === 's') state.keys.down = true;
+      });
+      window.addEventListener('keyup', (e) => {
+        const k = e.key.toLowerCase();
+        if (k === 'arrowleft' || k === 'a') state.keys.left = false;
+        if (k === 'arrowright' || k === 'd') state.keys.right = false;
+        if (k === 'arrowup' || k === 'w') state.keys.up = false;
+        if (k === 'arrowdown' || k === 's') state.keys.down = false;
+      });
+
+      // Touch/mouse directional buttons
+      document.querySelectorAll('.move-btn').forEach((btn) => {
+        const dir = btn.dataset.dir;
+        const setDir = (val) => { state.keys[dir] = val; };
+        btn.addEventListener('mousedown', () => setDir(true));
+        btn.addEventListener('mouseup', () => setDir(false));
+        btn.addEventListener('mouseleave', () => setDir(false));
+        btn.addEventListener('touchstart', (e) => { e.preventDefault(); setDir(true); }, { passive: false });
+        btn.addEventListener('touchend', () => setDir(false));
+      });
+
+      // =========================================================
+      // 5. CANVAS 2D RENDERER (FACTORY YARD + CHARACTER + CAPTIONS)
+      // =========================================================
+      function drawFactoryYard(w, h, phase) {
+        // Sky
+        const skyGrad = ctx.createLinearGradient(0, 0, 0, h * 0.42);
+        skyGrad.addColorStop(0, '#93b4c8');
+        skyGrad.addColorStop(1, '#dce3e6');
+        ctx.fillStyle = skyGrad;
+        ctx.fillRect(0, 0, w, h * 0.44);
+
+        // Factory building facade
+        const bTop = h * 0.08;
+        const bH = h * 0.34;
+        ctx.fillStyle = '#c8b49a';
+        ctx.fillRect(0, bTop, w, bH);
+
+        // Vertical louvers & windows
+        ctx.fillStyle = '#7e6a56';
+        for (let x = 10; x < w; x += 28) {
+          ctx.fillRect(x, bTop + 14, 10, bH - 28);
+        }
+        // Banner "Quality Competition"
+        ctx.fillStyle = '#efe2c8';
+        ctx.fillRect(w * 0.04, bTop + 2, w * 0.92, 22);
+        ctx.fillStyle = '#3c3127';
+        ctx.font = `800 ${Math.max(10, Math.floor(w * 0.022))}px Inter, sans-serif`;
+        ctx.fillText('FACTORY YARD · QUALITY COMPETITION · SLIPPERS B2B', w * 0.06, bTop + 17);
+
+        // Red cargo truck on right-back
+        const truckX = w * 0.56 + (state.dispatchingTruck ? state.dispatchingTruck.progress * w * 0.55 : 0);
+        const truckY = h * 0.25;
+        const truckW = Math.min(w * 0.28, 180);
+        const truckH = h * 0.17;
+        // Container
+        ctx.fillStyle = '#993b32';
+        ctx.fillRect(truckX + truckW * 0.28, truckY - truckH * 0.25, truckW * 0.72, truckH * 0.95);
+        // Cab
+        ctx.fillStyle = '#c92a2a';
+        ctx.fillRect(truckX, truckY + truckH * 0.05, truckW * 0.32, truckH * 0.65);
+        // Windshield
+        ctx.fillStyle = '#263238';
+        ctx.fillRect(truckX + 6, truckY + truckH * 0.13, truckW * 0.22, truckH * 0.24);
+        // Wheels
+        ctx.fillStyle = '#18181b';
+        ctx.beginPath();
+        ctx.arc(truckX + truckW * 0.18, truckY + truckH * 0.75, 11, 0, Math.PI * 2);
+        ctx.arc(truckX + truckW * 0.78, truckY + truckH * 0.75, 12, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Asphalt yard
+        const roadGrad = ctx.createLinearGradient(0, h * 0.42, 0, h);
+        roadGrad.addColorStop(0, '#8d8780');
+        roadGrad.addColorStop(1, '#68635d');
+        ctx.fillStyle = roadGrad;
+        ctx.fillRect(0, h * 0.42, w, h * 0.58);
+
+        // Perspective yard lines
+        ctx.strokeStyle = 'rgba(255, 243, 205, 0.25)';
+        ctx.lineWidth = 2;
+        for (let i = -2; i <= 2; i++) {
+          ctx.beginPath();
+          ctx.moveTo(w * 0.5 + i * 35, h * 0.44);
+          ctx.lineTo(w * 0.5 + i * w * 0.36, h);
+          ctx.stroke();
+        }
+
+        // Crisis red vignette
+        if (phase === 2) {
+          const pulse = 0.18 + 0.12 * Math.sin(state.time * 18);
+          ctx.fillStyle = `rgba(220, 38, 38, ${pulse})`;
+          ctx.fillRect(0, 0, w, h);
+        }
+      }
+
+      function drawClients(w, h, phase) {
+        state.clientsList.forEach((c) => {
+          const cx = c.x * w;
+          const cy = c.y * h;
+          ctx.save();
+          // Shadow
+          ctx.fillStyle = 'rgba(0,0,0,0.28)';
+          ctx.beginPath();
+          ctx.ellipse(cx, cy + 16, 10, 4, 0, 0, Math.PI * 2);
+          ctx.fill();
+          // Body
+          ctx.fillStyle = c.converted ? '#22c55e' : (phase === 2 ? '#f87171' : '#64748b');
+          ctx.beginPath();
+          ctx.arc(cx, cy - 6, 7, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillRect(cx - 6, cy + 1, 12, 14);
+          // Icon above head
+          ctx.font = 'bold 12px Inter, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillStyle = c.converted ? '#fde047' : '#ffffff';
+          ctx.fillText(c.converted ? '💰' : (phase === 2 ? '🏃' : '👤'), cx, cy - 18);
+          ctx.restore();
+        });
+      }
+
+      function drawCharacter(w, h, beatIdx) {
+        const beat = BEATS[beatIdx];
+        const walkCycle = state.time * 6.2;
+        const bob = Math.abs(Math.sin(walkCycle)) * 6;
+        const baseX = w * 0.5 + state.charX * (w * 0.28);
+        const baseY = h * 0.72 + state.charOffsetY * (h * 0.12) - bob;
+        const scale = Math.min(w / 460, h / 520) * 1.15;
+
+        ctx.save();
+        ctx.translate(baseX, baseY);
+        ctx.scale(scale, scale);
+
+        // Ground shadow
+        ctx.fillStyle = 'rgba(0,0,0,0.34)';
+        ctx.beginPath();
+        ctx.ellipse(0, 82, 42, 11, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Legs & slippers
+        const legSwing = Math.sin(walkCycle) * 12;
+        ctx.strokeStyle = '#f2cbb2';
+        ctx.lineWidth = 13;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(-14, 34);
+        ctx.lineTo(-16 + legSwing * 0.5, 74);
+        ctx.moveTo(14, 34);
+        ctx.lineTo(16 - legSwing * 0.5, 74);
+        ctx.stroke();
+
+        // Slippers
+        ctx.fillStyle = '#fde047';
+        ctx.fillRect(-26 + legSwing * 0.5, 70, 22, 9);
+        ctx.fillRect(6 - legSwing * 0.5, 70, 22, 9);
+
+        // Plaid skirt (brown + gold stripe)
+        ctx.fillStyle = '#4a3228';
+        ctx.beginPath();
+        ctx.moveTo(-26, 8);
+        ctx.lineTo(26, 8);
+        ctx.lineTo(44, 44);
+        ctx.lineTo(-44, 44);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = '#d4af37';
+        ctx.fillRect(-38, 35, 76, 5);
+
+        // Mustard yellow shirt
+        ctx.fillStyle = '#facc15';
+        ctx.beginPath();
+        ctx.roundRect(-28, -36, 56, 48, 10);
+        ctx.fill();
+
+        // Dark tie
+        ctx.fillStyle = '#292524';
+        ctx.beginPath();
+        ctx.moveTo(-4, -30);
+        ctx.lineTo(6, -30);
+        ctx.lineTo(10, 14);
+        ctx.lineTo(0, 22);
+        ctx.lineTo(-9, 14);
+        ctx.closePath();
+        ctx.fill();
+
+        // Arms & gestures
+        let rightHandY = -12;
+        let rightHandX = 40;
+        let leftHandY = 6;
+        let leftHandX = -38;
+
+        if (beat.gesture === 'wave1') {
+          rightHandY = -56 + Math.sin(state.time * 16) * 8;
+          rightHandX = 44;
+        } else if (beat.gesture === 'point' || beat.gesture === 'big') {
+          rightHandY = -68;
+          rightHandX = 34;
+        } else if (beat.gesture === 'shock') {
+          leftHandY = -62;
+          rightHandY = -62;
+        } else if (beat.gesture === 'hair') {
+          rightHandY = -74;
+          rightHandX = 24;
+        } else if (beat.gesture === 'call') {
+          rightHandY = -58;
+          rightHandX = 48;
+        } else if (beat.gesture === 'heart' || beat.gesture === 'fist') {
+          rightHandY = -22;
+          rightHandX = 16;
+        }
+
+        ctx.strokeStyle = '#f2cbb2';
+        ctx.lineWidth = 11;
+        ctx.beginPath();
+        ctx.moveTo(-26, -26);
+        ctx.lineTo(leftHandX, leftHandY);
+        ctx.moveTo(26, -26);
+        ctx.lineTo(rightHandX, rightHandY);
+        ctx.stroke();
+
+        // Mic pack on collar
+        ctx.fillStyle = '#111827';
+        ctx.fillRect(14, -28, 13, 10);
+
+        // Head & bob hair
+        ctx.fillStyle = '#1f1b18';
+        ctx.beginPath();
+        ctx.arc(0, -60, 32, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = '#f6d2ba';
+        ctx.beginPath();
+        ctx.ellipse(0, -56, 23, 27, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Bangs
+        ctx.fillStyle = '#1f1b18';
+        ctx.beginPath();
+        ctx.arc(0, -67, 26, Math.PI * 0.95, Math.PI * 2.05);
+        ctx.fill();
+
+        // Eyes & mouth
+        ctx.fillStyle = '#18181b';
+        ctx.beginPath();
+        ctx.arc(-9, -58, 3.2, 0, Math.PI * 2);
+        ctx.arc(9, -58, 3.2, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = '#be123c';
+        const mouthOpen = beat.gesture === 'big' || beat.gesture === 'shock' ? 7 : 3.5;
+        ctx.beginPath();
+        ctx.ellipse(0, -43, 6.5, mouthOpen, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.restore();
+      }
+
+      function drawCaptions(w, h, beatIdx) {
+        const t = I18N[state.lang];
+        const beatData = t.beats[beatIdx];
+        const isBig = BEATS[beatIdx].phase === 2;
+
+        // Primary TikTok/Reels caption
+        const fontSize = isBig ? Math.max(26, Math.floor(w * 0.068)) : Math.max(22, Math.floor(w * 0.055));
+        ctx.save();
+        ctx.textAlign = 'center';
+        ctx.font = `900 ${fontSize}px Inter, sans-serif`;
+        ctx.lineWidth = Math.max(5, fontSize * 0.18);
+        ctx.strokeStyle = '#09090b';
+        ctx.fillStyle = isBig ? '#fde047' : '#ffffff';
+
+        const yMain = h * 0.78;
+        ctx.strokeText(beatData.en, w * 0.5, yMain);
+        ctx.fillText(beatData.en, w * 0.5, yMain);
+
+        // Secondary localized / ZH subtitle
+        const subFont = Math.max(14, Math.floor(w * 0.036));
+        ctx.font = `800 ${subFont}px Inter, sans-serif`;
+        ctx.lineWidth = 4;
+        const subText = state.lang === 'zh' ? beatData.pt : `${beatData.zh} · ${beatData.pt}`;
+        ctx.strokeText(subText, w * 0.5, yMain + fontSize * 0.92);
+        ctx.fillStyle = '#fef08a';
+        ctx.fillText(subText, w * 0.5, yMain + fontSize * 0.92);
+        ctx.restore();
+      }
+
+      function drawParticles() {
+        state.particles.forEach((p) => {
+          ctx.save();
+          ctx.globalAlpha = Math.max(0, p.life / p.maxLife);
+          ctx.fillStyle = p.color;
+          ctx.fillRect(p.x, p.y, p.size, p.size);
+          ctx.restore();
+        });
+      }
+
+      // =========================================================
+      // 6. MAIN SIMULATION LOOP
+      // =========================================================
+      let lastTs = performance.now();
+      let uiSyncAccum = 0;
+
+      function loop(now) {
+        const dt = Math.min(0.05, (now - lastTs) / 1000);
+        lastTs = now;
+
+        if (state.playing) {
+          state.time += dt;
+          if (state.time >= DURATION) {
+            if (state.autoLoop) {
+              state.time = 0;
+              state.lastBeatIdx = -1;
+            } else {
+              state.time = DURATION;
+              state.playing = false;
+              els.playPauseBtn.textContent = I18N[state.lang].play;
+            }
+          }
+        }
+
+        // Character movement
+        const moveSpeed = 1.35 * dt;
+        if (state.keys.left) state.charX = Math.max(-1, state.charX - moveSpeed);
+        if (state.keys.right) state.charX = Math.min(1, state.charX + moveSpeed);
+        if (state.keys.up) state.charOffsetY = Math.max(-0.9, state.charOffsetY - moveSpeed);
+        if (state.keys.down) state.charOffsetY = Math.min(0.9, state.charOffsetY + moveSpeed);
+
+        const beatIdx = getCurrentBeatIndex(state.time);
+        if (state.playing && beatIdx !== state.lastBeatIdx) {
+          state.lastBeatIdx = beatIdx;
+          synth.playBeat(beatIdx);
+        }
+
+        const phase = BEATS[beatIdx].phase;
+        if (state.playing) {
+          if (phase === 2) {
+            state.crisis = Math.min(100, state.crisis + 24 * dt);
+            state.momentum = Math.max(0, state.momentum - 8 * dt);
+          } else if (phase === 3) {
+            state.crisis = Math.max(0, state.crisis - 10 * dt);
+            state.momentum = Math.min(100, state.momentum + 11 * dt);
+          } else {
+            state.crisis = Math.max(0, state.crisis - 5 * dt);
+          }
+        }
+
+        // Clients fleeing or converting
+        state.clientsList.forEach((c) => {
+          if (phase === 2 && !c.converted) {
+            c.x += c.vx * dt * 1.8;
+            if (c.x < 0.06 || c.x > 0.94) c.vx *= -1;
+          }
+        });
+
+        // Truck dispatch animation
+        if (state.dispatchingTruck) {
+          state.dispatchingTruck.progress += dt * 1.25;
+          if (state.dispatchingTruck.progress >= 1) {
+            state.dispatchingTruck = null;
+          }
+        }
+
+        // Particles
+        for (let i = state.particles.length - 1; i >= 0; i--) {
+          const p = state.particles[i];
+          p.x += p.vx * dt;
+          p.y += p.vy * dt;
+          p.vy += 220 * dt;
+          p.life -= dt;
+          if (p.life <= 0) state.particles.splice(i, 1);
+        }
+
+        // Render
+        const rect = stageWrapper.getBoundingClientRect();
+        const w = rect.width;
+        const h = rect.height;
+        ctx.clearRect(0, 0, w, h);
+        drawFactoryYard(w, h, phase);
+        drawClients(w, h, phase);
+        drawCharacter(w, h, beatIdx);
+        drawParticles();
+        drawCaptions(w, h, beatIdx);
+
+        // Throttled UI sync
+        uiSyncAccum += dt;
+        if (uiSyncAccum >= 0.08) {
+          uiSyncAccum = 0;
+          updateUI();
+        }
+
+        requestAnimationFrame(loop);
+      }
+
+      // Boot immediately (no blocking splash screen)
+      applyLocalization();
+      updateUI();
+      requestAnimationFrame(loop);
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,1037 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Simulador 3D Fábrica PCB &amp; Orçamento Express — HV8100</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <style>
+        :root {
+            --bg: #070d10;
+            --panel: #0e181e;
+            --panel-2: #15242d;
+            --border: #233b49;
+            --text: #e9f5f3;
+            --muted: #8eaab6;
+            --green: #10b981;
+            --cyan: #22d3ee;
+            --amber: #f59e0b;
+            --red: #ef4444;
+            --radius: 14px;
+        }
+        * { box-sizing: border-box; }
+        body {
+            margin: 0;
+            font-family: system-ui, -apple-system, "Segoe UI", Roboto, Inter, sans-serif;
+            background: radial-gradient(circle at 18% 0%, #102a27 0%, var(--bg) 62%);
+            color: var(--text);
+            min-height: 100vh;
+            overflow-x: hidden;
+        }
+        header {
+            position: sticky;
+            top: 0;
+            z-index: 40;
+            background: rgba(7, 13, 16, 0.94);
+            backdrop-filter: blur(10px);
+            border-bottom: 1px solid var(--border);
+        }
+        .wrap { max-width: 1440px; margin: 0 auto; padding: 10px 14px; }
+        .topbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+        .brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
+        .logo {
+            width: 44px; height: 44px; border-radius: 12px;
+            background: linear-gradient(135deg, #10b981, #22d3ee);
+            color: #041312; font-weight: 900; font-size: 13px;
+            display: grid; place-items: center; flex-shrink: 0;
+        }
+        .brand h1 { margin: 0; font-size: clamp(14px, 2vw, 19px); font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .brand p { margin: 1px 0 0; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .controls-top { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+        select, button, input[type="number"] {
+            font-family: inherit; border-radius: 10px; border: 1px solid var(--border);
+            background: var(--panel-2); color: var(--text); padding: 7px 10px;
+            font-size: 12px; font-weight: 700; cursor: pointer;
+            transition: transform 0.12s ease, border-color 0.15s ease, background 0.15s ease;
+        }
+        input[type="number"] { cursor: text; }
+        button:hover, select:hover { border-color: var(--cyan); }
+        button:active { transform: scale(0.97); }
+        .btn-download { background: linear-gradient(135deg, #10b981, #f59e0b); color: #05130d; border-color: transparent; }
+        .curr-group { display: flex; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 2px; gap: 2px; }
+        .curr-btn { border: none; background: transparent; padding: 5px 8px; border-radius: 8px; color: var(--muted); }
+        .curr-btn.active { background: var(--cyan); color: #05141a; }
+        .tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; padding-top: 8px; border-top: 1px solid rgba(35, 59, 73, 0.75); }
+        .tab-btn { background: var(--panel); color: var(--muted); }
+        .tab-btn.active { background: var(--green); color: #04150e; border-color: var(--green); }
+
+        .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 9px; margin-top: 12px; }
+        .kpi { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 12px; }
+        .kpi .lbl { font-size: 11px; text-transform: uppercase; color: var(--muted); font-weight: 700; }
+        .kpi .val { font-size: 19px; font-weight: 800; margin-top: 4px; font-variant-numeric: tabular-nums; }
+        .pos { color: var(--green); }
+        .warn { color: var(--amber); }
+        .neg { color: var(--red); }
+
+        .card { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; box-shadow: 0 12px 28px rgba(0,0,0,0.32); }
+        .grid-main { display: grid; grid-template-columns: 1.54fr 1fr; gap: 14px; margin-top: 12px; }
+        @media (max-width: 1080px) { .grid-main { grid-template-columns: 1fr; } }
+
+        .cam-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+        .pill-row { display: flex; flex-wrap: wrap; gap: 6px; }
+        .pill-active { background: var(--cyan); color: #05141a; border-color: var(--cyan); }
+
+        .viewport-wrap {
+            position: relative;
+            width: 100%;
+            height: 490px;
+            border-radius: 12px;
+            overflow: hidden;
+            border: 1px solid var(--border);
+            background: #081014;
+            touch-action: none;
+            cursor: grab;
+        }
+        .viewport-wrap:active { cursor: grabbing; }
+        #three-canvas, #fallback-canvas, #confetti-canvas {
+            position: absolute; inset: 0; width: 100%; height: 100%; display: block;
+        }
+        #confetti-canvas { pointer-events: none; z-index: 6; }
+        .hud-badge {
+            position: absolute; top: 10px; left: 10px; z-index: 5;
+            background: rgba(7, 13, 16, 0.84); border: 1px solid var(--border);
+            border-radius: 999px; padding: 4px 10px; font-size: 11px; font-weight: 800; color: var(--cyan);
+            pointer-events: none;
+        }
+        .hud-aoi {
+            position: absolute; top: 10px; right: 10px; z-index: 5;
+            background: rgba(16, 185, 129, 0.22); border: 1px solid var(--green);
+            border-radius: 10px; padding: 5px 11px; font-size: 11px; font-weight: 900; color: #a7f3d0;
+            pointer-events: none;
+        }
+        .hud-aoi.fail { background: rgba(239, 68, 68, 0.28); border-color: var(--red); color: #fecaca; }
+
+        .quote-banner {
+            margin-top: 10px; padding: 10px 12px; border-radius: 10px;
+            background: var(--panel-2); border: 1px solid var(--border); font-size: 12px; line-height: 1.5;
+        }
+        .quote-banner.refund { border-color: var(--red); background: rgba(239, 68, 68, 0.16); color: #fecaca; }
+        .quote-banner.ok { border-color: var(--green); background: rgba(16, 185, 129, 0.16); color: #a7f3d0; }
+
+        .quick-row { display: grid; grid-template-columns: repeat(2, 1fr); gap: 7px; margin-bottom: 10px; }
+        .btn-preset { background: linear-gradient(135deg, #10b981, #22d3ee); color: #051314; border: none; font-weight: 900; }
+        .btn-aoi { background: var(--panel-2); border-color: var(--cyan); color: #cffafe; }
+        .slider-head { display: flex; justify-content: space-between; font-size: 12px; font-weight: 700; color: var(--muted); margin-bottom: 4px; }
+        .slider-head span:last-child { color: var(--cyan); font-variant-numeric: tabular-nums; }
+        input[type="range"] { width: 100%; accent-color: var(--green); cursor: pointer; margin-bottom: 10px; }
+        .row-2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-bottom: 10px; }
+        @media (max-width: 560px) { .row-2 { grid-template-columns: 1fr; } }
+        .field label { display: block; font-size: 11px; color: var(--muted); font-weight: 700; text-transform: uppercase; margin-bottom: 4px; }
+        .field select, .field input[type="number"] { width: 100%; }
+
+        .btn-sla { width: 100%; padding: 10px; font-size: 12px; background: rgba(239, 68, 68, 0.16); border-color: var(--red); color: #fecaca; margin-bottom: 8px; }
+        .btn-confirm { width: 100%; padding: 11px; font-size: 13px; background: linear-gradient(135deg, #22d3ee, #10b981); color: #051412; border: none; font-weight: 900; }
+
+        .chart-canvas { width: 100%; height: 320px; border-radius: 12px; border: 1px solid var(--border); background: #060b0e; display: block; }
+        table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 10px; }
+        th, td { padding: 9px 10px; border-bottom: 1px solid rgba(35, 59, 73, 0.7); text-align: left; }
+        th { color: var(--muted); font-size: 11px; text-transform: uppercase; }
+        .dfm-note { margin-top: 12px; padding: 12px; border-radius: 12px; background: rgba(34, 211, 238, 0.1); border: 1px solid rgba(34, 211, 238, 0.4); font-size: 12px; color: #cffafe; line-height: 1.55; }
+
+        .prog-wrap { width: 100%; height: 12px; border-radius: 999px; background: var(--panel-2); border: 1px solid var(--border); overflow: hidden; margin-bottom: 12px; }
+        .prog-bar { height: 100%; background: linear-gradient(90deg, var(--green), var(--cyan)); transition: width 0.25s ease; }
+        .check-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 10px; }
+        .check-btn { display: flex; align-items: flex-start; gap: 10px; text-align: left; padding: 12px; border-radius: 12px; background: var(--panel-2); }
+        .check-btn.done { background: rgba(16, 185, 129, 0.16); border-color: var(--green); }
+        .check-box { width: 22px; height: 22px; border-radius: 6px; display: grid; place-items: center; background: var(--panel); border: 1px solid var(--border); flex-shrink: 0; font-size: 12px; }
+        .check-btn.done .check-box { background: var(--green); color: #05150e; border-color: var(--green); }
+
+        .hidden { display: none !important; }
+        .toast { position: fixed; right: 16px; bottom: 16px; z-index: 80; background: #0b1b21; border: 1px solid var(--cyan); color: var(--text); padding: 10px 14px; border-radius: 12px; font-size: 12px; font-weight: 700; box-shadow: 0 10px 25px rgba(0,0,0,0.45); }
+    </style>
+</head>
+<body>
+    <header>
+        <div class="wrap">
+            <div class="topbar">
+                <div class="brand">
+                    <div class="logo">PCB</div>
+                    <div style="min-width:0;">
+                        <h1 id="t-title">Simulador 3D Fábrica PCB &amp; Orçamento Express — HV8100</h1>
+                        <p id="t-subtitle">Ms. Chen • Estação AOI #06 • Dupla face 1.0mm • BGA &amp; HASL sem chumbo • SLA 12h</p>
+                    </div>
+                </div>
+                <div class="controls-top">
+                    <select id="lang-select" aria-label="Language" onchange="setLanguage(this.value)">
+                        <option value="pt-PT">PT-PT</option>
+                        <option value="pt-BR">PT-BR</option>
+                        <option value="en">EN</option>
+                        <option value="es">ES</option>
+                        <option value="fr">FR</option>
+                        <option value="de">DE</option>
+                        <option value="ja">日本語</option>
+                        <option value="zh">中文</option>
+                    </select>
+                    <div class="curr-group" role="group" aria-label="Currency">
+                        <button class="curr-btn active" data-curr="USD" onclick="setCurrency('USD')">USD</button>
+                        <button class="curr-btn" data-curr="EUR" onclick="setCurrency('EUR')">EUR</button>
+                        <button class="curr-btn" data-curr="BRL" onclick="setCurrency('BRL')">BRL</button>
+                        <button class="curr-btn" data-curr="CNY" onclick="setCurrency('CNY')">CNY</button>
+                    </div>
+                    <button id="sound-btn" onclick="toggleSound()">🔊 Som: ON</button>
+                    <button id="download-btn" class="btn-download" onclick="downloadStandalone()">⬇ Download HTML</button>
+                </div>
+            </div>
+            <nav class="tabs" aria-label="Tabs">
+                <button id="tab-studio" class="tab-btn active" onclick="switchTab('studio')">Estúdio 3D &amp; Orçamento</button>
+                <button id="tab-costs" class="tab-btn" onclick="switchTab('costs')">Gráfico de Custos</button>
+                <button id="tab-specs" class="tab-btn" onclick="switchTab('specs')">Specs &amp; DFM</button>
+                <button id="tab-checklist" class="tab-btn" onclick="switchTab('checklist')">Checklist QC</button>
+            </nav>
+        </div>
+    </header>
+
+    <div id="toast" class="toast hidden"></div>
+
+    <main class="wrap">
+        <!-- Live KPIs -->
+        <section class="kpi-grid">
+            <div class="kpi">
+                <div class="lbl" id="k-unit-lbl">Preço Unitário</div>
+                <div class="val" id="k-unit">$18.40</div>
+            </div>
+            <div class="kpi">
+                <div class="lbl" id="k-total-lbl">Total do Lote</div>
+                <div class="val" id="k-total">$184</div>
+            </div>
+            <div class="kpi">
+                <div class="lbl" id="k-sla-lbl">Lead Time Est.</div>
+                <div class="val" style="color:var(--cyan);" id="k-sla">12h</div>
+            </div>
+            <div class="kpi">
+                <div class="lbl" id="k-guar-lbl">Garantia SLA</div>
+                <div class="val pos" id="k-guar">ATIVO (0€ atraso)</div>
+            </div>
+            <div class="kpi">
+                <div class="lbl" id="k-yield-lbl">Taxa PASS / Yield</div>
+                <div class="val pos" id="k-yield">99.2%</div>
+            </div>
+        </section>
+
+        <!-- TAB 1: 3D STUDIO & QUOTE -->
+        <section id="view-studio" class="grid-main">
+            <div class="card">
+                <div class="cam-bar">
+                    <div class="pill-row">
+                        <button class="cam-btn pill-active" data-cam="overview" onclick="setCamera('overview')" id="cam-overview">Visão Geral</button>
+                        <button class="cam-btn" data-cam="pcb" onclick="setCamera('pcb')" id="cam-pcb">Close-up PCB</button>
+                        <button class="cam-btn" data-cam="hv8100" onclick="setCamera('hv8100')" id="cam-hv8100">Estação HV8100</button>
+                        <button class="cam-btn" data-cam="edge" onclick="setCamera('edge')" id="cam-edge">Borda / Espessura</button>
+                    </div>
+                    <button onclick="runAoiScan()" id="btn-aoi">🔬 Scan AOI PASS/FAIL</button>
+                </div>
+
+                <div class="viewport-wrap" id="viewport-wrap">
+                    <canvas id="three-canvas"></canvas>
+                    <canvas id="fallback-canvas" class="hidden"></canvas>
+                    <canvas id="confetti-canvas"></canvas>
+                    <div class="hud-badge" id="hud-badge">Three.js 3D • Arraste para orbitar</div>
+                    <div class="hud-aoi" id="hud-aoi">HV8100 #06 • PASS</div>
+                </div>
+
+                <div id="quote-banner" class="quote-banner ok">
+                    Ms. Chen: "Para 10 peças, lead time 12h! Eficiência é tudo — sem cobrança se atrasar."
+                </div>
+            </div>
+
+            <!-- Controls -->
+            <div class="card">
+                <h2 style="margin:0 0 10px;font-size:16px;" id="t-ctrl-title">Configuração PCB &amp; SLA</h2>
+
+                <div class="quick-row">
+                    <button class="btn-preset" onclick="preset10pcs12h()" id="btn-preset">⚡ 10 pcs / 12h Express</button>
+                    <button class="btn-aoi" onclick="playSfx('tick')" id="btn-tick">⏱ Tick SLA</button>
+                </div>
+
+                <div class="slider-head">
+                    <label for="qty-slider" id="lbl-qty">Quantidade (5–500 pcs)</label>
+                    <span id="qty-val">10 pcs</span>
+                </div>
+                <input id="qty-slider" type="range" min="5" max="500" step="5" value="10" oninput="recalculate()">
+
+                <div class="row-2">
+                    <div class="field">
+                        <label for="layers-sel" id="lbl-layers">Camadas</label>
+                        <select id="layers-sel" onchange="recalculate()">
+                            <option value="2" selected>2 (Dupla face)</option>
+                            <option value="4">4 Camadas</option>
+                            <option value="6">6 Camadas</option>
+                        </select>
+                    </div>
+                    <div class="field">
+                        <label for="thick-sel" id="lbl-thick">Espessura</label>
+                        <select id="thick-sel" onchange="recalculate()">
+                            <option value="0.6">0.6 mm</option>
+                            <option value="1.0" selected>1.0 mm</option>
+                            <option value="1.6">1.6 mm</option>
+                            <option value="2.0">2.0 mm</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="row-2">
+                    <div class="field">
+                        <label for="mask-sel" id="lbl-mask">Máscara Solda</label>
+                        <select id="mask-sel" onchange="recalculate()">
+                            <option value="green" selected>Verde</option>
+                            <option value="black">Preto Fosco</option>
+                            <option value="blue">Azul</option>
+                            <option value="red">Vermelho</option>
+                        </select>
+                    </div>
+                    <div class="field">
+                        <label for="finish-sel" id="lbl-finish">Acabamento</label>
+                        <select id="finish-sel" onchange="recalculate()">
+                            <option value="hasl" selected>HASL sem chumbo</option>
+                            <option value="enig">ENIG (Ouro)</option>
+                            <option value="osp">OSP</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="row-2">
+                    <div class="field">
+                        <label for="bga-sel" id="lbl-bga">Densidade BGA</label>
+                        <select id="bga-sel" onchange="recalculate()">
+                            <option value="low">Baixa</option>
+                            <option value="med" selected>Média (BGA)</option>
+                            <option value="high">Alta (Fine-pitch)</option>
+                        </select>
+                    </div>
+                    <div class="field">
+                        <label for="sla-sel" id="lbl-sla">Lead Time SLA</label>
+                        <select id="sla-sel" onchange="recalculate()">
+                            <option value="12" selected>12h Express</option>
+                            <option value="24">24h</option>
+                            <option value="48">48h</option>
+                            <option value="72">72h</option>
+                        </select>
+                    </div>
+                </div>
+
+                <button class="btn-sla" onclick="simulateDelay()" id="btn-delay">🚨 Simular Atraso / Garantia SLA</button>
+                <button class="btn-confirm" onclick="confirmQuote()" id="btn-confirm">✅ Confirmar Lote (SLA 12h)</button>
+            </div>
+        </section>
+
+        <!-- TAB 2: COST CHART -->
+        <section id="view-costs" class="card hidden">
+            <h2 style="margin:0 0 4px;font-size:17px;" id="t-costs-title">Decomposição Empilhada de Custos</h2>
+            <p style="margin:0 0 12px;font-size:12px;color:var(--muted);" id="t-costs-sub">Fabrico, BGA/Stencil, Acabamento, SLA Express e Envio</p>
+            <canvas id="costs-canvas" class="chart-canvas"></canvas>
+            <table>
+                <thead><tr><th>Rubrica</th><th>Valor do Lote</th></tr></thead>
+                <tbody id="costs-tbody"></tbody>
+            </table>
+        </section>
+
+        <!-- TAB 3: SPECS & DFM -->
+        <section id="view-specs" class="card hidden">
+            <h2 style="margin:0 0 10px;font-size:17px;" id="t-specs-title">Especificações PCB, AOI HV8100 &amp; DFM</h2>
+            <table>
+                <thead><tr><th>Parâmetro</th><th>Configuração de Referência</th><th>Observação DFM</th></tr></thead>
+                <tbody>
+                    <tr><td><strong>Estrutura</strong></td><td>Dupla face / 2–6 camadas</td><td>Vias metalizadas e plano de massa</td></tr>
+                    <tr><td><strong>Espessura</strong></td><td>0.6 / 1.0 / 1.6 / 2.0 mm</td><td>1.0 mm inspecionado na borda 3D</td></tr>
+                    <tr><td><strong>Acabamento</strong></td><td>Lead-Free HASL / ENIG / OSP</td><td>HASL sem chumbo RoHS em 12h</td></tr>
+                    <tr><td><strong>Inspeção</strong></td><td>Estação AOI HV8100 (#06)</td><td>Monitores PASS/FAIL + torre óptica</td></tr>
+                </tbody>
+            </table>
+            <div class="dfm-note" id="dfm-note">
+                <strong>Garantia SLA Ms. Chen:</strong> Em lotes expressos de 10 pcs com lead time 12h, atrasos de produção fora de força maior ativam a cláusula <em>"no charge if delayed"</em>.
+            </div>
+        </section>
+
+        <!-- TAB 4: QC CHECKLIST -->
+        <section id="view-checklist" class="card hidden">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+                <h2 style="margin:0;font-size:17px;" id="t-check-title">Checklist de QC Pré-Envio</h2>
+                <span id="check-score" style="font-weight:800;color:var(--green);">0 / 5</span>
+            </div>
+            <div class="prog-wrap"><div class="prog-bar" id="check-bar" style="width:40%;"></div></div>
+            <div class="check-grid" id="check-grid"></div>
+        </section>
+    </main>
+
+    <script>
+        const RATES = { USD: 1, EUR: 0.92, BRL: 5.85, CNY: 7.25 };
+        const SYMBOLS = { USD: '$', EUR: '€', BRL: 'R$ ', CNY: '¥' };
+        const MASK_HEX = { green: 0x15803d, black: 0x1e293b, blue: 0x1d4ed8, red: 0xb91c1c };
+
+        const CAM_PRESETS = {
+            overview: { yaw: 0.25, pitch: 0.24, dist: 9.2, target: [0, 1.35, 0] },
+            pcb:      { yaw: 0.08, pitch: 0.45, dist: 3.4, target: [0.35, 1.25, 1.4] },
+            hv8100:   { yaw: -0.58, pitch: 0.16, dist: 6.8, target: [-1.4, 1.5, -0.5] },
+            edge:     { yaw: 1.48, pitch: 0.08, dist: 3.5, target: [0.35, 1.25, 1.4] }
+        };
+
+        const I18N = {
+            'pt-PT': {
+                title: 'Simulador 3D Fábrica PCB & Orçamento Express — HV8100',
+                subtitle: 'Ms. Chen • Estação AOI #06 • Dupla face 1.0mm • BGA & HASL sem chumbo • SLA 12h',
+                soundOn: '🔊 Som: ON', soundOff: '🔇 Som: OFF', download: '⬇ Download HTML',
+                tabs: ['Estúdio 3D & Orçamento', 'Gráfico de Custos', 'Specs & DFM', 'Checklist QC'],
+                kpis: ['Preço Unitário', 'Total do Lote', 'Lead Time Est.', 'Garantia SLA', 'Taxa PASS / Yield'],
+                cams: ['Visão Geral', 'Close-up PCB', 'Estação HV8100', 'Borda / Espessura'],
+                aoi: '🔬 Scan AOI PASS/FAIL', preset: '⚡ 10 pcs / 12h Express', tick: '⏱ Tick SLA',
+                ctrlTitle: 'Configuração PCB & SLA', qty: 'Quantidade (5–500 pcs)', layers: 'Camadas', thick: 'Espessura',
+                mask: 'Máscara Solda', finish: 'Acabamento', bga: 'Densidade BGA', sla: 'Lead Time SLA',
+                delay: '🚨 Simular Atraso / Garantia SLA', confirm: '✅ Confirmar Lote (SLA 12h)',
+                costsTitle: 'Decomposição Empilhada de Custos', costsSub: 'Fabrico, BGA/Stencil, Acabamento, SLA Express e Envio',
+                specsTitle: 'Especificações PCB, AOI HV8100 & DFM', checkTitle: 'Checklist de QC Pré-Envio',
+                checks: [
+                    'Verificar luvas ESD e ligação à terra da bancada',
+                    'Validar registo BGA e coplanaridade no HV8100',
+                    'Confirmar espessura de borda (1.0mm) e HASL sem chumbo',
+                    'Auditar monitores PASS/FAIL e torre óptica #06',
+                    'Selar embalagem anti-estática para envio 12h'
+                ]
+            },
+            'pt-BR': {
+                title: 'Simulador 3D Fábrica PCB & Cotação Express — HV8100',
+                subtitle: 'Ms. Chen • AOI #06 • Dupla face 1.0mm • BGA & HASL • SLA 12h',
+                soundOn: '🔊 Som: LIGADO', soundOff: '🔇 Som: DESLIGADO', download: '⬇ Baixar HTML',
+                tabs: ['Estúdio 3D & Cotação', 'Gráfico de Custos', 'Specs & DFM', 'Checklist QC'],
+                kpis: ['Preço Unitário', 'Total do Lote', 'Lead Time', 'Garantia SLA', 'Taxa PASS'],
+                cams: ['Visão Geral', 'Close PCB', 'HV8100', 'Borda / Espessura'],
+                aoi: '🔬 Scan AOI', preset: '⚡ 10 pcs / 12h', tick: '⏱ Tick SLA',
+                ctrlTitle: 'PCB & SLA', qty: 'Quantidade', layers: 'Camadas', thick: 'Espessura',
+                mask: 'Máscara', finish: 'Acabamento', bga: 'BGA', sla: 'SLA',
+                delay: '🚨 Simular Atraso SLA', confirm: '✅ Confirmar Lote',
+                costsTitle: 'Custos Empilhados', costsSub: 'Fab, BGA, Acabamento, SLA e Envio',
+                specsTitle: 'Specs & DFM', checkTitle: 'Checklist QC',
+                checks: ['Luvas ESD', 'BGA AOI', 'Espessura 1.0mm', 'Torre #06', 'Embalagem ESD']
+            },
+            'en': {
+                title: '3D PCB Factory & Quick-Turn Quote Simulator — HV8100',
+                subtitle: 'Ms. Chen • AOI #06 • Double-sided 1.0mm • BGA & Lead-Free HASL • 12h SLA',
+                soundOn: '🔊 Sound: ON', soundOff: '🔇 Sound: OFF', download: '⬇ Download HTML',
+                tabs: ['3D Studio & Quote', 'Cost Chart', 'Specs & DFM', 'QC Checklist'],
+                kpis: ['Unit Price', 'Total Batch', 'Est. Lead Time', 'SLA Guarantee', 'PASS / Yield'],
+                cams: ['Overview', 'PCB Close-up', 'HV8100 Station', 'Edge / Thickness'],
+                aoi: '🔬 Scan AOI PASS/FAIL', preset: '⚡ 10 pcs / 12h Express', tick: '⏱ SLA Tick',
+                ctrlTitle: 'PCB & SLA Controls', qty: 'Quantity (5–500 pcs)', layers: 'Layers', thick: 'Thickness',
+                mask: 'Solder Mask', finish: 'Finish', bga: 'BGA Density', sla: 'Lead Time SLA',
+                delay: '🚨 Simulate Delay / SLA Guarantee', confirm: '✅ Confirm Batch (12h SLA)',
+                costsTitle: 'Stacked Cost Breakdown', costsSub: 'Fab, BGA/Stencil, Finish, Express SLA & Shipping',
+                specsTitle: 'PCB Specs, HV8100 AOI & DFM', checkTitle: 'Pre-Shipment QC Checklist',
+                checks: ['ESD gloves & ground', 'BGA AOI check', '1.0mm edge & HASL', 'Tower #06 PASS', 'ESD bag seal']
+            },
+            'es': {
+                title: 'Simulador 3D Fábrica PCB & Cotización — HV8100',
+                subtitle: 'Ms. Chen • AOI #06 • Doble cara 1.0mm • BGA & HASL • SLA 12h',
+                soundOn: '🔊 Sonido: ON', soundOff: '🔇 Sonido: OFF', download: '⬇ Descargar HTML',
+                tabs: ['Estudio 3D', 'Costes', 'Specs & DFM', 'Checklist QC'],
+                kpis: ['Precio Ud.', 'Total Lote', 'Lead Time', 'Garantía SLA', 'Yield PASS'],
+                cams: ['General', 'PCB Zoom', 'HV8100', 'Borde / Espesor'],
+                aoi: '🔬 Scan AOI', preset: '⚡ 10 pcs / 12h', tick: '⏱ Tick SLA',
+                ctrlTitle: 'PCB & SLA', qty: 'Cantidad', layers: 'Capas', thick: 'Espesor',
+                mask: 'Máscara', finish: 'Acabado', bga: 'BGA', sla: 'SLA',
+                delay: '🚨 Simular Retraso', confirm: '✅ Confirmar Lote',
+                costsTitle: 'Costes Apilados', costsSub: 'Fab, BGA, Acabado, SLA y Envío',
+                specsTitle: 'Specs & DFM', checkTitle: 'Checklist QC',
+                checks: ['Guantes ESD', 'BGA AOI', 'Espesor 1.0mm', 'Torre #06', 'Sellado ESD']
+            },
+            'fr': {
+                title: 'Simulateur 3D Usine PCB & Devis Express — HV8100',
+                subtitle: 'Ms. Chen • AOI #06 • Double face 1.0mm • BGA & HASL • SLA 12h',
+                soundOn: '🔊 Son : ON', soundOff: '🔇 Son : OFF', download: '⬇ Télécharger HTML',
+                tabs: ['Studio 3D', 'Coûts', 'Specs & DFM', 'Checklist QC'],
+                kpis: ['Prix Un.', 'Total Lot', 'Délai Est.', 'Garantie SLA', 'Yield PASS'],
+                cams: ['Vue Globale', 'Zoom PCB', 'HV8100', 'Tranche'],
+                aoi: '🔬 Scan AOI', preset: '⚡ 10 pcs / 12h', tick: '⏱ Tick SLA',
+                ctrlTitle: 'PCB & SLA', qty: 'Quantité', layers: 'Couches', thick: 'Épaisseur',
+                mask: 'Masque', finish: 'Finition', bga: 'BGA', sla: 'SLA',
+                delay: '🚨 Simuler Retard', confirm: '✅ Confirmer Lot',
+                costsTitle: 'Coûts Empilés', costsSub: 'Fab, BGA, Finition, SLA & Port',
+                specsTitle: 'Specs & DFM', checkTitle: 'Checklist QC',
+                checks: ['Gants ESD', 'BGA AOI', 'Épaisseur 1.0mm', 'Tour #06', 'Sac ESD']
+            },
+            'de': {
+                title: '3D-Leiterplattenwerk & Express-Angebot — HV8100',
+                subtitle: 'Ms. Chen • AOI #06 • Doppelseitig 1.0mm • BGA & HASL • 12h SLA',
+                soundOn: '🔊 Ton: AN', soundOff: '🔇 Ton: AUS', download: '⬇ HTML laden',
+                tabs: ['3D-Studio', 'Kosten', 'Specs & DFM', 'QC-Checkliste'],
+                kpis: ['Stückpreis', 'Charge', 'Lieferzeit', 'SLA-Garantie', 'PASS-Rate'],
+                cams: ['Übersicht', 'PCB-Nahsicht', 'HV8100', 'Kante'],
+                aoi: '🔬 AOI-Scan', preset: '⚡ 10 Stk. / 12h', tick: '⏱ SLA-Tick',
+                ctrlTitle: 'PCB & SLA', qty: 'Menge', layers: 'Lagen', thick: 'Dicke',
+                mask: 'Lötstopplack', finish: 'Finish', bga: 'BGA', sla: 'SLA',
+                delay: '🚨 Verzögerung', confirm: '✅ Charge bestätigen',
+                costsTitle: 'Kostenstruktur', costsSub: 'Fertigung, BGA, Finish, SLA & Versand',
+                specsTitle: 'Specs & DFM', checkTitle: 'QC-Checkliste',
+                checks: ['ESD-Schutz', 'BGA AOI', '1.0mm Kante', 'Turm #06', 'ESD-Beutel']
+            },
+            'ja': {
+                title: '3D基板工場＆特急見積シミュレータ — HV8100',
+                subtitle: 'Ms. Chen • AOI #06 • 両面1.0mm • BGA & 無鉛HASL • 12h SLA',
+                soundOn: '🔊 音声: ON', soundOff: '🔇 音声: OFF', download: '⬇ HTML保存',
+                tabs: ['3Dスタジオ', 'コスト表', '仕様・DFM', 'QCチェック'],
+                kpis: ['単価', 'ロット合計', '納期目安', 'SLA保証', 'PASS率'],
+                cams: ['全体', '基板拡大', 'HV8100', '板厚確認'],
+                aoi: '🔬 AOIスキャン', preset: '⚡ 10個 / 12h', tick: '⏱ SLA音',
+                ctrlTitle: '基板・SLA設定', qty: '数量', layers: '層数', thick: '板厚',
+                mask: 'レジスト', finish: '表面処理', bga: 'BGA密度', sla: 'SLA納期',
+                delay: '🚨 遅延テスト', confirm: '✅ ロット確定',
+                costsTitle: 'コスト内訳', costsSub: '製造・BGA・処理・SLA・送料',
+                specsTitle: '仕様・HV8100・DFM', checkTitle: '出荷前QC',
+                checks: ['ESD手袋', 'BGA検査', '1.0mm確認', '表示灯#06', '防湿袋']
+            },
+            'zh': {
+                title: '3D PCB 工厂与快板报价模拟器 — HV8100',
+                subtitle: '陈女士 • AOI #06 • 双面板 1.0mm • BGA & 无铅喷锡 • 12h SLA',
+                soundOn: '🔊 音效: 开', soundOff: '🔊 音效: 关', download: '⬇ 下载 HTML',
+                tabs: ['3D 工作室', '成本图表', '规格与 DFM', '质检清单'],
+                kpis: ['单价', '批次总价', '预计交期', 'SLA 保障', 'PASS 良率'],
+                cams: ['全景', 'PCB 特写', 'HV8100', '板厚侧视'],
+                aoi: '🔬 AOI 扫描', preset: '⚡ 10片 / 12h', tick: '⏱ SLA 提示',
+                ctrlTitle: 'PCB 与 SLA 参数', qty: '数量', layers: '层数', thick: '板厚',
+                mask: '阻焊色', finish: '表面工艺', bga: 'BGA 密度', sla: 'SLA 交期',
+                delay: '🚨 模拟延期', confirm: '✅ 确认批次',
+                costsTitle: '堆叠成本拆解', costsSub: '制板、BGA/钢网、工艺、加急与运费',
+                specsTitle: '规格、HV8100 与 DFM', checkTitle: '出货质检清单',
+                checks: ['ESD 手套', 'BGA 扫描', '1.0mm 厚度', '信号灯 #06', '防静电封装']
+            }
+        };
+
+        const state = {
+            lang: 'pt-PT',
+            curr: 'USD',
+            sound: true,
+            aoiPass: true,
+            delayedRefund: false,
+            scanAnim: 0,
+            camKey: 'overview',
+            orbitYaw: 0.25,
+            orbitPitch: 0.24,
+            orbitDist: 9.2,
+            dragging: false,
+            lastX: 0,
+            lastY: 0,
+            checked: new Set([0, 1]),
+            lastCosts: null
+        };
+
+        let audioCtx = null;
+        function playSfx(kind) {
+            if (!state.sound) return;
+            try {
+                if (!audioCtx) {
+                    const Ctx = window.AudioContext || window.webkitAudioContext;
+                    if (Ctx) audioCtx = new Ctx();
+                }
+                if (!audioCtx) return;
+                if (audioCtx.state === 'suspended') audioCtx.resume();
+                const now = audioCtx.currentTime;
+                const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+                if (kind === 'click') {
+                    o.type = 'sine'; o.frequency.setValueAtTime(740, now);
+                    g.gain.setValueAtTime(0.06, now); g.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+                } else if (kind === 'tick') {
+                    o.type = 'square'; o.frequency.setValueAtTime(980, now);
+                    g.gain.setValueAtTime(0.04, now); g.gain.exponentialRampToValueAtTime(0.001, now + 0.05);
+                } else if (kind === 'pass') {
+                    o.type = 'triangle'; o.frequency.setValueAtTime(880, now); o.frequency.setValueAtTime(1174, now + 0.08);
+                    g.gain.setValueAtTime(0.09, now); g.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+                } else if (kind === 'fail') {
+                    o.type = 'sawtooth'; o.frequency.setValueAtTime(240, now); o.frequency.linearRampToValueAtTime(135, now + 0.28);
+                    g.gain.setValueAtTime(0.11, now); g.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
+                } else {
+                    [523, 659, 784, 1046].forEach((f, i) => {
+                        const c = audioCtx.createOscillator(), cg = audioCtx.createGain();
+                        c.type = 'triangle'; c.frequency.setValueAtTime(f, now + i * 0.07);
+                        cg.gain.setValueAtTime(0.09, now + i * 0.07); cg.gain.exponentialRampToValueAtTime(0.001, now + i * 0.07 + 0.25);
+                        c.connect(cg); cg.connect(audioCtx.destination); c.start(now + i * 0.07); c.stop(now + i * 0.07 + 0.26);
+                    });
+                    return;
+                }
+                o.connect(g); g.connect(audioCtx.destination); o.start(now); o.stop(now + 0.32);
+            } catch (_) {}
+        }
+
+        function downloadStandalone() {
+            const html = '<!DOCTYPE html>\n' + document.documentElement.outerHTML;
+            const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = 'pcb_3d_factory_simulator.html';
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+            playSfx('fanfare');
+            toast('⬇ pcb_3d_factory_simulator.html');
+        }
+
+        function fmt(usd) {
+            const val = usd * RATES[state.curr];
+            const sym = SYMBOLS[state.curr];
+            const dec = Math.abs(val) < 25 ? 2 : 0;
+            return `${sym}${val.toLocaleString(state.lang, { minimumFractionDigits: dec, maximumFractionDigits: dec })}`;
+        }
+
+        function toast(msg) {
+            const el = document.getElementById('toast');
+            el.textContent = msg;
+            el.classList.remove('hidden');
+            clearTimeout(window.__pcbToast);
+            window.__pcbToast = setTimeout(() => el.classList.add('hidden'), 2800);
+        }
+
+        function setLanguage(lang) {
+            state.lang = I18N[lang] ? lang : 'pt-PT';
+            const t = I18N[state.lang];
+            document.documentElement.lang = state.lang;
+            document.getElementById('t-title').textContent = t.title;
+            document.getElementById('t-subtitle').textContent = t.subtitle;
+            document.getElementById('sound-btn').textContent = state.sound ? t.soundOn : t.soundOff;
+            document.getElementById('download-btn').textContent = t.download;
+            ['studio', 'costs', 'specs', 'checklist'].forEach((k, i) => {
+                document.getElementById('tab-' + k).textContent = t.tabs[i];
+            });
+            ['unit', 'total', 'sla', 'guar', 'yield'].forEach((k, i) => {
+                document.getElementById('k-' + k + '-lbl').textContent = t.kpis[i];
+            });
+            ['overview', 'pcb', 'hv8100', 'edge'].forEach((k, i) => {
+                document.getElementById('cam-' + k).textContent = t.cams[i];
+            });
+            document.getElementById('btn-aoi').textContent = t.aoi;
+            document.getElementById('btn-preset').textContent = t.preset;
+            document.getElementById('btn-tick').textContent = t.tick;
+            document.getElementById('t-ctrl-title').textContent = t.ctrlTitle;
+            document.getElementById('lbl-qty').textContent = t.qty;
+            document.getElementById('lbl-layers').textContent = t.layers;
+            document.getElementById('lbl-thick').textContent = t.thick;
+            document.getElementById('lbl-mask').textContent = t.mask;
+            document.getElementById('lbl-finish').textContent = t.finish;
+            document.getElementById('lbl-bga').textContent = t.bga;
+            document.getElementById('lbl-sla').textContent = t.sla;
+            document.getElementById('btn-delay').textContent = t.delay;
+            document.getElementById('btn-confirm').textContent = t.confirm;
+            document.getElementById('t-costs-title').textContent = t.costsTitle;
+            document.getElementById('t-costs-sub').textContent = t.costsSub;
+            document.getElementById('t-specs-title').textContent = t.specsTitle;
+            document.getElementById('t-check-title').textContent = t.checkTitle;
+            renderChecklist();
+            recalculate();
+        }
+
+        function setCurrency(curr) {
+            state.curr = RATES[curr] ? curr : 'USD';
+            document.querySelectorAll('.curr-btn').forEach(b => b.classList.toggle('active', b.dataset.curr === state.curr));
+            recalculate();
+        }
+
+        function toggleSound() {
+            state.sound = !state.sound;
+            const t = I18N[state.lang];
+            document.getElementById('sound-btn').textContent = state.sound ? t.soundOn : t.soundOff;
+            if (state.sound) playSfx('click');
+        }
+
+        function switchTab(tab) {
+            ['studio', 'costs', 'specs', 'checklist'].forEach(k => {
+                document.getElementById('view-' + k).classList.toggle('hidden', k !== tab);
+                document.getElementById('tab-' + k).classList.toggle('active', k === tab);
+            });
+            if (tab === 'costs' && state.lastCosts) drawCostsChart(state.lastCosts);
+        }
+
+        function setCamera(key) {
+            const p = CAM_PRESETS[key];
+            if (!p) return;
+            state.camKey = key;
+            state.orbitYaw = p.yaw;
+            state.orbitPitch = p.pitch;
+            state.orbitDist = p.dist;
+            document.querySelectorAll('.cam-btn').forEach(b => b.classList.toggle('pill-active', b.dataset.cam === key));
+            playSfx('click');
+        }
+
+        function preset10pcs12h() {
+            document.getElementById('qty-slider').value = '10';
+            document.getElementById('layers-sel').value = '2';
+            document.getElementById('thick-sel').value = '1.0';
+            document.getElementById('mask-sel').value = 'green';
+            document.getElementById('finish-sel').value = 'hasl';
+            document.getElementById('bga-sel').value = 'med';
+            document.getElementById('sla-sel').value = '12';
+            state.delayedRefund = false;
+            state.aoiPass = true;
+            playSfx('pass');
+            recalculate();
+            toast('⚡ 10 pcs / 12h Express carregado');
+        }
+
+        function runAoiScan() {
+            state.scanAnim = 1.0;
+            state.aoiPass = !state.aoiPass;
+            const hud = document.getElementById('hud-aoi');
+            hud.className = 'hud-aoi' + (state.aoiPass ? '' : ' fail');
+            hud.textContent = state.aoiPass ? 'HV8100 #06 • PASS' : 'HV8100 #06 • FAIL';
+            if (threeRig) updateMonitorTexture(state.aoiPass);
+            playSfx(state.aoiPass ? 'pass' : 'fail');
+            recalculate();
+        }
+
+        function simulateDelay() {
+            state.delayedRefund = true;
+            state.aoiPass = false;
+            if (threeRig) updateMonitorTexture(false);
+            const hud = document.getElementById('hud-aoi');
+            hud.className = 'hud-aoi fail';
+            hud.textContent = 'HV8100 #06 • SLA DELAYED';
+            playSfx('fail');
+            recalculate();
+            toast('🚨 Atraso simulado: "no charge if delayed"!');
+        }
+
+        function confirmQuote() {
+            state.delayedRefund = false;
+            state.aoiPass = true;
+            if (threeRig) updateMonitorTexture(true);
+            const hud = document.getElementById('hud-aoi');
+            hud.className = 'hud-aoi';
+            hud.textContent = 'HV8100 #06 • PASS';
+            playSfx('fanfare');
+            launchConfetti();
+            toast('✅ Lote confirmado dentro do SLA!');
+            recalculate();
+        }
+
+        function launchConfetti() {
+            const canvas = document.getElementById('confetti-canvas');
+            const ctx = canvas.getContext('2d');
+            const wrap = document.getElementById('viewport-wrap');
+            canvas.width = wrap.clientWidth || 800;
+            canvas.height = wrap.clientHeight || 490;
+            const colors = ['#10b981', '#22d3ee', '#f59e0b', '#facc15', '#34d399'];
+            const parts = Array.from({ length: 80 }, () => ({
+                x: Math.random() * canvas.width,
+                y: -20 - Math.random() * 140,
+                vx: (Math.random() - 0.5) * 4.5,
+                vy: 2.8 + Math.random() * 4.5,
+                size: 5 + Math.random() * 6,
+                color: colors[Math.floor(Math.random() * colors.length)]
+            }));
+            let f = 0;
+            function step() {
+                ctx.clearRect(0, 0, canvas.width, canvas.height);
+                parts.forEach(p => { p.x += p.vx; p.y += p.vy; ctx.fillStyle = p.color; ctx.fillRect(p.x, p.y, p.size, p.size * 0.65); });
+                if (++f < 75) requestAnimationFrame(step); else ctx.clearRect(0, 0, canvas.width, canvas.height);
+            }
+            step();
+        }
+
+        function recalculate() {
+            const qty = Number(document.getElementById('qty-slider').value) || 10;
+            const layers = Number(document.getElementById('layers-sel').value) || 2;
+            const thick = Number(document.getElementById('thick-sel').value) || 1.0;
+            const mask = document.getElementById('mask-sel').value;
+            const finish = document.getElementById('finish-sel').value;
+            const bga = document.getElementById('bga-sel').value;
+            const sla = Number(document.getElementById('sla-sel').value) || 12;
+
+            document.getElementById('qty-val').textContent = `${qty} pcs`;
+
+            const fabCost = qty * (layers === 2 ? 6.5 : layers === 4 ? 11.5 : 17.5) * (thick === 1.0 ? 1 : 1.15);
+            const bgaCost = qty * (bga === 'low' ? 2.2 : bga === 'med' ? 4.8 : 8.4) + 38;
+            const finishCost = qty * (finish === 'hasl' ? 1.8 : finish === 'enig' ? 3.9 : 1.2);
+            const slaCost = sla === 12 ? 65 : sla === 24 ? 32 : sla === 48 ? 14 : 0;
+            const shipCost = Math.max(24, qty * 0.95);
+
+            const total = state.delayedRefund ? 0 : (fabCost + bgaCost + finishCost + slaCost + shipCost);
+            const unit = total / Math.max(1, qty);
+            const yieldRate = state.aoiPass ? (bga === 'high' ? 97.6 : 99.2) : 91.4;
+
+            document.getElementById('k-unit').textContent = fmt(unit);
+            document.getElementById('k-total').textContent = fmt(total);
+            document.getElementById('k-sla').textContent = `${sla}h`;
+            const gEl = document.getElementById('k-guar');
+            gEl.textContent = state.delayedRefund ? 'REFUND 100%' : 'ATIVO (0€ atraso)';
+            gEl.className = 'val ' + (state.delayedRefund ? 'neg' : 'pos');
+            const yEl = document.getElementById('k-yield');
+            yEl.textContent = `${yieldRate.toFixed(1)}%`;
+            yEl.className = 'val ' + (state.aoiPass ? 'pos' : 'warn');
+
+            const banner = document.getElementById('quote-banner');
+            if (state.delayedRefund) {
+                banner.className = 'quote-banner refund';
+                banner.textContent = 'Garantia SLA acionada: atraso simulado — "no charge if delayed" (cobrança zerada).';
+            } else {
+                banner.className = 'quote-banner ok';
+                banner.textContent = `Ms. Chen: "Para ${qty} pcs (${layers}L, ${thick}mm, ${finish.toUpperCase()}), lead time ${sla}h! Sem cobrança se atrasar."`;
+            }
+
+            if (threeRig) {
+                threeRig.pcbMat.color.setHex(MASK_HEX[mask] || 0x15803d);
+                threeRig.pcbMesh.scale.y = Math.max(0.45, thick / 1.0);
+                threeRig.towerMat.color.setHex(state.aoiPass ? 0x10b981 : 0xef4444);
+            }
+
+            state.lastCosts = { fabCost, bgaCost, finishCost, slaCost, shipCost, total };
+            document.getElementById('costs-tbody').innerHTML = `
+                <tr><td>Fabrico PCB (${layers}L, ${thick}mm)</td><td>${fmt(fabCost)}</td></tr>
+                <tr><td>BGA &amp; Stencil (${bga.toUpperCase()})</td><td>${fmt(bgaCost)}</td></tr>
+                <tr><td>Acabamento (${finish.toUpperCase()})</td><td>${fmt(finishCost)}</td></tr>
+                <tr><td>SLA Express (${sla}h)</td><td>${fmt(slaCost)}</td></tr>
+                <tr><td>Envio</td><td>${fmt(shipCost)}</td></tr>
+                <tr><td><strong>Total Final</strong></td><td><strong>${fmt(total)}</strong></td></tr>
+            `;
+            if (!document.getElementById('view-costs').classList.contains('hidden')) drawCostsChart(state.lastCosts);
+        }
+
+        function drawCostsChart(c) {
+            const canvas = document.getElementById('costs-canvas');
+            const ctx = canvas.getContext('2d');
+            const rect = canvas.getBoundingClientRect();
+            const dpr = window.devicePixelRatio || 1;
+            canvas.width = Math.max(300, Math.floor(rect.width * dpr));
+            canvas.height = Math.floor(320 * dpr);
+            ctx.scale(dpr, dpr);
+            const w = rect.width || 780, h = 320;
+            ctx.clearRect(0, 0, w, h);
+
+            const stack = [
+                { label: 'Fab', val: c.fabCost, color: '#10b981' },
+                { label: 'BGA', val: c.bgaCost, color: '#22d3ee' },
+                { label: 'Acab.', val: c.finishCost, color: '#6366f1' },
+                { label: 'SLA', val: c.slaCost, color: '#f59e0b' },
+                { label: 'Envio', val: c.shipCost, color: '#94a3b8' }
+            ];
+            const total = Math.max(1, stack.reduce((a, b) => a + b.val, 0));
+            const pad = 40, barY = 76, barH = 56, usableW = w - pad * 2;
+            let x = pad;
+            stack.forEach(s => {
+                const sw = (s.val / total) * usableW;
+                ctx.fillStyle = s.color;
+                ctx.fillRect(x, barY, sw, barH);
+                x += sw;
+            });
+            stack.forEach((s, i) => {
+                const lx = pad + i * (usableW / 5);
+                ctx.fillStyle = s.color;
+                ctx.fillRect(lx, 176, 15, 15);
+                ctx.fillStyle = '#e9f5f3';
+                ctx.font = 'bold 12px system-ui, sans-serif';
+                ctx.fillText(`${s.label}: ${fmt(s.val)}`, lx + 22, 189);
+            });
+        }
+
+        function renderChecklist() {
+            const t = I18N[state.lang];
+            const grid = document.getElementById('check-grid');
+            grid.innerHTML = '';
+            t.checks.forEach((txt, idx) => {
+                const done = state.checked.has(idx);
+                const btn = document.createElement('button');
+                btn.className = 'check-btn' + (done ? ' done' : '');
+                btn.onclick = () => {
+                    if (state.checked.has(idx)) state.checked.delete(idx); else state.checked.add(idx);
+                    playSfx('click');
+                    renderChecklist();
+                };
+                btn.innerHTML = `<span class="check-box">${done ? '✓' : idx + 1}</span><span>${txt}</span>`;
+                grid.appendChild(btn);
+            });
+            document.getElementById('check-score').textContent = `${state.checked.size} / ${t.checks.length}`;
+            document.getElementById('check-bar').style.width = `${Math.round((state.checked.size / t.checks.length) * 100)}%`;
+        }
+
+        // Three.js Scene + Automatic 2D Canvas 3D-Projection Fallback
+        let threeRig = null;
+        function makeMonitorCanvas(pass) {
+            const c = document.createElement('canvas');
+            c.width = 256; c.height = 160;
+            const ctx = c.getContext('2d');
+            ctx.fillStyle = pass ? '#064e3b' : '#7f1d1d';
+            ctx.fillRect(0, 0, 256, 160);
+            ctx.fillStyle = pass ? '#34d399' : '#fca5a5';
+            ctx.font = '900 44px system-ui, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText(pass ? 'PASS' : 'FAIL', 128, 92);
+            ctx.font = 'bold 16px monospace';
+            ctx.fillText('HV8100 AOI #06', 128, 132);
+            return c;
+        }
+
+        function updateMonitorTexture(pass) {
+            if (!threeRig) return;
+            threeRig.monitorMat.map = new THREE.CanvasTexture(makeMonitorCanvas(pass));
+            threeRig.monitorMat.needsUpdate = true;
+        }
+
+        function init3D() {
+            const wrap = document.getElementById('viewport-wrap');
+            const threeCanvas = document.getElementById('three-canvas');
+            const fbCanvas = document.getElementById('fallback-canvas');
+
+            if (typeof THREE === 'undefined') {
+                threeCanvas.classList.add('hidden');
+                fbCanvas.classList.remove('hidden');
+                document.getElementById('hud-badge').textContent = '2D 3D-Projection Fallback';
+                return;
+            }
+
+            try {
+                const renderer = new THREE.WebGLRenderer({ canvas: threeCanvas, antialias: true });
+                renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+                const scene = new THREE.Scene();
+                scene.background = new THREE.Color(0x0b1318);
+                const camera = new THREE.PerspectiveCamera(45, wrap.clientWidth / wrap.clientHeight, 0.1, 60);
+
+                scene.add(new THREE.AmbientLight(0xdbeafe, 0.85));
+                const key = new THREE.DirectionalLight(0xffffff, 1.15);
+                key.position.set(5, 8, 6);
+                scene.add(key);
+
+                // Floor & green epoxy aisle
+                const floor = new THREE.Mesh(new THREE.PlaneGeometry(18, 16), new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.75 }));
+                floor.rotation.x = -Math.PI / 2;
+                scene.add(floor);
+                const aisle = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 14), new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.45 }));
+                aisle.rotation.x = -Math.PI / 2;
+                aisle.position.set(1.8, 0.01, 0);
+                scene.add(aisle);
+
+                // HV8100 AOI Machine (#06)
+                const hvBody = new THREE.Mesh(new THREE.BoxGeometry(1.7, 1.9, 1.3), new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.45 }));
+                hvBody.position.set(-1.55, 0.95, -0.4);
+                scene.add(hvBody);
+                const monitorMat = new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(makeMonitorCanvas(true)) });
+                const monitor = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 0.7), monitorMat);
+                monitor.position.set(-1.55, 2.28, -0.2);
+                scene.add(monitor);
+
+                // Stack tower light
+                const towerMat = new THREE.MeshBasicMaterial({ color: 0x10b981 });
+                const tower = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.52, 12), towerMat);
+                tower.position.set(-0.7, 2.75, -0.4);
+                scene.add(tower);
+
+                // Ms. Chen stylized rig on red stool
+                const stool = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.34, 0.58, 14), new THREE.MeshStandardMaterial({ color: 0xdc2626 }));
+                stool.position.set(-0.35, 0.29, 0.95);
+                scene.add(stool);
+                const chen = new THREE.Group();
+                chen.position.set(-0.35, 0.58, 0.95);
+                const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.23, 0.62, 14), new THREE.MeshStandardMaterial({ color: 0xe2e8f0 }));
+                torso.position.y = 0.36;
+                const head = new THREE.Mesh(new THREE.SphereGeometry(0.2, 16, 16), new THREE.MeshStandardMaterial({ color: 0xf5d0b5 }));
+                head.position.y = 0.92;
+                const gloveL = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 0.14), new THREE.MeshStandardMaterial({ color: 0xffffff }));
+                gloveL.position.set(0.32, 0.58, 0.36);
+                const gloveR = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 0.14), new THREE.MeshStandardMaterial({ color: 0xffffff }));
+                gloveR.position.set(0.68, 0.58, 0.36);
+                chen.add(torso, head, gloveL, gloveR);
+                scene.add(chen);
+
+                // Procedural 3D Double-Sided PCB (Green solder mask, BGA IC pads, vias, edge thickness)
+                const pcbGroup = new THREE.Group();
+                pcbGroup.position.set(0.35, 1.25, 1.4);
+                const pcbMat = new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.42, metalness: 0.2 });
+                const pcbMesh = new THREE.Mesh(new THREE.BoxGeometry(1.45, 0.08, 1.05), pcbMat);
+                pcbGroup.add(pcbMesh);
+
+                // BGA IC package & gold/copper pads
+                const bga = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.05, 0.38), new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.5 }));
+                bga.position.set(0, 0.065, 0);
+                pcbGroup.add(bga);
+                const padMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, metalness: 0.85, roughness: 0.25 });
+                for (let x = -0.5; x <= 0.5; x += 0.25) {
+                    for (let z = -0.32; z <= 0.32; z += 0.32) {
+                        const pad = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.11, 8), padMat);
+                        pad.position.set(x, 0, z);
+                        pcbGroup.add(pad);
+                    }
+                }
+                scene.add(pcbGroup);
+
+                threeRig = { renderer, scene, camera, monitorMat, towerMat, pcbMat, pcbMesh, pcbGroup };
+                resize3D();
+            } catch (_) {
+                threeCanvas.classList.add('hidden');
+                fbCanvas.classList.remove('hidden');
+                document.getElementById('hud-badge').textContent = '2D 3D-Projection Fallback';
+            }
+        }
+
+        function resize3D() {
+            const wrap = document.getElementById('viewport-wrap');
+            const w = wrap.clientWidth || 800, h = wrap.clientHeight || 490;
+            if (threeRig) {
+                threeRig.camera.aspect = w / h;
+                threeRig.camera.updateProjectionMatrix();
+                threeRig.renderer.setSize(w, h, false);
+            }
+            const fb = document.getElementById('fallback-canvas');
+            if (!fb.classList.contains('hidden')) { fb.width = w; fb.height = h; }
+        }
+
+        let tClock = 0;
+        function animateLoop() {
+            tClock += 0.025;
+            if (state.scanAnim > 0) state.scanAnim = Math.max(0, state.scanAnim - 0.03);
+
+            if (threeRig) {
+                const { renderer, scene, camera, pcbGroup } = threeRig;
+                pcbGroup.rotation.y = Math.sin(tClock * 0.6) * 0.22;
+                pcbGroup.position.y = 1.25 + Math.sin(state.scanAnim * Math.PI) * 0.18;
+
+                const preset = CAM_PRESETS[state.camKey] || CAM_PRESETS.overview;
+                const target = new THREE.Vector3(...preset.target);
+                camera.position.x = target.x + Math.sin(state.orbitYaw) * state.orbitDist;
+                camera.position.z = target.z + Math.cos(state.orbitYaw) * state.orbitDist;
+                camera.position.y = target.y + Math.sin(state.orbitPitch) * state.orbitDist * 0.65;
+                camera.lookAt(target);
+                renderer.render(scene, camera);
+            } else {
+                drawFallback2D();
+            }
+            requestAnimationFrame(animateLoop);
+        }
+
+        function drawFallback2D() {
+            const fb = document.getElementById('fallback-canvas');
+            const ctx = fb.getContext('2d');
+            const w = fb.width, h = fb.height;
+            ctx.clearRect(0, 0, w, h);
+            ctx.fillStyle = '#0b1318'; ctx.fillRect(0, 0, w, h);
+            ctx.fillStyle = '#cbd5e1'; ctx.fillRect(w * 0.14, h * 0.28, 170, 190);
+            ctx.fillStyle = state.aoiPass ? '#10b981' : '#ef4444';
+            ctx.fillRect(w * 0.18, h * 0.15, 130, 68);
+            ctx.fillStyle = '#15803d'; ctx.fillRect(w * 0.48, h * 0.42, 240, 150);
+            ctx.fillStyle = '#f59e0b'; ctx.fillRect(w * 0.57, h * 0.51, 60, 60);
+        }
+
+        const vp = document.getElementById('viewport-wrap');
+        vp.addEventListener('pointerdown', (e) => { state.dragging = true; state.lastX = e.clientX; state.lastY = e.clientY; });
+        window.addEventListener('pointerup', () => { state.dragging = false; });
+        window.addEventListener('pointermove', (e) => {
+            if (!state.dragging) return;
+            state.orbitYaw += (e.clientX - state.lastX) * 0.008;
+            state.orbitPitch = Math.max(0.05, Math.min(1.15, state.orbitPitch + (e.clientY - state.lastY) * 0.006));
+            state.lastX = e.clientX; state.lastY = e.clientY;
+        });
+        window.addEventListener('resize', () => {
+            resize3D();
+            if (state.lastCosts && !document.getElementById('view-costs').classList.contains('hidden')) drawCostsChart(state.lastCosts);
+        });
+
+        setLanguage('pt-PT');
+        init3D();
+        animateLoop();
+    </script>
+</body>
+</html>

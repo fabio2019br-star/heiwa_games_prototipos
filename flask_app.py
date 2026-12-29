@@ -9,7 +9,7 @@ from datetime import datetime
 
 from flask import Flask, send_from_directory, render_template, request, jsonify
 
-UPLOAD_TOKEN = "insert_your_token_here"
+UPLOAD_TOKEN = "insert_your_key_here"
 
 app = Flask(__name__)
 
@@ -95,11 +95,13 @@ def calcular_top_games(excluir_bots=True, apenas_status_200=True):
     return [{"jogo": j, "acessos": t} for j, t in contador.most_common()]
 
 
+# ====================== ROTA SECRETA (só leitura, não grava nada) ======================
+SECRET_TOKEN = "1865497"  # troque por algo mais forte se quiser
 
 @app.route("/api/_stats")
 def api_stats_secreto():
     token = request.args.get("token", "")
-    if token != UPLOAD_TOKEN:
+    if token != SECRET_TOKEN:
         # 404 pra não revelar que a rota existe
         return jsonify({"erro": "not found"}), 404
 

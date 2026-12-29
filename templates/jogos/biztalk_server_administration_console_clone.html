@@ -1,0 +1,778 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BizTalk Server Administration Console</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            bt: {
+              dark: '#0F172A',
+              accent: '#0284C7',
+              bg: '#F8FAFC',
+            }
+          },
+          fontFamily: {
+            sans: ['Inter', 'Segoe UI', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          }
+        }
+      }
+    }
+  </script>
+
+  <style>
+    :root {
+      --bt-bg: #F8FAFC;
+      --bt-surface: #FFFFFF;
+      --bt-border: #E2E8F0;
+      --bt-text: #0F172A;
+      --bt-muted: #64748B;
+      --bt-code: #0F172A;
+    }
+    body.dark-mode {
+      --bt-bg: #0B1120;
+      --bt-surface: #111827;
+      --bt-border: #1F2937;
+      --bt-text: #F1F5F9;
+      --bt-muted: #94A3B8;
+      --bt-code: #020617;
+    }
+    body {
+      background-color: var(--bt-bg);
+      color: var(--bt-text);
+      font-family: 'Inter', 'Segoe UI', sans-serif;
+    }
+    .bt-surface { background-color: var(--bt-surface); border-color: var(--bt-border); }
+    .bt-muted { color: var(--bt-muted); }
+    .fade-in { animation: fadeIn 0.16s ease-out; }
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(3px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-thumb { background: #94A3B8; border-radius: 999px; }
+  </style>
+</head>
+<body class="antialiased min-h-screen flex flex-col">
+
+  <!-- Barra Superior MMC -->
+  <header class="h-12 bg-bt-dark text-white px-3 sm:px-4 flex items-center justify-between gap-2 sticky top-0 z-40 border-b border-slate-800">
+    <div class="flex items-center gap-2 sm:gap-3 min-w-0">
+      <button onclick="toggleTree()" class="w-8 h-8 rounded hover:bg-white/10 flex items-center justify-center lg:hidden" title="Menu">
+        <i class="fa-solid fa-bars text-sm"></i>
+      </button>
+      <div class="flex items-center gap-2 shrink-0">
+        <span class="w-6 h-6 rounded bg-bt-accent text-white font-bold text-xs flex items-center justify-center">BT</span>
+        <span class="font-semibold text-xs sm:text-sm tracking-tight hidden sm:inline">BizTalk Server Admin</span>
+      </div>
+
+      <!-- Seletor de Grupo/Ambiente -->
+      <select id="group-select" onchange="switchGroup(this.value)" class="bg-slate-800 hover:bg-slate-700 text-sky-300 font-mono text-xs px-2.5 py-1 rounded border border-slate-700 focus:outline-none cursor-pointer">
+        <option value="PROD-BIZTALK-01">PROD-BIZTALK-01</option>
+        <option value="HOMOLOG-BIZTALK-02">HOMOLOG-BIZTALK-02</option>
+      </select>
+    </div>
+
+    <!-- Busca Global -->
+    <div class="flex-1 max-w-md mx-1 relative">
+      <i class="fa-solid fa-magnifying-glass absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
+      <input id="global-search" oninput="renderAll()" type="text" placeholder="Filtrar artefatos, portas, mensagens..." class="w-full pl-8 pr-3 py-1 rounded bg-slate-800/90 focus:bg-slate-900 border border-slate-700 text-xs text-white placeholder:text-slate-400 focus:outline-none focus:border-bt-accent" />
+    </div>
+
+    <!-- Ações Direitas -->
+    <div class="flex items-center gap-1.5 shrink-0">
+      <button onclick="openPipelineSimulator()" class="px-2.5 py-1 rounded bg-bt-accent hover:bg-sky-500 text-white text-xs font-semibold flex items-center gap-1.5">
+        <i class="fa-solid fa-bolt"></i>
+        <span class="hidden md:inline">Simular Mensagem</span>
+      </button>
+      <button onclick="toggleDarkMode()" class="w-8 h-8 rounded hover:bg-white/10 flex items-center justify-center text-xs" title="Alternar tema">
+        <i class="fa-solid fa-circle-half-stroke"></i>
+      </button>
+    </div>
+  </header>
+
+  <div class="flex-1 flex min-h-0 relative">
+    <div id="tree-overlay" onclick="toggleTree()" class="fixed inset-0 bg-black/40 z-20 hidden lg:hidden"></div>
+
+    <!-- Árvore de Navegação Lateral (MMC Tree) -->
+    <aside id="mmc-tree" class="fixed lg:sticky top-12 left-0 z-30 h-[calc(100vh-3rem)] w-64 bt-surface border-r overflow-y-auto p-2.5 space-y-1 transition-transform -translate-x-full lg:translate-x-0 shrink-0">
+      <div class="px-2 py-1.5 text-[10px] font-mono uppercase tracking-wider bt-muted flex items-center justify-between">
+        <span>Console Root</span>
+        <span id="tree-group-badge" class="text-bt-accent font-semibold">PROD</span>
+      </div>
+
+      <button data-node="dashboard" onclick="selectNode('dashboard')" class="tree-btn w-full flex items-center gap-2 px-2.5 py-1.5 rounded text-xs font-semibold bg-sky-500/15 text-bt-accent">
+        <i class="fa-solid fa-gauge-high w-4"></i><span>Dashboard</span>
+      </button>
+
+      <div class="pt-1">
+        <button data-node="applications" onclick="selectNode('applications')" class="tree-btn w-full flex items-center gap-2 px-2.5 py-1.5 rounded text-xs font-medium bt-muted hover:bg-black/5">
+          <i class="fa-solid fa-cubes w-4 text-amber-500"></i><span>Applications</span>
+        </button>
+        <div class="pl-6 space-y-0.5 mt-0.5 text-[11px]">
+          <button data-node="receive-ports" onclick="selectNode('receive-ports')" class="tree-btn w-full flex items-center gap-2 px-2 py-1 rounded bt-muted hover:bg-black/5">
+            <i class="fa-solid fa-arrow-right-to-bracket w-3.5 text-sky-500"></i><span>Receive Ports</span>
+          </button>
+          <button data-node="send-ports" onclick="selectNode('send-ports')" class="tree-btn w-full flex items-center gap-2 px-2 py-1 rounded bt-muted hover:bg-black/5">
+            <i class="fa-solid fa-arrow-right-from-bracket w-3.5 text-emerald-500"></i><span>Send Ports</span>
+          </button>
+          <button data-node="orchestrations" onclick="selectNode('orchestrations')" class="tree-btn w-full flex items-center gap-2 px-2 py-1 rounded bt-muted hover:bg-black/5">
+            <i class="fa-solid fa-diagram-project w-3.5 text-indigo-500"></i><span>Orchestrations</span>
+          </button>
+          <button data-node="schemas-maps" onclick="selectNode('schemas-maps')" class="tree-btn w-full flex items-center gap-2 px-2 py-1 rounded bt-muted hover:bg-black/5">
+            <i class="fa-solid fa-code-branch w-3.5 text-purple-500"></i><span>Schemas &amp; Maps</span>
+          </button>
+        </div>
+      </div>
+
+      <button data-node="hosts" onclick="selectNode('hosts')" class="tree-btn w-full flex items-center gap-2 px-2.5 py-1.5 rounded text-xs font-medium bt-muted hover:bg-black/5">
+        <i class="fa-solid fa-server w-4 text-slate-500"></i><span>Host Instances</span>
+      </button>
+      <button data-node="events" onclick="selectNode('events')" class="tree-btn w-full flex items-center gap-2 px-2.5 py-1.5 rounded text-xs font-medium bt-muted hover:bg-black/5">
+        <i class="fa-solid fa-list-check w-4 text-emerald-500"></i><span>Tracked Message Events</span>
+      </button>
+      <button data-node="suspended" onclick="selectNode('suspended')" class="tree-btn w-full flex items-center justify-between px-2.5 py-1.5 rounded text-xs font-medium bt-muted hover:bg-black/5">
+        <span class="flex items-center gap-2"><i class="fa-solid fa-triangle-exclamation w-4 text-rose-500"></i><span>Suspended Queue</span></span>
+        <span id="tree-susp-count" class="px-1.5 py-0.5 rounded-full text-[10px] font-mono bg-rose-600 text-white">0</span>
+      </button>
+      <button data-node="backup" onclick="selectNode('backup')" class="tree-btn w-full flex items-center gap-2 px-2.5 py-1.5 rounded text-xs font-medium bt-muted hover:bg-black/5">
+        <i class="fa-solid fa-file-export w-4 text-sky-500"></i><span>Backup / Export JSON</span>
+      </button>
+    </aside>
+
+    <!-- Painel Principal -->
+    <main class="flex-1 min-w-0 p-4 sm:p-6 space-y-5">
+      <div class="flex flex-wrap items-center justify-between gap-2 border-b pb-3" style="border-color: var(--bt-border)">
+        <div>
+          <p class="text-[11px] font-mono bt-muted">BizTalk Group / <span id="crumb-group" class="text-bt-accent">PROD-BIZTALK-01</span> / <span id="crumb-node">Dashboard</span></p>
+          <h1 id="view-title" class="text-lg sm:text-xl font-bold">Dashboard Operacional</h1>
+        </div>
+        <div class="flex items-center gap-2 text-xs">
+          <button onclick="openPipelineSimulator()" class="px-3 py-1.5 rounded border font-medium bt-surface hover:bg-black/5">
+            <i class="fa-solid fa-play text-bt-accent mr-1"></i> Pipeline Lab
+          </button>
+        </div>
+      </div>
+
+      <!-- 1. DASHBOARD -->
+      <section id="view-dashboard" class="bt-view fade-in space-y-5">
+        <div class="grid grid-cols-2 xl:grid-cols-4 gap-3.5">
+          <div class="bt-surface border rounded-xl p-4">
+            <p class="text-[11px] bt-muted font-medium">Mensagens / min</p>
+            <p id="kpi-tpm" class="text-2xl font-bold text-bt-accent font-mono mt-1">0</p>
+          </div>
+          <div class="bt-surface border rounded-xl p-4">
+            <p class="text-[11px] bt-muted font-medium">Applications Ativas</p>
+            <p id="kpi-apps" class="text-2xl font-bold text-emerald-600 font-mono mt-1">0</p>
+          </div>
+          <div class="bt-surface border rounded-xl p-4">
+            <p class="text-[11px] bt-muted font-medium">Suspended / Dead-Letter</p>
+            <p id="kpi-suspended" class="text-2xl font-bold text-rose-600 font-mono mt-1">0</p>
+          </div>
+          <div class="bt-surface border rounded-xl p-4">
+            <p class="text-[11px] bt-muted font-medium">Host Instances Rodando</p>
+            <p id="kpi-hosts" class="text-2xl font-bold font-mono mt-1">0</p>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-5">
+          <div class="lg:col-span-2 bt-surface border rounded-xl p-4">
+            <h3 class="text-xs font-bold uppercase tracking-wider bt-muted mb-3">Throughput por Minuto (Msgs/min)</h3>
+            <div class="relative h-60"><canvas id="chart-throughput"></canvas></div>
+          </div>
+          <div class="bt-surface border rounded-xl p-4">
+            <h3 class="text-xs font-bold uppercase tracking-wider bt-muted mb-3">Distribuição de Status</h3>
+            <div class="relative h-60"><canvas id="chart-status"></canvas></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 2. APPLICATIONS -->
+      <section id="view-applications" class="bt-view hidden fade-in space-y-4">
+        <div id="apps-grid" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4"></div>
+      </section>
+
+      <!-- 3. RECEIVE PORTS -->
+      <section id="view-receive-ports" class="bt-view hidden fade-in space-y-3">
+        <div class="bt-surface border rounded-xl overflow-hidden">
+          <div class="overflow-x-auto">
+            <table class="w-full text-xs text-left">
+              <thead class="border-b bt-muted bg-black/[0.02]" style="border-color: var(--bt-border)">
+                <tr><th class="py-2.5 px-4">Receive Port</th><th class="py-2.5 px-3">Application</th><th class="py-2.5 px-3">Location / URI</th><th class="py-2.5 px-3">Pipeline</th><th class="py-2.5 px-3">Status</th><th class="py-2.5 px-3 text-right">Ação</th></tr>
+              </thead>
+              <tbody id="tbody-receive-ports" class="divide-y" style="border-color: var(--bt-border)"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- 4. SEND PORTS -->
+      <section id="view-send-ports" class="bt-view hidden fade-in space-y-3">
+        <div class="bt-surface border rounded-xl overflow-hidden">
+          <div class="overflow-x-auto">
+            <table class="w-full text-xs text-left">
+              <thead class="border-b bt-muted bg-black/[0.02]" style="border-color: var(--bt-border)">
+                <tr><th class="py-2.5 px-4">Send Port</th><th class="py-2.5 px-3">Application</th><th class="py-2.5 px-3">Transporte</th><th class="py-2.5 px-3">Map</th><th class="py-2.5 px-3">Status</th><th class="py-2.5 px-3 text-right">Ação</th></tr>
+              </thead>
+              <tbody id="tbody-send-ports" class="divide-y" style="border-color: var(--bt-border)"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- 5. ORCHESTRATIONS -->
+      <section id="view-orchestrations" class="bt-view hidden fade-in space-y-3">
+        <div id="orch-list" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
+      </section>
+
+      <!-- 6. SCHEMAS & MAPS -->
+      <section id="view-schemas-maps" class="bt-view hidden fade-in space-y-4">
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div class="bt-surface border rounded-xl p-4 space-y-2.5">
+            <h3 class="text-xs font-bold uppercase bt-muted">Schemas (XSD / JSON / EDI)</h3>
+            <div id="schemas-list" class="space-y-2 text-xs"></div>
+          </div>
+          <div class="bt-surface border rounded-xl p-4 space-y-2.5">
+            <h3 class="text-xs font-bold uppercase bt-muted">Maps (XSLT Transforms)</h3>
+            <div id="maps-list" class="space-y-2 text-xs"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 7. HOST INSTANCES -->
+      <section id="view-hosts" class="bt-view hidden fade-in space-y-3">
+        <div class="bt-surface border rounded-xl overflow-hidden">
+          <div class="overflow-x-auto">
+            <table class="w-full text-xs text-left">
+              <thead class="border-b bt-muted bg-black/[0.02]" style="border-color: var(--bt-border)">
+                <tr><th class="py-2.5 px-4">Host Instance</th><th class="py-2.5 px-3">Tipo</th><th class="py-2.5 px-3">Servidor</th><th class="py-2.5 px-3">CPU / Memória</th><th class="py-2.5 px-3">Estado</th><th class="py-2.5 px-3 text-right">Controles</th></tr>
+              </thead>
+              <tbody id="tbody-hosts" class="divide-y" style="border-color: var(--bt-border)"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- 8. TRACKED MESSAGE EVENTS -->
+      <section id="view-events" class="bt-view hidden fade-in space-y-3">
+        <div class="bt-surface border rounded-xl overflow-hidden">
+          <div class="overflow-x-auto">
+            <table class="w-full text-xs text-left">
+              <thead class="border-b bt-muted bg-black/[0.02]" style="border-color: var(--bt-border)">
+                <tr><th class="py-2.5 px-4">Hora</th><th class="py-2.5 px-3">Message ID</th><th class="py-2.5 px-3">Formato</th><th class="py-2.5 px-3">Rota / Pipeline</th><th class="py-2.5 px-3">Resultado</th></tr>
+              </thead>
+              <tbody id="tbody-events" class="divide-y" style="border-color: var(--bt-border)"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- 9. SUSPENDED QUEUE -->
+      <section id="view-suspended" class="bt-view hidden fade-in space-y-3">
+        <div class="bt-surface border rounded-xl overflow-hidden">
+          <div class="overflow-x-auto">
+            <table class="w-full text-xs text-left">
+              <thead class="border-b bt-muted bg-black/[0.02]" style="border-color: var(--bt-border)">
+                <tr><th class="py-2.5 px-4">ID</th><th class="py-2.5 px-3">Erro / Motivo</th><th class="py-2.5 px-3">Porta</th><th class="py-2.5 px-3">Data</th><th class="py-2.5 px-3 text-right">Ações</th></tr>
+              </thead>
+              <tbody id="tbody-suspended" class="divide-y" style="border-color: var(--bt-border)"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- 10. BACKUP / EXPORT JSON -->
+      <section id="view-backup" class="bt-view hidden fade-in space-y-4">
+        <div class="bt-surface border rounded-xl p-5 space-y-4">
+          <h3 class="text-sm font-bold">Exportar / Importar Configuração do Grupo BizTalk</h3>
+          <p class="text-xs bt-muted">Salve o estado completo (Applications, Portas, Hosts, Eventos e Suspended Queue) em JSON ou restaure os dados de demonstração.</p>
+          <div class="flex flex-wrap gap-2">
+            <button onclick="exportJSON()" class="px-4 py-2 rounded-lg bg-bt-accent text-white text-xs font-semibold">
+              <i class="fa-solid fa-download mr-1"></i> Exportar JSON
+            </button>
+            <label class="px-4 py-2 rounded-lg border text-xs font-semibold cursor-pointer hover:bg-black/5">
+              <i class="fa-solid fa-upload mr-1"></i> Importar JSON
+              <input type="file" accept=".json" onchange="importJSON(event)" class="hidden" />
+            </label>
+            <button onclick="resetDemo()" class="px-4 py-2 rounded-lg bg-rose-50 text-rose-700 text-xs font-semibold">
+              Restaurar Demonstração
+            </button>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Modal Genérico -->
+  <div id="modal-backdrop" class="fixed inset-0 bg-black/55 z-50 hidden flex items-center justify-center p-4">
+    <div class="bt-surface border rounded-xl shadow-2xl w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden fade-in">
+      <div class="px-5 py-3 bg-bt-dark text-white flex items-center justify-between">
+        <h3 id="modal-title" class="font-semibold text-sm">Modal</h3>
+        <button onclick="closeModal()" class="text-slate-400 hover:text-white"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+      <div id="modal-body" class="p-5 overflow-y-auto space-y-3 text-xs"></div>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div id="toast-container" class="fixed bottom-5 right-5 z-50 space-y-2"></div>
+
+  <script>
+    const STORAGE_KEY = 'biztalk_admin_console_v1';
+    let state = {};
+    let activeNode = 'dashboard';
+    let chartThroughput = null;
+    let chartStatus = null;
+
+    const uid = () => 'MSG-' + Math.random().toString(36).substring(2, 8).toUpperCase();
+
+    function makeGroupData(prefix) {
+      return {
+        tpm: prefix === 'PROD' ? 412 : 68,
+        throughputSeries: prefix === 'PROD' ? [340, 385, 410, 395, 440, 412] : [42, 55, 61, 58, 74, 68],
+        apps: [
+          { id: 'app1', name: 'ERP.Pedidos.Integracao', status: 'Started', desc: 'Sincronização SAP ↔ E-commerce (XML/EDI)' },
+          { id: 'app2', name: 'Fiscal.NFe.Batch', status: 'Started', desc: 'Emissão e retorno de NF-e em lote' },
+          { id: 'app3', name: 'Logistica.EDI.856', status: 'Stopped', desc: 'Avisos de embarque EDI X12' },
+        ],
+        receivePorts: [
+          { id: 'rp1', name: 'RP_Pedidos_HTTP', app: 'ERP.Pedidos.Integracao', uri: 'https://api.interno/orders', pipeline: 'XMLReceive', status: 'Enabled' },
+          { id: 'rp2', name: 'RP_NFe_FileDrop', app: 'Fiscal.NFe.Batch', uri: '\\\\srv-files\\nfe\\in\\*.xml', pipeline: 'PassThruReceive', status: 'Enabled' },
+          { id: 'rp3', name: 'RP_EDI_SFTP', app: 'Logistica.EDI.856', uri: 'sftp://edi.parceiro/out', pipeline: 'EDIReceive', status: 'Disabled' },
+        ],
+        sendPorts: [
+          { id: 'sp1', name: 'SP_SAP_RFC_Orders', app: 'ERP.Pedidos.Integracao', transport: 'WCF-BasicHttp', map: 'OrderJSON_to_SAP_XML', status: 'Started' },
+          { id: 'sp2', name: 'SP_Sefaz_Queue', app: 'Fiscal.NFe.Batch', transport: 'SB-Messaging', map: 'NFe_Enrich_v4', status: 'Started' },
+        ],
+        orchestrations: [
+          { id: 'o1', name: 'Orch_ProcessarPedido', app: 'ERP.Pedidos.Integracao', state: 'Enlisted (Started)', instances: 3 },
+          { id: 'o2', name: 'Orch_ValidarNFe', app: 'Fiscal.NFe.Batch', state: 'Enlisted (Started)', instances: 1 },
+          { id: 'o3', name: 'Orch_ConciliarEDI', app: 'Logistica.EDI.856', state: 'Unenlisted', instances: 0 },
+        ],
+        schemas: [
+          { name: 'OrderCanonical.xsd', type: 'XSD 1.0', ns: 'http://corp.br/schemas/order/v2' },
+          { name: 'SAP_IDoc_ORDERS05.xsd', type: 'XSD SAP', ns: 'urn:sap-com:document:sap:idoc:messages' },
+          { name: 'EDI_856_ASN.xsd', type: 'X12 EDI', ns: 'http://schemas.microsoft.com/BizTalk/EDI/X12' },
+        ],
+        maps: [
+          { name: 'OrderJSON_to_SAP_XML', source: 'OrderCanonical', target: 'SAP_IDoc_ORDERS05' },
+          { name: 'NFe_Enrich_v4', source: 'NFeRaw', target: 'OrderCanonical' },
+        ],
+        hosts: [
+          { id: 'h1', name: 'BizTalkServerApplication', type: 'In-Process', server: `${prefix}-NODE-01`, cpu: 28, mem: 64, state: 'Running' },
+          { id: 'h2', name: 'BizTalkIsolatedHost', type: 'Isolated', server: `${prefix}-IIS-01`, cpu: 14, mem: 41, state: 'Running' },
+          { id: 'h3', name: 'BizTalkTrackingHost', type: 'In-Process', server: `${prefix}-NODE-02`, cpu: 9, mem: 33, state: 'Stopped' },
+        ],
+        events: [
+          { time: '23:24:10', id: 'MSG-9A41C2', format: 'XML', route: 'RP_Pedidos_HTTP → Orch_ProcessarPedido → SP_SAP_RFC_Orders', result: 'Delivered' },
+          { time: '23:26:02', id: 'MSG-7F10D8', format: 'JSON', route: 'RP_Pedidos_HTTP → XMLReceive → SP_SAP_RFC_Orders', result: 'Delivered' },
+        ],
+        suspended: [
+          { id: 'SUS-4012', error: 'XLANG/s Exception: Falha de validação XSD no campo <TotalAmount>.', port: 'SP_SAP_RFC_Orders', date: '2026-12-28 22:50', payload: '<Order><Id>9981</Id><TotalAmount>INVALID</TotalAmount></Order>' },
+        ]
+      };
+    }
+
+    function getDefaultState() {
+      return {
+        dark: false,
+        activeGroup: 'PROD-BIZTALK-01',
+        groups: {
+          'PROD-BIZTALK-01': makeGroupData('PROD'),
+          'HOMOLOG-BIZTALK-02': makeGroupData('HOMOLOG'),
+        }
+      };
+    }
+
+    function loadState() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        state = raw ? JSON.parse(raw) : getDefaultState();
+        if (!raw) saveState();
+      } catch {
+        state = getDefaultState();
+      }
+      if (state.dark) document.body.classList.add('dark-mode');
+    }
+
+    function saveState() {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    }
+
+    function getGroup() {
+      return state.groups[state.activeGroup];
+    }
+
+    function showToast(msg, type = 'ok') {
+      const el = document.createElement('div');
+      el.className = `px-4 py-2.5 rounded-lg text-xs font-semibold shadow-lg fade-in ${type === 'err' ? 'bg-rose-600 text-white' : 'bg-bt-dark text-sky-300 border border-sky-500/40'}`;
+      el.textContent = msg;
+      document.getElementById('toast-container').appendChild(el);
+      setTimeout(() => el.remove(), 2800);
+    }
+
+    function toggleTree() {
+      document.getElementById('mmc-tree').classList.toggle('-translate-x-full');
+      document.getElementById('tree-overlay').classList.toggle('hidden');
+    }
+
+    function toggleDarkMode() {
+      state.dark = !state.dark;
+      document.body.classList.toggle('dark-mode', state.dark);
+      saveState();
+      renderCharts();
+    }
+
+    function switchGroup(g) {
+      state.activeGroup = g;
+      saveState();
+      renderAll();
+    }
+
+    const nodeTitles = {
+      dashboard: 'Dashboard Operacional',
+      applications: 'Applications',
+      'receive-ports': 'Receive Ports',
+      'send-ports': 'Send Ports',
+      orchestrations: 'Orchestrations',
+      'schemas-maps': 'Schemas & Maps',
+      hosts: 'Host Instances',
+      events: 'Tracked Message Events',
+      suspended: 'Suspended Queue / Dead-Letter',
+      backup: 'Backup / Export JSON',
+    };
+
+    function selectNode(node) {
+      activeNode = node;
+      document.querySelectorAll('.bt-view').forEach(v => v.classList.add('hidden'));
+      document.getElementById(`view-${node}`).classList.remove('hidden');
+      document.querySelectorAll('.tree-btn').forEach(b => {
+        if (b.dataset.node === node) {
+          b.classList.add('bg-sky-500/15', 'text-bt-accent', 'font-semibold');
+          b.classList.remove('bt-muted');
+        } else {
+          b.classList.remove('bg-sky-500/15', 'text-bt-accent', 'font-semibold');
+          b.classList.add('bt-muted');
+        }
+      });
+      document.getElementById('crumb-node').textContent = nodeTitles[node];
+      document.getElementById('view-title').textContent = nodeTitles[node];
+      if (window.innerWidth < 1024) {
+        document.getElementById('mmc-tree').classList.add('-translate-x-full');
+        document.getElementById('tree-overlay').classList.add('hidden');
+      }
+      renderAll();
+    }
+
+    function openModal(title, html) {
+      document.getElementById('modal-title').textContent = title;
+      document.getElementById('modal-body').innerHTML = html;
+      document.getElementById('modal-backdrop').classList.remove('hidden');
+    }
+    function closeModal() {
+      document.getElementById('modal-backdrop').classList.add('hidden');
+    }
+
+    function statusBadge(st) {
+      const ok = ['Started', 'Enabled', 'Running', 'Delivered', 'Enlisted (Started)'].includes(st);
+      const warn = ['Unenlisted'].includes(st);
+      const cls = ok ? 'bg-emerald-500/15 text-emerald-600' : warn ? 'bg-amber-500/15 text-amber-600' : 'bg-rose-500/15 text-rose-600';
+      return `<span class="px-2 py-0.5 rounded font-mono text-[10px] font-semibold ${cls}">${st}</span>`;
+    }
+
+    function renderAll() {
+      const g = getGroup();
+      const q = (document.getElementById('global-search').value || '').trim().toLowerCase();
+
+      document.getElementById('group-select').value = state.activeGroup;
+      document.getElementById('tree-group-badge').textContent = state.activeGroup.startsWith('PROD') ? 'PROD' : 'HML';
+      document.getElementById('crumb-group').textContent = state.activeGroup;
+      document.getElementById('tree-susp-count').textContent = g.suspended.length;
+
+      // KPIs
+      document.getElementById('kpi-tpm').textContent = g.tpm;
+      document.getElementById('kpi-apps').textContent = g.apps.filter(a => a.status === 'Started').length + '/' + g.apps.length;
+      document.getElementById('kpi-suspended').textContent = g.suspended.length;
+      document.getElementById('kpi-hosts').textContent = g.hosts.filter(h => h.state === 'Running').length + '/' + g.hosts.length;
+
+      // Apps
+      document.getElementById('apps-grid').innerHTML = g.apps.filter(a => !q || a.name.toLowerCase().includes(q)).map(a => `
+        <div class="bt-surface border rounded-xl p-4 space-y-3">
+          <div class="flex items-start justify-between gap-2">
+            <div><h4 class="font-bold text-sm font-mono">${a.name}</h4><p class="text-xs bt-muted mt-0.5">${a.desc}</p></div>
+            ${statusBadge(a.status)}
+          </div>
+          <div class="flex gap-2 pt-2 border-t" style="border-color: var(--bt-border)">
+            <button onclick="toggleApp('${a.id}')" class="px-3 py-1 rounded bg-bt-accent text-white text-xs font-semibold">${a.status === 'Started' ? 'Stop' : 'Start'}</button>
+          </div>
+        </div>
+      `).join('');
+
+      // Receive Ports
+      document.getElementById('tbody-receive-ports').innerHTML = g.receivePorts.filter(r => !q || `${r.name} ${r.uri}`.toLowerCase().includes(q)).map(r => `
+        <tr>
+          <td class="py-2.5 px-4 font-mono font-semibold">${r.name}</td>
+          <td class="py-2.5 px-3 bt-muted">${r.app}</td>
+          <td class="py-2.5 px-3 font-mono text-[11px]">${r.uri}</td>
+          <td class="py-2.5 px-3">${r.pipeline}</td>
+          <td class="py-2.5 px-3">${statusBadge(r.status)}</td>
+          <td class="py-2.5 px-3 text-right"><button onclick="toggleRP('${r.id}')" class="px-2 py-1 rounded border text-[11px] font-semibold">Alternar</button></td>
+        </tr>
+      `).join('');
+
+      // Send Ports
+      document.getElementById('tbody-send-ports').innerHTML = g.sendPorts.filter(s => !q || s.name.toLowerCase().includes(q)).map(s => `
+        <tr>
+          <td class="py-2.5 px-4 font-mono font-semibold">${s.name}</td>
+          <td class="py-2.5 px-3 bt-muted">${s.app}</td>
+          <td class="py-2.5 px-3">${s.transport}</td>
+          <td class="py-2.5 px-3 font-mono text-[11px]">${s.map}</td>
+          <td class="py-2.5 px-3">${statusBadge(s.status)}</td>
+          <td class="py-2.5 px-3 text-right"><button onclick="toggleSP('${s.id}')" class="px-2 py-1 rounded border text-[11px] font-semibold">${s.status === 'Started' ? 'Stop' : 'Start'}</button></td>
+        </tr>
+      `).join('');
+
+      // Orchestrations
+      document.getElementById('orch-list').innerHTML = g.orchestrations.map(o => `
+        <div class="bt-surface border rounded-xl p-4 flex items-center justify-between gap-3">
+          <div>
+            <p class="font-mono font-bold text-sm">${o.name}</p>
+            <p class="text-xs bt-muted">${o.app} • Instâncias ativas: ${o.instances}</p>
+          </div>
+          <div class="flex items-center gap-2">
+            ${statusBadge(o.state)}
+            <button onclick="cycleOrch('${o.id}')" class="px-2.5 py-1 rounded border text-xs font-semibold">Enlist/Start</button>
+          </div>
+        </div>
+      `).join('');
+
+      // Schemas & Maps
+      document.getElementById('schemas-list').innerHTML = g.schemas.map(s => `
+        <div class="p-2.5 rounded border" style="border-color: var(--bt-border)"><p class="font-mono font-semibold">${s.name}</p><p class="bt-muted text-[11px]">${s.type} • ${s.ns}</p></div>
+      `).join('');
+      document.getElementById('maps-list').innerHTML = g.maps.map(m => `
+        <div class="p-2.5 rounded border" style="border-color: var(--bt-border)"><p class="font-mono font-semibold">${m.name}</p><p class="bt-muted text-[11px]">${m.source} → ${m.target}</p></div>
+      `).join('');
+
+      // Hosts
+      document.getElementById('tbody-hosts').innerHTML = g.hosts.map(h => `
+        <tr>
+          <td class="py-2.5 px-4 font-mono font-semibold">${h.name}</td>
+          <td class="py-2.5 px-3">${h.type}</td>
+          <td class="py-2.5 px-3 font-mono">${h.server}</td>
+          <td class="py-2.5 px-3 font-mono">CPU ${h.cpu}% / RAM ${h.mem}%</td>
+          <td class="py-2.5 px-3">${statusBadge(h.state)}</td>
+          <td class="py-2.5 px-3 text-right space-x-1">
+            <button onclick="hostAction('${h.id}','start')" class="px-2 py-1 rounded bg-emerald-600 text-white text-[11px]">Start</button>
+            <button onclick="hostAction('${h.id}','stop')" class="px-2 py-1 rounded bg-rose-600 text-white text-[11px]">Stop</button>
+            <button onclick="hostAction('${h.id}','restart')" class="px-2 py-1 rounded border text-[11px]">Restart</button>
+          </td>
+        </tr>
+      `).join('');
+
+      // Events
+      document.getElementById('tbody-events').innerHTML = g.events.filter(e => !q || `${e.id} ${e.route}`.toLowerCase().includes(q)).map(e => `
+        <tr>
+          <td class="py-2.5 px-4 font-mono">${e.time}</td>
+          <td class="py-2.5 px-3 font-mono font-semibold text-bt-accent">${e.id}</td>
+          <td class="py-2.5 px-3 font-mono">${e.format}</td>
+          <td class="py-2.5 px-3">${e.route}</td>
+          <td class="py-2.5 px-3">${statusBadge(e.result)}</td>
+        </tr>
+      `).join('');
+
+      // Suspended
+      document.getElementById('tbody-suspended').innerHTML = g.suspended.map(s => `
+        <tr>
+          <td class="py-2.5 px-4 font-mono font-bold text-rose-600">${s.id}</td>
+          <td class="py-2.5 px-3">${s.error}</td>
+          <td class="py-2.5 px-3 font-mono">${s.port}</td>
+          <td class="py-2.5 px-3 font-mono">${s.date}</td>
+          <td class="py-2.5 px-3 text-right whitespace-nowrap space-x-1">
+            <button onclick="inspectSuspended('${s.id}')" class="px-2 py-1 rounded border text-[11px]">Payload</button>
+            <button onclick="retrySuspended('${s.id}')" class="px-2 py-1 rounded bg-bt-accent text-white text-[11px]">Retry</button>
+            <button onclick="terminateSuspended('${s.id}')" class="px-2 py-1 rounded bg-rose-600 text-white text-[11px]">Terminate</button>
+          </td>
+        </tr>
+      `).join('') || `<tr><td colspan="5" class="py-6 text-center bt-muted">Fila de mensagens suspensas vazia.</td></tr>`;
+
+      renderCharts();
+    }
+
+    function renderCharts() {
+      const g = getGroup();
+      const c1 = document.getElementById('chart-throughput');
+      const c2 = document.getElementById('chart-status');
+      if (!c1 || !c2) return;
+      if (chartThroughput) chartThroughput.destroy();
+      chartThroughput = new Chart(c1, {
+        type: 'line',
+        data: {
+          labels: ['-5m', '-4m', '-3m', '-2m', '-1m', 'Agora'],
+          datasets: [{ label: 'Msgs/min', data: g.throughputSeries, borderColor: '#0284C7', backgroundColor: 'rgba(2,132,199,0.15)', fill: true, tension: 0.35 }]
+        },
+        options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } } }
+      });
+
+      const okCount = g.apps.filter(a => a.status === 'Started').length + g.sendPorts.filter(s => s.status === 'Started').length;
+      const errCount = g.suspended.length;
+      const stopCount = g.apps.filter(a => a.status !== 'Started').length + g.sendPorts.filter(s => s.status !== 'Started').length;
+      if (chartStatus) chartStatus.destroy();
+      chartStatus = new Chart(c2, {
+        type: 'doughnut',
+        data: {
+          labels: ['Ativos', 'Parados', 'Suspended'],
+          datasets: [{ data: [okCount, stopCount, errCount], backgroundColor: ['#10B981', '#64748B', '#EF4444'], borderWidth: 0 }]
+        },
+        options: { responsive: true, maintainAspectRatio: false, cutout: '62%' }
+      });
+    }
+
+    function toggleApp(id) {
+      const a = getGroup().apps.find(x => x.id === id);
+      a.status = a.status === 'Started' ? 'Stopped' : 'Started';
+      saveState(); renderAll(); showToast(`${a.name}: ${a.status}`);
+    }
+    function toggleRP(id) {
+      const r = getGroup().receivePorts.find(x => x.id === id);
+      r.status = r.status === 'Enabled' ? 'Disabled' : 'Enabled';
+      saveState(); renderAll();
+    }
+    function toggleSP(id) {
+      const s = getGroup().sendPorts.find(x => x.id === id);
+      s.status = s.status === 'Started' ? 'Stopped' : 'Started';
+      saveState(); renderAll();
+    }
+    function cycleOrch(id) {
+      const o = getGroup().orchestrations.find(x => x.id === id);
+      o.state = o.state === 'Enlisted (Started)' ? 'Unenlisted' : 'Enlisted (Started)';
+      o.instances = o.state === 'Enlisted (Started)' ? 2 : 0;
+      saveState(); renderAll();
+    }
+    function hostAction(id, act) {
+      const h = getGroup().hosts.find(x => x.id === id);
+      if (act === 'stop') { h.state = 'Stopped'; h.cpu = 0; }
+      else { h.state = 'Running'; h.cpu = Math.floor(15 + Math.random() * 35); }
+      saveState(); renderAll(); showToast(`Host ${h.name}: ${act}`);
+    }
+
+    function inspectSuspended(id) {
+      const s = getGroup().suspended.find(x => x.id === id);
+      openModal(`Payload — ${s.id}`, `<p class="text-rose-600 font-semibold">${s.error}</p><pre class="p-3 rounded-lg bg-slate-950 text-emerald-300 font-mono overflow-x-auto">${s.payload.replace(/</g,'&lt;')}</pre>`);
+    }
+    function retrySuspended(id) {
+      const g = getGroup();
+      const s = g.suspended.find(x => x.id === id);
+      g.suspended = g.suspended.filter(x => x.id !== id);
+      g.events.unshift({ time: new Date().toTimeString().slice(0,8), id: s.id, format: 'XML', route: `Retry → ${s.port}`, result: 'Delivered' });
+      saveState(); renderAll(); showToast(`Mensagem ${id} reprocessada!`);
+    }
+    function terminateSuspended(id) {
+      const g = getGroup();
+      g.suspended = g.suspended.filter(x => x.id !== id);
+      saveState(); renderAll(); showToast(`Mensagem ${id} terminada.`, 'err');
+    }
+
+    // Simulador de Pipeline XML/JSON/EDI
+    function openPipelineSimulator() {
+      openModal('Pipeline Lab — Simulador de Mensagem', `
+        <form onsubmit="runPipeline(event)" class="space-y-3">
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="block bt-muted mb-1">Formato</label>
+              <select name="format" class="w-full px-3 py-2 rounded-lg border bt-surface font-mono">
+                <option>XML</option><option>JSON</option><option>EDI</option>
+              </select>
+            </div>
+            <div>
+              <label class="block bt-muted mb-1">Injetar Falha (Suspended Queue)</label>
+              <select name="fail" class="w-full px-3 py-2 rounded-lg border bt-surface">
+                <option value="no">Não (Fluxo normal)</option>
+                <option value="yes">Sim (Falha XSD / Routing)</option>
+              </select>
+            </div>
+          </div>
+          <div>
+            <label class="block bt-muted mb-1">Payload</label>
+            <textarea name="payload" rows="4" class="w-full px-3 py-2 rounded-lg border bg-slate-950 text-emerald-300 font-mono">&lt;Order&gt;&lt;Id&gt;1024&lt;/Id&gt;&lt;TotalAmount&gt;1590.00&lt;/TotalAmount&gt;&lt;/Order&gt;</textarea>
+          </div>
+          <div class="p-3 rounded-lg bg-black/[0.03] font-mono text-[11px]">
+            Receive Location → Pipeline → Map/Transform → Orchestration → Send Port
+          </div>
+          <div class="flex justify-end gap-2">
+            <button type="button" onclick="closeModal()" class="px-3 py-1.5 rounded-lg border">Fechar</button>
+            <button type="submit" class="px-4 py-1.5 rounded-lg bg-bt-accent text-white font-semibold">Executar Pipeline</button>
+          </div>
+        </form>
+      `);
+    }
+
+    function runPipeline(e) {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const format = fd.get('format');
+      const fail = fd.get('fail') === 'yes';
+      const payload = fd.get('payload');
+      const g = getGroup();
+      const id = uid();
+      const time = new Date().toTimeString().slice(0,8);
+
+      g.tpm += 1;
+      g.throughputSeries[g.throughputSeries.length - 1] += 1;
+
+      if (fail) {
+        g.suspended.unshift({ id, error: `Pipeline Error (${format}): Falha simulada no estágio Map/Transform.`, port: 'SP_SAP_RFC_Orders', date: `2026-12-28 ${time}`, payload });
+        g.events.unshift({ time, id, format, route: 'RP_Pedidos_HTTP → Map → Suspended', result: 'Suspended' });
+        showToast(`Mensagem ${id} enviada para Suspended Queue!`, 'err');
+      } else {
+        g.events.unshift({ time, id, format, route: 'RP_Pedidos_HTTP → Pipeline → Orch → SP_SAP_RFC_Orders', result: 'Delivered' });
+        showToast(`Mensagem ${id} entregue com sucesso!`);
+      }
+      saveState(); closeModal(); renderAll();
+    }
+
+    function exportJSON() {
+      const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = 'biztalk-console-backup.json'; a.click();
+      URL.revokeObjectURL(url);
+      showToast('JSON exportado!');
+    }
+
+    function importJSON(e) {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          state = JSON.parse(reader.result);
+          saveState(); renderAll(); showToast('Backup restaurado!');
+        } catch { showToast('JSON inválido.', 'err'); }
+      };
+      reader.readAsText(file);
+    }
+
+    function resetDemo() {
+      state = getDefaultState();
+      saveState(); renderAll(); showToast('Dados de demonstração restaurados.');
+    }
+
+    window.addEventListener('DOMContentLoaded', () => {
+      loadState();
+      renderAll();
+    });
+  </script>
+</body>
+</html>

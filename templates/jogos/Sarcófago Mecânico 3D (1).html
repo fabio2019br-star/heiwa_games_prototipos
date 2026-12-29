@@ -1,0 +1,1094 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Sarcófago Mecânico 3D - Templo de Anúbis</title>
+    <!-- Tailwind CSS para interface responsiva -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Three.js para renderização 3D -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <!-- Fonte temática -->
+    <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;800&family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+    <style>
+        * {
+            box-sizing: border-box;
+            user-select: none;
+            -webkit-user-select: none;
+            touch-action: none;
+        }
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #0b0908;
+            font-family: 'Inter', sans-serif;
+        }
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+        .font-egypt {
+            font-family: 'Cinzel', serif;
+        }
+        /* Estilo do Joystick Virtual */
+        #joystick-zone {
+            position: fixed;
+            bottom: 24px;
+            left: 24px;
+            width: 120px;
+            height: 120px;
+            border-radius: 50%;
+            background: rgba(20, 16, 12, 0.55);
+            border: 2px solid rgba(0, 240, 255, 0.45);
+            box-shadow: 0 0 20px rgba(0, 240, 255, 0.2), inset 0 0 15px rgba(212, 175, 55, 0.15);
+            z-index: 30;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            backdrop-filter: blur(4px);
+        }
+        #joystick-knob {
+            width: 50px;
+            height: 50px;
+            border-radius: 50%;
+            background: radial-gradient(circle at 30% 30%, #00f0ff, #007a8c);
+            border: 2px solid #f5c542;
+            box-shadow: 0 0 14px rgba(0, 240, 255, 0.7);
+            position: absolute;
+            pointer-events: none;
+            transform: translate(0px, 0px);
+        }
+        /* Painéis HUD translúcidos */
+        .hud-panel {
+            background: rgba(15, 12, 10, 0.72);
+            border: 1px solid rgba(212, 175, 55, 0.45);
+            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.6), inset 0 0 10px rgba(0, 240, 255, 0.1);
+            backdrop-filter: blur(6px);
+        }
+        /* Botão estilizado */
+        .btn-gold {
+            background: linear-gradient(135deg, #d4af37 0%, #997316 100%);
+            border: 1px solid #ffe082;
+            color: #140f08;
+            box-shadow: 0 4px 15px rgba(212, 175, 55, 0.35);
+            transition: transform 0.15s ease, box-shadow 0.15s ease;
+        }
+        .btn-gold:active {
+            transform: scale(0.95);
+        }
+        .cyan-glow-text {
+            text-shadow: 0 0 10px rgba(0, 240, 255, 0.75);
+        }
+        .gold-glow-text {
+            text-shadow: 0 0 10px rgba(245, 197, 66, 0.65);
+        }
+        @keyframes pulseAlert {
+            0%, 100% { opacity: 0.9; transform: scale(1); }
+            50% { opacity: 0.4; transform: scale(1.03); }
+        }
+        .pulse-alert {
+            animation: pulseAlert 1s infinite ease-in-out;
+        }
+    </style>
+</head>
+<body>
+    <!-- Container principal do jogo 3D -->
+    <div id="game-container" class="w-full h-full relative"></div>
+
+    <!-- HUD Minimalista Superior -->
+    <div class="fixed top-0 left-0 right-0 p-3 sm:p-4 flex flex-wrap justify-between items-start gap-2 pointer-events-none z-20">
+        <!-- Pontuação e Nível -->
+        <div class="hud-panel rounded-xl px-4 py-2 flex items-center gap-4 text-amber-100">
+            <div>
+                <div class="text-[10px] uppercase tracking-widest text-amber-400 font-semibold">Nível</div>
+                <div id="hud-level" class="font-egypt text-xl sm:text-2xl font-bold gold-glow-text leading-none">1</div>
+            </div>
+            <div class="h-8 w-px bg-amber-500/30"></div>
+            <div>
+                <div class="text-[10px] uppercase tracking-widest text-cyan-300 font-semibold">Relíquias</div>
+                <div id="hud-score" class="font-egypt text-xl sm:text-2xl font-bold text-cyan-300 cyan-glow-text leading-none">0 / 5</div>
+            </div>
+            <div class="h-8 w-px bg-amber-500/30 hidden sm:block"></div>
+            <div class="hidden sm:block">
+                <div class="text-[10px] uppercase tracking-widest text-amber-400 font-semibold">Pontos</div>
+                <div id="hud-points" class="font-egypt text-xl sm:text-2xl font-bold text-amber-200 leading-none">0</div>
+            </div>
+        </div>
+
+        <!-- Barra de Energia / Vida -->
+        <div class="hud-panel rounded-xl px-4 py-2 min-w-[160px] sm:min-w-[210px]">
+            <div class="flex justify-between items-center mb-1">
+                <span class="text-[10px] uppercase tracking-widest text-cyan-300 font-semibold">Energia</span>
+                <span id="hud-health-text" class="text-xs font-bold text-cyan-200">100%</span>
+            </div>
+            <div class="w-full h-3 bg-stone-900/90 rounded-full overflow-hidden border border-cyan-500/30">
+                <div id="hud-health-bar" class="h-full bg-gradient-to-r from-cyan-500 via-teal-400 to-amber-300 transition-all duration-150" style="width: 100%;"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Aviso rápido de objetivo / status -->
+    <div id="status-banner" class="fixed top-20 sm:top-24 left-1/2 -translate-x-1/2 pointer-events-none z-20 transition-opacity duration-500 opacity-0">
+        <div class="hud-panel rounded-full px-5 py-1.5 text-xs sm:text-sm font-semibold tracking-wider text-cyan-200 cyan-glow-text uppercase text-center whitespace-nowrap">
+            Sarcófago Desbloqueado!
+        </div>
+    </div>
+
+    <!-- Controles Desktop discretos (canto inferior direito) -->
+    <div class="fixed bottom-4 right-4 hidden md:flex items-center gap-2 hud-panel rounded-xl px-3 py-2 text-[11px] text-amber-200/80 pointer-events-none z-20">
+        <span class="px-1.5 py-0.5 rounded bg-stone-800 border border-amber-500/40 font-mono">WASD</span> Mover
+        <span class="mx-1 text-amber-500/40">•</span>
+        <span class="px-1.5 py-0.5 rounded bg-stone-800 border border-amber-500/40 font-mono">Q / E</span> Câmera
+        <span class="mx-1 text-amber-500/40">•</span>
+        <span class="px-1.5 py-0.5 rounded bg-stone-800 border border-amber-500/40 font-mono">Mouse</span> Girar
+    </div>
+
+    <!-- Botões rápidos de rotação de câmera para Mobile -->
+    <div class="fixed bottom-6 right-5 flex md:hidden gap-3 z-30">
+        <button id="btn-cam-left" class="hud-panel w-12 h-12 rounded-full flex items-center justify-center text-cyan-300 active:scale-90 transition" aria-label="Girar câmera esquerda">
+            <svg xmlns="http://www.w3.org/2000/svg" class="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7" />
+            </svg>
+        </button>
+        <button id="btn-cam-right" class="hud-panel w-12 h-12 rounded-full flex items-center justify-center text-cyan-300 active:scale-90 transition" aria-label="Girar câmera direita">
+            <svg xmlns="http://www.w3.org/2000/svg" class="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" />
+            </svg>
+        </button>
+    </div>
+
+    <!-- Joystick Virtual (Mobile / Touch e Mouse opcional) -->
+    <div id="joystick-zone">
+        <div id="joystick-knob"></div>
+    </div>
+
+    <!-- Overlay de Derrota / Reinício Rápido -->
+    <div id="gameover-overlay" class="fixed inset-0 bg-black/70 backdrop-blur-sm z-40 hidden flex items-center justify-center p-4">
+        <div class="hud-panel rounded-2xl p-6 sm:p-8 max-w-sm w-full text-center border-amber-500/60">
+            <div class="text-cyan-400 text-xs uppercase tracking-[0.25em] mb-2">Sistema Desativado</div>
+            <h2 class="font-egypt text-3xl font-extrabold text-amber-300 gold-glow-text mb-3">Guardião Caído</h2>
+            <p class="text-amber-100/80 text-sm mb-6">
+                Você alcançou o <span id="go-level" class="text-cyan-300 font-bold">Nível 1</span> com
+                <span id="go-points" class="text-amber-300 font-bold">0</span> pontos.
+            </p>
+            <button id="btn-restart" class="btn-gold font-egypt font-bold uppercase tracking-wider px-8 py-3 rounded-xl w-full text-base cursor-pointer">
+                Reiniciar Templo
+            </button>
+        </div>
+    </div>
+
+    <script>
+        // ============================================================
+        // VARIÁVEIS GLOBAIS E ESTADO DO JOGO
+        // ============================================================
+        let scene, camera, renderer;
+        let playerGroup, playerCore, playerWings = [];
+        let sarcophagusGroup, sarcophagusLid, sarcophagusCore, sarcophagusRing;
+        let artifacts = [];
+        let hazards = [];
+        let laserBeams = [];
+        let particles = [];
+        let arenaSize = 36; // Metade da largura/comprimento da arena (total 72x72)
+
+        const state = {
+            level: 1,
+            score: 0,
+            totalPoints: 0,
+            targetArtifacts: 5,
+            health: 100,
+            maxHealth: 100,
+            isGameOver: false,
+            sarcophagusUnlocked: false,
+            invulnTimer: 0,
+            time: 0
+        };
+
+        // Controles de movimento e câmera
+        const keys = {};
+        let cameraAngle = 0;
+        let cameraPitch = 0.45;
+        let isDraggingMouse = false;
+        let lastMouseX = 0;
+        let lastMouseY = 0;
+        let camBtnLeft = false;
+        let camBtnRight = false;
+
+        // Joystick virtual
+        const joystick = {
+            active: false,
+            touchId: null,
+            x: 0,
+            y: 0,
+            maxRadius: 42
+        };
+
+        // Elementos HUD
+        const hudLevel = document.getElementById('hud-level');
+        const hudScore = document.getElementById('hud-score');
+        const hudPoints = document.getElementById('hud-points');
+        const hudHealthBar = document.getElementById('hud-health-bar');
+        const hudHealthText = document.getElementById('hud-health-text');
+        const statusBanner = document.getElementById('status-banner');
+        const gameoverOverlay = document.getElementById('gameover-overlay');
+        const goLevel = document.getElementById('go-level');
+        const goPoints = document.getElementById('go-points');
+
+        // Materiais procedurais reutilizáveis
+        let matSandstone, matDarkStone, matGold, matCyanGlow, matAmberGlow, matLaserRed;
+
+        // ============================================================
+        // TEXTURA PROCEDURAL EM CANVAS (ZERO ARQUIVOS EXTERNOS)
+        // ============================================================
+        function createSandstoneTexture(baseHex, lineHex) {
+            const canvas = document.createElement('canvas');
+            canvas.width = 256;
+            canvas.height = 256;
+            const ctx = canvas.getContext('2d');
+
+            // Cor base
+            ctx.fillStyle = baseHex;
+            ctx.fillRect(0, 0, 256, 256);
+
+            // Granulação sutil
+            for (let i = 0; i < 1800; i++) {
+                const x = Math.random() * 256;
+                const y = Math.random() * 256;
+                const alpha = Math.random() * 0.12;
+                ctx.fillStyle = Math.random() > 0.5 ? `rgba(255,220,160,${alpha})` : `rgba(20,10,5,${alpha})`;
+                ctx.fillRect(x, y, 2, 2);
+            }
+
+            // Padrão geométrico sci-fi egípcio (linhas em grade/circuitos)
+            ctx.strokeStyle = lineHex;
+            ctx.lineWidth = 2;
+            ctx.strokeRect(8, 8, 240, 240);
+            ctx.beginPath();
+            ctx.moveTo(0, 128); ctx.lineTo(256, 128);
+            ctx.moveTo(128, 0); ctx.lineTo(128, 256);
+            ctx.stroke();
+
+            // Detalhes em diagonal nas bordas
+            ctx.strokeStyle = 'rgba(0, 240, 255, 0.18)';
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.moveTo(40, 8); ctx.lineTo(40, 40); ctx.lineTo(8, 40);
+            ctx.moveTo(216, 248); ctx.lineTo(216, 216); ctx.lineTo(248, 216);
+            ctx.stroke();
+
+            const tex = new THREE.CanvasTexture(canvas);
+            tex.wrapS = THREE.RepeatWrapping;
+            tex.wrapT = THREE.RepeatWrapping;
+            return tex;
+        }
+
+        // ============================================================
+        // INICIALIZAÇÃO DA CENA 3D
+        // ============================================================
+        function init() {
+            const container = document.getElementById('game-container');
+
+            // Cena e neblina atmosférica quente do templo
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x0e0a07);
+            scene.fog = new THREE.FogExp2(0x140d08, 0.014);
+
+            // Câmera perspectiva
+            camera = new THREE.PerspectiveCamera(
+                60,
+                window.innerWidth / window.innerHeight,
+                0.1,
+                250
+            );
+
+            // Renderizador
+            renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            renderer.shadowMap.enabled = true;
+            renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+            container.appendChild(renderer.domElement);
+
+            // Materiais
+            const floorTex = createSandstoneTexture('#2b2016', 'rgba(212,175,55,0.22)');
+            floorTex.repeat.set(12, 12);
+            const wallTex = createSandstoneTexture('#38281a', 'rgba(212,175,55,0.35)');
+            wallTex.repeat.set(6, 1.5);
+
+            matSandstone = new THREE.MeshStandardMaterial({
+                map: wallTex,
+                roughness: 0.8,
+                metalness: 0.15
+            });
+            matDarkStone = new THREE.MeshStandardMaterial({
+                map: floorTex,
+                roughness: 0.85,
+                metalness: 0.2
+            });
+            matGold = new THREE.MeshStandardMaterial({
+                color: 0xd4af37,
+                roughness: 0.28,
+                metalness: 0.88
+            });
+            matCyanGlow = new THREE.MeshStandardMaterial({
+                color: 0x00f0ff,
+                emissive: 0x00d9ff,
+                emissiveIntensity: 1.4,
+                roughness: 0.2,
+                metalness: 0.4
+            });
+            matAmberGlow = new THREE.MeshStandardMaterial({
+                color: 0xffaa00,
+                emissive: 0xff8800,
+                emissiveIntensity: 1.2,
+                roughness: 0.2,
+                metalness: 0.5
+            });
+            matLaserRed = new THREE.MeshBasicMaterial({
+                color: 0xff2a4b,
+                transparent: true,
+                opacity: 0.85
+            });
+
+            setupLights();
+            buildTempleArena();
+            buildCentralSarcophagus();
+            buildPlayerScarab();
+            spawnLevelObjects(state.level);
+            updateHUD();
+            setupEvents();
+
+            window.addEventListener('resize', onWindowResize);
+        }
+
+        function setupLights() {
+            const ambient = new THREE.AmbientLight(0xffdfb0, 0.45);
+            scene.add(ambient);
+
+            // Luz principal dourada vinda de cima
+            const dirLight = new THREE.DirectionalLight(0xffd08a, 1.1);
+            dirLight.position.set(18, 42, 22);
+            dirLight.castShadow = true;
+            dirLight.shadow.mapSize.width = 1024;
+            dirLight.shadow.mapSize.height = 1024;
+            dirLight.shadow.camera.near = 5;
+            dirLight.shadow.camera.far = 110;
+            const d = 42;
+            dirLight.shadow.camera.left = -d;
+            dirLight.shadow.camera.right = d;
+            dirLight.shadow.camera.top = d;
+            dirLight.shadow.camera.bottom = -d;
+            scene.add(dirLight);
+
+            // Luz ciano central do sarcófago
+            const centerLight = new THREE.PointLight(0x00f0ff, 2.2, 28);
+            centerLight.position.set(0, 5, 0);
+            scene.add(centerLight);
+
+            // Luzes âmbar nos 4 cantos do templo
+            const corners = [
+                [-arenaSize + 4, 8, -arenaSize + 4],
+                [arenaSize - 4, 8, -arenaSize + 4],
+                [-arenaSize + 4, 8, arenaSize - 4],
+                [arenaSize - 4, 8, arenaSize - 4]
+            ];
+            corners.forEach(([x, y, z]) => {
+                const pl = new THREE.PointLight(0xff9900, 1.4, 30);
+                pl.position.set(x, y, z);
+                scene.add(pl);
+            });
+        }
+
+        // ============================================================
+        // CONSTRUÇÃO DO TEMPLO E SARCÓFAGO MECÂNICO
+        // ============================================================
+        function buildTempleArena() {
+            // Chão da arena
+            const floorGeo = new THREE.PlaneGeometry(arenaSize * 2, arenaSize * 2);
+            const floor = new THREE.Mesh(floorGeo, matDarkStone);
+            floor.rotation.x = -Math.PI / 2;
+            floor.receiveShadow = true;
+            scene.add(floor);
+
+            // Linhas de energia no chão levando ao sarcófago
+            for (let i = 0; i < 4; i++) {
+                const stripGeo = new THREE.PlaneGeometry(0.45, arenaSize * 1.8);
+                const strip = new THREE.Mesh(stripGeo, matCyanGlow);
+                strip.rotation.x = -Math.PI / 2;
+                strip.rotation.z = (i * Math.PI) / 4;
+                strip.position.y = 0.03;
+                scene.add(strip);
+            }
+
+            // Paredes externas do templo
+            const wallH = 10;
+            const wallThick = 2.5;
+            const wallPositions = [
+                { x: 0, z: -arenaSize, w: arenaSize * 2 + wallThick, d: wallThick },
+                { x: 0, z: arenaSize, w: arenaSize * 2 + wallThick, d: wallThick },
+                { x: -arenaSize, z: 0, w: wallThick, d: arenaSize * 2 },
+                { x: arenaSize, z: 0, w: wallThick, d: arenaSize * 2 }
+            ];
+            wallPositions.forEach(p => {
+                const wMesh = new THREE.Mesh(new THREE.BoxGeometry(p.w, wallH, p.d), matSandstone);
+                wMesh.position.set(p.x, wallH / 2, p.z);
+                wMesh.receiveShadow = true;
+                wMesh.castShadow = true;
+                scene.add(wMesh);
+
+                // Friso dourado no topo da parede
+                const trim = new THREE.Mesh(new THREE.BoxGeometry(p.w, 0.5, p.d + 0.15), matGold);
+                trim.position.set(p.x, wallH, p.z);
+                scene.add(trim);
+            });
+
+            // Pilares sci-fi ao redor da arena
+            const pillarPositions = [
+                [-20, -20], [20, -20], [-20, 20], [20, 20],
+                [-28, 0], [28, 0], [0, -28], [0, 28]
+            ];
+            pillarPositions.forEach(([x, z]) => {
+                const pGroup = new THREE.Group();
+                pGroup.position.set(x, 0, z);
+
+                const base = new THREE.Mesh(new THREE.BoxGeometry(3.6, 1.2, 3.6), matGold);
+                base.position.y = 0.6;
+                pGroup.add(base);
+
+                const shaft = new THREE.Mesh(new THREE.BoxGeometry(2.2, 11, 2.2), matSandstone);
+                shaft.position.y = 6.7;
+                shaft.castShadow = true;
+                shaft.receiveShadow = true;
+                pGroup.add(shaft);
+
+                const ring = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.35, 2.5), matCyanGlow);
+                ring.position.y = 9.5;
+                pGroup.add(ring);
+
+                const cap = new THREE.Mesh(new THREE.ConeGeometry(2.0, 2.4, 4), matGold);
+                cap.position.y = 13.4;
+                cap.rotation.y = Math.PI / 4;
+                pGroup.add(cap);
+
+                scene.add(pGroup);
+            });
+        }
+
+        function buildCentralSarcophagus() {
+            sarcophagusGroup = new THREE.Group();
+
+            // Pedestal escalonado
+            const base1 = new THREE.Mesh(new THREE.BoxGeometry(7.5, 0.8, 7.5), matDarkStone);
+            base1.position.y = 0.4;
+            base1.receiveShadow = true;
+            sarcophagusGroup.add(base1);
+
+            const base2 = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.7, 5.6), matGold);
+            base2.position.y = 1.15;
+            sarcophagusGroup.add(base2);
+
+            // Corpo do sarcófago mecânico (vertical e estilizado)
+            const body = new THREE.Mesh(new THREE.BoxGeometry(2.6, 5.4, 1.8), matDarkStone);
+            body.position.y = 4.2;
+            body.castShadow = true;
+            sarcophagusGroup.add(body);
+
+            // Bordas douradas mecânicas
+            const frame = new THREE.Mesh(new THREE.BoxGeometry(2.9, 5.6, 1.4), matGold);
+            frame.position.y = 4.2;
+            sarcophagusGroup.add(frame);
+
+            // Tampa frontal com núcleo brilhante
+            sarcophagusLid = new THREE.Mesh(new THREE.BoxGeometry(2.2, 4.8, 0.5), matGold);
+            sarcophagusLid.position.set(0, 4.2, 0.95);
+            sarcophagusGroup.add(sarcophagusLid);
+
+            // Núcleo energético (muda de âmbar para ciano ao desbloquear)
+            sarcophagusCore = new THREE.Mesh(
+                new THREE.OctahedronGeometry(0.75, 0),
+                matAmberGlow.clone()
+            );
+            sarcophagusCore.position.set(0, 4.6, 1.25);
+            sarcophagusGroup.add(sarcophagusCore);
+
+            // Anel holográfico giratório ao redor do sarcófago
+            const ringGeo = new THREE.TorusGeometry(4.2, 0.14, 12, 48);
+            sarcophagusRing = new THREE.Mesh(ringGeo, matAmberGlow.clone());
+            sarcophagusRing.rotation.x = Math.PI / 2;
+            sarcophagusRing.position.y = 1.65;
+            sarcophagusGroup.add(sarcophagusRing);
+
+            // Cabos de energia laterais
+            for (let side of [-1, 1]) {
+                const tubeCurve = new THREE.CatmullRomCurve3([
+                    new THREE.Vector3(side * 1.45, 5.5, 0.1),
+                    new THREE.Vector3(side * 2.2, 4.0, 0.4),
+                    new THREE.Vector3(side * 2.0, 2.0, 0.2),
+                    new THREE.Vector3(side * 1.3, 1.4, 0.0)
+                ]);
+                const tube = new THREE.Mesh(
+                    new THREE.TubeGeometry(tubeCurve, 16, 0.16, 8, false),
+                    matCyanGlow
+                );
+                sarcophagusGroup.add(tube);
+            }
+
+            scene.add(sarcophagusGroup);
+        }
+
+        // ============================================================
+        // JOGADOR: ESCARAVELHO MECÂNICO EGÍPCIO
+        // ============================================================
+        function buildPlayerScarab() {
+            playerGroup = new THREE.Group();
+            playerGroup.position.set(0, 1.0, 22);
+
+            // Carapaça principal dourada
+            const shell = new THREE.Mesh(
+                new THREE.SphereGeometry(0.95, 16, 12),
+                matGold
+            );
+            shell.scale.set(1.0, 0.55, 1.35);
+            shell.castShadow = true;
+            playerGroup.add(shell);
+
+            // Núcleo dorsal de energia ciano
+            playerCore = new THREE.Mesh(
+                new THREE.OctahedronGeometry(0.45, 0),
+                matCyanGlow
+            );
+            playerCore.position.set(0, 0.48, 0.05);
+            playerGroup.add(playerCore);
+
+            // Cabeça / visor mecânico
+            const head = new THREE.Mesh(
+                new THREE.BoxGeometry(0.9, 0.45, 0.65),
+                matDarkStone
+            );
+            head.position.set(0, 0.05, -1.15);
+            playerGroup.add(head);
+
+            const visor = new THREE.Mesh(
+                new THREE.BoxGeometry(0.7, 0.16, 0.12),
+                matCyanGlow
+            );
+            visor.position.set(0, 0.08, -1.48);
+            playerGroup.add(visor);
+
+            // Asas mecânicas laterais
+            playerWings = [];
+            for (let side of [-1, 1]) {
+                const wing = new THREE.Mesh(
+                    new THREE.BoxGeometry(0.95, 0.12, 1.5),
+                    matDarkStone
+                );
+                wing.position.set(side * 1.15, 0.15, 0.15);
+                wing.rotation.z = side * -0.15;
+                playerGroup.add(wing);
+
+                const wingEdge = new THREE.Mesh(
+                    new THREE.BoxGeometry(0.98, 0.08, 0.2),
+                    matCyanGlow
+                );
+                wingEdge.position.set(0, 0, -0.68);
+                wing.add(wingEdge);
+
+                playerWings.push(wing);
+            }
+
+            scene.add(playerGroup);
+        }
+
+        // ============================================================
+        // GERAÇÃO DE ARTEFATOS E OBSTÁCULOS POR NÍVEL
+        // ============================================================
+        function clearLevelObjects() {
+            artifacts.forEach(a => scene.remove(a.mesh));
+            artifacts = [];
+            hazards.forEach(h => scene.remove(h.mesh));
+            hazards = [];
+            laserBeams.forEach(l => scene.remove(l.mesh));
+            laserBeams = [];
+        }
+
+        function spawnLevelObjects(level) {
+            clearLevelObjects();
+            state.score = 0;
+            state.sarcophagusUnlocked = false;
+            state.targetArtifacts = Math.min(4 + level, 10);
+
+            // Resetar visual do sarcófago para bloqueado (âmbar)
+            sarcophagusCore.material.color.setHex(0xffaa00);
+            sarcophagusCore.material.emissive.setHex(0xff8800);
+            sarcophagusRing.material.color.setHex(0xffaa00);
+            sarcophagusRing.material.emissive.setHex(0xff8800);
+
+            // 1. Artefatos Dourados Coletáveis
+            for (let i = 0; i < state.targetArtifacts; i++) {
+                const angle = (i / state.targetArtifacts) * Math.PI * 2 + level * 0.5;
+                const radius = 11 + (i % 3) * 7.5;
+                const x = Math.cos(angle) * radius;
+                const z = Math.sin(angle) * radius;
+
+                const group = new THREE.Group();
+                group.position.set(x, 1.5, z);
+
+                const crystal = new THREE.Mesh(
+                    new THREE.OctahedronGeometry(0.75, 0),
+                    matGold
+                );
+                group.add(crystal);
+
+                const aura = new THREE.Mesh(
+                    new THREE.TorusGeometry(0.95, 0.08, 8, 24),
+                    matCyanGlow
+                );
+                aura.rotation.x = Math.PI / 2;
+                group.add(aura);
+
+                scene.add(group);
+                artifacts.push({ mesh: group, collected: false, baseY: 1.5 });
+            }
+
+            // 2. Obeliscos Guardiões Móveis
+            const obeliskCount = Math.min(2 + level, 7);
+            for (let i = 0; i < obeliskCount; i++) {
+                const obGroup = new THREE.Group();
+                const base = new THREE.Mesh(new THREE.BoxGeometry(1.8, 4.5, 1.8), matDarkStone);
+                base.position.y = 2.25;
+                base.castShadow = true;
+                obGroup.add(base);
+
+                const band = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.4, 2.0), matLaserRed);
+                band.position.y = 3.2;
+                obGroup.add(band);
+
+                const tip = new THREE.Mesh(new THREE.ConeGeometry(1.25, 1.8, 4), matGold);
+                tip.position.y = 5.4;
+                tip.rotation.y = Math.PI / 4;
+                obGroup.add(tip);
+
+                const radius = 10 + (i % 3) * 6.5;
+                const speed = (0.45 + level * 0.08) * (i % 2 === 0 ? 1 : -1);
+                const startAngle = (i / obeliskCount) * Math.PI * 2;
+
+                obGroup.position.set(Math.cos(startAngle) * radius, 0, Math.sin(startAngle) * radius);
+                scene.add(obGroup);
+
+                hazards.push({
+                    mesh: obGroup,
+                    radius: radius,
+                    angle: startAngle,
+                    speed: speed
+                });
+            }
+
+            // 3. Feixes Laser Rotativos a partir do centro
+            const beamCount = Math.min(1 + Math.floor(level / 2), 3);
+            for (let i = 0; i < beamCount; i++) {
+                const beamPivot = new THREE.Group();
+                beamPivot.position.y = 1.2;
+
+                const beamGeo = new THREE.BoxGeometry(22, 0.25, 0.25);
+                const beam = new THREE.Mesh(beamGeo, matLaserRed);
+                beam.position.x = 14.5;
+                beamPivot.add(beam);
+
+                const angle = (i / beamCount) * Math.PI * 2;
+                beamPivot.rotation.y = angle;
+                scene.add(beamPivot);
+
+                laserBeams.push({
+                    mesh: beamPivot,
+                    angle: angle,
+                    speed: (0.35 + level * 0.07) * (i % 2 === 0 ? 1 : -1)
+                });
+            }
+
+            // Posiciona jogador com segurança
+            playerGroup.position.set(0, 1.0, 26);
+            updateHUD();
+        }
+
+        // ============================================================
+        // PARTÍCULAS E FEEDBACK VISUAL
+        // ============================================================
+        function spawnBurst(pos, colorHex, count = 12) {
+            for (let i = 0; i < count; i++) {
+                const p = new THREE.Mesh(
+                    new THREE.BoxGeometry(0.25, 0.25, 0.25),
+                    new THREE.MeshBasicMaterial({ color: colorHex })
+                );
+                p.position.copy(pos);
+                const vel = new THREE.Vector3(
+                    (Math.random() - 0.5) * 10,
+                    Math.random() * 8 + 2,
+                    (Math.random() - 0.5) * 10
+                );
+                scene.add(p);
+                particles.push({ mesh: p, vel, life: 0.7 });
+            }
+        }
+
+        function showBanner(text) {
+            const box = statusBanner.firstElementChild;
+            box.textContent = text;
+            statusBanner.classList.remove('opacity-0');
+            statusBanner.classList.add('opacity-100');
+            clearTimeout(showBanner._t);
+            showBanner._t = setTimeout(() => {
+                statusBanner.classList.remove('opacity-100');
+                statusBanner.classList.add('opacity-0');
+            }, 2600);
+        }
+
+        function updateHUD() {
+            hudLevel.textContent = state.level;
+            hudScore.textContent = `${state.score} / ${state.targetArtifacts}`;
+            hudPoints.textContent = state.totalPoints;
+            const pct = Math.max(0, Math.round((state.health / state.maxHealth) * 100));
+            hudHealthBar.style.width = pct + '%';
+            hudHealthText.textContent = pct + '%';
+        }
+
+        function applyDamage(amount) {
+            if (state.invulnTimer > 0 || state.isGameOver) return;
+            state.health = Math.max(0, state.health - amount);
+            state.invulnTimer = 1.0;
+            spawnBurst(playerGroup.position, 0xff2a4b, 14);
+            updateHUD();
+
+            if (state.health <= 0) {
+                state.isGameOver = true;
+                goLevel.textContent = `Nível ${state.level}`;
+                goPoints.textContent = state.totalPoints;
+                gameoverOverlay.classList.remove('hidden');
+            }
+        }
+
+        function restartGame() {
+            state.level = 1;
+            state.totalPoints = 0;
+            state.health = state.maxHealth;
+            state.isGameOver = false;
+            state.invulnTimer = 0;
+            gameoverOverlay.classList.add('hidden');
+            spawnLevelObjects(1);
+            showBanner('Novo Ciclo Iniciado');
+        }
+
+        // ============================================================
+        // CONTROLES (TECLADO, MOUSE E JOYSTICK TOUCH)
+        // ============================================================
+        function setupEvents() {
+            window.addEventListener('keydown', e => {
+                keys[e.code] = true;
+            });
+            window.addEventListener('keyup', e => {
+                keys[e.code] = false;
+            });
+
+            // Girar câmera com mouse arrastando na tela
+            renderer.domElement.addEventListener('mousedown', e => {
+                isDraggingMouse = true;
+                lastMouseX = e.clientX;
+                lastMouseY = e.clientY;
+            });
+            window.addEventListener('mouseup', () => {
+                isDraggingMouse = false;
+            });
+            window.addEventListener('mousemove', e => {
+                if (!isDraggingMouse) return;
+                const dx = e.clientX - lastMouseX;
+                const dy = e.clientY - lastMouseY;
+                cameraAngle -= dx * 0.006;
+                cameraPitch = Math.max(0.2, Math.min(1.05, cameraPitch + dy * 0.004));
+                lastMouseX = e.clientX;
+                lastMouseY = e.clientY;
+            });
+
+            // Botão reiniciar
+            document.getElementById('btn-restart').addEventListener('click', restartGame);
+
+            // Botões de câmera no mobile
+            const btnL = document.getElementById('btn-cam-left');
+            const btnR = document.getElementById('btn-cam-right');
+            const bindCamBtn = (el, side) => {
+                const start = (e) => { e.preventDefault(); if (side === 'L') camBtnLeft = true; else camBtnRight = true; };
+                const end = () => { if (side === 'L') camBtnLeft = false; else camBtnRight = false; };
+                el.addEventListener('touchstart', start, { passive: false });
+                el.addEventListener('touchend', end);
+                el.addEventListener('touchcancel', end);
+                el.addEventListener('mousedown', start);
+                window.addEventListener('mouseup', end);
+            };
+            bindCamBtn(btnL, 'L');
+            bindCamBtn(btnR, 'R');
+
+            // Joystick virtual
+            const joyZone = document.getElementById('joystick-zone');
+            const joyKnob = document.getElementById('joystick-knob');
+
+            const updateKnob = (clientX, clientY) => {
+                const rect = joyZone.getBoundingClientRect();
+                const cx = rect.left + rect.width / 2;
+                const cy = rect.top + rect.height / 2;
+                let dx = clientX - cx;
+                let dy = clientY - cy;
+                const dist = Math.hypot(dx, dy);
+                if (dist > joystick.maxRadius) {
+                    dx = (dx / dist) * joystick.maxRadius;
+                    dy = (dy / dist) * joystick.maxRadius;
+                }
+                joystick.x = dx / joystick.maxRadius;
+                joystick.y = dy / joystick.maxRadius;
+                joyKnob.style.transform = `translate(${dx}px, ${dy}px)`;
+            };
+
+            const resetKnob = () => {
+                joystick.active = false;
+                joystick.touchId = null;
+                joystick.x = 0;
+                joystick.y = 0;
+                joyKnob.style.transform = 'translate(0px, 0px)';
+            };
+
+            joyZone.addEventListener('touchstart', e => {
+                e.preventDefault();
+                if (joystick.touchId !== null) return;
+                const t = e.changedTouches[0];
+                joystick.active = true;
+                joystick.touchId = t.identifier;
+                updateKnob(t.clientX, t.clientY);
+            }, { passive: false });
+
+            joyZone.addEventListener('touchmove', e => {
+                e.preventDefault();
+                for (let t of e.changedTouches) {
+                    if (t.identifier === joystick.touchId) {
+                        updateKnob(t.clientX, t.clientY);
+                    }
+                }
+            }, { passive: false });
+
+            joyZone.addEventListener('touchend', e => {
+                for (let t of e.changedTouches) {
+                    if (t.identifier === joystick.touchId) resetKnob();
+                }
+            });
+            joyZone.addEventListener('touchcancel', resetKnob);
+
+            // Suporte a clique/arraste com mouse no joystick também
+            joyZone.addEventListener('mousedown', e => {
+                joystick.active = true;
+                updateKnob(e.clientX, e.clientY);
+            });
+            window.addEventListener('mousemove', e => {
+                if (joystick.active && joystick.touchId === null) {
+                    updateKnob(e.clientX, e.clientY);
+                }
+            });
+            window.addEventListener('mouseup', () => {
+                if (joystick.active && joystick.touchId === null) resetKnob();
+            });
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        // ============================================================
+        // LOOP PRINCIPAL DE ANIMAÇÃO E FÍSICA
+        // ============================================================
+        const clock = new THREE.Clock();
+
+        function animate() {
+            requestAnimationFrame(animate);
+            const dt = Math.min(clock.getDelta(), 0.05);
+            state.time += dt;
+
+            // Rotação da câmera por teclado ou botões mobile
+            if (keys['KeyQ'] || camBtnLeft) cameraAngle += 2.0 * dt;
+            if (keys['KeyE'] || camBtnRight) cameraAngle -= 2.0 * dt;
+
+            if (!state.isGameOver) {
+                // Entrada de movimento (Teclado + Joystick)
+                let moveForward = 0;
+                let moveRight = 0;
+                if (keys['KeyW'] || keys['ArrowUp']) moveForward += 1;
+                if (keys['KeyS'] || keys['ArrowDown']) moveForward -= 1;
+                if (keys['KeyD'] || keys['ArrowRight']) moveRight += 1;
+                if (keys['KeyA'] || keys['ArrowLeft']) moveRight -= 1;
+
+                if (joystick.active) {
+                    moveRight += joystick.x;
+                    moveForward -= joystick.y;
+                }
+
+                const len = Math.hypot(moveForward, moveRight);
+                if (len > 0.05) {
+                    if (len > 1) {
+                        moveForward /= len;
+                        moveRight /= len;
+                    }
+                    const speed = 15.5;
+                    const sin = Math.sin(cameraAngle);
+                    const cos = Math.cos(cameraAngle);
+
+                    const vx = (moveRight * cos - moveForward * sin) * speed;
+                    const vz = (-moveRight * sin - moveForward * cos) * speed;
+
+                    playerGroup.position.x += vx * dt;
+                    playerGroup.position.z += vz * dt;
+
+                    // Orientar o escaravelho na direção do movimento
+                    const targetYaw = Math.atan2(-vx, -vz);
+                    let diff = targetYaw - playerGroup.rotation.y;
+                    while (diff > Math.PI) diff -= Math.PI * 2;
+                    while (diff < -Math.PI) diff += Math.PI * 2;
+                    playerGroup.rotation.y += diff * Math.min(1, dt * 10);
+                }
+
+                // Limites da arena
+                const limit = arenaSize - 2.6;
+                playerGroup.position.x = Math.max(-limit, Math.min(limit, playerGroup.position.x));
+                playerGroup.position.z = Math.max(-limit, Math.min(limit, playerGroup.position.z));
+
+                // Colisão suave com o pedestal central
+                const distToCenter = Math.hypot(playerGroup.position.x, playerGroup.position.z);
+                if (distToCenter < 5.0 && distToCenter > 0.01) {
+                    if (state.sarcophagusUnlocked) {
+                        // Avança de nível!
+                        state.level += 1;
+                        state.totalPoints += 250;
+                        state.health = Math.min(state.maxHealth, state.health + 25);
+                        spawnBurst(new THREE.Vector3(0, 3.5, 0), 0x00f0ff, 26);
+                        showBanner(`Nível ${state.level} Iniciado!`);
+                        spawnLevelObjects(state.level);
+                    } else {
+                        const push = 5.0 / distToCenter;
+                        playerGroup.position.x *= push;
+                        playerGroup.position.z *= push;
+                    }
+                }
+
+                // Animação de pairar do escaravelho
+                playerGroup.position.y = 1.0 + Math.sin(state.time * 5) * 0.14;
+                playerCore.rotation.y += dt * 3;
+                playerWings[0].rotation.z = -0.15 + Math.sin(state.time * 18) * 0.15;
+                playerWings[1].rotation.z = 0.15 - Math.sin(state.time * 18) * 0.15;
+
+                // Invulnerabilidade pós-dano (pisca núcleo)
+                if (state.invulnTimer > 0) {
+                    state.invulnTimer -= dt;
+                    playerGroup.visible = Math.floor(state.time * 18) % 2 === 0;
+                } else {
+                    playerGroup.visible = true;
+                }
+
+                // Coleta de artefatos
+                for (let a of artifacts) {
+                    if (a.collected) continue;
+                    a.mesh.rotation.y += dt * 2.2;
+                    a.mesh.position.y = a.baseY + Math.sin(state.time * 3 + a.baseY) * 0.35;
+
+                    if (playerGroup.position.distanceTo(a.mesh.position) < 2.2) {
+                        a.collected = true;
+                        a.mesh.visible = false;
+                        state.score += 1;
+                        state.totalPoints += 100;
+                        spawnBurst(a.mesh.position, 0xffd700, 14);
+                        updateHUD();
+
+                        if (state.score >= state.targetArtifacts && !state.sarcophagusUnlocked) {
+                            state.sarcophagusUnlocked = true;
+                            sarcophagusCore.material.color.setHex(0x00f0ff);
+                            sarcophagusCore.material.emissive.setHex(0x00f0ff);
+                            sarcophagusRing.material.color.setHex(0x00f0ff);
+                            sarcophagusRing.material.emissive.setHex(0x00f0ff);
+                            showBanner('Sarcófago Desbloqueado! Vá ao Centro');
+                        }
+                    }
+                }
+
+                // Obeliscos móveis e colisão
+                for (let h of hazards) {
+                    h.angle += h.speed * dt;
+                    h.mesh.position.x = Math.cos(h.angle) * h.radius;
+                    h.mesh.position.z = Math.sin(h.angle) * h.radius;
+                    h.mesh.rotation.y = -h.angle;
+
+                    const d = Math.hypot(
+                        playerGroup.position.x - h.mesh.position.x,
+                        playerGroup.position.z - h.mesh.position.z
+                    );
+                    if (d < 2.0) {
+                        applyDamage(20);
+                    }
+                }
+
+                // Lasers rotativos e colisão
+                for (let l of laserBeams) {
+                    l.angle += l.speed * dt;
+                    l.mesh.rotation.y = l.angle;
+
+                    // Verifica distância perpendicular do jogador à linha do laser
+                    const dx = Math.cos(-l.angle);
+                    const dz = Math.sin(-l.angle);
+                    const px = playerGroup.position.x;
+                    const pz = playerGroup.position.z;
+                    const proj = px * dx + pz * dz;
+                    if (proj > 3.5 && proj < 25.5) {
+                        const perp = Math.abs(-px * dz + pz * dx);
+                        if (perp < 1.05) {
+                            applyDamage(15);
+                        }
+                    }
+                }
+            }
+
+            // Animação do sarcófago central
+            sarcophagusCore.rotation.y += dt * (state.sarcophagusUnlocked ? 4.0 : 1.2);
+            sarcophagusRing.rotation.z -= dt * (state.sarcophagusUnlocked ? 2.5 : 0.7);
+            const pulse = 1 + Math.sin(state.time * (state.sarcophagusUnlocked ? 7 : 2)) * 0.08;
+            sarcophagusRing.scale.set(pulse, pulse, 1);
+
+            // Atualizar partículas
+            for (let i = particles.length - 1; i >= 0; i--) {
+                const p = particles[i];
+                p.life -= dt;
+                if (p.life <= 0) {
+                    scene.remove(p.mesh);
+                    particles.splice(i, 1);
+                    continue;
+                }
+                p.vel.y -= 18 * dt;
+                p.mesh.position.addScaledVector(p.vel, dt);
+                p.mesh.scale.setScalar(Math.max(0.01, p.life));
+            }
+
+            // Câmera suave seguindo o jogador
+            const camDist = 17;
+            const targetCamX = playerGroup.position.x + Math.sin(cameraAngle) * Math.cos(cameraPitch) * camDist;
+            const targetCamY = playerGroup.position.y + Math.sin(cameraPitch) * camDist + 3;
+            const targetCamZ = playerGroup.position.z + Math.cos(cameraAngle) * Math.cos(cameraPitch) * camDist;
+
+            camera.position.lerp(new THREE.Vector3(targetCamX, targetCamY, targetCamZ), Math.min(1, dt * 6));
+            camera.lookAt(playerGroup.position.x, playerGroup.position.y + 0.8, playerGroup.position.z);
+
+            renderer.render(scene, camera);
+        }
+
+        // Inicia o jogo imediatamente ao carregar a página
+        window.onload = function () {
+            init();
+            animate();
+        };
+    </script>
+</body>
+</html>

@@ -1,0 +1,967 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Praia &amp; Ambulante Sim</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800;900&display=swap');
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #0c4a6e;
+      color: #f8fafc;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: none;
+    }
+
+    #scene-canvas {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+    }
+
+    .glass {
+      background: rgba(15, 23, 42, 0.72);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+    }
+
+    .stick-base {
+      width: 98px;
+      height: 98px;
+      border-radius: 9999px;
+      background: rgba(15, 23, 42, 0.55);
+      border: 2px solid rgba(255, 255, 255, 0.28);
+      position: relative;
+      touch-action: none;
+    }
+
+    .stick-knob {
+      width: 42px;
+      height: 42px;
+      border-radius: 9999px;
+      background: linear-gradient(145deg, #fde047, #f59e0b);
+      box-shadow: 0 6px 16px rgba(0, 0, 0, 0.35);
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      transform: translate(-50%, -50%);
+      pointer-events: none;
+    }
+
+    @media (min-width: 768px) {
+      #joystick-wrap {
+        display: none;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="relative w-full h-full overflow-hidden">
+    <canvas id="scene-canvas"></canvas>
+
+    <!-- HUD superior compacto e sempre visível -->
+    <header class="pointer-events-none fixed top-0 inset-x-0 z-20 flex flex-wrap items-center justify-between gap-1.5 px-2.5 sm:px-4 py-2">
+      <div class="pointer-events-auto flex items-center gap-1.5 flex-wrap">
+        <div class="glass rounded-full px-3 py-1 text-xs sm:text-sm font-extrabold text-amber-200" data-i18n="brandTitle">
+          Praia Sim
+        </div>
+        <div class="glass rounded-full px-2.5 py-1 text-[11px] sm:text-xs font-bold flex items-center gap-2">
+          <span class="text-emerald-300">€<strong id="hud-cash">25.00</strong></span>
+          <span class="opacity-40">|</span>
+          <span class="text-amber-200"><span data-i18n="pts">PTS</span> <strong id="hud-pts">0</strong></span>
+          <span class="opacity-40">|</span>
+          <span class="text-cyan-300">x<strong id="hud-combo">1</strong></span>
+        </div>
+        <div class="glass hidden sm:flex rounded-full px-2.5 py-1 text-[11px] font-semibold items-center gap-2 text-slate-100">
+          <span id="hud-mode" class="text-emerald-300 font-bold">2D</span>
+          <span class="opacity-40">•</span>
+          <span id="hud-fps">60 FPS</span>
+          <span id="hud-weather">☀️</span>
+          <span id="hud-tide">~</span>
+          <span id="hud-crowd">👥 75%</span>
+        </div>
+      </div>
+
+      <div class="pointer-events-auto flex items-center gap-1.5 flex-wrap">
+        <div class="glass rounded-full p-0.5 flex text-[10px] sm:text-xs font-bold">
+          <button data-lang="pt-PT" class="lang-btn rounded-full px-2 py-0.5 bg-amber-400 text-slate-950">PT-PT</button>
+          <button data-lang="pt-BR" class="lang-btn rounded-full px-2 py-0.5 text-slate-200">PT-BR</button>
+          <button data-lang="en" class="lang-btn rounded-full px-2 py-0.5 text-slate-200">EN</button>
+        </div>
+        <button id="btn-audio" type="button" class="glass rounded-full px-2.5 py-1 text-[11px] sm:text-xs font-bold active:scale-95 transition" title="Alt+A">
+          🔇
+        </button>
+        <button id="btn-3d-try" type="button" class="glass rounded-full px-2.5 py-1 text-[11px] sm:text-xs font-bold text-cyan-200 active:scale-95 transition" data-i18n="btnTry3D">
+          Tentar 3D
+        </button>
+        <button id="btn-2d-safe" type="button" class="glass rounded-full px-2.5 py-1 text-[11px] sm:text-xs font-bold text-emerald-200 active:scale-95 transition" data-i18n="btn2DSafe">
+          2D Seguro
+        </button>
+        <button id="btn-shop" type="button" class="glass rounded-full px-3 py-1 text-[11px] sm:text-xs font-bold text-amber-200 active:scale-95 transition" data-i18n="btnCarts">
+          Carrinhos
+        </button>
+      </div>
+    </header>
+
+    <!-- Toast discreto -->
+    <div id="toast" class="pointer-events-none fixed top-14 left-1/2 -translate-x-1/2 z-30 glass rounded-full px-4 py-1 text-xs sm:text-sm font-bold text-amber-200 opacity-0 transition-opacity duration-200">
+      +€4.00
+    </div>
+
+    <!-- Drawer de gestão -->
+    <aside id="drawer-shop" class="glass fixed top-14 right-2.5 sm:right-4 z-30 w-[min(94vw,330px)] max-h-[76vh] overflow-y-auto rounded-2xl p-3.5 hidden flex-col gap-3 shadow-2xl">
+      <div class="flex items-center justify-between border-b border-white/15 pb-2">
+        <span class="text-xs font-extrabold uppercase tracking-wider text-amber-300" data-i18n="drawerTitle">Carrinhos &amp; Praia</span>
+        <button id="btn-close-drawer" type="button" class="text-xs font-bold px-2 py-0.5 rounded-lg bg-white/15" data-i18n="close">Fechar</button>
+      </div>
+
+      <div class="space-y-1.5">
+        <div class="text-[11px] font-bold text-slate-200 uppercase" data-i18n="selectCart">Tipo de Carrinho</div>
+        <div class="grid grid-cols-2 gap-1.5" id="cart-types"></div>
+      </div>
+
+      <div class="space-y-1.5">
+        <div class="text-[11px] font-bold text-slate-200 uppercase" data-i18n="stockTitle">Reposição de Stock</div>
+        <div class="grid grid-cols-2 gap-1.5">
+          <button id="btn-restock-10" type="button" class="rounded-xl bg-emerald-500/25 border border-emerald-400/50 py-1.5 px-2 text-xs font-bold text-emerald-200 active:scale-95">+10 (€8)</button>
+          <button id="btn-restock-25" type="button" class="rounded-xl bg-cyan-500/25 border border-cyan-400/50 py-1.5 px-2 text-xs font-bold text-cyan-200 active:scale-95">+25 (€18)</button>
+        </div>
+        <div class="text-xs text-slate-200 flex justify-between pt-0.5">
+          <span data-i18n="stockLabel">Stock atual</span>
+          <strong id="drawer-stock" class="text-amber-300">20</strong>
+        </div>
+      </div>
+
+      <div class="space-y-1.5">
+        <div class="text-[11px] font-bold text-slate-200 uppercase" data-i18n="spotsTitle">Pontos na Areia</div>
+        <div id="spots-list" class="grid grid-cols-1 gap-1.5"></div>
+      </div>
+
+      <div class="space-y-1.5 border-t border-white/15 pt-2.5">
+        <div class="text-[11px] font-bold text-slate-200 uppercase" data-i18n="envTitle">Clima &amp; Maré</div>
+        <div class="grid grid-cols-3 gap-1.5">
+          <button data-weather="sunny" class="weather-btn rounded-xl bg-amber-400/30 border border-amber-300/70 py-1.5 text-xs font-bold">☀️ Sol</button>
+          <button data-weather="breeze" class="weather-btn rounded-xl bg-white/10 border border-white/15 py-1.5 text-xs font-bold">🌬️ Brisa</button>
+          <button data-weather="storm" class="weather-btn rounded-xl bg-white/10 border border-white/15 py-1.5 text-xs font-bold">⛈️ Chuva</button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Controlos inferiores -->
+    <div class="pointer-events-none fixed bottom-3 inset-x-0 z-20 flex items-end justify-between px-4 sm:px-7">
+      <div id="joystick-wrap" class="pointer-events-auto">
+        <div id="joystick-base" class="stick-base" aria-label="Joystick">
+          <div id="joystick-knob" class="stick-knob"></div>
+        </div>
+      </div>
+
+      <div class="pointer-events-auto flex flex-col items-end gap-2 ml-auto">
+        <div class="glass rounded-full px-3 py-1 text-[11px] font-semibold text-amber-200">
+          WASD / Setas • Espaço • Alt+A / Alt+L
+        </div>
+        <button
+          id="btn-serve"
+          type="button"
+          class="rounded-2xl bg-gradient-to-b from-amber-300 to-amber-500 text-slate-950 font-black text-sm sm:text-base px-6 py-3 shadow-lg border-2 border-amber-100/70 active:scale-90 transition"
+          data-i18n="serveBtn"
+        >
+          SERVIR
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      const LANG_ORDER = ['pt-PT', 'pt-BR', 'en'];
+      const MAX_ENTITIES = 60;
+
+      const I18N = {
+        'pt-PT': {
+          brandTitle: 'Praia Sim',
+          pts: 'PTS',
+          btnTry3D: 'Tentar 3D',
+          btn2DSafe: '2D Seguro',
+          btnCarts: 'Carrinhos',
+          drawerTitle: 'Carrinhos & Praia',
+          close: 'Fechar',
+          selectCart: 'Tipo de Carrinho',
+          stockTitle: 'Reposição de Stock',
+          stockLabel: 'Stock atual',
+          spotsTitle: 'Pontos na Areia',
+          envTitle: 'Clima & Maré',
+          serveBtn: 'SERVIR',
+          noStock: 'Sem stock! Repõe no menu Carrinhos.',
+          noClients: 'Sem clientes por perto. Muda de ponto!',
+          sold: 'Venda',
+          spotUmbrellas: 'Junto às Sombrinhas',
+          spotPromenade: 'Calçadão Central',
+          spotShore: 'Perto da Arrebentação',
+          tideLow: 'Maré Baixa',
+          tideMid: 'Maré Média',
+          tideHigh: 'Maré Alta',
+          webglLost: 'Contexto WebGL perdido • Modo 2D Seguro',
+          webglFail: '3D indisponível • Mantido em 2D Seguro',
+          mode3DActive: '3D WebGL ativo'
+        },
+        'pt-BR': {
+          brandTitle: 'Praia Sim',
+          pts: 'PTS',
+          btnTry3D: 'Tentar 3D',
+          btn2DSafe: '2D Seguro',
+          btnCarts: 'Carrinhos',
+          drawerTitle: 'Carrinhos & Praia',
+          close: 'Fechar',
+          selectCart: 'Tipo de Carrinho',
+          stockTitle: 'Reposição de Estoque',
+          stockLabel: 'Estoque atual',
+          spotsTitle: 'Pontos na Areia',
+          envTitle: 'Clima & Maré',
+          serveBtn: 'SERVIR',
+          noStock: 'Sem estoque! Reabasteça em Carrinhos.',
+          noClients: 'Sem clientes por perto. Troque de ponto!',
+          sold: 'Venda',
+          spotUmbrellas: 'Perto dos Guarda-Sóis',
+          spotPromenade: 'Calçadão Central',
+          spotShore: 'Perto das Ondas',
+          tideLow: 'Maré Baixa',
+          tideMid: 'Maré Média',
+          tideHigh: 'Maré Alta',
+          webglLost: 'Contexto WebGL perdido • Modo 2D Seguro',
+          webglFail: '3D indisponível • Mantido em 2D Seguro',
+          mode3DActive: '3D WebGL ativo'
+        },
+        'en': {
+          brandTitle: 'Beach Sim',
+          pts: 'PTS',
+          btnTry3D: 'Try 3D',
+          btn2DSafe: '2D Safe',
+          btnCarts: 'Carts',
+          drawerTitle: 'Carts & Beach',
+          close: 'Close',
+          selectCart: 'Cart Type',
+          stockTitle: 'Restock',
+          stockLabel: 'Current stock',
+          spotsTitle: 'Sand Spots',
+          envTitle: 'Weather & Tide',
+          serveBtn: 'SERVE',
+          noStock: 'Out of stock! Restock in Carts.',
+          noClients: 'No customers nearby. Move spot!',
+          sold: 'Sold',
+          spotUmbrellas: 'By the Umbrellas',
+          spotPromenade: 'Boardwalk Center',
+          spotShore: 'Near the Surf',
+          tideLow: 'Low Tide',
+          tideMid: 'Mid Tide',
+          tideHigh: 'High Tide',
+          webglLost: 'WebGL context lost • 2D Safe mode',
+          webglFail: '3D unavailable • Kept 2D Safe',
+          mode3DActive: '3D WebGL active'
+        }
+      };
+
+      const CARTS = [
+        { id: 'corn',    icon: '🌽', name: { 'pt-PT': 'Milho', 'pt-BR': 'Milho', en: 'Corn' },       price: 3.5, hex: '#eab308', body: 0xeab308, canopy: 0x16a34a },
+        { id: 'pamonha', icon: '🫔', name: { 'pt-PT': 'Pamonha', 'pt-BR': 'Pamonha', en: 'Pamonha' }, price: 4.5, hex: '#facc15', body: 0xfacc15, canopy: 0x65a30d },
+        { id: 'churros', icon: '🥖', name: { 'pt-PT': 'Churros', 'pt-BR': 'Churros', en: 'Churros' }, price: 4.0, hex: '#d97706', body: 0xd97706, canopy: 0xea580c },
+        { id: 'drinks',  icon: '🥤', name: { 'pt-PT': 'Bebidas', 'pt-BR': 'Bebidas', en: 'Drinks' },  price: 3.0, hex: '#0284c7', body: 0x0284c7, canopy: 0x06b6d4 }
+      ];
+
+      const SPOTS = [
+        { id: 'umbrellas', x: -6, z: 3, key: 'spotUmbrellas' },
+        { id: 'promenade', x: 0,  z: 8, key: 'spotPromenade' },
+        { id: 'shore',     x: 7,  z: 1, key: 'spotShore' }
+      ];
+
+      const canvas = document.getElementById('scene-canvas');
+      const ctx2d = canvas.getContext('2d');
+
+      const state = {
+        lang: 'pt-PT',
+        is3D: false,
+        pausedByTab: false,
+        time: 0,
+        fpsAccum: 0,
+        fpsFrames: 0,
+        fpsValue: 60,
+        cash: 25.0,
+        points: 0,
+        combo: 1,
+        comboTimer: 0,
+        stock: 20,
+        cartIndex: 0,
+        weather: 'sunny',
+        tide: 0.35,
+        crowdFlow: 0.75,
+        pos: { x: 0, z: 5, yaw: 0 },
+        keys: { up: false, down: false, left: false, right: false },
+        joy: { active: false, pointerId: null, dx: 0, dy: 0 },
+        orbit: { yaw: 0.38, pitch: 0.56, dist: 19, dragging: false, pointerId: null, lastX: 0, lastY: 0 },
+        audioEnabled: false,
+        audioCtx: null,
+        ambientGain: null,
+        bathers: [],
+        clients: [],
+        particles: []
+      };
+
+      function initEntities() {
+        const colors = ['#2563eb', '#dc2626', '#7c3aed', '#0d9488', '#f59e0b', '#ec4899'];
+        state.bathers = Array.from({ length: 12 }, (_, i) => ({
+          x: -14 + i * 2.5,
+          z: -10 - (i % 3) * 3.2,
+          phase: i * 0.75,
+          color: colors[i % colors.length]
+        }));
+        state.clients = Array.from({ length: 14 }, (_, i) => ({
+          x: -13 + (i % 7) * 4.3,
+          z: 1 + Math.floor(i / 7) * 6 + (i % 2) * 1.4,
+          want: i % CARTS.length,
+          bob: i * 0.6,
+          color: colors[(i + 1) % colors.length]
+        }));
+      }
+
+      // --- Toast ---
+      let toastTimer = null;
+      function showToast(msg) {
+        const el = document.getElementById('toast');
+        el.textContent = msg;
+        el.classList.remove('opacity-0');
+        el.classList.add('opacity-100');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => {
+          el.classList.remove('opacity-100');
+          el.classList.add('opacity-0');
+        }, 1400);
+      }
+
+      // --- Áudio Web Audio opcional ---
+      function toggleAudio() {
+        state.audioEnabled = !state.audioEnabled;
+        document.getElementById('btn-audio').textContent = state.audioEnabled ? '🔊' : '🔇';
+        if (state.audioEnabled) {
+          try {
+            const AudioCtx = window.AudioContext || window.webkitAudioContext;
+            if (!state.audioCtx) state.audioCtx = new AudioCtx();
+            if (state.audioCtx.state === 'suspended') state.audioCtx.resume();
+            if (!state.ambientGain) {
+              const buf = state.audioCtx.createBuffer(1, state.audioCtx.sampleRate * 2, state.audioCtx.sampleRate);
+              const data = buf.getChannelData(0);
+              for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+              const src = state.audioCtx.createBufferSource();
+              src.buffer = buf;
+              src.loop = true;
+              const filter = state.audioCtx.createBiquadFilter();
+              filter.type = 'lowpass';
+              filter.frequency.value = 340;
+              const gain = state.audioCtx.createGain();
+              gain.gain.value = 0.04;
+              src.connect(filter);
+              filter.connect(gain);
+              gain.connect(state.audioCtx.destination);
+              src.start();
+              state.ambientGain = gain;
+            } else {
+              state.ambientGain.gain.value = 0.04;
+            }
+          } catch (_) {}
+        } else if (state.ambientGain && state.audioCtx) {
+          state.ambientGain.gain.setTargetAtTime(0.0001, state.audioCtx.currentTime, 0.08);
+        }
+      }
+
+      function playSaleTone() {
+        if (!state.audioEnabled || !state.audioCtx) return;
+        try {
+          const now = state.audioCtx.currentTime;
+          const osc = state.audioCtx.createOscillator();
+          const gain = state.audioCtx.createGain();
+          osc.type = 'triangle';
+          osc.frequency.setValueAtTime(640, now);
+          osc.frequency.setValueAtTime(960, now + 0.07);
+          gain.gain.setValueAtTime(0.07, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+          osc.connect(gain);
+          gain.connect(state.audioCtx.destination);
+          osc.start(now);
+          osc.stop(now + 0.22);
+        } catch (_) {}
+      }
+
+      // --- Idioma ---
+      function applyLanguage(lang) {
+        state.lang = I18N[lang] ? lang : 'pt-PT';
+        document.documentElement.lang = state.lang;
+        const dict = I18N[state.lang];
+        document.querySelectorAll('[data-i18n]').forEach((el) => {
+          const k = el.dataset.i18n;
+          if (dict[k]) el.textContent = dict[k];
+        });
+        document.querySelectorAll('.lang-btn').forEach((btn) => {
+          const active = btn.dataset.lang === state.lang;
+          btn.className = active
+            ? 'lang-btn rounded-full px-2 py-0.5 bg-amber-400 text-slate-950 font-bold'
+            : 'lang-btn rounded-full px-2 py-0.5 text-slate-200 font-bold';
+        });
+        renderDrawerLists();
+        updateHud();
+      }
+
+      function renderDrawerLists() {
+        const dict = I18N[state.lang];
+        const cartBox = document.getElementById('cart-types');
+        cartBox.innerHTML = CARTS.map((c, idx) => `
+          <button data-cart="${idx}" class="cart-pick rounded-xl px-2.5 py-2 text-xs font-bold flex items-center justify-between border ${
+            idx === state.cartIndex ? 'bg-amber-400/30 border-amber-300 text-amber-100' : 'bg-white/10 border-white/15 text-slate-100'
+          }">
+            <span>${c.icon} ${c.name[state.lang]}</span>
+            <span>€${c.price.toFixed(1)}</span>
+          </button>
+        `).join('');
+        cartBox.querySelectorAll('.cart-pick').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            state.cartIndex = Number(btn.dataset.cart);
+            syncThreeCartColor();
+            renderDrawerLists();
+          });
+        });
+
+        const spotsBox = document.getElementById('spots-list');
+        spotsBox.innerHTML = SPOTS.map((s) => `
+          <button data-spot="${s.id}" class="spot-pick rounded-xl px-3 py-1.5 text-xs font-semibold text-left bg-white/10 hover:bg-white/20 border border-white/15 transition">
+            📍 ${dict[s.key]}
+          </button>
+        `).join('');
+        spotsBox.querySelectorAll('.spot-pick').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const spot = SPOTS.find((s) => s.id === btn.dataset.spot);
+            if (!spot) return;
+            state.pos.x = spot.x;
+            state.pos.z = spot.z;
+            showToast(dict[spot.key]);
+          });
+        });
+      }
+
+      function updateHud() {
+        const dict = I18N[state.lang];
+        document.getElementById('hud-cash').textContent = state.cash.toFixed(2);
+        document.getElementById('hud-pts').textContent = String(state.points);
+        document.getElementById('hud-combo').textContent = String(state.combo);
+        document.getElementById('drawer-stock').textContent = String(state.stock);
+        document.getElementById('hud-mode').textContent = state.is3D ? '3D' : '2D';
+        document.getElementById('hud-weather').textContent = state.weather === 'sunny' ? '☀️' : state.weather === 'breeze' ? '🌬️' : '⛈️';
+        document.getElementById('hud-tide').textContent = state.tide < 0.35 ? dict.tideLow : state.tide < 0.7 ? dict.tideMid : dict.tideHigh;
+        document.getElementById('hud-crowd').textContent = `👥 ${Math.round(state.crowdFlow * 100)}%`;
+      }
+
+      // --- Venda ---
+      function serveNearby() {
+        const dict = I18N[state.lang];
+        if (state.stock <= 0) {
+          showToast(dict.noStock);
+          return;
+        }
+        let target = null;
+        let bestDist = 7.5;
+        for (const cl of state.clients) {
+          const d = Math.hypot(cl.x - state.pos.x, cl.z - state.pos.z);
+          if (d < bestDist) {
+            bestDist = d;
+            target = cl;
+          }
+        }
+        if (!target) {
+          showToast(dict.noClients);
+          return;
+        }
+
+        const cart = CARTS[state.cartIndex];
+        const bonus = target.want === state.cartIndex ? 1.35 : 1.0;
+        const earned = Number((cart.price * bonus * (1 + (state.combo - 1) * 0.1)).toFixed(2));
+
+        state.stock -= 1;
+        state.cash = Number((state.cash + earned).toFixed(2));
+        state.combo = Math.min(8, state.combo + 1);
+        state.comboTimer = 5.0;
+        state.points += Math.round(earned * 25 * state.combo);
+
+        target.want = Math.floor(Math.random() * CARTS.length);
+        target.x = -13 + Math.random() * 26;
+        target.z = 1 + Math.random() * 10;
+
+        for (let i = 0; i < 6 && state.particles.length < MAX_ENTITIES; i++) {
+          state.particles.push({
+            x: window.innerWidth * 0.5 + (state.pos.x - state.orbit.yaw * 4) * 14,
+            y: window.innerHeight * 0.62,
+            vx: (Math.random() - 0.5) * 120,
+            vy: -55 - Math.random() * 85,
+            life: 0.6,
+            color: cart.hex
+          });
+        }
+
+        playSaleTone();
+        showToast(`${dict.sold} ${cart.icon} +€${earned.toFixed(2)}`);
+        updateHud();
+      }
+
+      // --- 3D WebGL opcional (nunca bloqueia o arranque) ---
+      let threeRig = null;
+      let syncThreeCartColor = () => {};
+
+      function disposeThree() {
+        if (!threeRig) return;
+        try {
+          threeRig.renderer.dispose();
+        } catch (_) {}
+        threeRig = null;
+        state.is3D = false;
+        updateHud();
+      }
+
+      function loadThreeWithTimeout(timeoutMs = 1500) {
+        return new Promise((resolve) => {
+          if (window.THREE) {
+            resolve(true);
+            return;
+          }
+          let done = false;
+          const timer = window.setTimeout(() => {
+            if (!done) { done = true; resolve(false); }
+          }, timeoutMs);
+          const s = document.createElement('script');
+          s.src = 'https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js';
+          s.async = true;
+          s.onload = () => { if (!done) { done = true; clearTimeout(timer); resolve(Boolean(window.THREE)); } };
+          s.onerror = () => { if (!done) { done = true; clearTimeout(timer); resolve(false); } };
+          document.head.appendChild(s);
+        });
+      }
+
+      function tryEnable3D() {
+        if (!window.THREE) return false;
+        try {
+          const testGl = document.createElement('canvas').getContext('webgl') || document.createElement('canvas').getContext('experimental-webgl');
+          if (!testGl) return false;
+
+          disposeThree();
+          const dpr = Math.min(window.devicePixelRatio || 1, 1.25);
+          const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'low-power' });
+          renderer.setPixelRatio(dpr);
+          renderer.setSize(window.innerWidth, window.innerHeight);
+
+          const onLost = (ev) => {
+            ev.preventDefault();
+            disposeThree();
+            showToast(I18N[state.lang].webglLost);
+          };
+          canvas.addEventListener('webglcontextlost', onLost, { once: true });
+
+          const scene = new THREE.Scene();
+          scene.background = new THREE.Color(0x60a5fa);
+          scene.fog = new THREE.FogExp2(0x93c5fd, 0.016);
+
+          const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.1, 200);
+          scene.add(new THREE.HemisphereLight(0xe0f2fe, 0xd97706, 0.95));
+          const sun = new THREE.DirectionalLight(0xfffbeb, 0.95);
+          sun.position.set(20, 30, -16);
+          scene.add(sun);
+
+          const sand = new THREE.Mesh(
+            new THREE.PlaneGeometry(140, 85, 1, 1).rotateX(-Math.PI / 2),
+            new THREE.MeshStandardMaterial({ color: 0xf3d59b, roughness: 0.95 })
+          );
+          sand.position.set(0, 0, 22);
+          scene.add(sand);
+
+          const sea = new THREE.Mesh(
+            new THREE.PlaneGeometry(180, 100, 1, 1).rotateX(-Math.PI / 2),
+            new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.35 })
+          );
+          sea.position.set(0, 0.35, -48);
+          scene.add(sea);
+
+          const umbrellaMats = [0x2563eb, 0xdc2626, 0x7c3aed, 0x0d9488, 0xea580c].map((c) => new THREE.MeshStandardMaterial({ color: c }));
+          const poleGeo = new THREE.CylinderGeometry(0.08, 0.08, 2.7, 6);
+          const poleMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0 });
+          const canopyGeo = new THREE.ConeGeometry(2.1, 1.15, 7);
+          for (let i = 0; i < 6; i++) {
+            const ux = -13 + i * 5.2;
+            const uz = 4 + (i % 2) * 5.5;
+            const mat = umbrellaMats[i % umbrellaMats.length];
+            const p = new THREE.Mesh(poleGeo, poleMat); p.position.set(ux, 1.35, uz); scene.add(p);
+            const c = new THREE.Mesh(canopyGeo, mat); c.position.set(ux, 2.8, uz); scene.add(c);
+          }
+
+          const clientGeo = new THREE.CylinderGeometry(0.35, 0.4, 1.35, 6);
+          const clientMeshes = state.clients.slice(0, 12).map((cl, i) => {
+            const m = new THREE.Mesh(clientGeo, umbrellaMats[i % umbrellaMats.length]);
+            m.position.set(cl.x, 0.7, cl.z);
+            scene.add(m);
+            return m;
+          });
+
+          const cartGroup = new THREE.Group();
+          const bodyMat = new THREE.MeshStandardMaterial({ color: CARTS[state.cartIndex].body });
+          const canopyMat = new THREE.MeshStandardMaterial({ color: CARTS[state.cartIndex].canopy });
+          const body = new THREE.Mesh(new THREE.BoxGeometry(1.7, 1.05, 2.3), bodyMat); body.position.y = 0.85; cartGroup.add(body);
+          const canopy = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.32, 2.5), canopyMat); canopy.position.y = 2.1; cartGroup.add(canopy);
+          scene.add(cartGroup);
+
+          syncThreeCartColor = () => {
+            const c = CARTS[state.cartIndex];
+            bodyMat.color.setHex(c.body);
+            canopyMat.color.setHex(c.canopy);
+          };
+
+          threeRig = { renderer, scene, camera, sea, clientMeshes, cartGroup };
+          state.is3D = true;
+          updateHud();
+          showToast(I18N[state.lang].mode3DActive);
+          return true;
+        } catch (_) {
+          disposeThree();
+          showToast(I18N[state.lang].webglFail);
+          return false;
+        }
+      }
+
+      // --- Renderização 2D segura (padrão instantâneo) ---
+      function render2D(dt) {
+        const dpr = Math.min(window.devicePixelRatio || 1, 1.25);
+        const targetW = Math.floor(window.innerWidth * dpr);
+        const targetH = Math.floor(window.innerHeight * dpr);
+        if (canvas.width !== targetW || canvas.height !== targetH) {
+          canvas.width = targetW;
+          canvas.height = targetH;
+        }
+        ctx2d.setTransform(dpr, 0, 0, dpr, 0, 0);
+        const w = window.innerWidth;
+        const h = window.innerHeight;
+        const panX = -state.orbit.yaw * 42;
+
+        const sky = ctx2d.createLinearGradient(0, 0, 0, h * 0.36);
+        if (state.weather === 'storm') {
+          sky.addColorStop(0, '#1e293b');
+          sky.addColorStop(1, '#475569');
+        } else {
+          sky.addColorStop(0, '#0284c7');
+          sky.addColorStop(1, '#bae6fd');
+        }
+        ctx2d.fillStyle = sky;
+        ctx2d.fillRect(0, 0, w, h * 0.36);
+
+        const shoreY = h * (0.45 + Math.sin(state.tide * Math.PI * 2) * 0.045);
+        ctx2d.fillStyle = '#0ea5e9';
+        ctx2d.fillRect(0, h * 0.31, w, shoreY - h * 0.31);
+
+        ctx2d.strokeStyle = 'rgba(255,255,255,0.65)';
+        ctx2d.lineWidth = 2.5;
+        for (let r = 0; r < 3; r++) {
+          const y0 = h * 0.35 + r * ((shoreY - h * 0.35) / 3);
+          ctx2d.beginPath();
+          for (let x = 0; x <= w; x += 28) {
+            const y = y0 + Math.sin(x * 0.02 + state.time * 2.3 + r) * 4;
+            if (x === 0) ctx2d.moveTo(x, y);
+            else ctx2d.lineTo(x, y);
+          }
+          ctx2d.stroke();
+        }
+
+        // Banhistas
+        for (const b of state.bathers) {
+          const bx = w * 0.5 + b.x * 20 + panX * 0.5 + Math.sin(state.time * 0.7 + b.phase) * 10;
+          const by = h * 0.37 + (b.z + 16) * 2.8;
+          ctx2d.fillStyle = b.color;
+          ctx2d.beginPath();
+          ctx2d.arc(bx, by, 5.5, 0, Math.PI * 2);
+          ctx2d.fill();
+        }
+
+        // Areia
+        const sand = ctx2d.createLinearGradient(0, shoreY, 0, h);
+        sand.addColorStop(0, '#fde68a');
+        sand.addColorStop(1, '#e2b86d');
+        ctx2d.fillStyle = sand;
+        ctx2d.fillRect(0, shoreY, w, h - shoreY);
+
+        // Guarda-sóis e cadeiras
+        const uColors = ['#2563eb', '#dc2626', '#7c3aed', '#0d9488', '#ea580c'];
+        for (let i = 0; i < 6; i++) {
+          const ux = w * 0.16 + i * (w * 0.135) + panX * 0.75;
+          const uy = Math.max(shoreY + 24, h * (0.60 + (i % 2) * 0.12));
+          ctx2d.fillStyle = uColors[i % uColors.length];
+          ctx2d.fillRect(ux - 14, uy + 4, 9, 7);
+          ctx2d.fillRect(ux + 5, uy + 4, 9, 7);
+          ctx2d.strokeStyle = '#e2e8f0';
+          ctx2d.lineWidth = 2.5;
+          ctx2d.beginPath(); ctx2d.moveTo(ux, uy + 8); ctx2d.lineTo(ux, uy - 24); ctx2d.stroke();
+          ctx2d.fillStyle = uColors[i % uColors.length];
+          ctx2d.beginPath(); ctx2d.arc(ux, uy - 24, 22, Math.PI, 0); ctx2d.closePath(); ctx2d.fill();
+        }
+
+        // Clientes
+        const visibleCount = Math.max(4, Math.round(state.clients.length * state.crowdFlow));
+        for (let i = 0; i < visibleCount; i++) {
+          const cl = state.clients[i];
+          const x = w * 0.5 + cl.x * 16 + panX * 0.85;
+          const y = Math.max(shoreY + 24, h * 0.52 + cl.z * 12);
+          ctx2d.fillStyle = cl.color;
+          ctx2d.beginPath(); ctx2d.arc(x, y - 12, 6, 0, Math.PI * 2); ctx2d.fill();
+          ctx2d.font = '12px sans-serif';
+          ctx2d.textAlign = 'center';
+          ctx2d.fillText(CARTS[cl.want].icon, x, y - 22);
+        }
+
+        // Carrinho do jogador
+        const cart = CARTS[state.cartIndex];
+        const cx = w * 0.5 + state.pos.x * 16 + panX * 0.85;
+        const cy = Math.max(shoreY + 28, h * 0.52 + state.pos.z * 12);
+        ctx2d.fillStyle = cart.hex;
+        ctx2d.beginPath(); ctx2d.roundRect(cx - 26, cy - 16, 52, 28, 6); ctx2d.fill();
+        ctx2d.fillStyle = '#' + cart.canopy.toString(16).padStart(6, '0');
+        ctx2d.beginPath(); ctx2d.roundRect(cx - 30, cy - 30, 60, 15, 6); ctx2d.fill();
+        ctx2d.font = '14px sans-serif';
+        ctx2d.textAlign = 'center';
+        ctx2d.fillText(cart.icon, cx, cy - 18);
+
+        // Partículas
+        for (let i = state.particles.length - 1; i >= 0; i--) {
+          const p = state.particles[i];
+          p.x += p.vx * dt;
+          p.y += p.vy * dt;
+          p.vy += 190 * dt;
+          p.life -= dt;
+          if (p.life <= 0) { state.particles.splice(i, 1); continue; }
+          ctx2d.fillStyle = p.color;
+          ctx2d.beginPath(); ctx2d.arc(p.x, p.y, 4, 0, Math.PI * 2); ctx2d.fill();
+        }
+      }
+
+      // --- Loop principal (pausa automática quando oculta) ---
+      let last = performance.now();
+      function loop(now) {
+        const dt = Math.min((now - last) / 1000, 0.05);
+        last = now;
+
+        if (!state.pausedByTab) {
+          state.time += dt;
+          state.fpsAccum += dt;
+          state.fpsFrames += 1;
+          if (state.fpsAccum >= 0.5) {
+            state.fpsValue = Math.max(1, Math.round(state.fpsFrames / state.fpsAccum));
+            document.getElementById('hud-fps').textContent = `${state.fpsValue} FPS`;
+            state.fpsAccum = 0;
+            state.fpsFrames = 0;
+          }
+
+          let mx = state.joy.dx;
+          let my = state.joy.dy;
+          if (state.keys.left) mx -= 1;
+          if (state.keys.right) mx += 1;
+          if (state.keys.up) my -= 1;
+          if (state.keys.down) my += 1;
+          const len = Math.hypot(mx, my);
+          if (len > 0.05) {
+            const speed = state.weather === 'storm' ? 6.5 : 10.5;
+            state.pos.x = Math.max(-18, Math.min(18, state.pos.x + (mx / Math.max(1, len)) * speed * dt));
+            state.pos.z = Math.max(-2, Math.min(15, state.pos.z + (my / Math.max(1, len)) * speed * dt));
+            state.pos.yaw = Math.atan2(mx, my);
+          }
+
+          state.tide = (state.tide + dt * (state.weather === 'storm' ? 0.03 : 0.012)) % 1;
+          const targetFlow = state.weather === 'sunny' ? 0.88 : state.weather === 'breeze' ? 0.65 : 0.30;
+          state.crowdFlow += (targetFlow - state.crowdFlow) * dt * 0.8;
+
+          if (state.comboTimer > 0) {
+            state.comboTimer = Math.max(0, state.comboTimer - dt);
+            if (state.comboTimer === 0 && state.combo > 1) {
+              state.combo = 1;
+              updateHud();
+            }
+          }
+
+          if (state.is3D && threeRig) {
+            const { renderer, scene, camera, sea, clientMeshes, cartGroup } = threeRig;
+            sea.position.y = 0.35 + Math.sin(state.tide * Math.PI * 2) * 0.25;
+            const visibleCount = Math.max(4, Math.round(clientMeshes.length * state.crowdFlow));
+            state.clients.slice(0, clientMeshes.length).forEach((cl, i) => {
+              const m = clientMeshes[i];
+              m.visible = i < visibleCount;
+              m.position.set(cl.x, 0.7 + Math.abs(Math.sin(state.time * 3 + cl.bob)) * 0.14, cl.z);
+            });
+            cartGroup.position.set(state.pos.x, 0, state.pos.z);
+            cartGroup.rotation.y = state.pos.yaw;
+            const camX = state.pos.x + Math.sin(state.orbit.yaw) * Math.cos(state.orbit.pitch) * state.orbit.dist;
+            const camY = Math.max(4, Math.sin(state.orbit.pitch) * state.orbit.dist);
+            const camZ = state.pos.z + Math.cos(state.orbit.yaw) * Math.cos(state.orbit.pitch) * state.orbit.dist;
+            camera.position.set(camX, camY, camZ);
+            camera.lookAt(state.pos.x, 1.2, state.pos.z);
+            renderer.render(scene, camera);
+          } else {
+            render2D(dt);
+          }
+        }
+        requestAnimationFrame(loop);
+      }
+
+      // --- Eventos ---
+      document.addEventListener('visibilitychange', () => {
+        state.pausedByTab = document.hidden;
+        if (!state.pausedByTab) last = performance.now();
+      });
+
+      document.getElementById('btn-audio').addEventListener('click', toggleAudio);
+      document.getElementById('btn-serve').addEventListener('click', serveNearby);
+      document.getElementById('btn-2d-safe').addEventListener('click', () => {
+        disposeThree();
+        showToast('2D Seguro');
+      });
+      document.getElementById('btn-3d-try').addEventListener('click', () => {
+        if (window.THREE) {
+          tryEnable3D();
+        } else {
+          loadThreeWithTimeout(1500).then((ok) => {
+            if (ok) tryEnable3D();
+            else showToast(I18N[state.lang].webglFail);
+          });
+        }
+      });
+
+      const drawer = document.getElementById('drawer-shop');
+      document.getElementById('btn-shop').addEventListener('click', () => {
+        drawer.classList.toggle('hidden');
+        drawer.classList.toggle('flex');
+      });
+      document.getElementById('btn-close-drawer').addEventListener('click', () => {
+        drawer.classList.add('hidden');
+        drawer.classList.remove('flex');
+      });
+
+      document.querySelectorAll('.lang-btn').forEach((btn) => {
+        btn.addEventListener('click', () => applyLanguage(btn.dataset.lang));
+      });
+      document.querySelectorAll('.weather-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.weather = btn.dataset.weather;
+          document.querySelectorAll('.weather-btn').forEach((b) => {
+            b.className = 'weather-btn rounded-xl bg-white/10 border border-white/15 py-1.5 text-xs font-bold';
+          });
+          btn.className = 'weather-btn rounded-xl bg-amber-400/30 border border-amber-300/70 py-1.5 text-xs font-bold';
+          updateHud();
+        });
+      });
+
+      function restock(units, cost) {
+        if (state.cash < cost) return;
+        state.cash = Number((state.cash - cost).toFixed(2));
+        state.stock += units;
+        playSaleTone();
+        updateHud();
+      }
+      document.getElementById('btn-restock-10').addEventListener('click', () => restock(10, 8));
+      document.getElementById('btn-restock-25').addEventListener('click', () => restock(25, 18));
+
+      // Arrasto de câmara
+      canvas.addEventListener('pointerdown', (e) => {
+        if (e.target !== canvas) return;
+        state.orbit.dragging = true;
+        state.orbit.pointerId = e.pointerId;
+        state.orbit.lastX = e.clientX;
+        state.orbit.lastY = e.clientY;
+      });
+      window.addEventListener('pointermove', (e) => {
+        if (!state.orbit.dragging || e.pointerId !== state.orbit.pointerId) return;
+        const dx = e.clientX - state.orbit.lastX;
+        const dy = e.clientY - state.orbit.lastY;
+        state.orbit.lastX = e.clientX;
+        state.orbit.lastY = e.clientY;
+        state.orbit.yaw = Math.max(-1.2, Math.min(1.2, state.orbit.yaw - dx * 0.008));
+        state.orbit.pitch = Math.max(0.25, Math.min(1.15, state.orbit.pitch + dy * 0.006));
+      });
+      const endOrbit = () => { state.orbit.dragging = false; state.orbit.pointerId = null; };
+      window.addEventListener('pointerup', endOrbit);
+      window.addEventListener('pointercancel', endOrbit);
+
+      // Joystick tátil
+      const joyBase = document.getElementById('joystick-base');
+      const joyKnob = document.getElementById('joystick-knob');
+      function updateJoy(cx, cy) {
+        const rect = joyBase.getBoundingClientRect();
+        let dx = cx - (rect.left + rect.width / 2);
+        let dy = cy - (rect.top + rect.height / 2);
+        const maxR = 28;
+        const d = Math.hypot(dx, dy);
+        if (d > maxR) { dx = (dx / d) * maxR; dy = (dy / d) * maxR; }
+        joyKnob.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
+        state.joy.dx = dx / maxR;
+        state.joy.dy = dy / maxR;
+      }
+      joyBase.addEventListener('pointerdown', (e) => {
+        joyBase.setPointerCapture(e.pointerId);
+        state.joy.active = true;
+        state.joy.pointerId = e.pointerId;
+        updateJoy(e.clientX, e.clientY);
+      });
+      joyBase.addEventListener('pointermove', (e) => {
+        if (state.joy.active && e.pointerId === state.joy.pointerId) updateJoy(e.clientX, e.clientY);
+      });
+      const resetJoy = () => {
+        state.joy.active = false; state.joy.pointerId = null; state.joy.dx = 0; state.joy.dy = 0;
+        joyKnob.style.transform = 'translate(-50%, -50%)';
+      };
+      joyBase.addEventListener('pointerup', resetJoy);
+      joyBase.addEventListener('pointercancel', resetJoy);
+
+      // Teclado
+      window.addEventListener('keydown', (e) => {
+        if (e.code === 'KeyW' || e.code === 'ArrowUp') state.keys.up = true;
+        if (e.code === 'KeyS' || e.code === 'ArrowDown') state.keys.down = true;
+        if (e.code === 'KeyA' || e.code === 'ArrowLeft') state.keys.left = true;
+        if (e.code === 'KeyD' || e.code === 'ArrowRight') state.keys.right = true;
+        if (e.code === 'Space' && !e.repeat) { e.preventDefault(); serveNearby(); }
+        if (e.altKey && e.key.toLowerCase() === 'a') { e.preventDefault(); toggleAudio(); }
+        if (e.altKey && e.key.toLowerCase() === 'l') {
+          e.preventDefault();
+          const next = LANG_ORDER[(LANG_ORDER.indexOf(state.lang) + 1) % LANG_ORDER.length];
+          applyLanguage(next);
+        }
+      });
+      window.addEventListener('keyup', (e) => {
+        if (e.code === 'KeyW' || e.code === 'ArrowUp') state.keys.up = false;
+        if (e.code === 'KeyS' || e.code === 'ArrowDown') state.keys.down = false;
+        if (e.code === 'KeyA' || e.code === 'ArrowLeft') state.keys.left = false;
+        if (e.code === 'KeyD' || e.code === 'ArrowRight') state.keys.right = false;
+      });
+
+      window.addEventListener('resize', () => {
+        if (threeRig) {
+          threeRig.camera.aspect = window.innerWidth / window.innerHeight;
+          threeRig.camera.updateProjectionMatrix();
+          threeRig.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
+          threeRig.renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+      });
+
+      // Arranque instantâneo em 2D Seguro (zero bloqueio)
+      initEntities();
+      applyLanguage('pt-PT');
+      requestAnimationFrame(loop);
+    })();
+  </script>
+</body>
+</html>

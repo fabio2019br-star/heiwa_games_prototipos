@@ -1,0 +1,802 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Systems Management Server (SMS 2003) Administrator Console</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            sms: {
+              navy: '#0A246A',
+              blue: '#1E4E8C',
+              bar: '#ECE9D8',
+              bg: '#F4F5F7',
+              border: '#C8C4B8',
+            }
+          },
+          fontFamily: {
+            sans: ['Inter', 'Tahoma', 'Segoe UI', 'sans-serif'],
+            mono: ['JetBrains Mono', 'Consolas', 'monospace'],
+          }
+        }
+      }
+    }
+  </script>
+
+  <style>
+    body {
+      background-color: #F4F5F7;
+      color: #111827;
+      font-family: 'Inter', 'Tahoma', sans-serif;
+    }
+    .mmc-bevel {
+      border: 1px solid #C8C4B8;
+      box-shadow: inset 1px 1px 0 rgba(255,255,255,0.8);
+    }
+    .mmc-btn {
+      background: linear-gradient(180deg, #F8F7F2 0%, #E6E2D3 100%);
+      border: 1px solid #A8A396;
+      box-shadow: inset 1px 1px 0 #FFFFFF;
+    }
+    .mmc-btn:active {
+      box-shadow: inset 1px 1px 3px rgba(0,0,0,0.25);
+    }
+    .fade-in { animation: fadeIn 0.15s ease-out; }
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(3px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-thumb { background: #9CA3AF; border-radius: 3px; }
+  </style>
+</head>
+<body class="antialiased min-h-screen flex flex-col">
+
+  <!-- Barra de Título Clássica MMC -->
+  <header class="h-11 bg-sms-navy text-white px-3 flex items-center justify-between gap-2 sticky top-0 z-40 border-b border-blue-950">
+    <div class="flex items-center gap-2 min-w-0">
+      <button onclick="toggleTree()" class="lg:hidden w-8 h-8 rounded bg-white/10 hover:bg-white/20 flex items-center justify-center" title="Árvore MMC">
+        <i class="fa-solid fa-bars text-xs"></i>
+      </button>
+      <div class="flex items-center gap-2 shrink-0">
+        <span class="w-5 h-5 rounded-sm bg-amber-400 text-sms-navy font-extrabold text-[10px] flex items-center justify-center">SMS</span>
+        <span class="font-semibold text-xs sm:text-sm tracking-tight truncate">Systems Management Server 2003</span>
+      </div>
+
+      <select id="site-select" onchange="switchSite(this.value)" class="ml-1 bg-white/15 hover:bg-white/20 text-amber-200 font-mono text-xs px-2 py-1 rounded-sm border border-white/25 focus:outline-none cursor-pointer">
+        <option value="PRI" class="text-slate-900">PRI - Curitiba Sede</option>
+        <option value="SEC" class="text-slate-900">SEC - Filial Sul</option>
+      </select>
+    </div>
+
+    <div class="flex items-center gap-2">
+      <div class="hidden sm:flex items-center bg-white text-slate-900 rounded-sm px-2 py-0.5 border border-slate-400">
+        <i class="fa-solid fa-magnifying-glass text-slate-500 text-xs mr-1.5"></i>
+        <input id="global-search" oninput="renderAll()" type="text" placeholder="Buscar recurso/SO..." class="text-xs focus:outline-none w-36 md:w-48" />
+      </div>
+      <button onclick="runInventoryDiscovery()" class="mmc-btn text-slate-900 px-2.5 py-1 rounded-sm text-xs font-semibold flex items-center gap-1.5" title="Disparar descoberta e inventário">
+        <i class="fa-solid fa-rotate text-sms-blue"></i>
+        <span class="hidden md:inline">Discovery</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Barra de Ferramentas MMC -->
+  <div class="bg-sms-bar border-b border-sms-border px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+    <div class="flex items-center gap-1.5 text-slate-700 font-mono">
+      <i class="fa-solid fa-sitemap text-sms-blue"></i>
+      <span>Site Code: <strong id="toolbar-site-code" class="text-sms-navy">PRI</strong></span>
+      <span class="text-slate-400">|</span>
+      <span id="toolbar-site-desc" class="truncate">Curitiba Sede (Primary Site)</span>
+    </div>
+    <div class="flex items-center gap-1.5">
+      <button onclick="openMachineModal()" class="mmc-btn text-slate-900 px-2.5 py-1 rounded-sm font-medium">+ Estação</button>
+      <button onclick="openCollectionModal()" class="mmc-btn text-slate-900 px-2.5 py-1 rounded-sm font-medium">+ Coleção</button>
+      <button onclick="exportJSON()" class="mmc-btn text-slate-900 px-2.5 py-1 rounded-sm font-medium">Exportar JSON</button>
+    </div>
+  </div>
+
+  <!-- Layout Principal -->
+  <div class="flex-1 flex min-h-0 relative">
+    <div id="tree-overlay" onclick="toggleTree()" class="fixed inset-0 bg-black/40 z-20 hidden lg:hidden"></div>
+
+    <!-- Árvore MMC Lateral Retrátil -->
+    <aside id="mmc-tree" class="fixed lg:sticky top-[5.4rem] left-0 z-30 h-[calc(100vh-5.4rem)] w-64 bg-white border-r border-sms-border overflow-y-auto p-2 space-y-0.5 transition-transform -translate-x-full lg:translate-x-0 shrink-0 text-xs">
+      <div class="px-2 py-1 text-[10px] font-mono uppercase text-slate-500 font-semibold">Console Root</div>
+
+      <button data-node="dashboard" onclick="selectNode('dashboard')" class="tree-btn w-full flex items-center gap-2 px-2 py-1.5 rounded-sm font-semibold bg-sms-navy text-white">
+        <i class="fa-solid fa-chart-line w-4"></i><span>Dashboard</span>
+      </button>
+
+      <button data-node="site-db" onclick="selectNode('site-db')" class="tree-btn w-full flex items-center gap-2 px-2 py-1.5 rounded-sm text-slate-700 hover:bg-sms-bar">
+        <i class="fa-solid fa-database w-4 text-sms-blue"></i><span>Site Database</span>
+      </button>
+
+      <button data-node="inventory" onclick="selectNode('inventory')" class="tree-btn w-full flex items-center gap-2 px-2 py-1.5 rounded-sm text-slate-700 hover:bg-sms-bar">
+        <i class="fa-solid fa-desktop w-4 text-emerald-700"></i><span>Inventory (HW / SW)</span>
+      </button>
+
+      <button data-node="collections" onclick="selectNode('collections')" class="tree-btn w-full flex items-center gap-2 px-2 py-1.5 rounded-sm text-slate-700 hover:bg-sms-bar">
+        <i class="fa-solid fa-layer-group w-4 text-amber-600"></i><span>Collections</span>
+      </button>
+
+      <button data-node="distribution" onclick="selectNode('distribution')" class="tree-btn w-full flex items-center gap-2 px-2 py-1.5 rounded-sm text-slate-700 hover:bg-sms-bar">
+        <i class="fa-solid fa-box-open w-4 text-indigo-700"></i><span>Software Distribution</span>
+      </button>
+
+      <button data-node="queries" onclick="selectNode('queries')" class="tree-btn w-full flex items-center gap-2 px-2 py-1.5 rounded-sm text-slate-700 hover:bg-sms-bar">
+        <i class="fa-solid fa-terminal w-4 text-slate-700"></i><span>Queries (WQL)</span>
+      </button>
+
+      <button data-node="reporting" onclick="selectNode('reporting')" class="tree-btn w-full flex items-center gap-2 px-2 py-1.5 rounded-sm text-slate-700 hover:bg-sms-bar">
+        <i class="fa-solid fa-file-chart-column w-4 text-sky-700"></i><span>Reporting</span>
+      </button>
+
+      <button data-node="status" onclick="selectNode('status')" class="tree-btn w-full flex items-center gap-2 px-2 py-1.5 rounded-sm text-slate-700 hover:bg-sms-bar">
+        <i class="fa-solid fa-heart-pulse w-4 text-rose-600"></i><span>Site Status</span>
+      </button>
+
+      <button data-node="backup" onclick="selectNode('backup')" class="tree-btn w-full flex items-center gap-2 px-2 py-1.5 rounded-sm text-slate-700 hover:bg-sms-bar">
+        <i class="fa-solid fa-hard-drive w-4 text-slate-600"></i><span>Backup JSON</span>
+      </button>
+    </aside>
+
+    <!-- Conteúdo Principal -->
+    <main class="flex-1 min-w-0 p-4 sm:p-5 space-y-4">
+
+      <!-- 1. DASHBOARD -->
+      <section id="view-dashboard" class="sms-view fade-in space-y-4">
+        <div class="grid grid-cols-2 xl:grid-cols-4 gap-3">
+          <div class="bg-white mmc-bevel p-3.5 rounded-sm">
+            <p class="text-[11px] text-slate-500 font-semibold uppercase">Clientes Ativos</p>
+            <p id="kpi-clients" class="text-2xl font-bold text-sms-navy font-mono mt-1">0</p>
+          </div>
+          <div class="bg-white mmc-bevel p-3.5 rounded-sm">
+            <p class="text-[11px] text-slate-500 font-semibold uppercase">Conformidade Inventário</p>
+            <p id="kpi-compliance" class="text-2xl font-bold text-emerald-700 font-mono mt-1">0%</p>
+          </div>
+          <div class="bg-white mmc-bevel p-3.5 rounded-sm">
+            <p class="text-[11px] text-slate-500 font-semibold uppercase">Coleções</p>
+            <p id="kpi-collections" class="text-2xl font-bold text-amber-700 font-mono mt-1">0</p>
+          </div>
+          <div class="bg-white mmc-bevel p-3.5 rounded-sm">
+            <p class="text-[11px] text-slate-500 font-semibold uppercase">Anúncios Falhos</p>
+            <p id="kpi-failed" class="text-2xl font-bold text-rose-700 font-mono mt-1">0</p>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div class="bg-white mmc-bevel p-4 rounded-sm">
+            <h3 class="text-xs font-bold uppercase text-slate-600 mb-3">Distribuição de Sistemas Operacionais</h3>
+            <div class="relative h-60"><canvas id="chart-os"></canvas></div>
+          </div>
+          <div class="bg-white mmc-bevel p-4 rounded-sm">
+            <h3 class="text-xs font-bold uppercase text-slate-600 mb-3">Status de Anúncios (Advertisements)</h3>
+            <div class="relative h-60"><canvas id="chart-ads"></canvas></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 2. SITE DATABASE -->
+      <section id="view-site-db" class="sms-view hidden fade-in space-y-4">
+        <div class="bg-white mmc-bevel p-4 rounded-sm grid grid-cols-1 md:grid-cols-3 gap-4 text-xs font-mono">
+          <div><span class="text-slate-500 block">SQL Server Instance</span><strong id="db-sql-instance">SQL-SMS-PRI01\MSSQLSERVER</strong></div>
+          <div><span class="text-slate-500 block">Database Name</span><strong id="db-name">SMS_PRI</strong></div>
+          <div><span class="text-slate-500 block">Último DDR / Heartbeat</span><strong id="db-heartbeat" class="text-emerald-700">Sincronizado</strong></div>
+        </div>
+        <div class="bg-white mmc-bevel p-4 rounded-sm">
+          <h3 class="text-xs font-bold uppercase text-slate-600 mb-2">Resumo de Tabelas do Site Database</h3>
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs font-mono" id="db-tables-grid"></div>
+        </div>
+      </section>
+
+      <!-- 3. INVENTORY (HW / SW) -->
+      <section id="view-inventory" class="sms-view hidden fade-in space-y-4">
+        <div class="grid grid-cols-1 xl:grid-cols-3 gap-4">
+          <div class="xl:col-span-2 bg-white mmc-bevel rounded-sm overflow-hidden">
+            <div class="overflow-x-auto">
+              <table class="w-full text-xs text-left">
+                <thead class="bg-sms-bar border-b border-sms-border text-slate-700">
+                  <tr>
+                    <th class="py-2 px-3">Nome do Recurso</th>
+                    <th class="py-2 px-3">Sistema Operacional</th>
+                    <th class="py-2 px-3">IP</th>
+                    <th class="py-2 px-3">Status</th>
+                    <th class="py-2 px-3 text-right">Ações</th>
+                  </tr>
+                </thead>
+                <tbody id="tbody-machines" class="divide-y divide-slate-200"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Painel de Detalhes HW/SW -->
+          <aside class="bg-white mmc-bevel p-4 rounded-sm space-y-3 text-xs">
+            <h3 class="text-xs font-bold uppercase text-sms-navy border-b border-sms-border pb-1.5">Detalhes de Inventário (HW / SW)</h3>
+            <div id="machine-inspector" class="space-y-2 text-slate-700">
+              <p class="text-slate-500">Selecione uma estação ou servidor para visualizar CPU, RAM, BIOS, discos, MAC/IP, softwares e hotfixes.</p>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- 4. COLLECTIONS -->
+      <section id="view-collections" class="sms-view hidden fade-in space-y-3">
+        <div class="bg-white mmc-bevel rounded-sm overflow-hidden">
+          <div class="overflow-x-auto">
+            <table class="w-full text-xs text-left">
+              <thead class="bg-sms-bar border-b border-sms-border text-slate-700">
+                <tr><th class="py-2 px-3">Collection ID</th><th class="py-2 px-3">Nome</th><th class="py-2 px-3">Regra de Associação</th><th class="py-2 px-3">Membros</th></tr>
+              </thead>
+              <tbody id="tbody-collections" class="divide-y divide-slate-200"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- 5. SOFTWARE DISTRIBUTION (PACKAGES & ADVERTISEMENTS) -->
+      <section id="view-distribution" class="sms-view hidden fade-in space-y-3">
+        <div class="bg-white mmc-bevel rounded-sm overflow-hidden">
+          <div class="overflow-x-auto">
+            <table class="w-full text-xs text-left">
+              <thead class="bg-sms-bar border-b border-sms-border text-slate-700">
+                <tr><th class="py-2 px-3">Package / Advertisement</th><th class="py-2 px-3">Coleção Alvo</th><th class="py-2 px-3">Status</th><th class="py-2 px-3 text-right">Simular Execução</th></tr>
+              </thead>
+              <tbody id="tbody-ads" class="divide-y divide-slate-200"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- 6. QUERIES (WQL) -->
+      <section id="view-queries" class="sms-view hidden fade-in space-y-3">
+        <div class="bg-white mmc-bevel p-4 rounded-sm space-y-3">
+          <div class="flex flex-wrap items-center gap-2">
+            <select id="wql-preset" onchange="applyWqlPreset()" class="px-2.5 py-1.5 border border-sms-border rounded-sm text-xs bg-sms-bg font-mono">
+              <option value="all">Todas as estações (SMS_R_System)</option>
+              <option value="server">Apenas Servidores (Windows Server)</option>
+              <option value="xp">Estações Windows XP Pro</option>
+              <option value="ram">Memória RAM >= 4 GB</option>
+            </select>
+            <button onclick="runWqlQuery()" class="mmc-btn px-3 py-1.5 rounded-sm text-xs font-bold text-sms-navy">Executar Query</button>
+          </div>
+          <textarea id="wql-query-box" rows="3" class="w-full p-2.5 rounded-sm bg-slate-950 text-emerald-300 font-mono text-xs"></textarea>
+          <div id="wql-results" class="border border-sms-border rounded-sm overflow-x-auto"></div>
+        </div>
+      </section>
+
+      <!-- 7. REPORTING -->
+      <section id="view-reporting" class="sms-view hidden fade-in space-y-3">
+        <div class="bg-white mmc-bevel p-4 rounded-sm space-y-3">
+          <div class="flex items-center justify-between">
+            <h3 class="text-xs font-bold uppercase text-slate-600">Relatório Consolidado de Ativos (SMS Reporting Services)</h3>
+            <button onclick="exportReportCSV()" class="mmc-btn px-3 py-1 rounded-sm text-xs font-semibold">Exportar CSV</button>
+          </div>
+          <div id="report-summary" class="text-xs font-mono text-slate-700"></div>
+        </div>
+      </section>
+
+      <!-- 8. SITE STATUS -->
+      <section id="view-status" class="sms-view hidden fade-in space-y-3">
+        <div class="bg-white mmc-bevel rounded-sm overflow-hidden">
+          <div class="overflow-x-auto">
+            <table class="w-full text-xs text-left">
+              <thead class="bg-sms-bar border-b border-sms-border text-slate-700">
+                <tr><th class="py-2 px-3">Componente SMS</th><th class="py-2 px-3">Thread / Serviço</th><th class="py-2 px-3">Estado</th><th class="py-2 px-3 text-right">Ação</th></tr>
+              </thead>
+              <tbody id="tbody-components" class="divide-y divide-slate-200"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- 9. BACKUP JSON -->
+      <section id="view-backup" class="sms-view hidden fade-in space-y-3">
+        <div class="bg-white mmc-bevel p-4 rounded-sm space-y-3 text-xs">
+          <h3 class="font-bold text-sm">Backup e Restauração do Console SMS</h3>
+          <p class="text-slate-600">Exporte ou importe o banco simulado (estações, coleções, anúncios e componentes) em JSON.</p>
+          <div class="flex flex-wrap gap-2">
+            <button onclick="exportJSON()" class="mmc-btn px-3 py-1.5 rounded-sm font-semibold">Exportar JSON</button>
+            <label class="mmc-btn px-3 py-1.5 rounded-sm font-semibold cursor-pointer">
+              Importar JSON <input type="file" accept=".json" onchange="importJSON(event)" class="hidden" />
+            </label>
+            <button onclick="resetDemo()" class="px-3 py-1.5 rounded-sm bg-rose-700 text-white font-semibold">Restaurar Padrão</button>
+          </div>
+        </div>
+      </section>
+
+    </main>
+  </div>
+
+  <!-- Modal -->
+  <div id="modal-backdrop" class="fixed inset-0 bg-black/50 z-50 hidden flex items-center justify-center p-4">
+    <div class="bg-white mmc-bevel rounded-sm shadow-2xl w-full max-w-lg overflow-hidden fade-in">
+      <div class="px-4 py-2.5 bg-sms-navy text-white flex items-center justify-between text-xs font-bold">
+        <span id="modal-title">Modal</span>
+        <button onclick="closeModal()" class="text-white/80 hover:text-white">✕</button>
+      </div>
+      <div id="modal-body" class="p-4 space-y-3 text-xs"></div>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div id="toast-container" class="fixed bottom-4 right-4 z-50 space-y-2"></div>
+
+  <script>
+    const STORAGE_KEY = 'sms_2003_console_v1';
+    let state = {};
+    let activeNode = 'dashboard';
+    let selectedMachineId = null;
+    let chartOs = null;
+    let chartAds = null;
+
+    const uid = () => Math.random().toString(36).substring(2, 8).toUpperCase();
+
+    function makeSite(code, name, sql) {
+      return {
+        code,
+        name,
+        sql,
+        machines: [
+          {
+            id: code + '-M1',
+            hostname: `SRV-${code}-DC01`,
+            os: 'Windows Server 2003 R2 SP2',
+            ip: code === 'PRI' ? '10.10.1.10' : '10.20.1.10',
+            mac: '00:50:56:8A:11:01',
+            cpu: 'Intel Xeon 3.2GHz (4 vCPU)',
+            ramGb: 8,
+            bios: 'PhoenixBIOS 4.0 Release 6.0',
+            disk: 'C: 120 GB (42% livre) • D: 500 GB',
+            status: 'Active',
+            software: ['SMS 2003 Advanced Client', 'SQL Native Client', '7-Zip 9.20'],
+            hotfixes: ['KB925902', 'KB958644', 'KB971513']
+          },
+          {
+            id: code + '-M2',
+            hostname: `WS-${code}-FIN04`,
+            os: 'Windows XP Pro SP3',
+            ip: code === 'PRI' ? '10.10.4.44' : '10.20.4.44',
+            mac: '00:50:56:8A:22:19',
+            cpu: 'Intel Core 2 Duo E8400',
+            ramGb: 4,
+            bios: 'Dell A14',
+            disk: 'C: 250 GB (61% livre)',
+            status: 'Active',
+            software: ['SMS 2003 Advanced Client', 'Office 2003 SP3', 'Adobe Reader 9'],
+            hotfixes: ['KB958644', 'KB977165']
+          },
+          {
+            id: code + '-M3',
+            hostname: `WS-${code}-RH09`,
+            os: 'Windows XP Pro SP3',
+            ip: code === 'PRI' ? '10.10.4.89' : '10.20.4.89',
+            mac: '00:50:56:8A:22:45',
+            cpu: 'Intel Pentium 4 3.0GHz',
+            ramGb: 2,
+            bios: 'HP 786F1 v01.12',
+            disk: 'C: 160 GB (29% livre)',
+            status: 'Inactive',
+            software: ['SMS 2003 Advanced Client', 'Office 2003 SP3'],
+            hotfixes: ['KB925902']
+          }
+        ],
+        collections: [
+          { id: 'COL00001', name: 'All Systems', rule: 'SELECT * FROM SMS_R_System', members: 3 },
+          { id: 'COL00002', name: 'Windows Server 2003 Fleet', rule: 'OperatingSystem LIKE "%Server 2003%"', members: 1 },
+          { id: 'COL00003', name: 'Workstations XP (Patch Target)', rule: 'OperatingSystem LIKE "%XP Pro%"', members: 2 },
+        ],
+        ads: [
+          { id: 'ADV-101', name: 'Office 2003 SP3 Rollout', collection: 'Workstations XP (Patch Target)', status: 'Succeeded' },
+          { id: 'ADV-102', name: 'Security Hotfix KB971513', collection: 'Windows Server 2003 Fleet', status: 'In Progress' },
+          { id: 'ADV-103', name: 'Legacy ERP Client v4.2', collection: 'All Systems', status: 'Failed' },
+        ],
+        components: [
+          { name: 'SMS_EXECUTIVE', thread: 'SMS_EXECUTIVE.exe', state: 'OK' },
+          { name: 'SMS_INVENTORY_DATA_LOADER', thread: 'dataldr.box', state: 'OK' },
+          { name: 'SMS_MP_CONTROL_MANAGER', thread: 'mpcontrol.log', state: 'Warning' },
+        ]
+      };
+    }
+
+    function getDefaultState() {
+      return {
+        activeSite: 'PRI',
+        sites: {
+          PRI: makeSite('PRI', 'Curitiba Sede (Primary Site)', 'SQL-SMS-PRI01\\MSSQLSERVER'),
+          SEC: makeSite('SEC', 'Filial Sul (Secondary Site)', 'SQL-SMS-SEC01\\SQLEXPRESS'),
+        }
+      };
+    }
+
+    function loadState() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        state = raw ? JSON.parse(raw) : getDefaultState();
+        if (!raw) saveState();
+      } catch {
+        state = getDefaultState();
+      }
+    }
+
+    function saveState() {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    }
+
+    function getSite() {
+      return state.sites[state.activeSite];
+    }
+
+    function showToast(msg) {
+      const el = document.createElement('div');
+      el.className = 'px-3.5 py-2 rounded-sm bg-sms-navy text-white text-xs font-semibold shadow-lg border border-amber-300/50 fade-in';
+      el.textContent = msg;
+      document.getElementById('toast-container').appendChild(el);
+      setTimeout(() => el.remove(), 2600);
+    }
+
+    function toggleTree() {
+      document.getElementById('mmc-tree').classList.toggle('-translate-x-full');
+      document.getElementById('tree-overlay').classList.toggle('hidden');
+    }
+
+    function switchSite(code) {
+      state.activeSite = code;
+      selectedMachineId = null;
+      saveState();
+      renderAll();
+    }
+
+    function selectNode(node) {
+      activeNode = node;
+      document.querySelectorAll('.sms-view').forEach(v => v.classList.add('hidden'));
+      document.getElementById(`view-${node}`).classList.remove('hidden');
+      document.querySelectorAll('.tree-btn').forEach(b => {
+        if (b.dataset.node === node) {
+          b.className = 'tree-btn w-full flex items-center gap-2 px-2 py-1.5 rounded-sm font-semibold bg-sms-navy text-white';
+        } else {
+          b.className = 'tree-btn w-full flex items-center gap-2 px-2 py-1.5 rounded-sm text-slate-700 hover:bg-sms-bar';
+        }
+      });
+      if (window.innerWidth < 1024) {
+        document.getElementById('mmc-tree').classList.add('-translate-x-full');
+        document.getElementById('tree-overlay').classList.add('hidden');
+      }
+      renderAll();
+    }
+
+    function openModal(title, html) {
+      document.getElementById('modal-title').textContent = title;
+      document.getElementById('modal-body').innerHTML = html;
+      document.getElementById('modal-backdrop').classList.remove('hidden');
+    }
+    function closeModal() {
+      document.getElementById('modal-backdrop').classList.add('hidden');
+    }
+
+    function renderAll() {
+      const s = getSite();
+      const q = (document.getElementById('global-search').value || '').trim().toLowerCase();
+
+      document.getElementById('site-select').value = state.activeSite;
+      document.getElementById('toolbar-site-code').textContent = s.code;
+      document.getElementById('toolbar-site-desc').textContent = s.name;
+      document.getElementById('db-sql-instance').textContent = s.sql;
+      document.getElementById('db-name').textContent = `SMS_${s.code}`;
+
+      const activeClients = s.machines.filter(m => m.status === 'Active').length;
+      const compliance = s.machines.length ? Math.round((activeClients / s.machines.length) * 100) : 0;
+      const failedAds = s.ads.filter(a => a.status === 'Failed').length;
+
+      document.getElementById('kpi-clients').textContent = `${activeClients}/${s.machines.length}`;
+      document.getElementById('kpi-compliance').textContent = `${compliance}%`;
+      document.getElementById('kpi-collections').textContent = s.collections.length;
+      document.getElementById('kpi-failed').textContent = failedAds;
+
+      // DB Tables
+      document.getElementById('db-tables-grid').innerHTML = `
+        <div class="p-2.5 bg-sms-bg border border-sms-border">SYSTEM_DATA: <strong>${s.machines.length}</strong></div>
+        <div class="p-2.5 bg-sms-bg border border-sms-border">COLLECTIONS: <strong>${s.collections.length}</strong></div>
+        <div class="p-2.5 bg-sms-bg border border-sms-border">ADVERTISEMENTS: <strong>${s.ads.length}</strong></div>
+        <div class="p-2.5 bg-sms-bg border border-sms-border">STATUS_MSG: <strong>${s.components.length}</strong></div>
+      `;
+
+      // Machines
+      const filteredM = s.machines.filter(m => !q || `${m.hostname} ${m.os} ${m.ip}`.toLowerCase().includes(q));
+      document.getElementById('tbody-machines').innerHTML = filteredM.map(m => `
+        <tr onclick="selectMachine('${m.id}')" class="cursor-pointer hover:bg-blue-50 ${selectedMachineId === m.id ? 'bg-blue-100/70' : ''}">
+          <td class="py-2 px-3 font-mono font-semibold text-sms-navy">${m.hostname}</td>
+          <td class="py-2 px-3">${m.os}</td>
+          <td class="py-2 px-3 font-mono">${m.ip}</td>
+          <td class="py-2 px-3"><span class="px-1.5 py-0.5 rounded-sm font-mono text-[10px] ${m.status === 'Active' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}">${m.status}</span></td>
+          <td class="py-2 px-3 text-right" onclick="event.stopPropagation()">
+            <button onclick="openMachineModal('${m.id}')" class="text-sms-blue hover:underline mr-2">Editar</button>
+            <button onclick="deleteMachine('${m.id}')" class="text-rose-700 hover:underline">Remover</button>
+          </td>
+        </tr>
+      `).join('');
+
+      renderMachineInspector();
+
+      // Collections
+      document.getElementById('tbody-collections').innerHTML = s.collections.map(c => `
+        <tr>
+          <td class="py-2 px-3 font-mono font-semibold">${c.id}</td>
+          <td class="py-2 px-3 font-semibold">${c.name}</td>
+          <td class="py-2 px-3 font-mono text-[11px] text-slate-600">${c.rule}</td>
+          <td class="py-2 px-3 font-mono">${c.members}</td>
+        </tr>
+      `).join('');
+
+      // Advertisements
+      const adBadge = {
+        Succeeded: 'bg-emerald-100 text-emerald-800',
+        'In Progress': 'bg-sky-100 text-sky-800',
+        Failed: 'bg-rose-100 text-rose-800',
+      };
+      document.getElementById('tbody-ads').innerHTML = s.ads.map(a => `
+        <tr>
+          <td class="py-2 px-3 font-semibold">${a.name} <span class="text-[10px] font-mono text-slate-400">(${a.id})</span></td>
+          <td class="py-2 px-3">${a.collection}</td>
+          <td class="py-2 px-3"><span class="px-1.5 py-0.5 rounded-sm font-mono text-[10px] ${adBadge[a.status] || 'bg-slate-100'}">${a.status}</span></td>
+          <td class="py-2 px-3 text-right space-x-1">
+            <button onclick="setAdStatus('${a.id}','In Progress')" class="mmc-btn px-2 py-0.5 rounded-sm">Run</button>
+            <button onclick="setAdStatus('${a.id}','Succeeded')" class="mmc-btn px-2 py-0.5 rounded-sm text-emerald-800">OK</button>
+            <button onclick="setAdStatus('${a.id}','Failed')" class="mmc-btn px-2 py-0.5 rounded-sm text-rose-800">Fail</button>
+          </td>
+        </tr>
+      `).join('');
+
+      // Components
+      document.getElementById('tbody-components').innerHTML = s.components.map(c => `
+        <tr>
+          <td class="py-2 px-3 font-mono font-semibold">${c.name}</td>
+          <td class="py-2 px-3 font-mono text-slate-600">${c.thread}</td>
+          <td class="py-2 px-3"><span class="px-1.5 py-0.5 rounded-sm font-mono text-[10px] ${c.state === 'OK' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}">${c.state}</span></td>
+          <td class="py-2 px-3 text-right"><button onclick="toggleComponent('${c.name}')" class="mmc-btn px-2 py-0.5 rounded-sm">Reset / OK</button></td>
+        </tr>
+      `).join('');
+
+      // Report
+      document.getElementById('report-summary').innerHTML = `
+        <p>Site: <strong>${s.code} - ${s.name}</strong> | Total de máquinas: <strong>${s.machines.length}</strong> | RAM total: <strong>${s.machines.reduce((acc,m)=>acc+Number(m.ramGb||0),0)} GB</strong></p>
+      `;
+
+      runWqlQuery();
+      renderCharts();
+    }
+
+    function selectMachine(id) {
+      selectedMachineId = id;
+      renderAll();
+    }
+
+    function renderMachineInspector() {
+      const s = getSite();
+      const m = s.machines.find(x => x.id === selectedMachineId) || s.machines[0];
+      const box = document.getElementById('machine-inspector');
+      if (!m) { box.innerHTML = '<p class="text-slate-500">Sem máquinas cadastradas.</p>'; return; }
+      box.innerHTML = `
+        <p class="font-mono font-bold text-sm text-sms-navy">${m.hostname}</p>
+        <div class="grid grid-cols-2 gap-1.5 font-mono text-[11px]">
+          <div>CPU: <strong>${m.cpu}</strong></div>
+          <div>RAM: <strong>${m.ramGb} GB</strong></div>
+          <div>BIOS: <strong>${m.bios}</strong></div>
+          <div>MAC: <strong>${m.mac}</strong></div>
+        </div>
+        <p class="font-mono text-[11px]">Discos: ${m.disk}</p>
+        <div>
+          <p class="font-bold text-[11px] uppercase text-slate-500">Softwares Instalados</p>
+          <ul class="list-disc pl-4">${(m.software||[]).map(x=>`<li>${x}</li>`).join('')}</ul>
+        </div>
+        <div>
+          <p class="font-bold text-[11px] uppercase text-slate-500">Hotfixes / Patches</p>
+          <div class="flex flex-wrap gap-1 mt-1">${(m.hotfixes||[]).map(h=>`<span class="px-1.5 py-0.5 bg-sms-bg border border-sms-border font-mono text-[10px]">${h}</span>`).join('')}</div>
+        </div>
+      `;
+    }
+
+    function openMachineModal(id = null) {
+      const m = id ? getSite().machines.find(x => x.id === id) : { os: 'Windows XP Pro SP3', ramGb: 4, cpu: 'Intel Core 2 Duo', bios: 'AMI BIOS', disk: 'C: 250 GB', mac: '00:50:56:8A:99:10', status: 'Active' };
+      openModal(id ? 'Editar Estação / Servidor' : 'Cadastrar Estação / Servidor', `
+        <form onsubmit="saveMachine(event, '${id || ''}')" class="space-y-2.5">
+          <div class="grid grid-cols-2 gap-2">
+            <input name="hostname" required value="${m.hostname || ''}" placeholder="Hostname (ex: WS-PRI-12)" class="px-2.5 py-1.5 border border-sms-border rounded-sm" />
+            <input name="ip" required value="${m.ip || ''}" placeholder="IP (ex: 10.10.4.12)" class="px-2.5 py-1.5 border border-sms-border rounded-sm font-mono" />
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <select name="os" class="px-2.5 py-1.5 border border-sms-border rounded-sm">
+              ${['Windows XP Pro SP3','Windows Server 2003 R2 SP2','Windows 2000 Pro'].map(o=>`<option ${m.os===o?'selected':''}>${o}</option>`).join('')}
+            </select>
+            <input name="ramGb" type="number" min="1" value="${m.ramGb || 4}" class="px-2.5 py-1.5 border border-sms-border rounded-sm font-mono" />
+          </div>
+          <input name="cpu" value="${m.cpu || ''}" placeholder="CPU" class="w-full px-2.5 py-1.5 border border-sms-border rounded-sm" />
+          <div class="flex justify-end gap-2 pt-1">
+            <button type="button" onclick="closeModal()" class="mmc-btn px-3 py-1 rounded-sm">Cancelar</button>
+            <button type="submit" class="px-3 py-1 rounded-sm bg-sms-navy text-white font-semibold">Salvar</button>
+          </div>
+        </form>
+      `);
+    }
+
+    function saveMachine(e, id) {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const s = getSite();
+      const data = {
+        hostname: fd.get('hostname').trim(),
+        ip: fd.get('ip').trim(),
+        os: fd.get('os'),
+        ramGb: Number(fd.get('ramGb')) || 4,
+        cpu: fd.get('cpu') || 'Intel Xeon',
+      };
+      if (id) {
+        const idx = s.machines.findIndex(x => x.id === id);
+        s.machines[idx] = { ...s.machines[idx], ...data };
+      } else {
+        s.machines.push({
+          id: s.code + '-' + uid(),
+          ...data,
+          mac: '00:50:56:8A:' + Math.floor(10 + Math.random()*89) + ':00',
+          bios: 'PhoenixBIOS 4.0',
+          disk: 'C: 200 GB (50% livre)',
+          status: 'Active',
+          software: ['SMS 2003 Advanced Client'],
+          hotfixes: ['KB958644']
+        });
+      }
+      saveState(); closeModal(); renderAll(); showToast('Inventário atualizado!');
+    }
+
+    function deleteMachine(id) {
+      const s = getSite();
+      s.machines = s.machines.filter(x => x.id !== id);
+      saveState(); renderAll(); showToast('Máquina removida.');
+    }
+
+    function openCollectionModal() {
+      openModal('Nova Coleção SMS', `
+        <form onsubmit="saveCollection(event)" class="space-y-2.5">
+          <input name="name" required placeholder="Nome da coleção" class="w-full px-2.5 py-1.5 border border-sms-border rounded-sm" />
+          <input name="rule" required value="SELECT * FROM SMS_R_System" class="w-full px-2.5 py-1.5 border border-sms-border rounded-sm font-mono" />
+          <div class="flex justify-end gap-2">
+            <button type="button" onclick="closeModal()" class="mmc-btn px-3 py-1 rounded-sm">Cancelar</button>
+            <button type="submit" class="px-3 py-1 rounded-sm bg-sms-navy text-white font-semibold">Criar</button>
+          </div>
+        </form>
+      `);
+    }
+
+    function saveCollection(e) {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const s = getSite();
+      s.collections.push({ id: 'COL000' + (s.collections.length + 1), name: fd.get('name'), rule: fd.get('rule'), members: s.machines.length });
+      saveState(); closeModal(); renderAll(); showToast('Coleção criada!');
+    }
+
+    function setAdStatus(id, status) {
+      const ad = getSite().ads.find(x => x.id === id);
+      if (ad) ad.status = status;
+      saveState(); renderAll(); showToast(`Anúncio ${id}: ${status}`);
+    }
+
+    function toggleComponent(name) {
+      const c = getSite().components.find(x => x.name === name);
+      if (c) c.state = 'OK';
+      saveState(); renderAll(); showToast(`${name} em estado OK.`);
+    }
+
+    function runInventoryDiscovery() {
+      const s = getSite();
+      s.machines.forEach(m => m.status = 'Active');
+      document.getElementById('db-heartbeat').textContent = 'DDR/HW Atualizado ' + new Date().toLocaleTimeString('pt-BR');
+      saveState(); renderAll(); showToast('Descoberta e inventário concluídos!');
+    }
+
+    function applyWqlPreset() {
+      const v = document.getElementById('wql-preset').value;
+      const map = {
+        all: 'SELECT Name, OperatingSystem, IPAddress FROM SMS_R_System',
+        server: 'SELECT * FROM SMS_R_System WHERE OperatingSystem LIKE "%Server 2003%"',
+        xp: 'SELECT * FROM SMS_R_System WHERE OperatingSystem LIKE "%XP Pro%"',
+        ram: 'SELECT * FROM SMS_R_System WHERE TotalPhysicalMemory >= 4096',
+      };
+      document.getElementById('wql-query-box').value = map[v];
+      runWqlQuery();
+    }
+
+    function runWqlQuery() {
+      const v = document.getElementById('wql-preset')?.value || 'all';
+      const s = getSite();
+      let res = s.machines;
+      if (v === 'server') res = res.filter(m => m.os.includes('Server'));
+      if (v === 'xp') res = res.filter(m => m.os.includes('XP'));
+      if (v === 'ram') res = res.filter(m => Number(m.ramGb) >= 4);
+      const box = document.getElementById('wql-results');
+      if (!box) return;
+      box.innerHTML = `<table class="w-full text-xs font-mono"><thead><tr class="bg-sms-bar"><th class="p-2 text-left">Name</th><th class="p-2 text-left">OS</th><th class="p-2 text-left">RAM</th></tr></thead><tbody>${res.map(m=>`<tr class="border-t"><td class="p-2">${m.hostname}</td><td class="p-2">${m.os}</td><td class="p-2">${m.ramGb} GB</td></tr>`).join('')}</tbody></table>`;
+    }
+
+    function renderCharts() {
+      const s = getSite();
+      const c1 = document.getElementById('chart-os');
+      const c2 = document.getElementById('chart-ads');
+      if (!c1 || !c2) return;
+
+      const osMap = {};
+      s.machines.forEach(m => osMap[m.os] = (osMap[m.os] || 0) + 1);
+      if (chartOs) chartOs.destroy();
+      chartOs = new Chart(c1, {
+        type: 'pie',
+        data: { labels: Object.keys(osMap), datasets: [{ data: Object.values(osMap), backgroundColor: ['#0A246A','#10B981','#F59E0B'] }] },
+        options: { responsive: true, maintainAspectRatio: false }
+      });
+
+      const adMap = { Succeeded: 0, 'In Progress': 0, Failed: 0 };
+      s.ads.forEach(a => adMap[a.status] = (adMap[a.status] || 0) + 1);
+      if (chartAds) chartAds.destroy();
+      chartAds = new Chart(c2, {
+        type: 'bar',
+        data: { labels: Object.keys(adMap), datasets: [{ label: 'Anúncios', data: Object.values(adMap), backgroundColor: ['#10B981','#0284C7','#EF4444'] }] },
+        options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } } }
+      });
+    }
+
+    function exportReportCSV() {
+      const s = getSite();
+      const lines = ['Hostname,OS,IP,RAM_GB,Status'];
+      s.machines.forEach(m => lines.push(`"${m.hostname}","${m.os}","${m.ip}",${m.ramGb},"${m.status}"`));
+      const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = `sms-${s.code}-inventory.csv`; a.click();
+      URL.revokeObjectURL(url);
+      showToast('CSV exportado!');
+    }
+
+    function exportJSON() {
+      const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = 'sms-2003-console-backup.json'; a.click();
+      URL.revokeObjectURL(url);
+      showToast('Backup JSON exportado!');
+    }
+
+    function importJSON(e) {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          state = JSON.parse(reader.result);
+          saveState(); renderAll(); showToast('Backup restaurado!');
+        } catch { showToast('JSON inválido.'); }
+      };
+      reader.readAsText(file);
+    }
+
+    function resetDemo() {
+      state = getDefaultState();
+      saveState(); renderAll(); showToast('Dados padrão restaurados.');
+    }
+
+    window.addEventListener('DOMContentLoaded', () => {
+      loadState();
+      applyWqlPreset();
+      renderAll();
+    });
+  </script>
+</body>
+</html>
