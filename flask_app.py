@@ -9,7 +9,7 @@ from datetime import datetime
 
 from flask import Flask, send_from_directory, render_template, request, jsonify
 
-UPLOAD_TOKEN = "insert_your_key_here"
+UPLOAD_TOKEN = "insert_your_token_here"
 
 app = Flask(__name__)
 
@@ -94,6 +94,30 @@ def calcular_top_games(excluir_bots=True, apenas_status_200=True):
 
     return [{"jogo": j, "acessos": t} for j, t in contador.most_common()]
 
+
+
+@app.route("/api/_stats")
+def api_stats_secreto():
+    token = request.args.get("token", "")
+    if token != UPLOAD_TOKEN:
+        # 404 pra não revelar que a rota existe
+        return jsonify({"erro": "not found"}), 404
+
+    excluir_bots = request.args.get("bots", "0") != "1"
+    apenas_200 = request.args.get("status", "1") != "0"
+
+    ranking = calcular_top_games(excluir_bots=excluir_bots, apenas_status_200=apenas_200)
+
+    total_acessos = sum(item["acessos"] for item in ranking)
+
+    payload = {
+        "gerado_em": datetime.utcnow().isoformat() + "Z",
+        "total_acessos": total_acessos,
+        "total_jogos": len(ranking),
+        "top": ranking[:20],          # só os 20 mais jogados
+        "ranking_completo": ranking,  # se quiser tudo, senão remova
+    }
+    return jsonify(payload)
 
 @app.route("/api/top_games")
 def api_top_games():

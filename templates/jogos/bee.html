@@ -1,0 +1,514 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Fusca Transformer 3D — Jogo & Transformação</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-user-select: none; }
+    html, body {
+      width: 100%; height: 100%; overflow: hidden;
+      background: #070b14; color: #f8fafc;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      touch-action: none;
+    }
+    #canvas3d { display: block; width: 100vw; height: 100vh; }
+    .hud-top {
+      position: fixed; top: 10px; left: 10px; right: 10px;
+      display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between;
+      pointer-events: none; z-index: 10;
+    }
+    .panel {
+      display: flex; flex-wrap: wrap; gap: 12px;
+      background: rgba(10, 15, 28, 0.84);
+      border: 1px solid rgba(250, 204, 21, 0.42);
+      backdrop-filter: blur(8px);
+      padding: 8px 12px; border-radius: 10px;
+    }
+    .stat .lbl { font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; color: #94a3b8; }
+    .stat .val { font-size: 16px; font-weight: 800; color: #facc15; font-variant-numeric: tabular-nums; }
+    .mode-pill {
+      align-self: flex-start;
+      padding: 6px 12px; border-radius: 999px;
+      font-size: 12px; font-weight: 800; letter-spacing: 0.04em;
+      background: rgba(250, 204, 21, 0.18);
+      border: 1px solid rgba(250, 204, 21, 0.7);
+      color: #fde047;
+    }
+    .bottom-bar {
+      position: fixed; bottom: 10px; left: 10px; right: 10px;
+      display: grid; grid-template-columns: 1fr auto 1fr; gap: 10px; align-items: end;
+      z-index: 10; pointer-events: none;
+    }
+    .pad { display: flex; gap: 6px; pointer-events: auto; }
+    .center-controls {
+      display: flex; flex-direction: column; align-items: center; gap: 6px;
+      background: rgba(10, 15, 28, 0.9); border: 1px solid #334155;
+      border-radius: 12px; padding: 8px 12px; pointer-events: auto;
+    }
+    .transform-row { display: flex; align-items: center; gap: 8px; width: 100%; }
+    input[type="range"] { width: 170px; accent-color: #facc15; cursor: pointer; }
+    .actions { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap; pointer-events: auto; }
+    button {
+      padding: 8px 12px; border-radius: 8px; border: 1px solid #475569;
+      background: #1e293b; color: #f8fafc; font-size: 12px; font-weight: 700; cursor: pointer;
+    }
+    button.primary { background: #eab308; border-color: #fde047; color: #090d16; }
+    button.danger { background: #dc2626; border-color: #fca5a5; color: #fff; }
+    button.active { outline: 2px solid #38bdf8; }
+    .hint {
+      position: fixed; bottom: 84px; left: 14px; font-size: 11px;
+      color: rgba(226, 232, 240, 0.72); pointer-events: none; z-index: 10;
+    }
+    @media (max-width: 720px) {
+      .bottom-bar { grid-template-columns: 1fr; }
+      .pad, .actions { justify-content: center; }
+      input[type="range"] { width: 130px; }
+    }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.169.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.169.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <canvas id="canvas3d"></canvas>
+
+  <div class="hud-top">
+    <div class="panel">
+      <div class="stat"><div class="lbl">Pontos</div><div class="val" id="vScore">0</div></div>
+      <div class="stat"><div class="lbl">Alvos</div><div class="val" id="vTargets">0</div></div>
+      <div class="stat"><div class="lbl">Velocidade</div><div class="val" id="vSpeed">0 km/h</div></div>
+      <div class="stat"><div class="lbl">Fase</div><div class="val" id="vPhase">FUSCA</div></div>
+    </div>
+    <div class="mode-pill" id="modeBadge">MODO FUSCA · WASD / SETAS</div>
+  </div>
+
+  <div class="hint">WASD/Setas: mover · Espaço: Transformar · Clique/F: Lâmina/Pulso · Arrastar: Câmera</div>
+
+  <div class="bottom-bar">
+    <div class="pad">
+      <button id="btnLeft">◀</button>
+      <button id="btnFwd">▲</button>
+      <button id="btnBack">▼</button>
+      <button id="btnRight">▶</button>
+    </div>
+
+    <div class="center-controls">
+      <div class="transform-row">
+        <span style="font-size:11px;font-weight:700;color:#fde047;">TRANSFORMAÇÃO</span>
+        <input id="tSlider" type="range" min="0" max="100" value="0" />
+        <span id="tPct" style="font-size:11px;font-weight:800;min-width:34px;text-align:right;">0%</span>
+      </div>
+      <div style="display:flex;gap:6px;">
+        <button class="primary" id="btnTransform">Transformar (Espaço)</button>
+        <button id="btnStep">Etapa +1</button>
+      </div>
+    </div>
+
+    <div class="actions">
+      <button class="danger" id="btnAttack">Lâmina / Pulso (F)</button>
+      <button id="btnCam">Câmera</button>
+    </div>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+    const canvas = document.getElementById('canvas3d');
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.shadowMap.enabled = true;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x090e1a);
+    scene.fog = new THREE.FogExp2(0x090e1a, 0.011);
+
+    const camera = new THREE.PerspectiveCamera(46, window.innerWidth / window.innerHeight, 0.1, 260);
+    camera.position.set(8, 5.5, 11);
+
+    const controls = new OrbitControls(camera, canvas);
+    controls.enableDamping = true;
+    controls.maxPolarAngle = Math.PI * 0.49;
+
+    // Luzes
+    scene.add(new THREE.AmbientLight(0x94a3b8, 0.85));
+    const keyLight = new THREE.DirectionalLight(0xfffbeb, 2.2);
+    keyLight.position.set(14, 22, 12);
+    keyLight.castShadow = true;
+    scene.add(keyLight);
+    const rimLight = new THREE.PointLight(0x38bdf8, 1.4, 26);
+    rimLight.position.set(-8, 6, -8);
+    scene.add(rimLight);
+
+    // Arena / pista de testes
+    const floor = new THREE.Mesh(
+      new THREE.CircleGeometry(75, 48),
+      new THREE.MeshStandardMaterial({ color: 0x162032, roughness: 0.85, metalness: 0.15 })
+    );
+    floor.rotation.x = -Math.PI / 2;
+    floor.receiveShadow = true;
+    scene.add(floor);
+
+    const grid = new THREE.GridHelper(130, 32, 0x334155, 0x1e293b);
+    grid.position.y = 0.02;
+    scene.add(grid);
+
+    // Materiais inspirados na imagem do Fusca Transformer
+    const yellowMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.28, metalness: 0.25 });
+    const darkMetalMat = new THREE.MeshStandardMaterial({ color: 0x27303f, roughness: 0.45, metalness: 0.78 });
+    const chromeMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.18, metalness: 0.92 });
+    const glassMat = new THREE.MeshPhysicalMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.45, roughness: 0.1 });
+    const bladeMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, emissive: 0x0ea5e9, emissiveIntensity: 0.22, metalness: 0.9, roughness: 0.2 });
+
+    // --- Montagem articulada do Fusca Transformer ---
+    const bot = new THREE.Group();
+    scene.add(bot);
+
+    // Torso / chassi
+    const torso = new THREE.Group();
+    bot.add(torso);
+    const chestPlate = new THREE.Mesh(new THREE.BoxGeometry(2.1, 1.35, 1.45), yellowMat);
+    chestPlate.castShadow = true;
+    torso.add(chestPlate);
+
+    const coreFrame = new THREE.Mesh(new THREE.BoxGeometry(1.65, 1.7, 1.1), darkMetalMat);
+    coreFrame.position.y = -0.35;
+    torso.add(coreFrame);
+
+    // Faróis redondos icônicos no peito (viram faróis do Fusca na frente)
+    const lampL = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.35, 16), chromeMat);
+    lampL.rotation.x = Math.PI / 2;
+    lampL.position.set(-0.62, 0.15, 0.78);
+    const lampR = lampL.clone();
+    lampR.position.x = 0.62;
+    torso.add(lampL, lampR);
+
+    // Para-choques cromados
+    const bumperFront = new THREE.Mesh(new THREE.BoxGeometry(2.35, 0.22, 0.32), chromeMat);
+    bumperFront.position.set(0, -0.45, 0.95);
+    const bumperRear = bumperFront.clone();
+    bumperRear.position.z = -1.65;
+    torso.add(bumperFront, bumperRear);
+
+    // Capô / teto / traseira arredondada do Fusca
+    const hood = new THREE.Mesh(new THREE.SphereGeometry(1.18, 24, 16, 0, Math.PI * 2, 0, Math.PI * 0.55), yellowMat);
+    hood.scale.set(1.02, 0.62, 1.25);
+    torso.add(hood);
+
+    const cabin = new THREE.Mesh(new THREE.SphereGeometry(1.08, 24, 16, 0, Math.PI * 2, 0, Math.PI * 0.55), glassMat);
+    cabin.scale.set(0.92, 0.55, 0.95);
+    torso.add(cabin);
+
+    // Cabeça do robô (emerge do peito/teto)
+    const head = new THREE.Group();
+    const helm = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.68, 0.72), yellowMat);
+    const visor = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.2, 0.12), new THREE.MeshBasicMaterial({ color: 0x38bdf8 }));
+    visor.position.set(0, 0.08, 0.34);
+    const earL = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.42, 0.22), yellowMat);
+    earL.position.set(-0.43, 0.18, 0);
+    const earR = earL.clone();
+    earR.position.x = 0.43;
+    head.add(helm, visor, earL, earR);
+    bot.add(head);
+
+    // Asas / painéis laterais (portas e teto traseiro)
+    const wingL = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.9, 1.25), yellowMat);
+    const wingR = wingL.clone();
+    bot.add(wingL, wingR);
+
+    // Braços (direito normal, esquerdo com lâmina de energia)
+    const armL = new THREE.Group();
+    const armR = new THREE.Group();
+    function buildArm(group, hasBlade) {
+      const shoulder = new THREE.Mesh(new THREE.SphereGeometry(0.45, 14, 12), yellowMat);
+      const upper = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.22, 1.15, 12), darkMetalMat);
+      upper.position.y = -0.6;
+      const forearm = new THREE.Mesh(new THREE.BoxGeometry(0.56, 1.1, 0.58), yellowMat);
+      forearm.position.y = -1.35;
+      group.add(shoulder, upper, forearm);
+      if (hasBlade) {
+        const blade = new THREE.Mesh(new THREE.ConeGeometry(0.24, 1.65, 4), bladeMat);
+        blade.rotation.x = Math.PI;
+        blade.scale.set(0.35, 1, 1.25);
+        blade.position.set(0, -2.55, 0.15);
+        group.add(blade);
+      }
+    }
+    buildArm(armL, true);
+    buildArm(armR, false);
+    bot.add(armL, armR);
+
+    // Pernas articuladas
+    const legL = new THREE.Group();
+    const legR = new THREE.Group();
+    function buildLeg(group) {
+      const thigh = new THREE.Mesh(new THREE.BoxGeometry(0.68, 1.25, 0.72), darkMetalMat);
+      thigh.position.y = -0.6;
+      const shin = new THREE.Mesh(new THREE.BoxGeometry(0.76, 1.35, 0.85), yellowMat);
+      shin.position.y = -1.75;
+      const foot = new THREE.Mesh(new THREE.BoxGeometry(0.74, 0.35, 1.2), darkMetalMat);
+      foot.position.set(0, -2.45, 0.22);
+      group.add(thigh, shin, foot);
+    }
+    buildLeg(legL);
+    buildLeg(legR);
+    bot.add(legL, legR);
+
+    // 4 Rodas clássicas do Fusca
+    const wheelGeo = new THREE.CylinderGeometry(0.56, 0.56, 0.42, 20);
+    wheelGeo.rotateZ(Math.PI / 2);
+    const wheels = [];
+    [[-1.18, 0.56, 1.22], [1.18, 0.56, 1.22], [-1.18, 0.56, -1.22], [1.18, 0.56, -1.22]].forEach(([x, y, z]) => {
+      const w = new THREE.Group();
+      const tire = new THREE.Mesh(wheelGeo, new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.9 }));
+      const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.45, 14), chromeMat);
+      cap.rotation.z = Math.PI / 2;
+      w.add(tire, cap);
+      w.position.set(x, y, z);
+      scene.add(w);
+      wheels.push({ mesh: w, base: new THREE.Vector3(x, y, z) });
+    });
+
+    // Alvos / drones de treino na arena
+    const targets = [];
+    const targetGeo = new THREE.OctahedronGeometry(1.05, 0);
+    const targetMat = new THREE.MeshStandardMaterial({ color: 0xf43f5e, emissive: 0x9f1239, emissiveIntensity: 0.5, roughness: 0.3 });
+    for (let i = 0; i < 6; i++) {
+      const ang = (i / 6) * Math.PI * 2;
+      const m = new THREE.Mesh(targetGeo, targetMat.clone());
+      m.position.set(Math.cos(ang) * 20, 1.6, Math.sin(ang) * 20);
+      m.castShadow = true;
+      scene.add(m);
+      targets.push({ mesh: m, angle: ang, radius: 18 + (i % 2) * 8, alive: true, respawn: 0 });
+    }
+
+    // Ondas de ataque (lâmina / pulso)
+    const slashWave = new THREE.Mesh(
+      new THREE.RingGeometry(1.4, 2.3, 24, 1, -0.7, 1.4),
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8, side: THREE.DoubleSide, transparent: true, opacity: 0 })
+    );
+    slashWave.rotation.x = -Math.PI / 2;
+    scene.add(slashWave);
+
+    // Estado & UI
+    const state = {
+      t: 0,           // 0 = Fusca, 1 = Robô
+      targetT: 0,
+      pos: new THREE.Vector3(0, 0, 0),
+      yaw: 0,
+      speed: 0,
+      score: 0,
+      attackTimer: 0,
+      camMode: 0,
+      keys: {}
+    };
+
+    const ui = {
+      tSlider: document.getElementById('tSlider'),
+      tPct: document.getElementById('tPct'),
+      vScore: document.getElementById('vScore'),
+      vTargets: document.getElementById('vTargets'),
+      vSpeed: document.getElementById('vSpeed'),
+      vPhase: document.getElementById('vPhase'),
+      modeBadge: document.getElementById('modeBadge'),
+      btnTransform: document.getElementById('btnTransform')
+    };
+
+    function setTransformGoal(val) {
+      state.targetT = Math.max(0, Math.min(1, val));
+      ui.tSlider.value = Math.round(state.targetT * 100);
+      ui.tPct.textContent = `${Math.round(state.targetT * 100)}%`;
+    }
+
+    ui.tSlider.addEventListener('input', () => setTransformGoal(+ui.tSlider.value / 100));
+    document.getElementById('btnTransform').addEventListener('click', () => setTransformGoal(state.targetT > 0.5 ? 0 : 1));
+    document.getElementById('btnStep').addEventListener('click', () => setTransformGoal(state.targetT >= 0.99 ? 0 : state.targetT + 0.25));
+    document.getElementById('btnCam').addEventListener('click', () => { state.camMode = (state.camMode + 1) % 3; });
+
+    function triggerAttack() {
+      if (state.attackTimer > 0.1) return;
+      state.attackTimer = 0.45;
+      const reach = state.t > 0.5 ? 7.5 : 4.2;
+      targets.forEach((tg) => {
+        if (!tg.alive) return;
+        if (tg.mesh.position.distanceTo(state.pos) <= reach) {
+          tg.alive = false;
+          tg.respawn = 4.5;
+          tg.mesh.visible = false;
+          state.score += state.t > 0.5 ? 150 : 75;
+        }
+      });
+    }
+    document.getElementById('btnAttack').addEventListener('click', triggerAttack);
+    canvas.addEventListener('pointerdown', (e) => { if (e.button === 0 && e.shiftKey) triggerAttack(); });
+
+    const holdKey = (id, k) => {
+      const el = document.getElementById(id);
+      const down = (e) => { e.preventDefault(); state.keys[k] = true; };
+      const up = () => { state.keys[k] = false; };
+      el.addEventListener('pointerdown', down);
+      window.addEventListener('pointerup', up);
+    };
+    holdKey('btnLeft', 'a'); holdKey('btnRight', 'd'); holdKey('btnFwd', 'w'); holdKey('btnBack', 's');
+
+    window.addEventListener('keydown', (e) => {
+      const k = e.key.toLowerCase();
+      state.keys[k] = true;
+      if (e.code === 'Space') { e.preventDefault(); setTransformGoal(state.targetT > 0.5 ? 0 : 1); }
+      if (k === 'f') triggerAttack();
+    });
+    window.addEventListener('keyup', (e) => { state.keys[e.key.toLowerCase()] = false; });
+
+    const lerp = THREE.MathUtils.lerp;
+    const smoothstep = (a, b, x) => {
+      const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
+      return t * t * (3 - 2 * t);
+    };
+
+    let last = performance.now();
+    function animate(now) {
+      requestAnimationFrame(animate);
+      const dt = Math.min(0.05, (now - last) / 1000);
+      last = now;
+
+      // Interpolação mecânica da transformação
+      state.t += (state.targetT - state.t) * Math.min(1, dt * 3.2);
+      const t = state.t;
+
+      // Etapas reais: 0.0-0.35 chassi/rodas, 0.30-0.70 membros, 0.60-1.0 cabeça/asas
+      const pChassis = smoothstep(0.0, 0.35, t);
+      const pLimbs = smoothstep(0.30, 0.72, t);
+      const pHead = smoothstep(0.58, 1.0, t);
+
+      const turnLeft = state.keys['a'] || state.keys['arrowleft'];
+      const turnRight = state.keys['d'] || state.keys['arrowright'];
+      const moveFwd = state.keys['w'] || state.keys['arrowup'];
+      const moveBack = state.keys['s'] || state.keys['arrowdown'];
+
+      const turnSpeed = lerp(2.6, 1.8, t);
+      if (turnLeft) state.yaw += turnSpeed * dt;
+      if (turnRight) state.yaw -= turnSpeed * dt;
+
+      const maxSpd = lerp(22, 9.5, t);
+      const accel = moveFwd ? 26 : moveBack ? -18 : 0;
+      state.speed = Math.max(-8, Math.min(maxSpd, (state.speed + accel * dt) * Math.pow(0.28, dt)));
+
+      state.pos.x += Math.sin(state.yaw) * state.speed * dt;
+      state.pos.z += Math.cos(state.yaw) * state.speed * dt;
+      const distFromCenter = Math.hypot(state.pos.x, state.pos.z);
+      if (distFromCenter > 56) {
+        const scale = 56 / distFromCenter;
+        state.pos.x *= scale; state.pos.z *= scale;
+      }
+
+      bot.position.copy(state.pos);
+      bot.rotation.y = state.yaw;
+
+      // Posicionamento das peças entre Fusca e Robô
+      torso.position.set(0, lerp(0.95, 3.65, pChassis), lerp(-0.25, 0.0, pChassis));
+      torso.rotation.x = lerp(0.06, 0, pChassis);
+
+      hood.position.set(0, lerp(1.12, 0.35, pChassis), lerp(1.05, 0.45, pChassis));
+      hood.rotation.x = lerp(0, -1.2, pChassis);
+      cabin.position.set(0, lerp(1.42, -0.45, pChassis), lerp(-0.45, -0.75, pChassis));
+
+      head.position.set(0, lerp(1.45, 4.78, pHead), lerp(-0.2, 0.12, pHead));
+      head.scale.setScalar(lerp(0.15, 1.0, pHead));
+
+      wingL.position.set(lerp(-1.05, -1.45, pHead), lerp(1.25, 4.25, pHead), lerp(-0.3, -1.05, pHead));
+      wingL.rotation.set(lerp(0, 0.25, pHead), lerp(0, -0.45, pHead), lerp(0, 0.35, pHead));
+      wingR.position.set(-wingL.position.x, wingL.position.y, wingL.position.z);
+      wingR.rotation.set(wingL.rotation.x, -wingL.rotation.y, -wingL.rotation.z);
+
+      const walk = Math.sin(now * 0.012) * Math.min(1, Math.abs(state.speed) / 6) * 0.55;
+      armL.position.set(lerp(-0.95, -1.48, pLimbs), lerp(0.95, 4.05, pLimbs), lerp(0.1, 0.0, pLimbs));
+      armL.rotation.set(lerp(Math.PI / 2, -walk * 0.6, pLimbs), 0, lerp(0, 0.18, pLimbs));
+      armR.position.set(lerp(0.95, 1.48, pLimbs), lerp(0.95, 4.05, pLimbs), lerp(0.1, 0.0, pLimbs));
+      armR.rotation.set(lerp(Math.PI / 2, walk * 0.6, pLimbs), 0, lerp(0, -0.18, pLimbs));
+
+      legL.position.set(lerp(-0.62, -0.68, pLimbs), lerp(0.85, 2.75, pLimbs), lerp(-0.7, 0.0, pLimbs));
+      legL.rotation.x = lerp(Math.PI / 2, walk, pLimbs);
+      legR.position.set(lerp(0.62, 0.68, pLimbs), lerp(0.85, 2.75, pLimbs), lerp(-0.7, 0.0, pLimbs));
+      legR.rotation.x = lerp(Math.PI / 2, -walk, pLimbs);
+
+      // Rodas recolhem para as pernas/tornozelos no modo robô
+      wheels.forEach((w, idx) => {
+        const isRear = idx >= 2;
+        const targetPos = new THREE.Vector3(
+          w.base.x * lerp(1, 0.72, pChassis),
+          lerp(w.base.y, isRear ? 0.85 : 2.35, pChassis),
+          w.base.z * lerp(1, 0.35, pChassis)
+        );
+        targetPos.applyAxisAngle(new THREE.Vector3(0, 1, 0), state.yaw);
+        w.mesh.position.copy(state.pos).add(targetPos);
+        w.mesh.rotation.y = state.yaw;
+        w.mesh.children[0].rotation.x += state.speed * dt * 0.85;
+      });
+
+      // Alvos e ataque
+      let aliveCount = 0;
+      targets.forEach((tg) => {
+        if (!tg.alive) {
+          tg.respawn -= dt;
+          if (tg.respawn <= 0) { tg.alive = true; tg.mesh.visible = true; }
+          return;
+        }
+        aliveCount++;
+        tg.angle += dt * 0.25;
+        tg.mesh.position.x = Math.cos(tg.angle) * tg.radius;
+        tg.mesh.position.z = Math.sin(tg.angle) * tg.radius;
+        tg.mesh.position.y = 1.6 + Math.sin(now * 0.004 + tg.angle) * 0.35;
+        tg.mesh.rotation.y += dt * 1.4;
+      });
+
+      if (state.attackTimer > 0) {
+        state.attackTimer = Math.max(0, state.attackTimer - dt);
+        const k = 1 - state.attackTimer / 0.45;
+        slashWave.position.copy(state.pos).add(new THREE.Vector3(0, 1.4, 0));
+        slashWave.rotation.z = state.yaw;
+        slashWave.scale.setScalar(0.8 + k * (t > 0.5 ? 2.4 : 1.4));
+        slashWave.material.opacity = (1 - k) * 0.85;
+      } else {
+        slashWave.material.opacity = 0;
+      }
+
+      // Câmera dinâmica com respeito ao OrbitControls
+      const desiredTarget = state.pos.clone().add(new THREE.Vector3(0, lerp(1.2, 3.2, t), 0));
+      const offset = state.camMode === 0
+        ? new THREE.Vector3(-Math.sin(state.yaw) * 11, lerp(4.8, 7.2, t), -Math.cos(state.yaw) * 11)
+        : state.camMode === 1
+          ? new THREE.Vector3(8.5, 5.2, 7.5)
+          : new THREE.Vector3(0, 16, 0.1);
+      const desiredCam = state.pos.clone().add(offset);
+      camera.position.lerp(desiredCam, Math.min(1, dt * 3.5));
+      controls.target.lerp(desiredTarget, Math.min(1, dt * 6));
+      controls.update();
+
+      // HUD
+      ui.vScore.textContent = String(state.score);
+      ui.vTargets.textContent = String(aliveCount);
+      ui.vSpeed.textContent = `${Math.round(Math.abs(state.speed) * 4.2)} km/h`;
+      const phaseName = t < 0.12 ? 'FUSCA' : t > 0.88 ? 'ROBÔ' : 'TRANSFORMANDO';
+      ui.vPhase.textContent = phaseName;
+      ui.modeBadge.textContent = t > 0.5 ? 'MODO ROBÔ · LÂMINA ATIVA (F)' : 'MODO FUSCA · VELOCIDADE MÁXIMA';
+
+      renderer.render(scene, camera);
+    }
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    requestAnimationFrame(animate);
+  </script>
+</body>
+</html>

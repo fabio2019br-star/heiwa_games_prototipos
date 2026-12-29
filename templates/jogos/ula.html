@@ -1,0 +1,1863 @@
+<!DOCTYPE html>
+<html lang="pt-BR" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Simulador de Sistemas Digitais &amp; CPU 8-Bit</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      color-scheme: dark;
+    }
+    body {
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      background-color: #090d14;
+      color: #e2e8f0;
+      overflow-x: hidden;
+    }
+    .mono {
+      font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+    }
+    .circuit-bg {
+      background-image:
+        radial-gradient(circle at 15% 10%, rgba(34, 211, 238, 0.08), transparent 35%),
+        radial-gradient(circle at 85% 0%, rgba(245, 158, 11, 0.07), transparent 35%),
+        linear-gradient(to right, rgba(148, 163, 184, 0.05) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(148, 163, 184, 0.05) 1px, transparent 1px);
+      background-size: 100% 100%, 100% 100%, 28px 28px, 28px 28px;
+    }
+    @keyframes busFlow {
+      to {
+        stroke-dashoffset: -24;
+      }
+    }
+    .bus-active {
+      stroke-dasharray: 8 4;
+      animation: busFlow 0.75s linear infinite;
+    }
+    .node-box {
+      cursor: pointer;
+      transition: transform 0.12s ease, filter 0.15s ease;
+    }
+    .node-box:hover {
+      filter: brightness(1.12);
+    }
+    .clk-pulse {
+      box-shadow: 0 0 12px rgba(251, 191, 36, 0.85);
+    }
+  </style>
+</head>
+<body class="circuit-bg min-h-screen flex flex-col">
+  <!-- Cabeçalho & Controles Globais de Clock -->
+  <header class="sticky top-0 z-30 bg-[#090d14]/95 backdrop-blur border-b border-slate-800/90">
+    <div class="max-w-[1600px] mx-auto px-3 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="w-9 h-9 rounded-xl bg-cyan-500/15 border border-cyan-400/40 flex items-center justify-center mono text-cyan-300 font-bold text-sm">
+          8B
+        </div>
+        <div>
+          <h1 class="text-sm sm:text-base font-bold tracking-tight text-slate-100">
+            Simulador de Sistemas Digitais &amp; CPU 8-Bit
+          </h1>
+          <p class="text-[11px] text-slate-400 hidden sm:block">
+            Datapath • ULA (Ripple &amp; CLA) • Flip-Flops &amp; Timing • SRAM 256×8 • Montador
+          </p>
+        </div>
+      </div>
+
+      <!-- Controles de Clock -->
+      <div class="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+        <div class="flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-[#111827] border border-slate-800 mono text-xs">
+          <span id="clkLed" class="w-2.5 h-2.5 rounded-full bg-slate-600"></span>
+          <span class="text-slate-400">CLK</span>
+          <span id="clkCount" class="text-amber-300 font-bold">0</span>
+          <span id="phaseTag" class="px-1.5 py-0.5 rounded bg-cyan-500/15 text-cyan-300 text-[10px]">T1</span>
+        </div>
+
+        <button id="btnStepT" class="px-3 py-1.5 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-200 border border-cyan-400/40 text-xs font-semibold cursor-pointer">
+          Step (T)
+        </button>
+        <button id="btnStepInst" class="px-3 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 border border-emerald-400/40 text-xs font-semibold cursor-pointer">
+          Instrução
+        </button>
+        <button id="btnRun" class="px-3 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-400/40 text-xs font-semibold cursor-pointer">
+          Run
+        </button>
+
+        <div class="hidden md:flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-[#111827] border border-slate-800 mono text-[11px]">
+          <span id="freqText" class="text-slate-300">2.0 Hz</span>
+          <input id="freqRange" type="range" min="0.5" max="12" step="0.5" value="2" class="w-20 accent-amber-400 cursor-pointer" />
+        </div>
+
+        <button id="btnEdge" class="px-2.5 py-1.5 rounded-xl bg-[#111827] hover:bg-slate-800 text-cyan-300 border border-slate-800 mono text-[11px] cursor-pointer">
+          <span id="edgeText">↑ Posedge</span>
+        </button>
+
+        <button id="btnReset" class="px-3 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/40 text-xs font-semibold cursor-pointer">
+          Reset
+        </button>
+      </div>
+    </div>
+
+    <!-- Abas -->
+    <nav class="max-w-[1600px] mx-auto px-3 sm:px-6 flex items-center gap-1.5 overflow-x-auto pb-2.5">
+      <button data-tab="datapath" class="tab-btn px-3.5 py-2 rounded-xl text-xs sm:text-sm font-medium whitespace-nowrap cursor-pointer bg-cyan-500/15 text-cyan-300 border border-cyan-400/40">
+        1. Datapath &amp; Barramentos
+      </button>
+      <button data-tab="alu" class="tab-btn px-3.5 py-2 rounded-xl text-xs sm:text-sm font-medium whitespace-nowrap cursor-pointer bg-[#111827] text-slate-400 border border-slate-800 hover:text-slate-200">
+        2. ULA 8-Bit (Ripple / CLA)
+      </button>
+      <button data-tab="regs" class="tab-btn px-3.5 py-2 rounded-xl text-xs sm:text-sm font-medium whitespace-nowrap cursor-pointer bg-[#111827] text-slate-400 border border-slate-800 hover:text-slate-200">
+        3. Registradores &amp; Flip-Flops
+      </button>
+      <button data-tab="ram" class="tab-btn px-3.5 py-2 rounded-xl text-xs sm:text-sm font-medium whitespace-nowrap cursor-pointer bg-[#111827] text-slate-400 border border-slate-800 hover:text-slate-200">
+        4. RAM 256×8 &amp; Montador
+      </button>
+      <button data-tab="labs" class="tab-btn px-3.5 py-2 rounded-xl text-xs sm:text-sm font-medium whitespace-nowrap cursor-pointer bg-[#111827] text-slate-400 border border-slate-800 hover:text-slate-200">
+        5. Roteiro &amp; Trace
+      </button>
+      <button data-tab="m8051" class="tab-btn px-3.5 py-2 rounded-xl text-xs sm:text-sm font-medium whitespace-nowrap cursor-pointer bg-[#111827] text-slate-400 border border-slate-800 hover:text-slate-200">
+        6. Circuito 8051
+      </button>
+      <button data-tab="kmap" class="tab-btn px-3.5 py-2 rounded-xl text-xs sm:text-sm font-medium whitespace-nowrap cursor-pointer bg-[#111827] text-slate-400 border border-slate-800 hover:text-slate-200">
+        7. Mapa de Karnaugh
+      </button>
+    </nav>
+  </header>
+
+  <!-- Toast (sem alert) -->
+  <div id="toast" class="fixed bottom-5 right-5 z-50 pointer-events-none opacity-0 translate-y-2 transition-all duration-200">
+    <div id="toastMsg" class="px-4 py-2.5 rounded-xl bg-[#111827] border border-cyan-400/50 text-cyan-200 mono text-xs sm:text-sm shadow-xl"></div>
+  </div>
+
+  <main class="flex-1 max-w-[1600px] w-full mx-auto px-3 sm:px-6 py-5 space-y-4">
+    <!-- Barra de Sinais de Controle & RTL Ao Vivo -->
+    <section class="rounded-2xl bg-[#111827] border border-slate-800/90 p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+      <div class="space-y-1">
+        <div class="flex items-center gap-2 flex-wrap mono text-xs">
+          <span class="text-slate-400">RTL:</span>
+          <code id="rtlText" class="px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30">MAR ← PC; MDR ← RAM[MAR]</code>
+          <span id="ctrlBadges" class="flex flex-wrap gap-1"></span>
+        </div>
+        <p id="didacticNote" class="text-xs text-slate-300">
+          Fase T1 (Fetch): O PC coloca o endereço da próxima instrução no barramento de endereços para leitura na SRAM.
+        </p>
+      </div>
+      <div class="flex items-center gap-3 mono text-xs shrink-0 flex-wrap">
+        <span>PC: <strong id="hudPC" class="text-emerald-400">0x00</strong></span>
+        <span>IR: <strong id="hudIR" class="text-cyan-300">0x00</strong></span>
+        <span>ACC: <strong id="hudACC" class="text-amber-300">0x00</strong></span>
+        <span id="hudFlags" class="text-slate-300">Z:1 N:0 C:0 V:0</span>
+        <span id="hudHlt" class="hidden px-2 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/40 font-bold">HLT</span>
+      </div>
+    </section>
+
+    <!-- ABA 1: DATAPATH -->
+    <section id="tab-datapath" class="tab-panel grid grid-cols-1 xl:grid-cols-12 gap-4">
+      <div class="xl:col-span-9 rounded-2xl bg-[#111827] border border-slate-800/90 p-3 sm:p-5 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="text-sm sm:text-base font-semibold text-slate-100">Arquitetura Interativa (Von Neumann 8-Bit)</h2>
+            <p class="text-xs text-slate-400">Clique em qualquer bloco funcional para inspecionar RTL, latência e sinais.</p>
+          </div>
+          <div class="flex items-center gap-3 mono text-[11px] text-slate-400">
+            <span class="flex items-center gap-1.5"><i class="w-3 h-1 bg-cyan-400 inline-block rounded"></i>Endereço</span>
+            <span class="flex items-center gap-1.5"><i class="w-3 h-1 bg-emerald-400 inline-block rounded"></i>Dados</span>
+            <span class="flex items-center gap-1.5"><i class="w-3 h-1 bg-amber-400 inline-block rounded"></i>Controle</span>
+          </div>
+        </div>
+
+        <div class="w-full overflow-x-auto">
+          <svg id="datapathSvg" viewBox="0 0 980 520" class="w-full min-w-[740px] h-auto select-none mono">
+            <!-- Barramentos -->
+            <path id="busAddr" d="M 190 120 L 320 120 L 320 230 L 660 230" fill="none" stroke="#22d3ee" stroke-width="3.5" opacity="0.35" />
+            <path id="busData" d="M 210 270 L 660 270 M 490 165 L 490 270 M 490 270 L 490 365" fill="none" stroke="#34d399" stroke-width="3.5" opacity="0.35" />
+            <path id="busCtrl" d="M 490 125 L 740 125 L 740 215 M 490 125 L 490 365" fill="none" stroke="#fbbf24" stroke-width="2.5" stroke-dasharray="5 4" opacity="0.45" />
+
+            <!-- Unidade de Controle -->
+            <g data-node="CU" class="node-box">
+              <rect x="370" y="32" width="240" height="92" rx="12" fill="#172033" stroke="#f59e0b" stroke-width="2" />
+              <text x="490" y="58" text-anchor="middle" fill="#fbbf24" font-size="13" font-weight="700">UNIDADE DE CONTROLE</text>
+              <text x="490" y="79" text-anchor="middle" fill="#cbd5e1" font-size="11">FSM T1–T4 • Decoder IR</text>
+              <text id="svgCuInfo" x="490" y="102" text-anchor="middle" fill="#94a3b8" font-size="11">OP: NOP</text>
+            </g>
+
+            <!-- PC -->
+            <g data-node="PC" class="node-box">
+              <rect x="45" y="75" width="145" height="72" rx="12" fill="#131c2e" stroke="#38bdf8" stroke-width="1.8" />
+              <text x="117" y="102" text-anchor="middle" fill="#7dd3fc" font-size="12" font-weight="700">PC (Contador)</text>
+              <text id="svgPC" x="117" y="128" text-anchor="middle" fill="#e2e8f0" font-size="15" font-weight="700">0x00</text>
+            </g>
+
+            <!-- MAR -->
+            <g data-node="MAR" class="node-box">
+              <rect x="45" y="185" width="145" height="68" rx="12" fill="#131c2e" stroke="#22d3ee" stroke-width="1.8" />
+              <text x="117" y="211" text-anchor="middle" fill="#67e8f9" font-size="12" font-weight="700">MAR (Endereço)</text>
+              <text id="svgMAR" x="117" y="236" text-anchor="middle" fill="#e2e8f0" font-size="15" font-weight="700">0x00</text>
+            </g>
+
+            <!-- MDR & IR -->
+            <g data-node="MDR" class="node-box">
+              <rect x="45" y="285" width="145" height="68" rx="12" fill="#131c2e" stroke="#34d399" stroke-width="1.8" />
+              <text x="117" y="311" text-anchor="middle" fill="#6ee7b7" font-size="12" font-weight="700">MDR (Dados)</text>
+              <text id="svgMDR" x="117" y="336" text-anchor="middle" fill="#e2e8f0" font-size="15" font-weight="700">0x00</text>
+            </g>
+
+            <g data-node="IR" class="node-box">
+              <rect x="45" y="385" width="145" height="72" rx="12" fill="#131c2e" stroke="#a78bfa" stroke-width="1.8" />
+              <text x="117" y="412" text-anchor="middle" fill="#c4b5fd" font-size="12" font-weight="700">IR (Instrução)</text>
+              <text id="svgIR" x="117" y="438" text-anchor="middle" fill="#e2e8f0" font-size="15" font-weight="700">0x00</text>
+            </g>
+
+            <!-- Banco de Registradores & ACC -->
+            <g data-node="REGS" class="node-box">
+              <rect x="365" y="315" width="250" height="84" rx="12" fill="#131c2e" stroke="#34d399" stroke-width="1.8" />
+              <text x="490" y="340" text-anchor="middle" fill="#6ee7b7" font-size="12" font-weight="700">ACC &amp; REGISTRADORES</text>
+              <text id="svgRegs" x="490" y="365" text-anchor="middle" fill="#fbbf24" font-size="13" font-weight="700">ACC:00 R0:00 R1:00</text>
+              <text id="svgRegs2" x="490" y="385" text-anchor="middle" fill="#94a3b8" font-size="11">R2:00 R3:00</text>
+            </g>
+
+            <!-- ULA -->
+            <g data-node="ALU" class="node-box">
+              <polygon points="370,425 610,425 575,502 405,502" fill="#192236" stroke="#f97316" stroke-width="2" />
+              <text x="490" y="458" text-anchor="middle" fill="#fdba74" font-size="13" font-weight="700">ULA 8-BIT</text>
+              <text id="svgALU" x="490" y="480" text-anchor="middle" fill="#e2e8f0" font-size="12">ADD • Z:1 N:0 C:0 V:0</text>
+            </g>
+
+            <!-- SRAM 256x8 -->
+            <g data-node="RAM" class="node-box">
+              <rect x="665" y="215" width="270" height="184" rx="12" fill="#131c2e" stroke="#22d3ee" stroke-width="2" />
+              <text x="800" y="244" text-anchor="middle" fill="#67e8f9" font-size="13" font-weight="700">MEMÓRIA SRAM 256 × 8</text>
+              <text id="svgRamAddr" x="800" y="274" text-anchor="middle" fill="#cbd5e1" font-size="12">End: 0x00 → Valor: 0x00</text>
+              <text x="800" y="308" text-anchor="middle" fill="#94a3b8" font-size="11">0x00–0x1F Código</text>
+              <text x="800" y="330" text-anchor="middle" fill="#94a3b8" font-size="11">0x20–0xDF Dados 6T</text>
+              <text x="800" y="352" text-anchor="middle" fill="#fbbf24" font-size="11">0xF0–0xFF I/O Mapeado</text>
+            </g>
+          </svg>
+        </div>
+      </div>
+
+      <!-- Inspetor -->
+      <aside class="xl:col-span-3 rounded-2xl bg-[#111827] border border-slate-800/90 p-4 space-y-3">
+        <div class="mono text-[11px] uppercase text-cyan-400">Inspetor de Circuito</div>
+        <h3 id="inspTitle" class="text-lg font-bold text-slate-100">Unidade de Controle</h3>
+        <p id="inspDesc" class="text-xs text-slate-400 leading-relaxed">
+          Decodifica o opcode do IR e gera os sinais de controle síncronos para cada fase T1–T4.
+        </p>
+        <div class="rounded-xl bg-[#090d14] border border-slate-800 p-3 mono text-xs space-y-1.5">
+          <div class="text-amber-300 font-semibold">Equação / RTL</div>
+          <div id="inspEq" class="text-emerald-300">Sinais = f(IR, Flags, T1..T4)</div>
+          <div id="inspExtra" class="text-slate-400 text-[11px]">Latência: 1 ciclo de micro-programa</div>
+        </div>
+        <div id="inspList" class="space-y-1.5 mono text-xs"></div>
+      </aside>
+    </section>
+
+    <!-- ABA 2: ULA -->
+    <section id="tab-alu" class="tab-panel hidden grid grid-cols-1 lg:grid-cols-12 gap-4">
+      <div class="lg:col-span-5 rounded-2xl bg-[#111827] border border-slate-800/90 p-4 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h2 class="text-base font-semibold text-slate-100">Entradas ULA (8 bits)</h2>
+          <div class="flex flex-wrap gap-1">
+            <button data-preset="ovf" class="alu-preset px-2 py-1 rounded-lg bg-rose-500/15 text-rose-300 border border-rose-500/30 mono text-[10px] cursor-pointer">Overflow C2</button>
+            <button data-preset="cry" class="alu-preset px-2 py-1 rounded-lg bg-amber-500/15 text-amber-300 border border-amber-500/30 mono text-[10px] cursor-pointer">Carry s/ V</button>
+            <button data-preset="zer" class="alu-preset px-2 py-1 rounded-lg bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 mono text-[10px] cursor-pointer">Zero</button>
+          </div>
+        </div>
+
+        <div>
+          <div class="flex justify-between mono text-xs mb-1.5">
+            <span class="text-cyan-300 font-semibold">Operando A</span>
+            <span id="aluMetaA" class="text-slate-400">0x0A • 10</span>
+          </div>
+          <div id="aluBitsA" class="grid grid-cols-8 gap-1.5"></div>
+        </div>
+
+        <div>
+          <div class="flex justify-between mono text-xs mb-1.5">
+            <span class="text-emerald-300 font-semibold">Operando B</span>
+            <span id="aluMetaB" class="text-slate-400">0x05 • 5</span>
+          </div>
+          <div id="aluBitsB" class="grid grid-cols-8 gap-1.5"></div>
+        </div>
+
+        <div class="flex items-center justify-between rounded-xl bg-[#090d14] border border-slate-800 px-3 py-2 mono text-xs">
+          <span>Carry-In externo (Cin):</span>
+          <button id="btnCin" class="px-3 py-1 rounded-lg bg-amber-500/20 text-amber-300 border border-amber-400/40 font-bold cursor-pointer">
+            Cin = <span id="cinVal">0</span>
+          </button>
+        </div>
+
+        <div id="aluOps" class="grid grid-cols-5 gap-1.5"></div>
+      </div>
+
+      <div class="lg:col-span-7 rounded-2xl bg-[#111827] border border-slate-800/90 p-4 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="text-base font-semibold text-slate-100">Estágios Full Adder (FA0–FA7) &amp; Generate/Propagate</h2>
+            <p class="text-xs text-slate-400">G = A·B (gera carry) • P = A⊕B (propaga carry) • V = C7 ⊕ C6</p>
+          </div>
+          <div id="aluFlags" class="flex gap-1.5 mono text-xs"></div>
+        </div>
+
+        <div class="overflow-x-auto">
+          <div id="faStages" class="min-w-[660px] grid grid-cols-8 gap-2"></div>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3 mono text-xs">
+          <div class="rounded-xl bg-[#090d14] border border-slate-800 p-3.5 space-y-1">
+            <div class="text-slate-400 text-[10px] uppercase">Resultado</div>
+            <div id="aluRes" class="text-lg font-bold text-emerald-400">0x0F (00001111)</div>
+            <div id="aluResSigned" class="text-slate-300">Sem sinal: 15 | Compl. 2: 15</div>
+          </div>
+          <div class="rounded-xl bg-[#090d14] border border-slate-800 p-3.5 space-y-1">
+            <div class="text-cyan-300 text-[10px] uppercase">Ripple vs. CLA</div>
+            <div class="text-slate-300 leading-relaxed">
+              Ripple Carry: atraso linear 8·t_FA.<br />
+              CLA (Carry Lookahead): antecipa carries em O(log n).
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ABA 3: REGISTRADORES & FLIP-FLOPS -->
+    <section id="tab-regs" class="tab-panel hidden grid grid-cols-1 lg:grid-cols-12 gap-4">
+      <div class="lg:col-span-6 rounded-2xl bg-[#111827] border border-slate-800/90 p-4 space-y-3">
+        <h2 class="text-base font-semibold text-slate-100">Registradores Internos (Hex)</h2>
+        <div id="regsList" class="grid grid-cols-1 sm:grid-cols-2 gap-2.5"></div>
+      </div>
+
+      <div class="lg:col-span-6 rounded-2xl bg-[#111827] border border-slate-800/90 p-4 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="text-base font-semibold text-slate-100">Flip-Flop D &amp; Timing Diagram</h2>
+            <p class="text-xs text-slate-400">Teste captura síncrona, violação de setup (t_su) e CLR assíncrono.</p>
+          </div>
+          <div class="flex gap-1.5">
+            <button id="btnFfSetupViol" class="px-2.5 py-1 rounded-lg bg-rose-500/15 text-rose-300 border border-rose-500/35 mono text-[10px] cursor-pointer">Violação t_su</button>
+            <button id="btnFfOk" class="px-2.5 py-1 rounded-lg bg-emerald-500/15 text-emerald-300 border border-emerald-500/35 mono text-[10px] cursor-pointer">Timing OK</button>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap gap-2 mono text-xs">
+          <button id="btnFfD" class="px-3 py-1.5 rounded-xl bg-cyan-500/15 text-cyan-300 border border-cyan-400/40 cursor-pointer">D = <span id="ffD">0</span></button>
+          <button id="btnFfClk" class="px-3 py-1.5 rounded-xl bg-amber-500/20 text-amber-300 border border-amber-400/40 cursor-pointer">↑ Pulso CLK</button>
+          <button id="btnFfClr" class="px-3 py-1.5 rounded-xl bg-rose-500/15 text-rose-300 border border-rose-500/40 cursor-pointer">CLR</button>
+          <span class="px-3 py-1.5 rounded-xl bg-[#090d14] border border-slate-800 text-emerald-400">Q = <span id="ffQ">0</span></span>
+        </div>
+
+        <p id="ffStatus" class="mono text-xs text-emerald-300">Pronto para captura na borda ativa.</p>
+
+        <div class="rounded-xl bg-[#090d14] border border-slate-800 p-2 overflow-x-auto">
+          <svg id="timingSvg" viewBox="0 0 600 175" class="w-full min-w-[480px] h-auto mono text-[11px]"></svg>
+        </div>
+      </div>
+    </section>
+
+    <!-- ABA 4: RAM & MONTADOR -->
+    <section id="tab-ram" class="tab-panel hidden grid grid-cols-1 lg:grid-cols-12 gap-4">
+      <div class="lg:col-span-5 rounded-2xl bg-[#111827] border border-slate-800/90 p-4 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h2 class="text-base font-semibold text-slate-100">Montador Assembly</h2>
+          <div class="flex gap-1">
+            <button data-prog="soma" class="prog-btn px-2 py-1 rounded-lg bg-slate-800 text-cyan-300 mono text-[10px] cursor-pointer">Soma</button>
+            <button data-prog="ovf" class="prog-btn px-2 py-1 rounded-lg bg-slate-800 text-rose-300 mono text-[10px] cursor-pointer">Overflow</button>
+            <button data-prog="logic" class="prog-btn px-2 py-1 rounded-lg bg-slate-800 text-emerald-300 mono text-[10px] cursor-pointer">Bitwise</button>
+          </div>
+        </div>
+        <textarea id="asmInput" rows="11" spellcheck="false" class="w-full rounded-xl bg-[#090d14] border border-slate-800 p-3 mono text-xs text-emerald-300 focus:outline-none focus:border-cyan-400"></textarea>
+        <div class="flex gap-2">
+          <button id="btnAssemble" class="px-4 py-2 rounded-xl bg-cyan-500/20 text-cyan-200 border border-cyan-400/40 text-xs font-semibold cursor-pointer">Montar na RAM</button>
+          <button id="btnClearRam" class="px-3 py-2 rounded-xl bg-rose-500/15 text-rose-300 border border-rose-500/40 text-xs font-semibold cursor-pointer">Limpar</button>
+        </div>
+      </div>
+
+      <div class="lg:col-span-7 rounded-2xl bg-[#111827] border border-slate-800/90 p-4 space-y-3">
+        <div class="flex items-center justify-between">
+          <h2 class="text-base font-semibold text-slate-100">Memória RAM (256 × 8)</h2>
+          <span class="mono text-xs text-slate-400">Verde = PC • Ciano = MAR</span>
+        </div>
+        <div class="overflow-x-auto max-h-[430px] rounded-xl border border-slate-800 bg-[#090d14]">
+          <table class="w-full mono text-xs border-collapse">
+            <thead class="sticky top-0 bg-[#111827] text-slate-400 border-b border-slate-800">
+              <tr id="ramHead"></tr>
+            </thead>
+            <tbody id="ramBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ABA 5: ROTEIRO & TRACE -->
+    <section id="tab-labs" class="tab-panel hidden grid grid-cols-1 lg:grid-cols-12 gap-4">
+      <div class="lg:col-span-6 rounded-2xl bg-[#111827] border border-slate-800/90 p-4 space-y-3">
+        <h2 class="text-base font-semibold text-slate-100">Exercícios de Laboratório</h2>
+        <div id="labsList" class="space-y-2.5"></div>
+      </div>
+      <div class="lg:col-span-6 rounded-2xl bg-[#111827] border border-slate-800/90 p-4 space-y-3">
+        <div class="flex items-center justify-between">
+          <h2 class="text-base font-semibold text-slate-100">Trace de Execução</h2>
+          <div class="flex gap-1.5">
+            <button id="btnCopyTrace" class="px-2.5 py-1 rounded-lg bg-cyan-500/15 text-cyan-300 border border-cyan-500/35 mono text-xs cursor-pointer">Copiar</button>
+            <button id="btnClearTrace" class="px-2.5 py-1 rounded-lg bg-slate-800 text-slate-300 mono text-xs cursor-pointer">Limpar</button>
+          </div>
+        </div>
+        <div id="traceBox" class="h-[380px] overflow-y-auto rounded-xl bg-[#090d14] border border-slate-800 p-3 mono text-xs space-y-1"></div>
+      </div>
+    </section>
+
+    <!-- ABA 6: CIRCUITO 8051 COMPLETO -->
+    <section id="tab-m8051" class="tab-panel hidden grid grid-cols-1 xl:grid-cols-12 gap-4">
+      <!-- Circuito DIP-40 + Periféricos (Clock/Reset/Pull-ups/LEDs/Chave) -->
+      <div class="xl:col-span-7 rounded-2xl bg-[#111827] border border-slate-800/90 p-4 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="text-base font-semibold text-slate-100">Circuito Completo — Microcontrolador 8051 (DIP-40)</h2>
+            <p class="text-xs text-slate-400">Cristal 11.0592 MHz (2×22pF), Reset RC 10µF/10kΩ, Pull-up 10kΩ em P0, 8 LEDs em P1 e chave em P3.2 (INT0).</p>
+          </div>
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <button id="btn8051Step" class="px-3 py-1.5 rounded-xl bg-cyan-500/20 text-cyan-200 border border-cyan-400/40 mono text-xs font-semibold cursor-pointer">Step 8051</button>
+            <button id="btn8051Run" class="px-3 py-1.5 rounded-xl bg-amber-500/20 text-amber-200 border border-amber-400/40 mono text-xs font-semibold cursor-pointer">Run 8051</button>
+            <button id="btn8051Reset" class="px-3 py-1.5 rounded-xl bg-rose-500/15 text-rose-300 border border-rose-500/40 mono text-xs font-semibold cursor-pointer">RST (Pino 9)</button>
+          </div>
+        </div>
+
+        <!-- Diagrama Esquemático SVG do Circuito 8051 -->
+        <div class="rounded-xl bg-[#090d14] border border-slate-800 p-2 overflow-x-auto">
+          <svg id="m8051Svg" viewBox="0 0 820 430" class="w-full min-w-[660px] h-auto select-none mono text-[10px]">
+            <!-- Alimentação VCC & GND -->
+            <line x1="60" y1="26" x2="760" y2="26" stroke="#ef4444" stroke-width="2" />
+            <text x="68" y="20" fill="#fca5a5" font-weight="700">+5V VCC (Pino 40)</text>
+            <line x1="60" y1="404" x2="760" y2="404" stroke="#64748b" stroke-width="2" />
+            <text x="68" y="420" fill="#94a3b8" font-weight="700">GND (Pino 20)</text>
+
+            <!-- Cristal XTAL1 / XTAL2 -->
+            <rect x="65" y="135" width="88" height="72" rx="8" fill="#111827" stroke="#f59e0b" stroke-width="1.5" />
+            <text x="109" y="156" text-anchor="middle" fill="#fbbf24" font-weight="700">XTAL</text>
+            <text x="109" y="172" text-anchor="middle" fill="#cbd5e1" font-size="9">11.0592 MHz</text>
+            <text x="109" y="192" text-anchor="middle" fill="#94a3b8" font-size="9">2× 22pF → GND</text>
+            <line x1="153" y1="154" x2="255" y2="154" stroke="#fbbf24" stroke-width="1.8" />
+            <line x1="153" y1="186" x2="255" y2="186" stroke="#fbbf24" stroke-width="1.8" />
+
+            <!-- Circuito de Reset RC + Botão -->
+            <rect x="65" y="55" width="88" height="62" rx="8" fill="#111827" stroke="#f43f5e" stroke-width="1.5" />
+            <text x="109" y="75" text-anchor="middle" fill="#fda4af" font-weight="700">RESET RC</text>
+            <text x="109" y="91" text-anchor="middle" fill="#cbd5e1" font-size="9">10µF + 10kΩ</text>
+            <text x="109" y="106" text-anchor="middle" fill="#94a3b8" font-size="9">Ativo em Alto</text>
+            <line x1="109" y1="26" x2="109" y2="55" stroke="#ef4444" stroke-width="1.5" />
+            <line x1="153" y1="86" x2="255" y2="86" stroke="#fda4af" stroke-width="1.8" />
+
+            <!-- Chave em P3.2 (INT0) -->
+            <g id="m8051BtnSwitch" class="cursor-pointer">
+              <rect x="65" y="255" width="115" height="68" rx="8" fill="#111827" stroke="#38bdf8" stroke-width="1.5" />
+              <text x="122" y="275" text-anchor="middle" fill="#7dd3fc" font-weight="700">CHAVE INT0</text>
+              <text id="svgSwState" x="122" y="295" text-anchor="middle" fill="#fbbf24" font-size="11">SOLTA (P3.2=1)</text>
+              <text x="122" y="313" text-anchor="middle" fill="#94a3b8" font-size="9">Clique para acionar</text>
+              <line x1="180" y1="288" x2="255" y2="288" stroke="#38bdf8" stroke-width="1.8" />
+            </g>
+
+            <!-- Chip 8051 DIP-40 -->
+            <rect x="255" y="54" width="240" height="322" rx="14" fill="#131c2e" stroke="#22d3ee" stroke-width="2.2" />
+            <path d="M 355 54 A 20 12 0 0 0 395 54" fill="#090d14" stroke="#22d3ee" stroke-width="1.8" />
+            <text x="375" y="92" text-anchor="middle" fill="#67e8f9" font-size="15" font-weight="700">AT89C51 / 8051</text>
+            <text x="375" y="110" text-anchor="middle" fill="#94a3b8" font-size="10">4KB Flash • 128B RAM • 4 Portas</text>
+
+            <!-- Pinos Esquerda -->
+            <text x="266" y="90" fill="#fda4af">9 RST</text>
+            <text x="266" y="158" fill="#fbbf24">19 XTAL1</text>
+            <text x="266" y="190" fill="#fbbf24">18 XTAL2</text>
+            <text x="266" y="242" fill="#cbd5e1">31 EA/VPP → +5V</text>
+            <text x="266" y="292" fill="#7dd3fc">12 P3.2/INT0</text>
+            <text x="266" y="352" fill="#94a3b8">20 GND</text>
+            <line x1="375" y1="26" x2="375" y2="54" stroke="#ef4444" stroke-width="2" />
+            <line x1="375" y1="376" x2="375" y2="404" stroke="#64748b" stroke-width="2" />
+            <line x1="340" y1="238" x2="340" y2="26" stroke="#ef4444" stroke-width="1.2" stroke-dasharray="3 3" />
+
+            <!-- Pinos Direita (P1.0..P1.7 + Pull-ups P0) -->
+            <text x="486" y="88" text-anchor="end" fill="#6ee7b7">P1.0 (1)</text>
+            <text x="486" y="118" text-anchor="end" fill="#6ee7b7">P1.1 (2)</text>
+            <text x="486" y="148" text-anchor="end" fill="#6ee7b7">P1.2 (3)</text>
+            <text x="486" y="178" text-anchor="end" fill="#6ee7b7">P1.3 (4)</text>
+            <text x="486" y="208" text-anchor="end" fill="#6ee7b7">P1.4 (5)</text>
+            <text x="486" y="238" text-anchor="end" fill="#6ee7b7">P1.5 (6)</text>
+            <text x="486" y="268" text-anchor="end" fill="#6ee7b7">P1.6 (7)</text>
+            <text x="486" y="298" text-anchor="end" fill="#6ee7b7">P1.7 (8)</text>
+            <text x="486" y="340" text-anchor="end" fill="#fbbf24">P0 (39–32) Pull-up</text>
+            <text x="486" y="366" text-anchor="end" fill="#fca5a5">VCC (40)</text>
+
+            <!-- Barra de 8 LEDs em P1 (com resistores 330R) -->
+            <rect x="570" y="64" width="215" height="252" rx="10" fill="#111827" stroke="#34d399" stroke-width="1.5" />
+            <text x="677" y="84" text-anchor="middle" fill="#6ee7b7" font-weight="700">PORTA P1 (8 LEDs + 330Ω)</text>
+            <g id="m8051LedsGroup"></g>
+
+            <!-- Bloco Pull-up P0 -->
+            <rect x="570" y="326" width="215" height="50" rx="8" fill="#111827" stroke="#f59e0b" stroke-width="1.2" />
+            <text x="677" y="347" text-anchor="middle" fill="#fbbf24" font-size="10">Rede Pull-up P0 (8× 10kΩ → +5V)</text>
+            <text id="svgP0Hex" x="677" y="365" text-anchor="middle" fill="#cbd5e1" font-size="10">P0 = 0xFF (dreno aberto)</text>
+            <line x1="495" y1="336" x2="570" y2="336" stroke="#fbbf24" stroke-width="1.5" />
+            <line x1="495" y1="362" x2="570" y2="362" stroke="#ef4444" stroke-width="1.5" />
+          </svg>
+        </div>
+
+        <!-- SFRs e Registradores do 8051 -->
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 mono text-xs" id="m8051SfrGrid"></div>
+      </div>
+
+      <!-- Montador 8051 & Programa de Exemplo -->
+      <div class="xl:col-span-5 rounded-2xl bg-[#111827] border border-slate-800/90 p-4 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="text-base font-semibold text-slate-100">Programa Exemplo 8051</h2>
+            <p class="text-xs text-slate-400">Varredura de LEDs em P1 + leitura de chave em P3.2.</p>
+          </div>
+          <button id="btn8051LoadEx" class="px-2.5 py-1 rounded-lg bg-emerald-500/15 text-emerald-300 border border-emerald-500/35 mono text-xs cursor-pointer">Carregar Exemplo</button>
+        </div>
+
+        <textarea id="m8051Asm" rows="14" spellcheck="false" class="w-full rounded-xl bg-[#090d14] border border-slate-800 p-3 mono text-xs text-cyan-300 focus:outline-none focus:border-emerald-400"></textarea>
+
+        <div class="flex flex-wrap gap-2">
+          <button id="btn8051Assemble" class="px-4 py-2 rounded-xl bg-emerald-500/20 text-emerald-200 border border-emerald-400/40 text-xs font-semibold cursor-pointer">Montar na Flash (CODE)</button>
+          <button id="btn8051ClearLog" class="px-3 py-2 rounded-xl bg-slate-800 text-slate-300 text-xs font-semibold cursor-pointer">Limpar Log</button>
+        </div>
+
+        <div class="rounded-xl bg-[#090d14] border border-slate-800 p-3 space-y-1.5">
+          <div class="flex items-center justify-between mono text-xs">
+            <span class="text-amber-300 font-semibold">Disassembly / Execução</span>
+            <span id="m8051Status" class="text-slate-400">PC: 0x0000 • Ciclos: 0</span>
+          </div>
+          <div id="m8051Log" class="h-40 overflow-y-auto mono text-[11px] text-slate-300 space-y-1"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ABA 7: MAPA DE KARNAUGH INTERATIVO -->
+    <section id="tab-kmap" class="tab-panel hidden grid grid-cols-1 xl:grid-cols-12 gap-4">
+      <div class="xl:col-span-7 rounded-2xl bg-[#111827] border border-slate-800/90 p-4 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="text-base font-semibold text-slate-100">Mapa de Karnaugh (K-Map) &amp; Implicantes Primos</h2>
+            <p class="text-xs text-slate-400">Clique nas células para alternar 0/1 (ou Shift+Clique para X don't-care). Agrupamento envolvente automático.</p>
+          </div>
+          <div class="flex items-center gap-1.5 flex-wrap mono text-xs">
+            <button data-kvars="2" class="kmap-vars px-2.5 py-1 rounded-lg bg-[#090d14] text-slate-300 border border-slate-700 cursor-pointer">2 Var</button>
+            <button data-kvars="3" class="kmap-vars px-2.5 py-1 rounded-lg bg-[#090d14] text-slate-300 border border-slate-700 cursor-pointer">3 Var</button>
+            <button data-kvars="4" class="kmap-vars px-2.5 py-1 rounded-lg bg-cyan-500/20 text-cyan-200 border border-cyan-400/40 cursor-pointer">4 Var</button>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-1.5 mono text-[11px]">
+          <button data-kpreset="maj" class="kmap-preset px-2.5 py-1 rounded-lg bg-slate-800 text-cyan-300 cursor-pointer">Maioria</button>
+          <button data-kpreset="xor" class="kmap-preset px-2.5 py-1 rounded-lg bg-slate-800 text-emerald-300 cursor-pointer">XOR / Paridade</button>
+          <button data-kpreset="wrap" class="kmap-preset px-2.5 py-1 rounded-lg bg-slate-800 text-amber-300 cursor-pointer">Cantos (Wrap)</button>
+          <button id="btnKmapClear" class="kmap-preset px-2.5 py-1 rounded-lg bg-rose-500/15 text-rose-300 border border-rose-500/35 cursor-pointer">Limpar</button>
+          <button id="btnKmapFill" class="kmap-preset px-2.5 py-1 rounded-lg bg-emerald-500/15 text-emerald-300 border border-emerald-500/35 cursor-pointer">Tudo 1</button>
+        </div>
+
+        <div class="overflow-x-auto rounded-xl bg-[#090d14] border border-slate-800 p-4">
+          <div id="kmapGridWrap" class="min-w-[420px] flex justify-center"></div>
+        </div>
+      </div>
+
+      <div class="xl:col-span-5 rounded-2xl bg-[#111827] border border-slate-800/90 p-4 space-y-4">
+        <div class="rounded-xl bg-[#090d14] border border-slate-800 p-3.5 space-y-1.5 mono">
+          <div class="text-[10px] uppercase text-cyan-400">Expressão Mínima (SOP)</div>
+          <div id="kmapSop" class="text-base font-bold text-emerald-300 break-words">F = 0</div>
+          <div id="kmapMinterms" class="text-[11px] text-slate-400">∑m( )</div>
+        </div>
+
+        <div class="rounded-xl bg-[#090d14] border border-slate-800 p-3.5 space-y-2 mono text-xs">
+          <div class="text-[10px] uppercase text-amber-300">Grupos / Implicantes Selecionados</div>
+          <div id="kmapGroupsList" class="space-y-1.5 max-h-48 overflow-y-auto"></div>
+        </div>
+
+        <div class="rounded-xl bg-[#090d14] border border-slate-800 p-3.5 space-y-2 mono text-xs">
+          <div class="flex items-center justify-between">
+            <span class="text-[10px] uppercase text-slate-400">Tabela Verdade</span>
+            <span id="kmapCount" class="text-slate-400">16 linhas</span>
+          </div>
+          <div id="kmapTruthTable" class="grid grid-cols-2 sm:grid-cols-4 gap-1 max-h-44 overflow-y-auto text-[11px]"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const u8 = (v) => v & 0xFF;
+    const hex = (v) => u8(v).toString(16).toUpperCase().padStart(2, '0');
+    const bin = (v) => u8(v).toString(2).padStart(8, '0');
+    const s8 = (v) => {
+      const n = u8(v);
+      return n >= 128 ? n - 256 : n;
+    };
+
+    const OPCODES = {
+      0x00: 'NOP',
+      0x10: 'LOAD',
+      0x20: 'STORE',
+      0x30: 'ADD',
+      0x40: 'SUB',
+      0x50: 'AND',
+      0x60: 'OR',
+      0x70: 'XOR',
+      0x80: 'JMP',
+      0x90: 'JZ',
+      0xF0: 'HLT',
+    };
+
+    const PROGRAMS = {
+      soma: `LOAD 0x20
+ADD 0x21
+STORE 0x22
+HLT`,
+      ovf: `LOAD 0x30
+ADD 0x31
+STORE 0x32
+HLT`,
+      logic: `LOAD 0x40
+AND 0x41
+XOR 0x42
+HLT`,
+    };
+
+    const LABS = [
+      {
+        title: '1. Overflow em Complemento de 2',
+        desc: 'Carregue o programa Overflow (0x7F + 0x01) e observe V=1 e N=1 na ULA.',
+        go: () => { switchTab('alu'); applyPreset('ovf'); },
+      },
+      {
+        title: '2. Carry sem Overflow',
+        desc: 'Teste 0xFF + 0x01 na ULA: C=1 indica empréstimo/vai-um sem sinal, mas V=0.',
+        go: () => { switchTab('alu'); applyPreset('cry'); },
+      },
+      {
+        title: '3. Violação de Setup (t_su)',
+        desc: 'Abra Registradores & Flip-Flops e clique em "Violação t_su" para ver a janela crítica.',
+        go: () => { switchTab('regs'); setFfViolation(true); },
+      },
+      {
+        title: '4. Circuito Completo 8051',
+        desc: 'Execute o programa de varredura em P1 e alterne a chave INT0 (P3.2) no esquemático.',
+        go: () => { switchTab('m8051'); assemble8051(); },
+      },
+    ];
+
+    const M8051_EXAMPLE = `; Exemplo 8051: Varredura de LEDs em P1 + chave em P3.2
+ORG 0000H
+INICIO:
+  MOV A, #01H       ; Liga LED P1.0
+LOOP_LED:
+  MOV P1, A         ; Envia padrao para os 8 LEDs
+  MOV R7, #03H      ; Contador de atraso didatico
+ATRASO:
+  DJNZ R7, ATRASO   ; Decrementa R7 ate zero
+  JB P3.2, PULA_INV ; Se chave INT0 solta (1), avanca
+  CPL A             ; Se pressionada (0), inverte bits
+PULA_INV:
+  RL A              ; Rotaciona bit a esquerda (P1.0..P1.7)
+  SJMP LOOP_LED     ; Repete continuamente`;
+
+    const state = {
+      clk: 0,
+      clkHigh: false,
+      phase: 1,
+      freq: 2,
+      edge: 'rising',
+      running: false,
+      timer: null,
+      halted: false,
+      PC: 0,
+      MAR: 0,
+      MDR: 0,
+      IR: 0,
+      ACC: 0,
+      R: [0, 0, 0, 0],
+      flags: { Z: 1, N: 0, C: 0, V: 0 },
+      RAM: new Uint8Array(256),
+
+      aluA: 0x0A,
+      aluB: 0x05,
+      aluCin: 0,
+      aluOp: 'ADD',
+
+      ffD: 0,
+      ffQ: 0,
+      ffViolation: false,
+      ffMsg: 'Pronto para captura na borda ativa.',
+
+      m8051: {
+        PC: 0,
+        A: 0,
+        B: 0,
+        R: [0, 0, 0, 0, 0, 0, 0, 0],
+        P0: 0xFF,
+        P1: 0x00,
+        P2: 0xFF,
+        P3: 0xFF, // P3.2 = 1 (chave solta)
+        PSW: 0,
+        cycles: 0,
+        running: false,
+        timer: null,
+        program: [],
+        labels: {},
+        log: [],
+      },
+
+      inspected: 'CU',
+      signals: ['PC_OUT', 'MAR_IN', 'MEM_RD'],
+      trace: [],
+
+      kmap: {
+        vars: 4, // 2, 3 ou 4
+        cells: new Array(16).fill(0), // 0, 1, ou 2 (X = don't care)
+      },
+    };
+
+    function showToast(msg, tone = 'cyan') {
+      const box = document.getElementById('toast');
+      const inner = document.getElementById('toastMsg');
+      const colors = {
+        cyan: 'border-cyan-400/50 text-cyan-200',
+        green: 'border-emerald-400/50 text-emerald-200',
+        red: 'border-rose-400/50 text-rose-200',
+      };
+      inner.className = `px-4 py-2.5 rounded-xl bg-[#111827] border mono text-xs sm:text-sm shadow-xl ${colors[tone] || colors.cyan}`;
+      inner.textContent = msg;
+      box.classList.remove('opacity-0', 'translate-y-2');
+      clearTimeout(showToast._t);
+      showToast._t = setTimeout(() => box.classList.add('opacity-0', 'translate-y-2'), 2400);
+    }
+
+    function logTrace(msg) {
+      state.trace.unshift(`[CLK ${String(state.clk).padStart(3, '0')} • T${state.phase}] ${msg}`);
+      if (state.trace.length > 250) state.trace.pop();
+    }
+
+    function computeALU(a, b, op, cin = 0) {
+      const A = u8(a);
+      const B = u8(b);
+      const cIn = cin ? 1 : 0;
+      const stages = [];
+      let res = 0;
+      let cout = 0;
+      let ovf = 0;
+
+      if (op === 'ADD' || op === 'SUB') {
+        const effB = op === 'SUB' ? u8(~B) : B;
+        let c = op === 'SUB' ? 1 : cIn;
+        let c6 = 0;
+        for (let i = 0; i < 8; i++) {
+          const bitA = (A >> i) & 1;
+          const bitB = (effB >> i) & 1;
+          const sum = bitA ^ bitB ^ c;
+          const nextC = (bitA & bitB) | (c & (bitA ^ bitB));
+          stages.push({ bit: i, a: bitA, b: bitB, cin: c, sum, cout: nextC });
+          if (i === 6) c6 = nextC;
+          if (i === 7) cout = nextC;
+          c = nextC;
+        }
+        res = u8(stages.reduce((acc, s) => acc | (s.sum << s.bit), 0));
+        ovf = (cout ^ c6) & 1;
+        if (op === 'SUB') cout = (cout ^ 1) & 1;
+      } else {
+        if (op === 'AND') res = u8(A & B);
+        else if (op === 'OR') res = u8(A | B);
+        else if (op === 'XOR') res = u8(A ^ B);
+        else if (op === 'NOT') res = u8(~A);
+        else if (op === 'SHL') { cout = (A >> 7) & 1; res = u8((A << 1) | cIn); }
+        else if (op === 'SHR') { cout = A & 1; res = u8((A >> 1) | (cIn << 7)); }
+        for (let i = 0; i < 8; i++) {
+          stages.push({ bit: i, a: (A >> i) & 1, b: (B >> i) & 1, cin: 0, sum: (res >> i) & 1, cout: 0 });
+        }
+      }
+
+      return {
+        result: res,
+        stages,
+        flags: {
+          Z: res === 0 ? 1 : 0,
+          N: (res >> 7) & 1,
+          C: cout & 1,
+          V: ovf & 1,
+        },
+      };
+    }
+
+    function setFlagsFromValue(val, carry = 0, overflow = 0) {
+      state.flags = {
+        Z: u8(val) === 0 ? 1 : 0,
+        N: (u8(val) >> 7) & 1,
+        C: carry & 1,
+        V: overflow & 1,
+      };
+    }
+
+    function stepMicroCycle() {
+      if (state.halted) {
+        stopRun();
+        showToast('CPU em HLT. Clique em Reset para reiniciar.', 'cyan');
+        return;
+      }
+
+      state.clk += 1;
+      state.clkHigh = state.edge === 'rising';
+
+      if (state.phase === 1) {
+        state.MAR = state.PC;
+        state.MDR = state.RAM[state.MAR];
+        state.signals = ['PC_OUT', 'MAR_IN', 'MEM_RD'];
+        logTrace(`Fetch MAR ← 0x${hex(state.MAR)}, MDR ← 0x${hex(state.MDR)}`);
+        state.phase = 2;
+      } else if (state.phase === 2) {
+        state.IR = state.MDR;
+        state.PC = u8(state.PC + 1);
+        state.signals = ['MDR_OUT', 'IR_IN', 'PC_INC'];
+        logTrace(`IR ← 0x${hex(state.IR)} (${OPCODES[state.IR & 0xF0] || 'UNK'}), PC ← 0x${hex(state.PC)}`);
+        state.phase = 3;
+      } else if (state.phase === 3) {
+        const op = state.IR & 0xF0;
+        if (op === 0x00 || op === 0xF0) {
+          state.signals = ['DECODE'];
+        } else {
+          state.MAR = state.RAM[state.PC];
+          state.PC = u8(state.PC + 1);
+          state.MDR = state.RAM[state.MAR];
+          state.signals = ['PC_OUT', 'MAR_IN', 'MEM_RD'];
+        }
+        logTrace(`Decode/Addr MAR ← 0x${hex(state.MAR)}`);
+        state.phase = 4;
+      } else {
+        const op = state.IR & 0xF0;
+        if (op === 0x10) {
+          state.ACC = state.MDR;
+          setFlagsFromValue(state.ACC);
+          state.signals = ['MDR_OUT', 'ACC_IN'];
+        } else if (op === 0x20) {
+          state.RAM[state.MAR] = state.ACC;
+          state.signals = ['ACC_OUT', 'MEM_WR'];
+        } else if (op === 0x30 || op === 0x40 || op === 0x50 || op === 0x60 || op === 0x70) {
+          const map = { 0x30: 'ADD', 0x40: 'SUB', 0x50: 'AND', 0x60: 'OR', 0x70: 'XOR' };
+          const calc = computeALU(state.ACC, state.MDR, map[op], state.aluCin);
+          state.ACC = calc.result;
+          state.flags = calc.flags;
+          state.aluA = state.ACC;
+          state.aluB = state.MDR;
+          state.aluOp = map[op];
+          state.signals = ['ALU_OP', 'ACC_IN', 'FLAGS_WE'];
+        } else if (op === 0x80) {
+          state.PC = state.MAR;
+          state.signals = ['JMP_PC'];
+        } else if (op === 0x90) {
+          if (state.flags.Z) state.PC = state.MAR;
+          state.signals = ['JZ_TEST'];
+        } else if (op === 0xF0) {
+          state.halted = true;
+          stopRun();
+          state.signals = ['HLT'];
+        } else {
+          state.signals = ['NOP'];
+        }
+        logTrace(`Execute ${OPCODES[op] || 'NOP'} → ACC=0x${hex(state.ACC)}`);
+        state.phase = 1;
+      }
+
+      renderAll();
+    }
+
+    function stepInstruction() {
+      let guard = 0;
+      do {
+        stepMicroCycle();
+        guard += 1;
+      } while (state.phase !== 1 && !state.halted && guard < 6);
+    }
+
+    function startRun() {
+      if (state.running || state.halted) return;
+      state.running = true;
+      document.getElementById('btnRun').textContent = 'Pause';
+      state.timer = setInterval(stepMicroCycle, Math.round(1000 / state.freq));
+    }
+
+    function stopRun() {
+      state.running = false;
+      clearInterval(state.timer);
+      document.getElementById('btnRun').textContent = 'Run';
+    }
+
+    function resetCPU(keepRam = true) {
+      stopRun();
+      state.clk = 0;
+      state.clkHigh = false;
+      state.phase = 1;
+      state.halted = false;
+      state.PC = 0;
+      state.MAR = 0;
+      state.MDR = 0;
+      state.IR = 0;
+      state.ACC = 0;
+      state.R = [0, 0, 0, 0];
+      state.flags = { Z: 1, N: 0, C: 0, V: 0 };
+      state.signals = ['PC_OUT', 'MAR_IN', 'MEM_RD'];
+      if (!keepRam) state.RAM.fill(0);
+      renderAll();
+    }
+
+    function assemble() {
+      try {
+        const lines = document.getElementById('asmInput').value.split('\n');
+        const map = { NOP: 0x00, LOAD: 0x10, STORE: 0x20, ADD: 0x30, SUB: 0x40, AND: 0x50, OR: 0x60, XOR: 0x70, JMP: 0x80, JZ: 0x90, HLT: 0xF0 };
+        state.RAM.fill(0);
+        let addr = 0;
+        let count = 0;
+
+        for (const raw of lines) {
+          const clean = raw.split(';')[0].trim();
+          if (!clean) continue;
+          const [mnemRaw, argRaw] = clean.split(/\s+/);
+          const mnem = mnemRaw.toUpperCase();
+          if (!(mnem in map)) throw new Error(`Instrução inválida: ${mnem}`);
+          state.RAM[addr++] = map[mnem];
+          count += 1;
+          if (mnem !== 'NOP' && mnem !== 'HLT') {
+            if (!argRaw) throw new Error(`Falta operando para ${mnem}`);
+            const val = parseInt(argRaw, argRaw.toLowerCase().startsWith('0x') ? 16 : 10);
+            if (Number.isNaN(val)) throw new Error(`Operando inválido: ${argRaw}`);
+            state.RAM[addr++] = u8(val);
+          }
+        }
+
+        const prog = document.getElementById('asmInput').dataset.prog || 'soma';
+        if (prog === 'soma') { state.RAM[0x20] = 7; state.RAM[0x21] = 8; }
+        else if (prog === 'ovf') { state.RAM[0x30] = 0x7F; state.RAM[0x31] = 0x01; }
+        else if (prog === 'logic') { state.RAM[0x40] = 0xAA; state.RAM[0x41] = 0xF0; state.RAM[0x42] = 0x0F; }
+
+        resetCPU(true);
+        showToast(`Montado (${count} instruções).`, 'green');
+      } catch (err) {
+        showToast(err.message, 'red');
+      }
+    }
+
+    function applyPreset(p) {
+      if (p === 'ovf') { state.aluA = 0x7F; state.aluB = 0x01; state.aluOp = 'ADD'; state.aluCin = 0; }
+      else if (p === 'cry') { state.aluA = 0xFF; state.aluB = 0x01; state.aluOp = 'ADD'; state.aluCin = 0; }
+      else if (p === 'zer') { state.aluA = 0x33; state.aluB = 0x33; state.aluOp = 'SUB'; state.aluCin = 0; }
+      document.getElementById('cinVal').textContent = state.aluCin;
+      renderALU();
+    }
+
+    function setFfViolation(v) {
+      state.ffViolation = v;
+      state.ffMsg = v
+        ? 'VIOLAÇÃO t_su: D mudou dentro da janela crítica antes do CLK!'
+        : 'Timing OK: sem violação de setup/hold.';
+      renderRegsAndFF();
+    }
+
+    function switchTab(tab) {
+      document.querySelectorAll('.tab-btn').forEach((b) => {
+        const on = b.dataset.tab === tab;
+        b.className = `tab-btn px-3.5 py-2 rounded-xl text-xs sm:text-sm font-medium whitespace-nowrap cursor-pointer ${
+          on ? 'bg-cyan-500/15 text-cyan-300 border border-cyan-400/40' : 'bg-[#111827] text-slate-400 border border-slate-800 hover:text-slate-200'
+        }`;
+      });
+      document.querySelectorAll('.tab-panel').forEach((p) => p.classList.toggle('hidden', p.id !== `tab-${tab}`));
+      if (tab === 'm8051') render8051();
+      if (tab === 'kmap') renderKmap();
+    }
+    function parse8051Imm(tok) {
+      const s = tok.replace(/^#/, '').trim().toUpperCase();
+      if (s.endsWith('H')) return u8(parseInt(s.slice(0, -1), 16));
+      if (s.startsWith('0X')) return u8(parseInt(s.slice(2), 16));
+      return u8(parseInt(s, 10));
+    }
+
+    function assemble8051() {
+      try {
+        const lines = document.getElementById('m8051Asm').value.split('\n');
+        const labels = {};
+        const rawInsts = [];
+
+        for (const raw of lines) {
+          let line = raw.split(';')[0].trim();
+          if (!line) continue;
+          if (line.includes(':')) {
+            const [lbl, rest] = line.split(':');
+            labels[lbl.trim().toUpperCase()] = rawInsts.length;
+            line = (rest || '').trim();
+            if (!line) continue;
+          }
+          const upper = line.toUpperCase();
+          if (upper.startsWith('ORG ')) continue;
+          const parts = line.replace(/,/g, ' ').trim().split(/\s+/);
+          rawInsts.push({ op: parts[0].toUpperCase(), args: parts.slice(1).map((x) => x.toUpperCase()), src: line });
+        }
+
+        state.m8051.program = rawInsts;
+        state.m8051.labels = labels;
+        reset8051(false);
+        log8051(`Montado: ${rawInsts.length} instruções (${Object.keys(labels).length} rótulos).`);
+        showToast('Programa 8051 montado na Flash!', 'green');
+      } catch (err) {
+        showToast(`Erro 8051: ${err.message}`, 'red');
+      }
+    }
+
+    function log8051(msg) {
+      const m = state.m8051;
+      m.log.unshift(`[PC ${hex(m.PC)}] ${msg}`);
+      if (m.log.length > 120) m.log.pop();
+    }
+
+    function set8051Parity() {
+      const m = state.m8051;
+      const ones = bin(m.A).split('1').length - 1;
+      m.PSW = ones % 2 ? (m.PSW | 1) : (m.PSW & ~1);
+    }
+
+    function step8051() {
+      const m = state.m8051;
+      if (!m.program.length) { assemble8051(); return; }
+      if (m.PC >= m.program.length) m.PC = 0;
+
+      const inst = m.program[m.PC];
+      let nextPC = m.PC + 1;
+      let mc = 1;
+
+      try {
+        switch (inst.op) {
+          case 'NOP':
+            break;
+          case 'MOV': {
+            const [dst, src] = inst.args;
+            let val = 0;
+            if (src === 'A') val = m.A;
+            else if (src === 'P1') val = m.P1;
+            else if (src === 'P3') val = m.P3;
+            else if (src.startsWith('#')) val = parse8051Imm(src);
+            else if (/^R[0-7]$/.test(src)) val = m.R[Number(src[1])];
+
+            if (dst === 'A') { m.A = u8(val); set8051Parity(); }
+            else if (dst === 'P1') m.P1 = u8(val);
+            else if (dst === 'P0') m.P0 = u8(val);
+            else if (/^R[0-7]$/.test(dst)) m.R[Number(dst[1])] = u8(val);
+            break;
+          }
+          case 'ADD': {
+            const src = inst.args[1] || inst.args[0];
+            const val = src.startsWith('#') ? parse8051Imm(src) : ( /^R[0-7]$/.test(src) ? m.R[Number(src[1])] : m.A );
+            const sum = m.A + val;
+            m.A = u8(sum);
+            m.PSW = sum > 0xFF ? (m.PSW | 0x80) : (m.PSW & ~0x80);
+            set8051Parity();
+            break;
+          }
+          case 'INC': {
+            const dst = inst.args[0];
+            if (dst === 'A') { m.A = u8(m.A + 1); set8051Parity(); }
+            else if (/^R[0-7]$/.test(dst)) m.R[Number(dst[1])] = u8(m.R[Number(dst[1])] + 1);
+            break;
+          }
+          case 'CPL': {
+            if (inst.args[0] === 'A') { m.A = u8(~m.A); set8051Parity(); }
+            break;
+          }
+          case 'RL': {
+            if (inst.args[0] === 'A') { m.A = u8(((m.A << 1) | (m.A >> 7)) & 0xFF); set8051Parity(); }
+            break;
+          }
+          case 'RR': {
+            if (inst.args[0] === 'A') { m.A = u8(((m.A >> 1) | (m.A << 7)) & 0xFF); set8051Parity(); }
+            break;
+          }
+          case 'JB': {
+            const [bitRef, target] = inst.args;
+            let bitVal = 0;
+            if (bitRef === 'P3.2') bitVal = (m.P3 >> 2) & 1;
+            if (bitVal === 1 && target in m.labels) { nextPC = m.labels[target]; mc = 2; }
+            break;
+          }
+          case 'JNB': {
+            const [bitRef, target] = inst.args;
+            let bitVal = 0;
+            if (bitRef === 'P3.2') bitVal = (m.P3 >> 2) & 1;
+            if (bitVal === 0 && target in m.labels) { nextPC = m.labels[target]; mc = 2; }
+            break;
+          }
+          case 'DJNZ': {
+            const [reg, target] = inst.args;
+            if (/^R[0-7]$/.test(reg)) {
+              const idx = Number(reg[1]);
+              m.R[idx] = u8(m.R[idx] - 1);
+              if (m.R[idx] !== 0 && target in m.labels) nextPC = m.labels[target];
+              mc = 2;
+            }
+            break;
+          }
+          case 'SJMP': {
+            const target = inst.args[0];
+            if (target in m.labels) nextPC = m.labels[target];
+            mc = 2;
+            break;
+          }
+          default:
+            log8051(`Aviso: mnemônico ${inst.op} ignorado na simulação.`);
+        }
+      } catch (e) {
+        log8051(`Erro: ${e.message}`);
+      }
+
+      m.cycles += mc;
+      log8051(`${inst.src} → A=0x${hex(m.A)} P1=0x${hex(m.P1)}`);
+      m.PC = nextPC;
+      render8051();
+    }
+
+    function stop8051() {
+      state.m8051.running = false;
+      clearInterval(state.m8051.timer);
+      const btn = document.getElementById('btn8051Run');
+      if (btn) btn.textContent = 'Run 8051';
+    }
+
+    function toggle8051Run() {
+      const m = state.m8051;
+      if (m.running) { stop8051(); return; }
+      if (!m.program.length) assemble8051();
+      m.running = true;
+      document.getElementById('btn8051Run').textContent = 'Pause 8051';
+      m.timer = setInterval(step8051, 320);
+    }
+
+    function reset8051(clearLog = true) {
+      stop8051();
+      const m = state.m8051;
+      m.PC = 0; m.A = 0; m.B = 0;
+      m.R = [0, 0, 0, 0, 0, 0, 0, 0];
+      m.P0 = 0xFF; m.P1 = 0x00; m.P2 = 0xFF; m.P3 = 0xFF;
+      m.PSW = 0; m.cycles = 0;
+      if (clearLog) m.log = [];
+      log8051('Reset ativo (Pino 9): SFRs inicializados.');
+      render8051();
+    }
+
+    function render8051() {
+      const m = state.m8051;
+      const ledsGroup = document.getElementById('m8051LedsGroup');
+      if (!ledsGroup) return;
+
+      let ledsHtml = '';
+      for (let i = 0; i < 8; i++) {
+        const y = 84 + i * 30;
+        const on = (m.P1 >> i) & 1;
+        ledsHtml += `
+          <line x1="495" y1="${y}" x2="592" y2="${y}" stroke="${on ? '#34d399' : '#334155'}" stroke-width="1.6" />
+          <rect x="592" y="${y - 5}" width="26" height="10" rx="2" fill="#090d14" stroke="#94a3b8" stroke-width="1" />
+          <line x1="618" y1="${y}" x2="656" y2="${y}" stroke="${on ? '#34d399' : '#334155'}" stroke-width="1.6" />
+          <circle cx="668" cy="${y}" r="7.5" fill="${on ? '#22c55e' : '#1e293b'}" stroke="${on ? '#86efac' : '#475569'}" stroke-width="1.5" />
+          <text x="688" y="${y + 4}" fill="${on ? '#86efac' : '#64748b'}" font-size="9">P1.${i} (${on})</text>
+          <line x1="675" y1="${y}" x2="765" y2="${y}" stroke="#64748b" stroke-width="1" stroke-dasharray="2 2" />
+        `;
+      }
+      ledsGroup.innerHTML = ledsHtml;
+
+      const p3_2 = (m.P3 >> 2) & 1;
+      const swTxt = document.getElementById('svgSwState');
+      if (swTxt) {
+        swTxt.textContent = p3_2 ? 'SOLTA (P3.2=1)' : 'ACIONADA (P3.2=0)';
+        swTxt.setAttribute('fill', p3_2 ? '#fbbf24' : '#34d399');
+      }
+      const p0Txt = document.getElementById('svgP0Hex');
+      if (p0Txt) p0Txt.textContent = `P0 = 0x${hex(m.P0)} (dreno aberto)`;
+
+      const sfrGrid = document.getElementById('m8051SfrGrid');
+      if (sfrGrid) {
+        const cards = [
+          ['ACC (A)', `0x${hex(m.A)}`, bin(m.A)],
+          ['P1 (LEDs)', `0x${hex(m.P1)}`, bin(m.P1)],
+          ['P3 (INT0)', `0x${hex(m.P3)}`, bin(m.P3)],
+          ['R7 / PSW', `R7:${hex(m.R[7])} P:${m.PSW & 1}`, `PC:0x${hex(m.PC)}`],
+        ];
+        sfrGrid.innerHTML = cards.map(([k, v, sub]) => `
+          <div class="rounded-xl bg-[#090d14] border border-slate-800 p-2.5">
+            <div class="text-slate-400 text-[10px]">${k}</div>
+            <div class="text-emerald-300 font-bold">${v}</div>
+            <div class="text-slate-500 text-[10px]">${sub}</div>
+          </div>
+        `).join('');
+      }
+
+      document.getElementById('m8051Status').textContent = `PC: 0x${hex(m.PC)} • Ciclos: ${m.cycles}`;
+      document.getElementById('m8051Log').innerHTML = m.log
+        .map((line) => `<div class="border-b border-slate-900 py-0.5">${line}</div>`)
+        .join('');
+    }
+
+    function renderAll() {
+      renderDatapath();
+      renderALU();
+      renderRegsAndFF();
+      renderRAM();
+      renderLabsAndTrace();
+      render8051();
+      renderKmap();
+    }
+
+    function renderDatapath() {
+      const op = OPCODES[state.IR & 0xF0] || 'NOP';
+      const rtlMap = {
+        1: 'MAR ← PC; MDR ← RAM[MAR]',
+        2: 'IR ← MDR; PC ← PC + 1',
+        3: op === 'NOP' || op === 'HLT' ? 'DECODE(IR)' : 'MAR ← RAM[PC]; PC ← PC + 1; MDR ← RAM[MAR]',
+        4: `EXEC ${op}`,
+      };
+
+      document.getElementById('clkLed').className = `w-2.5 h-2.5 rounded-full ${state.clkHigh ? 'bg-amber-400 clk-pulse' : 'bg-slate-600'}`;
+      document.getElementById('clkCount').textContent = state.clk;
+      document.getElementById('phaseTag').textContent = `T${state.phase}`;
+      document.getElementById('rtlText').textContent = rtlMap[state.phase] || 'NOP';
+      document.getElementById('hudPC').textContent = `0x${hex(state.PC)}`;
+      document.getElementById('hudIR').textContent = `0x${hex(state.IR)}`;
+      document.getElementById('hudACC').textContent = `0x${hex(state.ACC)}`;
+      document.getElementById('hudFlags').textContent = `Z:${state.flags.Z} N:${state.flags.N} C:${state.flags.C} V:${state.flags.V}`;
+      document.getElementById('hudHlt').classList.toggle('hidden', !state.halted);
+
+      document.getElementById('ctrlBadges').innerHTML = state.signals
+        .map((s) => `<span class="px-1.5 py-0.5 rounded bg-cyan-500/15 text-cyan-300 text-[10px]">${s}</span>`)
+        .join('');
+
+      document.getElementById('svgCuInfo').textContent = `OP: ${op}`;
+      document.getElementById('svgPC').textContent = `0x${hex(state.PC)}`;
+      document.getElementById('svgMAR').textContent = `0x${hex(state.MAR)}`;
+      document.getElementById('svgMDR').textContent = `0x${hex(state.MDR)}`;
+      document.getElementById('svgIR').textContent = `0x${hex(state.IR)}`;
+      document.getElementById('svgRegs').textContent = `ACC:${hex(state.ACC)} R0:${hex(state.R[0])} R1:${hex(state.R[1])}`;
+      document.getElementById('svgRegs2').textContent = `R2:${hex(state.R[2])} R3:${hex(state.R[3])}`;
+      document.getElementById('svgALU').textContent = `${state.aluOp} • Z:${state.flags.Z} N:${state.flags.N} C:${state.flags.C} V:${state.flags.V}`;
+      document.getElementById('svgRamAddr').textContent = `End: 0x${hex(state.MAR)} → Valor: 0x${hex(state.RAM[state.MAR])}`;
+
+      const busAddr = document.getElementById('busAddr');
+      const busData = document.getElementById('busData');
+      const busCtrl = document.getElementById('busCtrl');
+      busAddr.classList.toggle('bus-active', state.phase === 1 || state.phase === 3);
+      busData.classList.toggle('bus-active', state.phase === 2 || state.phase === 4);
+      busCtrl.classList.toggle('bus-active', state.signals.length > 0);
+      busAddr.setAttribute('opacity', state.phase === 1 || state.phase === 3 ? '0.95' : '0.35');
+      busData.setAttribute('opacity', state.phase === 2 || state.phase === 4 ? '0.95' : '0.35');
+      busCtrl.setAttribute('opacity', '0.8');
+
+      const info = {
+        CU: ['Unidade de Controle', 'Decodifica o IR e gera sinais T1–T4.', 'Sinais = f(IR, Flags, T1..T4)', 'Latência: 1 ciclo de micro-programa'],
+        PC: ['Program Counter', 'Aponta para o próximo byte de código.', 'PC ← PC + 1 (síncrono)', 'Largura: 8 bits'],
+        MAR: ['Memory Address Register', 'Retém o endereço ativo na SRAM.', 'MAR ← PC | Operando', 'Largura: 8 bits'],
+        MDR: ['Memory Data Register', 'Buffer bidirecional de leitura/escrita.', 'MDR ← RAM[MAR]', 'Largura: 8 bits'],
+        IR: ['Instruction Register', 'Armazena o opcode da instrução atual.', 'IR ← MDR (em T2)', 'Opcode nos 4 bits altos'],
+        REGS: ['ACC & Registradores', 'Acumulador e banco auxiliar R0–R3.', 'ACC ← ULA_OUT', 'Acesso direto em T4'],
+        ALU: ['ULA 8-Bit', 'Executa operações aritméticas e lógicas.', 'Y = f(A, B, Cin, OP)', 'Ripple Carry FA0–FA7'],
+        RAM: ['SRAM 256×8', 'Memória estática endereçada pelo MAR.', 'Dout = RAM[MAR]', '0x00–0xFF'],
+      }[state.inspected] || ['Circuito', '', '', ''];
+
+      document.getElementById('inspTitle').textContent = info[0];
+      document.getElementById('inspDesc').textContent = info[1];
+      document.getElementById('inspEq').textContent = info[2];
+      document.getElementById('inspExtra').textContent = info[3];
+      document.getElementById('inspList').innerHTML = state.signals
+        .map((s) => `<div class="px-2.5 py-1.5 rounded-lg bg-[#090d14] border border-slate-800 text-amber-300">${s} = 1</div>`)
+        .join('');
+    }
+
+    function renderALU() {
+      const renderBitRow = (containerId, val, onToggle) => {
+        const el = document.getElementById(containerId);
+        el.innerHTML = '';
+        for (let b = 7; b >= 0; b--) {
+          const bit = (val >> b) & 1;
+          const btn = document.createElement('button');
+          btn.className = `py-2 rounded-lg mono text-xs font-bold border cursor-pointer ${
+            bit ? 'bg-cyan-500/20 text-cyan-200 border-cyan-400/50' : 'bg-[#090d14] text-slate-500 border-slate-800'
+          }`;
+          btn.textContent = bit;
+          btn.addEventListener('click', () => onToggle(b));
+          el.appendChild(btn);
+        }
+      };
+
+      renderBitRow('aluBitsA', state.aluA, (b) => { state.aluA = u8(state.aluA ^ (1 << b)); renderALU(); });
+      renderBitRow('aluBitsB', state.aluB, (b) => { state.aluB = u8(state.aluB ^ (1 << b)); renderALU(); });
+
+      document.getElementById('aluMetaA').textContent = `0x${hex(state.aluA)} • ${s8(state.aluA)}`;
+      document.getElementById('aluMetaB').textContent = `0x${hex(state.aluB)} • ${s8(state.aluB)}`;
+
+      const ops = ['ADD', 'SUB', 'AND', 'OR', 'XOR', 'NOT', 'SHL', 'SHR'];
+      document.getElementById('aluOps').innerHTML = ops
+        .map((op) => {
+          const active = state.aluOp === op;
+          return `<button data-op="${op}" class="alu-op px-2 py-1.5 rounded-lg mono text-xs font-semibold border cursor-pointer ${
+            active ? 'bg-amber-500/25 text-amber-200 border-amber-400/50' : 'bg-[#090d14] text-slate-400 border-slate-800'
+          }">${op}</button>`;
+        })
+        .join('');
+      document.querySelectorAll('.alu-op').forEach((b) => b.addEventListener('click', () => { state.aluOp = b.dataset.op; renderALU(); }));
+
+      const calc = computeALU(state.aluA, state.aluB, state.aluOp, state.aluCin);
+      document.getElementById('aluFlags').innerHTML = Object.entries(calc.flags)
+        .map(([k, v]) => `<span class="px-2 py-1 rounded-lg border ${v ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40' : 'bg-[#090d14] text-slate-500 border-slate-800'}">${k}:${v}</span>`)
+        .join('');
+
+      document.getElementById('faStages').innerHTML = calc.stages
+        .slice()
+        .reverse()
+        .map((s) => {
+          const g = s.a & s.b;
+          const p = s.a ^ s.b;
+          return `
+            <div class="rounded-xl bg-[#090d14] border border-slate-800 p-2 text-center space-y-1">
+              <div class="text-[10px] text-cyan-300 font-bold">FA${s.bit}</div>
+              <div class="text-[10px] text-slate-400">Cin:${s.cin}</div>
+              <div class="text-sm font-bold text-emerald-400">${s.sum}</div>
+              <div class="text-[10px] text-amber-300">Cout:${s.cout}</div>
+              <div class="text-[9px] text-slate-500">G:${g} P:${p}</div>
+            </div>
+          `;
+        })
+        .join('');
+
+      document.getElementById('aluRes').textContent = `0x${hex(calc.result)} (${bin(calc.result)})`;
+      document.getElementById('aluResSigned').textContent = `Sem sinal: ${calc.result} | Compl. 2: ${s8(calc.result)}`;
+    }
+
+    function renderRegsAndFF() {
+      const items = [
+        ['ACC', state.ACC, (v) => { state.ACC = v; }],
+        ['PC', state.PC, (v) => { state.PC = v; }],
+        ['MAR', state.MAR, (v) => { state.MAR = v; }],
+        ['MDR', state.MDR, (v) => { state.MDR = v; }],
+        ['IR', state.IR, (v) => { state.IR = v; }],
+        ['R0', state.R[0], (v) => { state.R[0] = v; }],
+        ['R1', state.R[1], (v) => { state.R[1] = v; }],
+        ['R2', state.R[2], (v) => { state.R[2] = v; }],
+      ];
+
+      const regsList = document.getElementById('regsList');
+      regsList.innerHTML = items
+        .map(([name, val]) => `
+          <div class="rounded-xl bg-[#090d14] border border-slate-800 p-3 flex items-center justify-between gap-2 mono">
+            <div>
+              <div class="text-xs font-bold text-cyan-300">${name}</div>
+              <div class="text-[10px] text-slate-500">${bin(val)}</div>
+            </div>
+            <input data-reg="${name}" value="${hex(val)}" maxlength="2" class="reg-hex w-14 text-center rounded-lg bg-[#111827] border border-slate-700 py-1 text-xs text-emerald-300 uppercase" />
+          </div>
+        `)
+        .join('');
+
+      regsList.querySelectorAll('.reg-hex').forEach((inp) => {
+        inp.addEventListener('change', () => {
+          const parsed = parseInt(inp.value, 16);
+          if (Number.isNaN(parsed)) return;
+          const v = u8(parsed);
+          const k = inp.dataset.reg;
+          if (k === 'ACC') state.ACC = v;
+          else if (k === 'PC') state.PC = v;
+          else if (k === 'MAR') state.MAR = v;
+          else if (k === 'MDR') state.MDR = v;
+          else if (k === 'IR') state.IR = v;
+          else if (k.startsWith('R')) state.R[Number(k[1])] = v;
+          renderAll();
+        });
+      });
+
+      document.getElementById('ffD').textContent = state.ffD;
+      document.getElementById('ffQ').textContent = state.ffQ;
+      const statusEl = document.getElementById('ffStatus');
+      statusEl.textContent = state.ffMsg;
+      statusEl.className = `mono text-xs ${state.ffViolation ? 'text-rose-400' : 'text-emerald-300'}`;
+
+      const violRect = state.ffViolation
+        ? `<rect x="268" y="54" width="46" height="44" fill="rgba(244,63,94,0.32)" stroke="#fb7185" stroke-dasharray="3 2" />`
+        : '';
+
+      document.getElementById('timingSvg').innerHTML = `
+        <text x="12" y="34" fill="#fbbf24">CLK</text>
+        <polyline points="60,42 180,42 180,18 300,18 300,42 420,42 420,18 560,18" fill="none" stroke="#fbbf24" stroke-width="2" />
+        <text x="12" y="80" fill="#38bdf8">D</text>
+        <polyline points="60,92 ${state.ffViolation ? 285 : 130},92 ${state.ffViolation ? 285 : 130},62 560,62" fill="none" stroke="#38bdf8" stroke-width="2" />
+        ${violRect}
+        <text x="12" y="132" fill="#34d399">Q</text>
+        <polyline points="60,142 180,142 180,114 ${state.ffViolation ? 300 : 560},114" fill="none" stroke="#34d399" stroke-width="2" />
+        ${state.ffViolation ? '<rect x="300" y="106" width="90" height="36" fill="rgba(245,158,11,0.25)" stroke="#fbbf24" />' : ''}
+      `;
+    }
+
+    function renderRAM() {
+      const head = document.getElementById('ramHead');
+      head.innerHTML = '<th class="p-1.5 text-left">End</th>' + Array.from({ length: 16 }, (_, c) => `<th class="p-1.5">${c.toString(16).toUpperCase()}</th>`).join('');
+
+      const body = document.getElementById('ramBody');
+      let rows = '';
+      for (let r = 0; r < 16; r++) {
+        rows += `<tr class="border-b border-slate-900"><td class="p-1.5 text-slate-500">${r.toString(16).toUpperCase()}0</td>`;
+        for (let c = 0; c < 16; c++) {
+          const addr = r * 16 + c;
+          const isPC = addr === state.PC;
+          const isMAR = addr === state.MAR;
+          const cls = isPC
+            ? 'bg-emerald-500/25 text-emerald-200 font-bold'
+            : isMAR
+              ? 'bg-cyan-500/25 text-cyan-200 font-bold'
+              : 'text-slate-300';
+          rows += `<td class="p-1.5 text-center ${cls}">${hex(state.RAM[addr])}</td>`;
+        }
+        rows += '</tr>';
+      }
+      body.innerHTML = rows;
+    }
+
+    function renderLabsAndTrace() {
+      const labsList = document.getElementById('labsList');
+      labsList.innerHTML = LABS.map((l, idx) => `
+        <div class="rounded-xl bg-[#090d14] border border-slate-800 p-3 flex items-start justify-between gap-3">
+          <div>
+            <div class="text-sm font-semibold text-cyan-300">${l.title}</div>
+            <p class="text-xs text-slate-400 mt-0.5">${l.desc}</p>
+          </div>
+          <button data-lab="${idx}" class="lab-open px-3 py-1.5 rounded-lg bg-cyan-500/15 text-cyan-200 border border-cyan-400/40 mono text-xs shrink-0 cursor-pointer">Abrir</button>
+        </div>
+      `).join('');
+      labsList.querySelectorAll('.lab-open').forEach((b) => b.addEventListener('click', () => LABS[Number(b.dataset.lab)].go()));
+
+      document.getElementById('traceBox').innerHTML = state.trace.length
+        ? state.trace.map((line) => `<div class="border-b border-slate-900 py-0.5 text-slate-300">${line}</div>`).join('')
+        : '<div class="text-slate-500">Sem eventos no trace ainda.</div>';
+    }
+
+    function render8051() {
+      const m = state.m8051;
+      const ledsGroup = document.getElementById('m8051LedsGroup');
+      if (!ledsGroup) return;
+
+      let ledsHtml = '';
+      for (let i = 0; i < 8; i++) {
+        const y = 84 + i * 30;
+        const on = (m.P1 >> i) & 1;
+        ledsHtml += `
+          <line x1="495" y1="${y}" x2="592" y2="${y}" stroke="${on ? '#34d399' : '#334155'}" stroke-width="1.6" />
+          <rect x="592" y="${y - 5}" width="26" height="10" rx="2" fill="#090d14" stroke="#94a3b8" stroke-width="1" />
+          <line x1="618" y1="${y}" x2="656" y2="${y}" stroke="${on ? '#34d399' : '#334155'}" stroke-width="1.6" />
+          <circle cx="668" cy="${y}" r="7.5" fill="${on ? '#22c55e' : '#1e293b'}" stroke="${on ? '#86efac' : '#475569'}" stroke-width="1.5" />
+          <text x="688" y="${y + 4}" fill="${on ? '#86efac' : '#64748b'}" font-size="9">P1.${i} (${on})</text>
+          <line x1="675" y1="${y}" x2="765" y2="${y}" stroke="#64748b" stroke-width="1" stroke-dasharray="2 2" />
+        `;
+      }
+      ledsGroup.innerHTML = ledsHtml;
+
+      const p3_2 = (m.P3 >> 2) & 1;
+      const swTxt = document.getElementById('svgSwState');
+      if (swTxt) {
+        swTxt.textContent = p3_2 ? 'SOLTA (P3.2=1)' : 'ACIONADA (P3.2=0)';
+        swTxt.setAttribute('fill', p3_2 ? '#fbbf24' : '#34d399');
+      }
+      const p0Txt = document.getElementById('svgP0Hex');
+      if (p0Txt) p0Txt.textContent = `P0 = 0x${hex(m.P0)} (dreno aberto)`;
+
+      const sfrGrid = document.getElementById('m8051SfrGrid');
+      if (sfrGrid) {
+        const cards = [
+          ['ACC (A)', `0x${hex(m.A)}`, bin(m.A)],
+          ['P1 (LEDs)', `0x${hex(m.P1)}`, bin(m.P1)],
+          ['P3 (INT0)', `0x${hex(m.P3)}`, bin(m.P3)],
+          ['R7 / PSW', `R7:${hex(m.R[7])} P:${m.PSW & 1}`, `PC:0x${hex(m.PC)}`],
+        ];
+        sfrGrid.innerHTML = cards.map(([k, v, sub]) => `
+          <div class="rounded-xl bg-[#090d14] border border-slate-800 p-2.5">
+            <div class="text-slate-400 text-[10px]">${k}</div>
+            <div class="text-emerald-300 font-bold">${v}</div>
+            <div class="text-slate-500 text-[10px]">${sub}</div>
+          </div>
+        `).join('');
+      }
+
+      document.getElementById('m8051Status').textContent = `PC: 0x${hex(m.PC)} • Ciclos: ${m.cycles}`;
+      document.getElementById('m8051Log').innerHTML = m.log
+        .map((line) => `<div class="border-b border-slate-900 py-0.5">${line}</div>`)
+        .join('');
+    }
+
+    // =========================================================================
+    // MAPA DE KARNAUGH (2, 3 e 4 variáveis) + COBERTURA ESSENCIAL DE IMPLICANTES
+    // =========================================================================
+    const GRAY_2 = [0, 1, 3, 2];
+    const GROUP_COLORS = [
+      'border-emerald-400 bg-emerald-500/20 text-emerald-200',
+      'border-cyan-400 bg-cyan-500/20 text-cyan-200',
+      'border-amber-400 bg-amber-500/20 text-amber-200',
+      'border-fuchsia-400 bg-fuchsia-500/20 text-fuchsia-200',
+      'border-rose-400 bg-rose-500/20 text-rose-200',
+      'border-indigo-400 bg-indigo-500/20 text-indigo-200',
+    ];
+
+    function setKmapVars(n) {
+      state.kmap.vars = n;
+      state.kmap.cells = new Array(1 << n).fill(0);
+      document.querySelectorAll('.kmap-vars').forEach((b) => {
+        const active = Number(b.dataset.kvars) === n;
+        b.className = `kmap-vars px-2.5 py-1 rounded-lg mono text-xs cursor-pointer ${
+          active ? 'bg-cyan-500/20 text-cyan-200 border border-cyan-400/40' : 'bg-[#090d14] text-slate-300 border border-slate-700'
+        }`;
+      });
+      renderKmap();
+    }
+
+    function applyKmapPreset(kind) {
+      const n = state.kmap.vars;
+      const total = 1 << n;
+      state.kmap.cells = new Array(total).fill(0);
+      for (let m = 0; m < total; m++) {
+        const bits = Array.from({ length: n }, (_, i) => (m >> (n - 1 - i)) & 1);
+        const ones = bits.reduce((a, b) => a + b, 0);
+        if (kind === 'maj') state.kmap.cells[m] = ones >= Math.ceil(n / 2) ? 1 : 0;
+        else if (kind === 'xor') state.kmap.cells[m] = ones % 2;
+        else if (kind === 'wrap') state.kmap.cells[m] = (m === 0 || m === (1 << (n - 1)) || m === total - 1 || m === (total - 1 - (1 << (n - 1)))) ? 1 : 0;
+      }
+      renderKmap();
+    }
+
+    function kmapCoords(n) {
+      if (n === 2) return { rowBits: 1, colBits: 1, rows: [0, 1], cols: [0, 1], rLabel: 'A', cLabel: 'B' };
+      if (n === 3) return { rowBits: 1, colBits: 2, rows: [0, 1], cols: GRAY_2, rLabel: 'A', cLabel: 'BC' };
+      return { rowBits: 2, colBits: 2, rows: GRAY_2, cols: GRAY_2, rLabel: 'AB', cLabel: 'CD' };
+    }
+
+    function mintermFromRC(n, rVal, cVal) {
+      const cfg = kmapCoords(n);
+      return (rVal << cfg.colBits) | cVal;
+    }
+
+    function solveKmap() {
+      const n = state.kmap.vars;
+      const cells = state.kmap.cells;
+      const total = 1 << n;
+      const ones = [];
+      const allowed = new Set();
+
+      for (let i = 0; i < total; i++) {
+        if (cells[i] === 1) { ones.push(i); allowed.add(i); }
+        else if (cells[i] === 2) allowed.add(i);
+      }
+
+      if (!ones.length) return { sop: 'F = 0', minterms: [], groups: [] };
+      if (ones.length === total) return { sop: 'F = 1', minterms: ones, groups: [{ mask: 0, val: 0, terms: ones, label: '1' }] };
+
+      // Gera todos os implicantes válidos (potências de 2 em dimensões de Gray)
+      const cfg = kmapCoords(n);
+      const R = cfg.rows.length;
+      const C = cfg.cols.length;
+      const candidates = [];
+
+      const rSizes = R === 1 ? [1] : (R === 2 ? [1, 2] : [1, 2, 4]);
+      const cSizes = C === 1 ? [1] : (C === 2 ? [1, 2] : [1, 2, 4]);
+
+      for (const rh of rSizes) {
+        for (const cw of cSizes) {
+          for (let r0 = 0; r0 < R; r0++) {
+            for (let c0 = 0; c0 < C; c0++) {
+              const terms = [];
+              let valid = true;
+              for (let dr = 0; dr < rh && valid; dr++) {
+                for (let dc = 0; dc < cw && valid; dc++) {
+                  const rVal = cfg.rows[(r0 + dr) % R];
+                  const cVal = cfg.cols[(c0 + dc) % C];
+                  const m = mintermFromRC(n, rVal, cVal);
+                  if (!allowed.has(m)) valid = false;
+                  else terms.push(m);
+                }
+              }
+              if (!valid) continue;
+              const uniq = Array.from(new Set(terms)).sort((a, b) => a - b);
+              const termSet = new Set(uniq);
+              if (!uniq.some((t) => cells[t] === 1)) continue;
+
+              // Rótulo booleano a partir dos bits comuns dos mintermos
+              const varNames = n === 2 ? ['A', 'B'] : (n === 3 ? ['A', 'B', 'C'] : ['A', 'B', 'C', 'D']);
+              const parts = [];
+              for (let i = 0; i < n; i++) {
+                const shift = n - 1 - i;
+                const first = (uniq[0] >> shift) & 1;
+                if (uniq.every((t) => ((t >> shift) & 1) === first)) {
+                  parts.push(first ? varNames[i] : `${varNames[i]}'`);
+                }
+              }
+              candidates.push({ terms: termSet, arr: uniq, label: parts.join('') || '1' });
+            }
+          }
+        }
+      }
+
+      // Filtra implicantes primos (não contidos estritamente por outro)
+      const primes = candidates.filter((cand, idx) => !candidates.some((other, j) => {
+        if (idx === j || other.terms.size <= cand.terms.size) return false;
+        for (const t of cand.terms) if (!other.terms.has(t)) return false;
+        return true;
+      }));
+
+      // Cobertura gulosa ponderada por essenciais e tamanho
+      const uncovered = new Set(ones);
+      const chosen = [];
+
+      while (uncovered.size > 0) {
+        let best = null;
+        let bestScore = -1;
+        for (const p of primes) {
+          let covers = 0;
+          for (const m of uncovered) if (p.terms.has(m)) covers++;
+          if (covers === 0) continue;
+          const score = covers * 100 + p.terms.size;
+          if (score > bestScore) { bestScore = score; best = p; }
+        }
+        if (!best) break;
+        chosen.push(best);
+        for (const m of best.terms) uncovered.delete(m);
+      }
+
+      const sop = `F = ${chosen.map((g) => g.label).join(' + ')}`;
+      return { sop, minterms: ones, groups: chosen };
+    }
+
+    function renderKmap() {
+      const wrap = document.getElementById('kmapGridWrap');
+      if (!wrap) return;
+      const n = state.kmap.vars;
+      const cfg = kmapCoords(n);
+      const sol = solveKmap();
+
+      const cellToGroupIdx = new Map();
+      sol.groups.forEach((g, idx) => {
+        g.arr.forEach((m) => {
+          if (!cellToGroupIdx.has(m)) cellToGroupIdx.set(m, idx);
+        });
+      });
+
+      const colHeaders = cfg.cols.map((c) => `<th class="p-2 text-cyan-300 border border-slate-800">${c.toString(2).padStart(cfg.colBits, '0')}</th>`).join('');
+      const rowsHtml = cfg.rows.map((r) => {
+        const tds = cfg.cols.map((c) => {
+          const m = mintermFromRC(n, r, c);
+          const v = state.kmap.cells[m];
+          const sym = v === 2 ? 'X' : String(v);
+          const gIdx = cellToGroupIdx.get(m);
+          const gCls = (v === 1 && gIdx !== undefined)
+            ? `border-2 ${GROUP_COLORS[gIdx % GROUP_COLORS.length]}`
+            : (v === 2 ? 'border border-amber-500/40 bg-amber-500/10 text-amber-300' : 'border border-slate-800 bg-[#111827] text-slate-500');
+          return `
+            <td class="p-1.5">
+              <button data-m="${m}" class="kmap-cell w-16 h-14 rounded-xl mono flex flex-col items-center justify-center cursor-pointer ${gCls}">
+                <span class="text-base font-bold">${sym}</span>
+                <span class="text-[9px] opacity-70">m${m}</span>
+              </button>
+            </td>
+          `;
+        }).join('');
+        return `<tr><th class="p-2 text-emerald-300 border border-slate-800">${r.toString(2).padStart(cfg.rowBits, '0')}</th>${tds}</tr>`;
+      }).join('');
+
+      wrap.innerHTML = `
+        <table class="mono text-xs border-collapse">
+          <thead>
+            <tr>
+              <th class="p-2 text-slate-400 border border-slate-800">${cfg.rLabel}\\${cfg.cLabel}</th>
+              ${colHeaders}
+            </tr>
+          </thead>
+          <tbody>${rowsHtml}</tbody>
+        </table>
+      `;
+
+      wrap.querySelectorAll('.kmap-cell').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          const m = Number(btn.dataset.m);
+          if (e.shiftKey) state.kmap.cells[m] = state.kmap.cells[m] === 2 ? 0 : 2;
+          else state.kmap.cells[m] = state.kmap.cells[m] === 1 ? 0 : 1;
+          renderKmap();
+        });
+      });
+
+      document.getElementById('kmapSop').textContent = sol.sop;
+      document.getElementById('kmapMinterms').textContent = `∑m(${sol.minterms.join(', ')})`;
+      document.getElementById('kmapGroupsList').innerHTML = sol.groups.length
+        ? sol.groups.map((g, i) => `
+            <div class="px-2.5 py-1.5 rounded-lg border flex items-center justify-between ${GROUP_COLORS[i % GROUP_COLORS.length]}">
+              <span class="font-bold">${g.label}</span>
+              <span class="text-[10px] opacity-85">m(${g.arr.join(',')})</span>
+            </div>
+          `).join('')
+        : '<div class="text-slate-500">Nenhum grupo ativo.</div>';
+
+      const total = 1 << n;
+      document.getElementById('kmapCount').textContent = `${total} linhas`;
+      document.getElementById('kmapTruthTable').innerHTML = Array.from({ length: total }, (_, m) => {
+        const v = state.kmap.cells[m];
+        const sym = v === 2 ? 'X' : String(v);
+        const bits = m.toString(2).padStart(n, '0');
+        return `<div class="px-2 py-1 rounded bg-[#111827] border border-slate-800 flex justify-between"><span class="text-slate-400">${bits}</span><span class="${v === 1 ? 'text-emerald-300 font-bold' : v === 2 ? 'text-amber-300' : 'text-slate-600'}">${sym}</span></div>`;
+      }).join('');
+    }
+
+    function bindEvents() {
+      document.querySelectorAll('.tab-btn').forEach((btn) => {
+        btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+      });
+
+      document.getElementById('btnStepT').addEventListener('click', stepMicroCycle);
+      document.getElementById('btnStepInst').addEventListener('click', stepInstruction);
+      document.getElementById('btnRun').addEventListener('click', () => (state.running ? stopRun() : startRun()));
+      document.getElementById('btnReset').addEventListener('click', () => resetCPU(true));
+
+      document.getElementById('freqRange').addEventListener('input', (e) => {
+        state.freq = Number(e.target.value);
+        document.getElementById('freqText').textContent = `${state.freq.toFixed(1)} Hz`;
+        if (state.running) {
+          stopRun();
+          startRun();
+        }
+      });
+
+      document.getElementById('btnEdge').addEventListener('click', () => {
+        state.edge = state.edge === 'rising' ? 'falling' : 'rising';
+        document.getElementById('edgeText').textContent = state.edge === 'rising' ? '↑ Posedge' : '↓ Negedge';
+      });
+
+      document.querySelectorAll('#datapathSvg [data-node]').forEach((node) => {
+        node.addEventListener('click', () => {
+          state.inspected = node.dataset.node;
+          renderDatapath();
+        });
+      });
+
+      document.querySelectorAll('.alu-preset').forEach((btn) => {
+        btn.addEventListener('click', () => applyPreset(btn.dataset.preset));
+      });
+
+      document.getElementById('btnCin').addEventListener('click', () => {
+        state.aluCin = state.aluCin ? 0 : 1;
+        document.getElementById('cinVal').textContent = state.aluCin;
+        renderALU();
+      });
+
+      document.getElementById('btnFfD').addEventListener('click', () => {
+        state.ffD = state.ffD ? 0 : 1;
+        renderRegsAndFF();
+      });
+      document.getElementById('btnFfClk').addEventListener('click', () => {
+        if (state.ffViolation) {
+          state.ffQ = state.ffQ ? 0 : 1;
+          state.ffMsg = 'Metastabilidade simulada: Q assumiu estado incerto após violação t_su!';
+        } else {
+          state.ffQ = state.ffD;
+          state.ffMsg = `Captura síncrona: Q ← ${state.ffQ} na borda ativa.`;
+        }
+        renderRegsAndFF();
+      });
+      document.getElementById('btnFfClr').addEventListener('click', () => {
+        state.ffQ = 0;
+        state.ffViolation = false;
+        state.ffMsg = 'CLR assíncrono ativo: Q ← 0.';
+        renderRegsAndFF();
+      });
+      document.getElementById('btnFfSetupViol').addEventListener('click', () => setFfViolation(true));
+      document.getElementById('btnFfOk').addEventListener('click', () => setFfViolation(false));
+
+      document.querySelectorAll('.prog-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const key = btn.dataset.prog;
+          const ta = document.getElementById('asmInput');
+          ta.value = PROGRAMS[key] || PROGRAMS.soma;
+          ta.dataset.prog = key;
+          assemble();
+        });
+      });
+      document.getElementById('btnAssemble').addEventListener('click', assemble);
+      document.getElementById('btnClearRam').addEventListener('click', () => {
+        state.RAM.fill(0);
+        resetCPU(true);
+        showToast('RAM limpa.', 'cyan');
+      });
+
+      document.getElementById('btnCopyTrace').addEventListener('click', () => {
+        const text = state.trace.slice().reverse().join('\n');
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        document.body.appendChild(ta);
+        ta.select();
+        try {
+          document.execCommand('copy');
+          showToast('Trace copiado!', 'green');
+        } catch (e) {
+          showToast('Não foi possível copiar o trace.', 'red');
+        }
+        document.body.removeChild(ta);
+      });
+      document.getElementById('btnClearTrace').addEventListener('click', () => {
+        state.trace = [];
+        renderLabsAndTrace();
+      });
+
+      document.getElementById('btn8051Step').addEventListener('click', step8051);
+      document.getElementById('btn8051Run').addEventListener('click', toggle8051Run);
+      document.getElementById('btn8051Reset').addEventListener('click', () => reset8051(true));
+      document.getElementById('btn8051LoadEx').addEventListener('click', () => {
+        document.getElementById('m8051Asm').value = M8051_EXAMPLE;
+        assemble8051();
+      });
+      document.getElementById('btn8051Assemble').addEventListener('click', assemble8051);
+      document.getElementById('btn8051ClearLog').addEventListener('click', () => {
+        state.m8051.log = [];
+        render8051();
+      });
+      document.getElementById('m8051BtnSwitch').addEventListener('click', () => {
+        state.m8051.P3 ^= (1 << 2);
+        const pressed = ((state.m8051.P3 >> 2) & 1) === 0;
+        log8051(pressed ? 'Chave INT0 pressionada (P3.2 = 0)' : 'Chave INT0 solta (P3.2 = 1)');
+        render8051();
+      });
+
+      document.querySelectorAll('.kmap-vars').forEach((btn) => {
+        btn.addEventListener('click', () => setKmapVars(Number(btn.dataset.kvars)));
+      });
+      document.querySelectorAll('.kmap-preset').forEach((btn) => {
+        if (!btn.dataset.kpreset) return;
+        btn.addEventListener('click', () => applyKmapPreset(btn.dataset.kpreset));
+      });
+      document.getElementById('btnKmapClear').addEventListener('click', () => {
+        state.kmap.cells.fill(0);
+        renderKmap();
+      });
+      document.getElementById('btnKmapFill').addEventListener('click', () => {
+        state.kmap.cells.fill(1);
+        renderKmap();
+      });
+    }
+
+    window.addEventListener('DOMContentLoaded', () => {
+      try {
+        const asmTa = document.getElementById('asmInput');
+        asmTa.value = PROGRAMS.soma;
+        asmTa.dataset.prog = 'soma';
+
+        const m8051Ta = document.getElementById('m8051Asm');
+        m8051Ta.value = M8051_EXAMPLE;
+
+        bindEvents();
+        assemble();
+        assemble8051();
+        renderAll();
+      } catch (err) {
+        showToast(`Erro de inicialização: ${err.message}`, 'red');
+      }
+    });
+  </script>
+</body>
+</html>
