@@ -1,0 +1,938 @@
+<!DOCTYPE html>
+<html lang="pt-PT" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Simulador de Soldadura a Laser Portátil (2D)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: { sans: ['Inter', 'system-ui', 'sans-serif'] },
+          colors: {
+            laser: {
+              bg: '#090c12',
+              panel: '#101520',
+              card: '#161d2c',
+              border: '#263248',
+              accent: '#f97316',
+            },
+          },
+        },
+      },
+    };
+  </script>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      background-color: #090c12;
+      color: #f1f5f9;
+      overflow-x: hidden;
+    }
+    canvas.sim-canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      touch-action: pan-y;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col bg-laser-bg text-slate-100 antialiased">
+  <!-- Cabeçalho -->
+  <header class="border-b border-laser-border bg-laser-panel/95 backdrop-blur sticky top-0 z-30">
+    <div class="max-w-[1560px] mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-orange-500/15 border border-orange-500/40 flex items-center justify-center text-orange-400">
+          <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M13 2L3 14h7l-1 8 10-12h-7l1-8z" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </div>
+        <div>
+          <h1 class="text-base sm:text-lg font-bold tracking-tight text-white">
+            Simulador de Soldadura a Laser Portátil
+          </h1>
+          <p class="text-xs text-slate-400">
+            Unidades laranja compactas · Perfis de alumínio · Aço carbono/galvanizado · Inox curvo
+          </p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2">
+        <button
+          id="btn-toggle-run"
+          type="button"
+          class="px-3.5 py-2 rounded-xl text-xs font-semibold bg-orange-500 hover:bg-orange-400 text-slate-950 transition cursor-pointer shadow-md shadow-orange-500/20"
+        >
+          Pausar simulação
+        </button>
+        <button
+          id="btn-restart-seam"
+          type="button"
+          class="px-3 py-2 rounded-xl text-xs font-medium bg-laser-card hover:bg-slate-800 border border-laser-border text-slate-200 transition cursor-pointer"
+        >
+          Reiniciar cordão
+        </button>
+        <button
+          id="btn-copy-report"
+          type="button"
+          class="px-3 py-2 rounded-xl text-xs font-medium bg-laser-card hover:bg-slate-800 border border-laser-border text-orange-300 transition cursor-pointer"
+        >
+          Copiar relatório
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Banner de notificação não intrusivo -->
+  <div id="banner" class="hidden bg-orange-500/15 border-b border-orange-500/40 px-4 py-2 text-xs text-orange-200 flex items-center justify-between gap-3">
+    <span id="banner-text"></span>
+    <button id="btn-banner-close" type="button" class="underline hover:text-white cursor-pointer">Fechar</button>
+  </div>
+
+  <!-- Layout principal -->
+  <div class="flex-1 max-w-[1560px] w-full mx-auto grid grid-cols-1 lg:grid-cols-12 gap-4 p-4">
+    <!-- Painel lateral de controlos -->
+    <aside class="lg:col-span-4 xl:col-span-3 bg-laser-panel border border-laser-border rounded-2xl p-4 space-y-4 h-fit lg:sticky lg:top-[76px]">
+      <div class="flex items-center justify-between border-b border-laser-border pb-2.5">
+        <h2 class="text-sm font-semibold text-white">Controlos em Tempo Real</h2>
+        <span id="mode-pill" class="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-red-500/15 text-red-300 border border-red-500/30">
+          Cenário A
+        </span>
+      </div>
+
+      <!-- Modo de segurança -->
+      <div>
+        <label class="block text-xs font-medium text-slate-300 mb-1.5">Modo de segurança</label>
+        <div class="grid grid-cols-2 gap-2">
+          <button type="button" data-mode="A" class="mode-btn p-2.5 rounded-xl border text-left transition cursor-pointer">
+            <div class="text-xs font-bold text-white">Cenário A</div>
+            <div class="text-[11px] text-slate-400">Manual Aberto</div>
+          </button>
+          <button type="button" data-mode="B" class="mode-btn p-2.5 rounded-xl border text-left transition cursor-pointer">
+            <div class="text-xs font-bold text-white">Cenário B</div>
+            <div class="text-[11px] text-slate-400">Célula Assistida</div>
+          </button>
+        </div>
+      </div>
+
+      <!-- Potência do laser -->
+      <div>
+        <div class="flex justify-between text-xs mb-1">
+          <label for="power-range" class="text-slate-300 font-medium">Potência do laser</label>
+          <span id="power-val" class="font-semibold text-orange-400">2000 W</span>
+        </div>
+        <input id="power-range" type="range" min="1000" max="3500" step="100" value="2000" class="w-full accent-orange-500 cursor-pointer" />
+        <div class="flex justify-between text-[10px] text-slate-500 mt-0.5">
+          <span>1000 W</span>
+          <span>2250 W</span>
+          <span>3500 W</span>
+        </div>
+      </div>
+
+      <!-- Material -->
+      <div>
+        <label for="material-select" class="block text-xs font-medium text-slate-300 mb-1.5">Material da junta</label>
+        <select
+          id="material-select"
+          class="w-full rounded-xl bg-laser-card border border-laser-border px-3 py-2 text-xs text-white focus:outline-none focus:ring-2 focus:ring-orange-500"
+        >
+          <option value="aluminum">Alumínio (perfis · reflexão alta)</option>
+          <option value="carbon_galv">Aço Carbono / Galvanizado</option>
+          <option value="stainless_curved">Inox Curvo (tubagens / chapas)</option>
+        </select>
+      </div>
+
+      <!-- Espessura -->
+      <div>
+        <div class="flex justify-between text-xs mb-1">
+          <label for="thickness-range" class="text-slate-300 font-medium">Espessura</label>
+          <span id="thickness-val" class="font-semibold text-orange-400">3.0 mm</span>
+        </div>
+        <input id="thickness-range" type="range" min="1" max="6" step="0.5" value="3" class="w-full accent-orange-500 cursor-pointer" />
+        <div class="flex justify-between text-[10px] text-slate-500 mt-0.5">
+          <span>1 mm</span>
+          <span>3.5 mm</span>
+          <span>6 mm</span>
+        </div>
+      </div>
+
+      <!-- Volume do lote -->
+      <div>
+        <div class="flex justify-between text-xs mb-1">
+          <label for="batch-range" class="text-slate-300 font-medium">Volume do lote</label>
+          <span id="batch-val" class="font-semibold text-orange-400">200 conjuntos</span>
+        </div>
+        <input id="batch-range" type="range" min="50" max="500" step="25" value="200" class="w-full accent-orange-500 cursor-pointer" />
+        <div class="flex justify-between text-[10px] text-slate-500 mt-0.5">
+          <span>50</span>
+          <span>275</span>
+          <span>500</span>
+        </div>
+      </div>
+
+      <!-- Velocidade de avanço -->
+      <div>
+        <div class="flex justify-between text-xs mb-1">
+          <label for="speed-range" class="text-slate-300 font-medium">Velocidade de avanço</label>
+          <span id="speed-val" class="font-semibold text-orange-400">20 mm/s</span>
+        </div>
+        <input id="speed-range" type="range" min="6" max="45" step="1" value="20" class="w-full accent-orange-500 cursor-pointer" />
+        <div class="flex justify-between text-[10px] text-slate-500 mt-0.5">
+          <span>6 mm/s</span>
+          <span>25 mm/s</span>
+          <span>45 mm/s</span>
+        </div>
+      </div>
+
+      <!-- Custo horário de referência -->
+      <div>
+        <label for="rate-input" class="block text-xs font-medium text-slate-300 mb-1">Custo operacional (€ / h)</label>
+        <input
+          id="rate-input"
+          type="number"
+          min="10"
+          max="300"
+          step="1"
+          value="38"
+          class="w-full rounded-xl bg-laser-card border border-laser-border px-3 py-1.5 text-xs text-white focus:outline-none focus:ring-2 focus:ring-orange-500"
+        />
+      </div>
+    </aside>
+
+    <!-- Área principal: KPIs, Canvas 2D, Gráfico e Recomendações -->
+    <main class="lg:col-span-8 xl:col-span-9 space-y-4">
+      <!-- KPIs em tempo real -->
+      <section class="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-3">
+        <div class="bg-laser-panel border border-laser-border rounded-2xl p-3.5">
+          <div class="text-[11px] text-slate-400">Tempo total do lote</div>
+          <div id="kpi-time" class="text-lg font-bold text-white mt-0.5">-- h</div>
+          <div id="kpi-cycle" class="text-[10px] text-slate-500">-- s / conjunto</div>
+        </div>
+
+        <div class="bg-laser-panel border border-laser-border rounded-2xl p-3.5">
+          <div class="text-[11px] text-slate-400">Custo estimado</div>
+          <div id="kpi-cost" class="text-lg font-bold text-orange-400 mt-0.5">€ --</div>
+          <div id="kpi-rework" class="text-[10px] text-slate-500">Retrabalho: --%</div>
+        </div>
+
+        <div class="bg-laser-panel border border-laser-border rounded-2xl p-3.5">
+          <div class="text-[11px] text-slate-400">Qualidade / Penetração</div>
+          <div id="kpi-quality" class="text-lg font-bold text-emerald-400 mt-0.5">--%</div>
+          <div id="kpi-penetration" class="text-[10px] text-slate-500">Pen.: -- mm</div>
+        </div>
+
+        <div class="bg-laser-panel border border-laser-border rounded-2xl p-3.5">
+          <div class="text-[11px] text-slate-400">Risco térmico / reflexão</div>
+          <div id="kpi-risk" class="text-lg font-bold text-amber-300 mt-0.5">--%</div>
+          <div id="kpi-reflect" class="text-[10px] text-slate-500">Reflexão: --%</div>
+        </div>
+
+        <div class="bg-laser-panel border border-laser-border rounded-2xl p-3.5 col-span-2 sm:col-span-1">
+          <div class="text-[11px] text-slate-400">Conformidade SST</div>
+          <div id="kpi-sst" class="text-lg font-bold text-sky-400 mt-0.5">--%</div>
+          <div id="kpi-sst-tag" class="text-[10px] text-slate-500">--</div>
+        </div>
+      </section>
+
+      <!-- Visualização interativa em Canvas 2D -->
+      <section class="bg-laser-panel border border-laser-border rounded-2xl p-4 space-y-2.5">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="text-sm sm:text-base font-semibold text-white">
+              Visualização Interativa da Junta, Poça de Fusão e Enclausuramento
+            </h2>
+            <p id="canvas-subtitle" class="text-xs text-slate-400">
+              Cordão em curso, faíscas, cone de reflexão especular e estado de contenção
+            </p>
+          </div>
+          <div class="flex flex-wrap items-center gap-3 text-[11px] text-slate-300">
+            <span class="flex items-center gap-1.5"><i class="w-2.5 h-2.5 rounded-full bg-sky-400 inline-block"></i>Feixe</span>
+            <span class="flex items-center gap-1.5"><i class="w-2.5 h-2.5 rounded-full bg-orange-400 inline-block"></i>Poça/Faíscas</span>
+            <span class="flex items-center gap-1.5"><i class="w-2.5 h-2.5 rounded-full bg-emerald-400 inline-block"></i>Reflexão</span>
+          </div>
+        </div>
+
+        <div class="w-full h-72 sm:h-80 rounded-xl overflow-hidden border border-laser-border bg-[#070a10]">
+          <canvas id="weld-canvas" class="sim-canvas"></canvas>
+        </div>
+      </section>
+
+      <!-- Gráfico comparativo + Recomendações técnicas dinâmicas -->
+      <section class="grid grid-cols-1 xl:grid-cols-12 gap-4">
+        <div class="xl:col-span-6 bg-laser-panel border border-laser-border rounded-2xl p-4 flex flex-col">
+          <div class="flex items-center justify-between mb-2">
+            <div>
+              <h2 class="text-sm sm:text-base font-semibold text-white">Comparativo: Cenário A vs. Cenário B</h2>
+              <p class="text-xs text-slate-400">Tempo total (h), retrabalho (%) e índice de risco (%)</p>
+            </div>
+            <div class="flex items-center gap-3 text-xs">
+              <span class="flex items-center gap-1.5 text-slate-300">
+                <i class="w-2.5 h-2.5 rounded-sm bg-slate-500 inline-block"></i>Cenário A
+              </span>
+              <span class="flex items-center gap-1.5 text-orange-300">
+                <i class="w-2.5 h-2.5 rounded-sm bg-orange-500 inline-block"></i>Cenário B
+              </span>
+            </div>
+          </div>
+          <div class="flex-1 min-h-[210px] rounded-xl bg-laser-card/70 border border-laser-border/80 p-2">
+            <canvas id="compare-canvas" class="sim-canvas"></canvas>
+          </div>
+        </div>
+
+        <div class="xl:col-span-6 bg-laser-panel border border-laser-border rounded-2xl p-4 space-y-3">
+          <div class="flex items-center justify-between">
+            <h2 class="text-sm sm:text-base font-semibold text-white">Recomendações Técnicas Dinâmicas</h2>
+            <span id="od-badge" class="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-sky-500/15 text-sky-300 border border-sky-500/30">
+              OD 6+ / 1070 nm
+            </span>
+          </div>
+          <ul id="recommendations-list" class="space-y-2 text-xs sm:text-sm text-slate-300"></ul>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    /**
+     * Simulador interativo de soldadura a laser portátil (PT-PT)
+     * Inclui física simplificada de penetração/reflexão, Canvas 2D animado, gráfico comparativo e recomendações.
+     */
+    const MATERIALS = {
+      aluminum: {
+        label: 'Alumínio',
+        plateColor: '#94a3b8',
+        edgeColor: '#cbd5e1',
+        reflectivity: 0.90,
+        conductivity: 0.92,
+        expansion: 0.76,
+        weldFactor: 1.18,
+        reworkBase: 14,
+      },
+      carbon_galv: {
+        label: 'Aço Carbono / Galvanizado',
+        plateColor: '#475569',
+        edgeColor: '#64748b',
+        reflectivity: 0.45,
+        conductivity: 0.46,
+        expansion: 0.48,
+        weldFactor: 0.96,
+        reworkBase: 9,
+      },
+      stainless_curved: {
+        label: 'Inox Curvo',
+        plateColor: '#78869b',
+        edgeColor: '#e2e8f0',
+        reflectivity: 0.68,
+        conductivity: 0.36,
+        expansion: 0.72,
+        weldFactor: 1.06,
+        reworkBase: 11,
+      },
+    };
+
+    const state = {
+      powerW: 2000,
+      material: 'aluminum',
+      thicknessMm: 3.0,
+      mode: 'A', // 'A' = Manual Aberto, 'B' = Célula Assistida
+      batchSize: 200,
+      speedMmS: 20,
+      laborRate: 38,
+      running: true,
+      seamProgress: 0, // 0..1
+      lastSummary: '',
+    };
+
+    const dom = {
+      powerRange: document.getElementById('power-range'),
+      powerVal: document.getElementById('power-val'),
+      materialSelect: document.getElementById('material-select'),
+      thicknessRange: document.getElementById('thickness-range'),
+      thicknessVal: document.getElementById('thickness-val'),
+      batchRange: document.getElementById('batch-range'),
+      batchVal: document.getElementById('batch-val'),
+      speedRange: document.getElementById('speed-range'),
+      speedVal: document.getElementById('speed-val'),
+      rateInput: document.getElementById('rate-input'),
+      modePill: document.getElementById('mode-pill'),
+      btnToggleRun: document.getElementById('btn-toggle-run'),
+      btnRestartSeam: document.getElementById('btn-restart-seam'),
+      btnCopyReport: document.getElementById('btn-copy-report'),
+      banner: document.getElementById('banner'),
+      bannerText: document.getElementById('banner-text'),
+      btnBannerClose: document.getElementById('btn-banner-close'),
+      kpiTime: document.getElementById('kpi-time'),
+      kpiCycle: document.getElementById('kpi-cycle'),
+      kpiCost: document.getElementById('kpi-cost'),
+      kpiRework: document.getElementById('kpi-rework'),
+      kpiQuality: document.getElementById('kpi-quality'),
+      kpiPenetration: document.getElementById('kpi-penetration'),
+      kpiRisk: document.getElementById('kpi-risk'),
+      kpiReflect: document.getElementById('kpi-reflect'),
+      kpiSst: document.getElementById('kpi-sst'),
+      kpiSstTag: document.getElementById('kpi-sst-tag'),
+      canvasSubtitle: document.getElementById('canvas-subtitle'),
+      weldCanvas: document.getElementById('weld-canvas'),
+      compareCanvas: document.getElementById('compare-canvas'),
+      odBadge: document.getElementById('od-badge'),
+      recList: document.getElementById('recommendations-list'),
+    };
+
+    function clamp(v, min, max) {
+      return Math.max(min, Math.min(max, v));
+    }
+
+    function showBanner(msg) {
+      dom.bannerText.textContent = msg;
+      dom.banner.classList.remove('hidden');
+    }
+
+    /**
+     * Calcula indicadores operacionais, térmicos e de SST para Cenário A ou B.
+     */
+    function simulateScenario(mode) {
+      const mat = MATERIALS[state.material] || MATERIALS.aluminum;
+      const isB = mode === 'B';
+      const powerKw = state.powerW / 1000;
+
+      // Tempo de cordão e manuseamento por conjunto
+      const weldLengthMm = 260;
+      const weldSec = (weldLengthMm / state.speedMmS) * mat.weldFactor;
+      const handlingSec = isB ? 22 : 38;
+      const cycleSec = handlingSec + weldSec;
+      const totalHours = (cycleSec * state.batchSize) / 3600;
+
+      // Riscos térmicos e de reflexão
+      const reflectRisk = clamp(
+        Math.round(mat.reflectivity * 72 - (powerKw - 1.5) * 7 + (isB ? -14 : 11)),
+        10,
+        96
+      );
+      const thermalRisk = clamp(
+        Math.round(mat.expansion * 42 + state.thicknessMm * 6.5 - powerKw * 7.5 + (isB ? -15 : 10)),
+        12,
+        96
+      );
+      const riskScore = Math.round(reflectRisk * 0.52 + thermalRisk * 0.48);
+
+      // Penetração estimada e qualidade
+      const energyIndex = (powerKw * 18) / (state.speedMmS * (0.65 + mat.conductivity * 0.35));
+      const penetrationMm = clamp(Number((energyIndex * 1.35).toFixed(1)), 0.8, 6.8);
+      const penRatio = 1 - Math.min(1, Math.abs(penetrationMm - state.thicknessMm) / Math.max(1, state.thicknessMm));
+      const qualityScore = clamp(
+        Math.round(52 + penRatio * 36 - riskScore * 0.24 + (isB ? 9 : -5)),
+        25,
+        99
+      );
+
+      // Retrabalho e custo
+      const reworkPct = clamp(
+        Number((mat.reworkBase * (isB ? 0.45 : 1.05) + (riskScore > 70 ? 4.5 : 0)).toFixed(1)),
+        1.5,
+        55
+      );
+      const costEur = totalHours * state.laborRate * (1 + reworkPct / 220);
+
+      // Conformidade SST
+      const sstScore = isB
+        ? clamp(Math.round(94 - (state.powerW >= 3200 ? 5 : 0)), 75, 98)
+        : clamp(Math.round(44 - (mat.reflectivity > 0.8 ? 8 : 0)), 18, 56);
+
+      return {
+        cycleSec,
+        totalHours,
+        costEur,
+        reworkPct,
+        qualityScore,
+        penetrationMm,
+        riskScore,
+        reflectRisk,
+        sstScore,
+      };
+    }
+
+    function syncModeButtons() {
+      document.querySelectorAll('.mode-btn').forEach((btn) => {
+        const active = btn.dataset.mode === state.mode;
+        btn.className = active
+          ? 'mode-btn p-2.5 rounded-xl border text-left transition cursor-pointer bg-orange-500/15 border-orange-500'
+          : 'mode-btn p-2.5 rounded-xl border text-left transition cursor-pointer bg-laser-card border-laser-border hover:border-slate-500';
+      });
+
+      const isB = state.mode === 'B';
+      dom.modePill.textContent = isB ? 'Cenário B' : 'Cenário A';
+      dom.modePill.className = isB
+        ? 'text-[11px] font-semibold px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+        : 'text-[11px] font-semibold px-2 py-0.5 rounded-md bg-red-500/15 text-red-300 border border-red-500/30';
+    }
+
+    function renderRecommendations(active, mat) {
+      const items = [];
+
+      if (state.mode === 'A') {
+        items.push('Enclausuramento em falta: instalar cortinas opacas/certificadas para ~1070 nm e intertravamento antes de produção em série.');
+      } else {
+        items.push('Célula assistida ativa: manter inspeção de lentes de proteção, filtros HEPA de exaustão e verificação de sensores de porta.');
+      }
+
+      if (state.material === 'aluminum') {
+        items.push('Rampa de arranque e limpeza: aplicar rampa de potência nos primeiros 15–20 ms e escovagem de óxidos para reduzir porosidade.');
+      } else if (state.material === 'stainless_curved') {
+        items.push('Geometria curva em Inox: usar gás Árgon de elevada pureza e cadência constante para evitar oxidação e empeno.');
+      } else {
+        items.push('Aço Carbono / Galvanizado: controlar avanço e extração de fumos de zinco para evitar salpicos e exposição respiratória.');
+      }
+
+      if (active.penetrationMm < state.thicknessMm * 0.75) {
+        items.push(`Subpenetração estimada (${active.penetrationMm} mm vs. ${state.thicknessMm} mm): subir potência ou reduzir velocidade de avanço.`);
+      } else if (active.penetrationMm > state.thicknessMm * 1.45) {
+        items.push(`Excesso de aporte térmico: risco de perfuração; reduzir potência ou aumentar velocidade de avanço.`);
+      }
+
+      if (active.reflectRisk >= 68) {
+        items.push('Reflexão especular elevada: exigir óculos OD adequados ao comprimento de onda e inclinar a tocha 10–15°.');
+      }
+
+      dom.recList.innerHTML = items
+        .map(
+          (t) => `
+          <li class="flex items-start gap-2.5 bg-laser-card/80 border border-laser-border/80 rounded-xl p-2.5">
+            <span class="mt-1.5 w-2 h-2 rounded-full bg-orange-400 shrink-0"></span>
+            <span>${t}</span>
+          </li>
+        `
+        )
+        .join('');
+
+      const odLevel = state.powerW >= 3000 ? 'OD 7+' : 'OD 6+';
+      dom.odBadge.textContent = `${odLevel} · 1070 nm`;
+    }
+
+    // Sistema de partículas de faíscas para o Canvas 2D
+    const sparks = Array.from({ length: 42 }, () => ({
+      x: 0,
+      y: 0,
+      vx: 0,
+      vy: 0,
+      life: 0,
+    }));
+
+    function drawWeldCanvas(active, nowSec) {
+      const canvas = dom.weldCanvas;
+      const rect = canvas.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+      const w = Math.max(300, Math.floor(rect.width));
+      const h = Math.max(220, Math.floor(rect.height));
+
+      if (canvas.width !== w * dpr || canvas.height !== h * dpr) {
+        canvas.width = w * dpr;
+        canvas.height = h * dpr;
+      }
+
+      const ctx = canvas.getContext('2d');
+      ctx.save();
+      ctx.scale(dpr, dpr);
+      ctx.clearRect(0, 0, w, h);
+
+      const mat = MATERIALS[state.material] || MATERIALS.aluminum;
+      const isB = state.mode === 'B';
+
+      // Fundo industrial
+      const bgGrad = ctx.createLinearGradient(0, 0, 0, h);
+      bgGrad.addColorStop(0, '#0b101b');
+      bgGrad.addColorStop(1, '#070a10');
+      ctx.fillStyle = bgGrad;
+      ctx.fillRect(0, 0, w, h);
+
+      // Enclausuramento (Cenário B) ou aviso de zona aberta (Cenário A)
+      const marginX = Math.max(24, w * 0.06);
+      const baseY = h * 0.72;
+      const jointStartX = marginX + w * 0.14;
+      const jointEndX = w - marginX - w * 0.14;
+      const jointLen = Math.max(120, jointEndX - jointStartX);
+
+      if (isB) {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(16, 185, 129, 0.55)';
+        ctx.fillStyle = 'rgba(16, 185, 129, 0.06)';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([8, 5]);
+        ctx.beginPath();
+        ctx.roundRect(marginX * 0.5, 18, w - marginX, h - 34, 14);
+        ctx.fill();
+        ctx.stroke();
+
+        // Coifa de extração superior
+        ctx.setLineDash([]);
+        ctx.fillStyle = '#334155';
+        ctx.beginPath();
+        ctx.moveTo(w * 0.42, 18);
+        ctx.lineTo(w * 0.58, 18);
+        ctx.lineTo(w * 0.65, 48);
+        ctx.lineTo(w * 0.35, 48);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = '#6ee7b7';
+        ctx.font = '600 11px Inter, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('CÉLULA ASSISTIDA · CORTINAS OD + EXTRAÇÃO', w * 0.5, 36);
+        ctx.restore();
+      } else {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(239, 68, 68, 0.45)';
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([6, 6]);
+        ctx.strokeRect(marginX * 0.5, 18, w - marginX, h - 34);
+        ctx.fillStyle = '#fca5a5';
+        ctx.font = '600 11px Inter, sans-serif';
+        ctx.textAlign = 'left';
+        ctx.fillText('MANUAL ABERTO · SEM ENCLAUSURAMENTO', marginX * 0.8, 36);
+        ctx.restore();
+      }
+
+      // Peça metálica base + perfil/curva conforme material
+      const thickPx = 10 + state.thicknessMm * 3.2;
+      ctx.fillStyle = mat.plateColor;
+      ctx.strokeStyle = mat.edgeColor;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.roundRect(jointStartX - 18, baseY, jointLen + 36, thickPx, 4);
+      ctx.fill();
+      ctx.stroke();
+
+      if (state.material === 'stainless_curved') {
+        ctx.beginPath();
+        ctx.arc(w * 0.5, baseY, Math.min(jointLen * 0.32, 95), Math.PI, 0, false);
+        ctx.lineWidth = thickPx * 0.72;
+        ctx.strokeStyle = mat.edgeColor;
+        ctx.stroke();
+      } else {
+        ctx.fillStyle = mat.edgeColor;
+        ctx.beginPath();
+        ctx.roundRect(w * 0.5 - 38, baseY - 52, 76, 52, 3);
+        ctx.fill();
+      }
+
+      // Grampos de fixação (visíveis no Cenário B)
+      if (isB) {
+        ctx.fillStyle = '#0ea5e9';
+        [jointStartX - 10, jointEndX - 6].forEach((gx) => {
+          ctx.fillRect(gx, baseY - 14, 16, 16);
+        });
+      }
+
+      // Cordão de solda acumulado
+      const weldX = jointStartX + state.seamProgress * jointLen;
+      if (state.seamProgress > 0.01) {
+        const seamGrad = ctx.createLinearGradient(jointStartX, baseY, weldX, baseY);
+        seamGrad.addColorStop(0, '#9a3412');
+        seamGrad.addColorStop(0.85, '#ea580c');
+        seamGrad.addColorStop(1, '#fed7aa');
+        ctx.strokeStyle = seamGrad;
+        ctx.lineWidth = 6 + (active.penetrationMm / 6) * 4;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(jointStartX, baseY + 1);
+        ctx.lineTo(weldX, baseY + 1);
+        ctx.stroke();
+      }
+
+      // Tocha manual + feixe laser + poça de fusão
+      const gunX = weldX - 36;
+      const gunY = baseY - 116;
+
+      // Feixe laser
+      ctx.save();
+      const beamGrad = ctx.createLinearGradient(gunX + 26, gunY + 24, weldX, baseY);
+      beamGrad.addColorStop(0, 'rgba(56, 189, 248, 0.92)');
+      beamGrad.addColorStop(1, 'rgba(255, 237, 213, 0.98)');
+      ctx.strokeStyle = beamGrad;
+      ctx.lineWidth = 2.5 + (state.powerW / 3500) * 3.5;
+      ctx.beginPath();
+      ctx.moveTo(gunX + 26, gunY + 24);
+      ctx.lineTo(weldX, baseY);
+      ctx.stroke();
+      ctx.restore();
+
+      // Poça de fusão
+      const pulse = 1 + Math.sin(nowSec * 24) * 0.14;
+      const poolRadius = (9 + (state.powerW / 3500) * 10) * pulse;
+      const glow = ctx.createRadialGradient(weldX, baseY, 1, weldX, baseY, poolRadius * 2.2);
+      glow.addColorStop(0, '#fff7ed');
+      glow.addColorStop(0.35, '#fb923c');
+      glow.addColorStop(1, 'rgba(249, 115, 22, 0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(weldX, baseY, poolRadius * 2.2, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Cone de reflexão especular
+      const coneAlpha = clamp((active.reflectRisk / 100) * (isB ? 0.22 : 0.48), 0.06, 0.52);
+      ctx.save();
+      ctx.fillStyle = `rgba(52, 211, 153, ${coneAlpha})`;
+      ctx.beginPath();
+      ctx.moveTo(weldX, baseY);
+      ctx.lineTo(weldX + 86, baseY - 122);
+      ctx.lineTo(weldX + 148, baseY - 76);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+
+      // Corpo da pistola laser (estilo compacto)
+      ctx.save();
+      ctx.translate(gunX, gunY);
+      ctx.rotate(0.56);
+      ctx.fillStyle = '#1e293b';
+      ctx.strokeStyle = '#475569';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.roundRect(-48, -11, 66, 22, 6);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#d97706';
+      ctx.fillRect(18, -5, 16, 10);
+      ctx.restore();
+
+      // Faíscas animadas
+      sparks.forEach((sp) => {
+        if (sp.life <= 0 && state.running) {
+          if (Math.random() < 0.25) {
+            sp.x = weldX;
+            sp.y = baseY;
+            const angle = -Math.PI * (0.15 + Math.random() * 0.7);
+            const spd = 60 + Math.random() * 140;
+            sp.vx = Math.cos(angle) * spd * (isB ? 0.65 : 1.15);
+            sp.vy = Math.sin(angle) * spd;
+            sp.life = 0.35 + Math.random() * 0.35;
+          }
+        } else if (sp.life > 0) {
+          sp.x += sp.vx * 0.016;
+          sp.y += sp.vy * 0.016;
+          sp.vy += 290 * 0.016;
+          sp.life -= 0.022;
+          ctx.fillStyle = `rgba(253, 186, 116, ${clamp(sp.life * 1.8, 0, 1)})`;
+          ctx.beginPath();
+          ctx.arc(sp.x, sp.y, 2.1, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      });
+
+      ctx.restore();
+    }
+
+    function drawComparisonChart(mA, mB) {
+      const canvas = dom.compareCanvas;
+      const rect = canvas.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+      const w = Math.max(260, Math.floor(rect.width));
+      const h = Math.max(170, Math.floor(rect.height));
+
+      if (canvas.width !== w * dpr || canvas.height !== h * dpr) {
+        canvas.width = w * dpr;
+        canvas.height = h * dpr;
+      }
+
+      const ctx = canvas.getContext('2d');
+      ctx.save();
+      ctx.scale(dpr, dpr);
+      ctx.clearRect(0, 0, w, h);
+
+      const metrics = [
+        { label: 'Tempo (h)', a: mA.totalHours, b: mB.totalHours },
+        { label: 'Retrabalho (%)', a: mA.reworkPct, b: mB.reworkPct },
+        { label: 'Risco (%)', a: mA.riskScore, b: mB.riskScore },
+      ];
+
+      const pad = { top: 26, bottom: 38, left: 18, right: 18 };
+      const plotW = w - pad.left - pad.right;
+      const plotH = h - pad.top - pad.bottom;
+
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
+      ctx.lineWidth = 1;
+      for (let i = 0; i <= 4; i++) {
+        const y = pad.top + (plotH / 4) * i;
+        ctx.beginPath();
+        ctx.moveTo(pad.left, y);
+        ctx.lineTo(w - pad.right, y);
+        ctx.stroke();
+      }
+
+      const slot = plotW / metrics.length;
+      const barW = Math.min(34, slot * 0.28);
+      const gap = 8;
+
+      metrics.forEach((m, i) => {
+        const maxVal = Math.max(m.a, m.b, 1);
+        const cx = pad.left + slot * i + slot / 2;
+        const hA = (m.a / maxVal) * (plotH - 18);
+        const hB = (m.b / maxVal) * (plotH - 18);
+
+        const xA = cx - gap / 2 - barW;
+        const yA = pad.top + plotH - hA;
+        ctx.fillStyle = '#64748b';
+        ctx.beginPath();
+        ctx.roundRect(xA, yA, barW, hA, 5);
+        ctx.fill();
+
+        const xB = cx + gap / 2;
+        const yB = pad.top + plotH - hB;
+        ctx.fillStyle = '#f97316';
+        ctx.beginPath();
+        ctx.roundRect(xB, yB, barW, hB, 5);
+        ctx.fill();
+
+        ctx.font = '600 10px Inter, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#cbd5e1';
+        ctx.fillText(m.a.toFixed(1), xA + barW / 2, Math.max(12, yA - 4));
+        ctx.fillStyle = '#fdba74';
+        ctx.fillText(m.b.toFixed(1), xB + barW / 2, Math.max(12, yB - 4));
+
+        ctx.fillStyle = '#94a3b8';
+        ctx.font = '500 11px Inter, sans-serif';
+        ctx.fillText(m.label, cx, h - 12);
+      });
+
+      ctx.restore();
+    }
+
+    function updateKPIsAndUI() {
+      syncModeButtons();
+
+      const mat = MATERIALS[state.material] || MATERIALS.aluminum;
+      const mA = simulateScenario('A');
+      const mB = simulateScenario('B');
+      const active = state.mode === 'B' ? mB : mA;
+
+      dom.powerVal.textContent = `${state.powerW} W`;
+      dom.thicknessVal.textContent = `${state.thicknessMm.toFixed(1)} mm`;
+      dom.batchVal.textContent = `${state.batchSize} conjuntos`;
+      dom.speedVal.textContent = `${state.speedMmS} mm/s`;
+
+      dom.kpiTime.textContent = `${active.totalHours.toFixed(1)} h`;
+      dom.kpiCycle.textContent = `${active.cycleSec.toFixed(0)} s / conjunto`;
+      dom.kpiCost.textContent = active.costEur.toLocaleString('pt-PT', {
+        style: 'currency',
+        currency: 'EUR',
+        maximumFractionDigits: 0,
+      });
+      dom.kpiRework.textContent = `Retrabalho: ${active.reworkPct}%`;
+      dom.kpiQuality.textContent = `${active.qualityScore}%`;
+      dom.kpiPenetration.textContent = `Pen.: ${active.penetrationMm} mm`;
+      dom.kpiRisk.textContent = `${active.riskScore}%`;
+      dom.kpiReflect.textContent = `Reflexão: ${active.reflectRisk}%`;
+      dom.kpiSst.textContent = `${active.sstScore}%`;
+      dom.kpiSstTag.textContent = active.sstScore >= 80 ? 'Adequada' : 'Insuficiente';
+
+      dom.canvasSubtitle.textContent = `${mat.label} · ${state.thicknessMm.toFixed(1)} mm · ${
+        state.mode === 'B' ? 'Célula assistida (cortinas + extração)' : 'Manual aberto (risco ótico e de fumos)'
+      }`;
+
+      state.lastSummary = [
+        `Simulador Laser Portátil (${state.mode === 'B' ? 'Cenário B' : 'Cenário A'})`,
+        `${state.powerW} W | ${mat.label} | ${state.thicknessMm.toFixed(1)} mm | ${state.speedMmS} mm/s`,
+        `Lote: ${state.batchSize} un. | Tempo: ${active.totalHours.toFixed(1)} h | Custo: €${active.costEur.toFixed(0)}`,
+        `Qualidade: ${active.qualityScore}% | Risco: ${active.riskScore}% | SST: ${active.sstScore}%`,
+      ].join(' | ');
+
+      renderRecommendations(active, mat);
+      drawComparisonChart(mA, mB);
+    }
+
+    // Event listeners
+    document.querySelectorAll('.mode-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.mode = btn.dataset.mode;
+        updateKPIsAndUI();
+      });
+    });
+
+    dom.powerRange.addEventListener('input', (e) => {
+      state.powerW = parseInt(e.target.value, 10);
+      updateKPIsAndUI();
+    });
+
+    dom.materialSelect.addEventListener('change', (e) => {
+      state.material = e.target.value;
+      updateKPIsAndUI();
+    });
+
+    dom.thicknessRange.addEventListener('input', (e) => {
+      state.thicknessMm = parseFloat(e.target.value);
+      updateKPIsAndUI();
+    });
+
+    dom.batchRange.addEventListener('input', (e) => {
+      state.batchSize = parseInt(e.target.value, 10);
+      updateKPIsAndUI();
+    });
+
+    dom.speedRange.addEventListener('input', (e) => {
+      state.speedMmS = parseInt(e.target.value, 10);
+      updateKPIsAndUI();
+    });
+
+    dom.rateInput.addEventListener('input', (e) => {
+      const v = parseFloat(e.target.value);
+      state.laborRate = Number.isFinite(v) && v > 0 ? v : 38;
+      updateKPIsAndUI();
+    });
+
+    dom.btnToggleRun.addEventListener('click', () => {
+      state.running = !state.running;
+      dom.btnToggleRun.textContent = state.running ? 'Pausar simulação' : 'Retomar simulação';
+    });
+
+    dom.btnRestartSeam.addEventListener('click', () => {
+      state.seamProgress = 0;
+      state.running = true;
+      dom.btnToggleRun.textContent = 'Pausar simulação';
+      showBanner('Cordão reiniciado.');
+    });
+
+    dom.btnCopyReport.addEventListener('click', () => {
+      const ta = document.createElement('textarea');
+      ta.value = state.lastSummary;
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand('copy');
+        showBanner('Relatório copiado para a área de transferência.');
+      } catch (err) {
+        showBanner('Não foi possível copiar automaticamente.');
+      }
+      document.body.removeChild(ta);
+    });
+
+    dom.btnBannerClose.addEventListener('click', () => dom.banner.classList.add('hidden'));
+
+    let lastTs = performance.now();
+    function loop(ts) {
+      const dt = Math.min((ts - lastTs) / 1000, 0.05);
+      lastTs = ts;
+
+      if (state.running) {
+        const pace = (state.speedMmS / 20) * 0.14;
+        state.seamProgress += dt * pace;
+        if (state.seamProgress > 1) state.seamProgress = 0;
+      }
+
+      const active = simulateScenario(state.mode);
+      drawWeldCanvas(active, ts / 1000);
+      requestAnimationFrame(loop);
+    }
+
+    window.addEventListener('resize', updateKPIsAndUI);
+    window.addEventListener('load', () => {
+      updateKPIsAndUI();
+      requestAnimationFrame(loop);
+    });
+  </script>
+</body>
+</html>

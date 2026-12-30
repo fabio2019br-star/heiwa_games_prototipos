@@ -1,0 +1,391 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Simulador 3D — Impressão a Laser de Dragão Articulado em Aço</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #0a0e09;
+      color: #f3f4f6;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      overflow: hidden;
+    }
+    #hud {
+      position: fixed;
+      top: 16px;
+      left: 16px;
+      z-index: 10;
+      background: rgba(12, 16, 11, 0.88);
+      backdrop-filter: blur(8px);
+      border: 1px solid rgba(163, 230, 53, 0.28);
+      border-radius: 12px;
+      padding: 14px 16px;
+      max-width: 350px;
+    }
+    #hud h1 { font-size: 15px; margin-bottom: 6px; color: #a3e635; }
+    #hud p { font-size: 12px; line-height: 1.45; color: #d1d5db; margin-bottom: 10px; }
+    .progress-wrap {
+      width: 100%;
+      height: 8px;
+      background: #1f2937;
+      border-radius: 999px;
+      overflow: hidden;
+      margin-bottom: 6px;
+    }
+    #progress-bar {
+      width: 0%;
+      height: 100%;
+      background: linear-gradient(90deg, #65a30d, #facc15);
+      transition: width 0.08s linear;
+    }
+    #status-line {
+      font-size: 11px;
+      color: #bef264;
+      margin-bottom: 10px;
+      font-variant-numeric: tabular-nums;
+    }
+    .controls { display: flex; flex-wrap: wrap; gap: 8px; }
+    button {
+      background: #65a30d;
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      padding: 7px 11px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    button.secondary { background: #334155; }
+    button:hover { filter: brightness(1.12); }
+  </style>
+</head>
+<body>
+  <div id="hud">
+    <h1>Simulador 3D — Dragão no Centro</h1>
+    <p>Impressão por fusão a laser (camada a camada) de um dragão metálico articulado no centro do leito de pó.</p>
+    <div class="progress-wrap"><div id="progress-bar"></div></div>
+    <div id="status-line">Camada: 0 / 100 · Progresso: 0%</div>
+    <div class="controls">
+      <button id="btn-cam">Trocar câmara</button>
+      <button id="btn-restart" class="secondary">Recomeçar</button>
+      <button id="btn-pause" class="secondary">Pausar</button>
+      <button id="btn-download" class="secondary">Guardar .HTML</button>
+    </div>
+  </div>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.169.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.169.0/examples/jsm/"
+      }
+    }
+  </script>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0f150c);
+    scene.fog = new THREE.FogExp2(0x131c0f, 0.042);
+
+    const camera = new THREE.PerspectiveCamera(46, window.innerWidth / window.innerHeight, 0.1, 100);
+    camera.position.set(0, 3.1, 5.4);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.shadowMap.enabled = true;
+    document.body.appendChild(renderer.domElement);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.target.set(0, 0.35, 0);
+    controls.enableDamping = true;
+
+    // Iluminação esverdeada de câmara de laser
+    scene.add(new THREE.HemisphereLight(0xd9f99d, 0x1a2e05, 1.0));
+    const keyLight = new THREE.DirectionalLight(0xf7fee7, 1.5);
+    keyLight.position.set(4, 8, 5);
+    keyLight.castShadow = true;
+    scene.add(keyLight);
+
+    const meltLight = new THREE.PointLight(0xff7b00, 12, 8);
+    meltLight.position.set(0, 1.0, 0);
+    scene.add(meltLight);
+
+    // Base circular / leito de pó metálico
+    const bed = new THREE.Mesh(
+      new THREE.CylinderGeometry(3.2, 3.35, 0.45, 48),
+      new THREE.MeshStandardMaterial({ color: 0x3b4834, roughness: 0.9, metalness: 0.3 })
+    );
+    bed.position.y = -0.225;
+    bed.receiveShadow = true;
+    scene.add(bed);
+
+    // Anel graduado da plataforma
+    const rim = new THREE.Mesh(
+      new THREE.TorusGeometry(3.22, 0.06, 12, 64),
+      new THREE.MeshStandardMaterial({ color: 0x65a30d, emissive: 0x365314, emissiveIntensity: 0.6 })
+    );
+    rim.rotation.x = Math.PI / 2;
+    scene.add(rim);
+
+    // Parede translúcida da câmara
+    const chamber = new THREE.Mesh(
+      new THREE.CylinderGeometry(3.45, 3.45, 3.6, 40, 1, true),
+      new THREE.MeshStandardMaterial({
+        color: 0x84cc16,
+        transparent: true,
+        opacity: 0.1,
+        side: THREE.DoubleSide
+      })
+    );
+    chamber.position.y = 1.6;
+    scene.add(chamber);
+
+    // Dragão central enrolado em espiral (bem definido e no centro)
+    const dragonGroup = new THREE.Group();
+    const steelMat = new THREE.MeshStandardMaterial({
+      color: 0xb5bcc4,
+      metalness: 0.88,
+      roughness: 0.24
+    });
+    const darkSteelMat = new THREE.MeshStandardMaterial({
+      color: 0x4b5563,
+      metalness: 0.85,
+      roughness: 0.35
+    });
+    const glowMat = new THREE.MeshStandardMaterial({
+      color: 0xfef08a,
+      emissive: 0xff5722,
+      emissiveIntensity: 1.6,
+      metalness: 0.4,
+      roughness: 0.2
+    });
+
+    const printableParts = [];
+    const totalSegments = 42;
+
+    for (let i = 0; i < totalSegments; i++) {
+      const t = i / (totalSegments - 1);
+      // Espiral centrada que começa na cauda (fora) e termina na cabeça (perto do centro elevado)
+      const angle = t * Math.PI * 2.35;
+      const radius = 1.65 * (1 - t * 0.68) + 0.15;
+      const y = 0.12 + t * 0.55 + Math.sin(t * Math.PI * 4) * 0.06;
+
+      const seg = new THREE.Group();
+      const s = 0.12 + Math.sin(t * Math.PI) * 0.16 + (t > 0.8 ? 0.05 : 0);
+
+      // Tronco articulado
+      const body = new THREE.Mesh(
+        new THREE.BoxGeometry(s * 1.35, s * 0.95, s * 1.15),
+        steelMat
+      );
+      body.castShadow = true;
+      seg.add(body);
+
+      // Crista dorsal / espinhos
+      const spine = new THREE.Mesh(
+        new THREE.ConeGeometry(s * 0.32, s * 1.25, 5),
+        darkSteelMat
+      );
+      spine.position.y = s * 0.85;
+      seg.add(spine);
+
+      // Escamas laterais
+      if (i % 2 === 0 && t > 0.1 && t < 0.9) {
+        [-1, 1].forEach((side) => {
+          const fin = new THREE.Mesh(
+            new THREE.BoxGeometry(s * 0.35, s * 0.22, s * 0.9),
+            darkSteelMat
+          );
+          fin.position.set(0, s * 0.15, side * s * 0.72);
+          seg.add(fin);
+        });
+      }
+
+      // Patas estilizadas em dois pares
+      if (i === 18 || i === 30) {
+        [-1, 1].forEach((side) => {
+          const leg = new THREE.Mesh(
+            new THREE.BoxGeometry(s * 0.45, s * 0.9, s * 0.45),
+            darkSteelMat
+          );
+          leg.position.set(0, -s * 0.5, side * s * 0.85);
+          seg.add(leg);
+        });
+      }
+
+      seg.position.set(Math.cos(angle) * radius, y, Math.sin(angle) * radius);
+      seg.rotation.y = -angle;
+      seg.visible = false;
+      seg.userData = { body, baseMat: steelMat };
+      dragonGroup.add(seg);
+      printableParts.push(seg);
+    }
+
+    // Cabeça do dragão com focinho, chifres e olhos (no topo central)
+    const headAngle = 2.35 * Math.PI;
+    const headRadius = 1.65 * (1 - 0.68) + 0.15;
+    const head = new THREE.Group();
+
+    const skull = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.28, 0.34), steelMat);
+    head.add(skull);
+
+    const snout = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.18, 0.24), steelMat);
+    snout.position.set(0.32, -0.04, 0);
+    head.add(snout);
+
+    [-0.12, 0.12].forEach((z) => {
+      const horn = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.42, 6), darkSteelMat);
+      horn.position.set(-0.22, 0.2, z);
+      horn.rotation.z = 0.9;
+      head.add(horn);
+
+      const eye = new THREE.Mesh(
+        new THREE.SphereGeometry(0.04, 8, 8),
+        new THREE.MeshBasicMaterial({ color: 0xfacc15 })
+      );
+      eye.position.set(0.16, 0.05, z * 1.35);
+      head.add(eye);
+    });
+
+    head.position.set(Math.cos(headAngle) * headRadius, 0.72, Math.sin(headAngle) * headRadius);
+    head.rotation.y = -headAngle + Math.PI * 0.45;
+    head.visible = false;
+    head.userData = { body: skull, baseMat: steelMat };
+    dragonGroup.add(head);
+    printableParts.push(head);
+
+    scene.add(dragonGroup);
+
+    // Feixe e ponto de fusão a laser
+    const laserDot = new THREE.Mesh(
+      new THREE.SphereGeometry(0.075, 12, 12),
+      new THREE.MeshBasicMaterial({ color: 0xffedd5 })
+    );
+    scene.add(laserDot);
+
+    const beam = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.012, 0.022, 3.6, 8),
+      new THREE.MeshBasicMaterial({ color: 0xfde047, transparent: true, opacity: 0.6 })
+    );
+    beam.position.y = 1.8;
+    laserDot.add(beam);
+
+    // Faíscas do laser
+    const sparkCount = 18;
+    const sparks = [];
+    const sparkGeo = new THREE.BoxGeometry(0.03, 0.03, 0.03);
+    const sparkMat = new THREE.MeshBasicMaterial({ color: 0xff9800 });
+    for (let i = 0; i < sparkCount; i++) {
+      const sp = new THREE.Mesh(sparkGeo, sparkMat);
+      sp.userData = {
+        vx: (Math.random() - 0.5) * 0.06,
+        vy: Math.random() * 0.06 + 0.02,
+        vz: (Math.random() - 0.5) * 0.06,
+        life: Math.random()
+      };
+      scene.add(sp);
+      sparks.push(sp);
+    }
+
+    // Câmaras
+    const views = [
+      { pos: [0, 3.1, 5.4], target: [0, 0.35, 0] },
+      { pos: [2.4, 1.45, 2.3], target: [0.15, 0.45, 0.1] },
+      { pos: [0, 5.2, 0.5], target: [0, 0.25, 0] }
+    ];
+    let camIdx = 0;
+    document.getElementById('btn-cam').addEventListener('click', () => {
+      camIdx = (camIdx + 1) % views.length;
+      camera.position.set(...views[camIdx].pos);
+      controls.target.set(...views[camIdx].target);
+    });
+
+    let progress = 0;
+    let paused = false;
+    const btnPause = document.getElementById('btn-pause');
+    btnPause.addEventListener('click', () => {
+      paused = !paused;
+      btnPause.textContent = paused ? 'Retomar' : 'Pausar';
+    });
+
+    document.getElementById('btn-restart').addEventListener('click', () => {
+      progress = 0;
+      printableParts.forEach((p) => {
+        p.visible = false;
+        p.userData.body.material = p.userData.baseMat;
+      });
+    });
+
+    document.getElementById('btn-download').addEventListener('click', () => {
+      const blob = new Blob([document.documentElement.outerHTML], { type: 'text/html;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'simulador_3d_dragao_central.html';
+      a.click();
+      URL.revokeObjectURL(url);
+    });
+
+    const barEl = document.getElementById('progress-bar');
+    const statusEl = document.getElementById('status-line');
+
+    function animate() {
+      requestAnimationFrame(animate);
+      if (!paused) {
+        progress += 0.0028;
+        if (progress > 1.15) progress = 0; // reinicia o ciclo ao concluir
+
+        const clamped = Math.min(1, progress);
+        const activeCount = Math.floor(clamped * printableParts.length);
+
+        printableParts.forEach((part, idx) => {
+          part.visible = idx <= activeCount;
+          if (idx === activeCount && clamped < 1) {
+            part.userData.body.material = glowMat;
+          } else {
+            part.userData.body.material = part.userData.baseMat;
+          }
+        });
+
+        const currentPart = printableParts[Math.min(activeCount, printableParts.length - 1)];
+        laserDot.visible = clamped < 1;
+        meltLight.intensity = clamped < 1 ? 14 : 2;
+        if (currentPart) {
+          laserDot.position.set(currentPart.position.x, currentPart.position.y + 0.18, currentPart.position.z);
+          meltLight.position.copy(laserDot.position).add(new THREE.Vector3(0, 0.35, 0));
+        }
+
+        sparks.forEach((sp) => {
+          sp.visible = clamped < 1;
+          sp.userData.life += 0.05;
+          if (sp.userData.life > 1) {
+            sp.userData.life = 0;
+            sp.position.copy(laserDot.position);
+          } else {
+            sp.position.x += sp.userData.vx;
+            sp.position.y += sp.userData.vy - sp.userData.life * 0.06;
+            sp.position.z += sp.userData.vz;
+          }
+        });
+
+        const pct = Math.round(clamped * 100);
+        barEl.style.width = pct + '%';
+        statusEl.textContent = `Camada: ${pct} / 100 · Progresso: ${pct}%`;
+      }
+      controls.update();
+      renderer.render(scene, camera);
+    }
+    animate();
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+  </script>
+</body>
+</html>

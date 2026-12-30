@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Simulador 3D — Pesadora Multicabeça de Snacks</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #0d1117;
+      color: #f3f4f6;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      overflow: hidden;
+    }
+    #hud {
+      position: fixed;
+      top: 16px;
+      left: 16px;
+      z-index: 10;
+      background: rgba(13, 17, 23, 0.88);
+      backdrop-filter: blur(8px);
+      border: 1px solid rgba(251, 146, 60, 0.35);
+      border-radius: 12px;
+      padding: 14px 16px;
+      max-width: 350px;
+    }
+    #hud h1 { font-size: 15px; margin-bottom: 6px; color: #fb923c; }
+    #hud p { font-size: 12px; line-height: 1.45; color: #d1d5db; margin-bottom: 10px; }
+    #stats {
+      font-size: 11px;
+      color: #fdba74;
+      margin-bottom: 10px;
+      font-variant-numeric: tabular-nums;
+    }
+    .controls { display: flex; flex-wrap: wrap; gap: 8px; }
+    button {
+      background: #ea580c;
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      padding: 7px 11px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    button.secondary { background: #334155; }
+    button:hover { filter: brightness(1.12); }
+  </style>
+</head>
+<body>
+  <div id="hud">
+    <h1>Simulador 3D — Pesadora Multicabeça</h1>
+    <p>Arrasta para orbitar, scroll para zoom. Linha de 4 balanças radiais com calhas vibratórias e snacks em queda.</p>
+    <div id="stats">Ciclos/min: 68 · Cabeças ativas: 0 / 14</div>
+    <div class="controls">
+      <button id="btn-cam">Trocar câmara</button>
+      <button id="btn-dump" class="secondary">Disparo manual</button>
+      <button id="btn-pause" class="secondary">Pausar</button>
+      <button id="btn-download" class="secondary">Guardar .HTML</button>
+    </div>
+  </div>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.169.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.169.0/examples/jsm/"
+      }
+    }
+  </script>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x181c22);
+    scene.fog = new THREE.Fog(0x181c22, 18, 48);
+
+    const camera = new THREE.PerspectiveCamera(48, window.innerWidth / window.innerHeight, 0.1, 140);
+    camera.position.set(6.8, 7.6, 9.2);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.shadowMap.enabled = true;
+    document.body.appendChild(renderer.domElement);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.target.set(0, 3.2, -5.5);
+    controls.enableDamping = true;
+
+    // Iluminação industrial limpa
+    scene.add(new THREE.HemisphereLight(0xf8fafc, 0x334155, 1.25));
+    const dirLight = new THREE.DirectionalLight(0xffffff, 1.85);
+    dirLight.position.set(8, 16, 10);
+    dirLight.castShadow = true;
+    scene.add(dirLight);
+
+    // Piso metálico antiderrapante
+    const floor = new THREE.Mesh(
+      new THREE.PlaneGeometry(32, 42),
+      new THREE.MeshStandardMaterial({ color: 0x64748b, metalness: 0.35, roughness: 0.65 })
+    );
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.set(0, 0, -6);
+    floor.receiveShadow = true;
+    scene.add(floor);
+
+    // Estrutura lateral e passadiço
+    const railMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 0.8, roughness: 0.25 });
+    const leftTower = new THREE.Mesh(new THREE.BoxGeometry(0.45, 9.5, 28), railMat);
+    leftTower.position.set(-4.4, 4.75, -7);
+    scene.add(leftTower);
+
+    const walkway = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.2, 28), railMat);
+    walkway.position.set(3.8, 4.2, -7);
+    scene.add(walkway);
+
+    // Materiais comuns
+    const steelMat = new THREE.MeshStandardMaterial({ color: 0xd1d5db, metalness: 0.78, roughness: 0.28 });
+    const darkMat = new THREE.MeshStandardMaterial({ color: 0x1f2937, metalness: 0.5, roughness: 0.5 });
+    const snackMat = new THREE.MeshStandardMaterial({ color: 0xea580c, roughness: 0.65 });
+
+    const weighers = [];
+    const fallingSnacks = [];
+    const chipGeo = new THREE.ConeGeometry(0.16, 0.06, 4);
+
+    function createMultiheadWeigher(zPos) {
+      const group = new THREE.Group();
+      group.position.set(0, 0, zPos);
+
+      // Base e corpo central
+      const base = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.9, 2.2, 16), steelMat);
+      base.position.y = 1.1;
+      base.castShadow = true;
+      group.add(base);
+
+      // Funil superior
+      const hopper = new THREE.Mesh(
+        new THREE.CylinderGeometry(1.55, 0.55, 1.45, 24, 1, true),
+        new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.85, roughness: 0.2, side: THREE.DoubleSide })
+      );
+      hopper.position.y = 4.55;
+      group.add(hopper);
+
+      // Calha vibratória lateral de alimentação
+      const chute = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.22, 0.65), steelMat);
+      chute.position.set(-2.55, 4.65, 0);
+      chute.rotation.z = -0.1;
+      group.add(chute);
+
+      // Snacks na calha
+      for (let s = 0; s < 10; s++) {
+        const chip = new THREE.Mesh(chipGeo, snackMat);
+        chip.position.set(-3.9 + s * 0.28, 4.95 - s * 0.025, (Math.random() - 0.5) * 0.35);
+        chip.rotation.set(Math.random(), Math.random(), Math.random());
+        group.add(chip);
+      }
+
+      // 14 caçambas radiais de pesagem
+      const buckets = [];
+      const bucketCount = 14;
+      for (let i = 0; i < bucketCount; i++) {
+        const angle = (i / bucketCount) * Math.PI * 2;
+        const bGroup = new THREE.Group();
+        const shell = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.92, 0.36), darkMat);
+        shell.position.y = 0.46;
+        bGroup.add(shell);
+
+        const door = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.25, 0.06), steelMat);
+        door.position.set(0, 0.05, 0.18);
+        bGroup.add(door);
+
+        bGroup.position.set(Math.cos(angle) * 1.72, 2.35, Math.sin(angle) * 1.72);
+        bGroup.rotation.y = -angle + Math.PI / 2;
+        bGroup.userData = { door, active: Math.random() > 0.45, openAmt: 0 };
+        group.add(bGroup);
+        buckets.push(bGroup);
+      }
+
+      // Monte de snacks no funil
+      const heap = new THREE.Mesh(new THREE.ConeGeometry(1.15, 0.72, 16), snackMat);
+      heap.position.y = 4.55;
+      group.add(heap);
+
+      // Partículas de snacks em queda no centro da balança
+      const drops = [];
+      for (let d = 0; d < 14; d++) {
+        const chip = new THREE.Mesh(chipGeo, snackMat);
+        chip.userData = {
+          phase: Math.random(),
+          speed: 1.4 + Math.random() * 0.7,
+          radius: Math.random() * 0.55,
+          angle: Math.random() * Math.PI * 2
+        };
+        group.add(chip);
+        drops.push(chip);
+        fallingSnacks.push(chip);
+      }
+
+      scene.add(group);
+      weighers.push({ group, chute, heap, buckets, drops, dumpTimer: Math.random() * 3 });
+    }
+
+    for (let i = 0; i < 4; i++) {
+      createMultiheadWeigher(-i * 5.2);
+    }
+
+    // Câmaras
+    const views = [
+      { pos: [6.8, 7.6, 9.2], target: [0, 3.2, -5.5] },
+      { pos: [2.8, 5.8, 3.4], target: [0, 3.8, 0] },
+      { pos: [-5.2, 8.2, 2.5], target: [0, 3.6, -7.5] }
+    ];
+    let camIdx = 0;
+    document.getElementById('btn-cam').addEventListener('click', () => {
+      camIdx = (camIdx + 1) % views.length;
+      camera.position.set(...views[camIdx].pos);
+      controls.target.set(...views[camIdx].target);
+    });
+
+    function triggerDump() {
+      weighers.forEach((w) => {
+        w.buckets.forEach((b) => {
+          if (b.userData.active) b.userData.openAmt = 1;
+        });
+      });
+    }
+    document.getElementById('btn-dump').addEventListener('click', triggerDump);
+
+    let paused = false;
+    const btnPause = document.getElementById('btn-pause');
+    btnPause.addEventListener('click', () => {
+      paused = !paused;
+      btnPause.textContent = paused ? 'Retomar' : 'Pausar';
+    });
+
+    document.getElementById('btn-download').addEventListener('click', () => {
+      const blob = new Blob([document.documentElement.outerHTML], { type: 'text/html;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'simulador_3d_pesadora_multicabeca.html';
+      a.click();
+      URL.revokeObjectURL(url);
+    });
+
+    const statsEl = document.getElementById('stats');
+    const clock = new THREE.Clock();
+
+    function animate() {
+      requestAnimationFrame(animate);
+      const t = clock.getElapsedTime();
+      if (!paused) {
+        let activeTotal = 0;
+        weighers.forEach((w, wIdx) => {
+          w.chute.position.y = 4.65 + Math.sin(t * 28 + wIdx) * 0.03;
+          w.heap.rotation.y = t * 0.8 + wIdx;
+
+          w.dumpTimer += 0.016;
+          if (w.dumpTimer > 2.4) {
+            w.dumpTimer = 0;
+            w.buckets.forEach((b) => {
+              b.userData.active = Math.random() > 0.35;
+              if (b.userData.active) b.userData.openAmt = 1;
+            });
+          }
+
+          w.buckets.forEach((b) => {
+            if (b.userData.active && wIdx === 0) activeTotal++;
+            b.userData.openAmt = Math.max(0, b.userData.openAmt - 0.045);
+            b.userData.door.rotation.x = b.userData.openAmt * 1.1;
+          });
+
+          w.drops.forEach((chip) => {
+            const p = (t * chip.userData.speed + chip.userData.phase) % 1;
+            chip.position.set(
+              Math.cos(chip.userData.angle + t * 2) * chip.userData.radius * (1 - p * 0.5),
+              5.3 - p * 3.6,
+              Math.sin(chip.userData.angle + t * 2) * chip.userData.radius * (1 - p * 0.5)
+            );
+            chip.rotation.x += 0.12;
+            chip.rotation.y += 0.09;
+          });
+        });
+        statsEl.textContent = `Ciclos/min: 68 · Cabeças ativas: ${activeTotal} / 14`;
+      }
+      controls.update();
+      renderer.render(scene, camera);
+    }
+    animate();
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+  </script>
+</body>
+</html>

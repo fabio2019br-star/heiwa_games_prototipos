@@ -1,0 +1,910 @@
+<!DOCTYPE html>
+<html lang="pt-PT" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Simulador 3D de Pavilhão Túnel Pecuário</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: { sans: ['Inter', 'system-ui', 'sans-serif'] },
+          colors: {
+            agro: {
+              bg: '#090d12',
+              panel: '#101620',
+              card: '#161e2c',
+              border: '#273449',
+              accent: '#10b981',
+            },
+          },
+        },
+      },
+    };
+  </script>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      background-color: #090d12;
+      color: #f1f5f9;
+      overflow-x: hidden;
+    }
+    .scene-wrap {
+      position: relative;
+      width: 100%;
+      height: 58vh;
+      min-height: 410px;
+      max-height: 700px;
+    }
+    @media (min-width: 1024px) {
+      .scene-wrap {
+        height: calc(100vh - 82px);
+        max-height: none;
+      }
+    }
+    canvas.webgl-canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col bg-agro-bg text-slate-100 antialiased">
+  <!-- Cabeçalho -->
+  <header class="border-b border-agro-border bg-agro-panel/95 backdrop-blur z-30">
+    <div class="max-w-[1620px] mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="w-9 h-9 rounded-xl bg-emerald-500/15 border border-emerald-500/40 flex items-center justify-center text-emerald-400">
+          <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M3 18v-5a9 9 0 0 1 18 0v5" stroke-linecap="round" stroke-linejoin="round" />
+            <path d="M2 18h20" stroke-linecap="round" />
+          </svg>
+        </div>
+        <div>
+          <h1 class="text-base sm:text-lg font-bold tracking-tight text-white">
+            Simulador 3D de Pavilhão Túnel Pecuário (Ovinos)
+          </h1>
+          <p class="text-xs text-slate-400 hidden sm:block">
+            Base 10 m × 20 m (200 m²) · Cumeeira 3,5 m · Ombro 2,0 m · Cobertura 3 camadas · Ventilação lateral
+          </p>
+        </div>
+      </div>
+
+      <!-- Presets de câmara -->
+      <div class="flex flex-wrap items-center gap-1.5">
+        <button type="button" data-cam="overview" class="cam-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition cursor-pointer">Geral</button>
+        <button type="button" data-cam="aisle" class="cam-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition cursor-pointer">Corredor Interior</button>
+        <button type="button" data-cam="side" class="cam-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition cursor-pointer">Ventilação/Lateral</button>
+        <button type="button" data-cam="top" class="cam-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition cursor-pointer">Topo</button>
+        <button id="btn-cam-reset" type="button" class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-agro-card hover:bg-slate-800 border border-agro-border text-slate-200 transition cursor-pointer">Reset</button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Banner de feedback -->
+  <div id="banner" class="hidden bg-emerald-500/15 border-b border-emerald-500/40 px-4 py-2 text-xs text-emerald-200 flex items-center justify-between gap-3 z-30">
+    <span id="banner-text"></span>
+    <button id="btn-banner-close" type="button" class="underline hover:text-white cursor-pointer">Fechar</button>
+  </div>
+
+  <!-- Layout principal -->
+  <div class="flex-1 max-w-[1620px] w-full mx-auto grid grid-cols-1 lg:grid-cols-12">
+    <!-- Cena 3D -->
+    <section class="lg:col-span-8 xl:col-span-9 scene-wrap bg-[#090d12] border-b lg:border-b-0 lg:border-r border-agro-border overflow-hidden">
+      <div id="three-container" class="w-full h-full"></div>
+
+      <!-- Fallback WebGL -->
+      <div id="webgl-fallback" class="hidden absolute inset-0 p-6 flex flex-col items-center justify-center text-center bg-agro-panel/95">
+        <div class="max-w-md space-y-3">
+          <div class="w-12 h-12 mx-auto rounded-2xl bg-emerald-500/15 border border-emerald-500/40 flex items-center justify-center text-emerald-400 font-bold">
+            3D
+          </div>
+          <h2 class="text-lg font-semibold text-white">WebGL indisponível neste navegador</h2>
+          <p class="text-sm text-slate-300">
+            O contexto WebGL 3D não pôde ser iniciado. Os indicadores técnicos, CAPEX e o gráfico comparativo Cenário A vs. B continuam disponíveis no painel lateral.
+          </p>
+        </div>
+      </div>
+
+      <!-- HUD superior -->
+      <div class="pointer-events-none absolute top-3 left-3 flex flex-wrap items-center gap-2">
+        <span id="hud-scenario" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-slate-950/80 border border-slate-700/80 text-emerald-300 backdrop-blur">
+          Cenário A · Túnel base
+        </span>
+        <span id="hud-area" class="px-2.5 py-1 rounded-lg text-[11px] font-medium bg-slate-950/80 border border-slate-700/80 text-slate-200 backdrop-blur">
+          200 m² · 120 ovinos
+        </span>
+        <span id="hud-temp" class="px-2.5 py-1 rounded-lg text-[11px] font-medium bg-slate-950/80 border border-slate-700/80 text-amber-300 backdrop-blur">
+          Temp. int.: -- °C
+        </span>
+      </div>
+
+      <!-- HUD inferior -->
+      <div class="pointer-events-none absolute bottom-3 left-3 right-3 flex items-center justify-between text-[11px] text-slate-400">
+        <span class="bg-slate-950/75 px-2.5 py-1 rounded-lg border border-slate-800/80 backdrop-blur">
+          Arrastar: rodar · Scroll: zoom · Duplo clique: reset câmara
+        </span>
+        <span class="hidden sm:inline bg-slate-950/75 px-2.5 py-1 rounded-lg border border-slate-800/80 backdrop-blur">
+          Cortinas laterais por manivela + fluxo de ar animado
+        </span>
+      </div>
+    </section>
+
+    <!-- Painel lateral -->
+    <aside class="lg:col-span-4 xl:col-span-3 bg-agro-panel p-4 space-y-4 overflow-y-auto lg:h-[calc(100vh-82px)]">
+      <!-- Cenário A vs B -->
+      <div>
+        <label class="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1.5">Cenário construtivo</label>
+        <div class="grid grid-cols-2 gap-2">
+          <button type="button" data-mode="A" class="mode-btn p-2.5 rounded-xl border text-left transition cursor-pointer">
+            <div class="text-xs font-bold text-white">Cenário A</div>
+            <div class="text-[11px] text-slate-400">Túnel base</div>
+          </button>
+          <button type="button" data-mode="B" class="mode-btn p-2.5 rounded-xl border text-left transition cursor-pointer">
+            <div class="text-xs font-bold text-white">Cenário B</div>
+            <div class="text-[11px] text-slate-400">Adaptado SST/clima</div>
+          </button>
+        </div>
+      </div>
+
+      <!-- Controlos -->
+      <div class="bg-agro-card border border-agro-border rounded-xl p-3.5 space-y-3">
+        <div>
+          <div class="flex justify-between text-xs mb-1">
+            <label for="length-range" class="text-slate-300 font-medium">Comprimento do túnel</label>
+            <span id="length-val" class="font-semibold text-emerald-400">20 m</span>
+          </div>
+          <input id="length-range" type="range" min="12" max="40" step="2" value="20" class="w-full accent-emerald-500 cursor-pointer" />
+        </div>
+
+        <div>
+          <div class="flex justify-between text-xs mb-1">
+            <label for="headcount-range" class="text-slate-300 font-medium">Efetivo (ovinos)</label>
+            <span id="headcount-val" class="font-semibold text-emerald-400">120 cab.</span>
+          </div>
+          <input id="headcount-range" type="range" min="40" max="280" step="10" value="120" class="w-full accent-emerald-500 cursor-pointer" />
+        </div>
+
+        <div>
+          <label for="climate-select" class="block text-xs text-slate-300 font-medium mb-1">Perfil climático</label>
+          <select id="climate-select" class="w-full rounded-lg bg-agro-panel border border-agro-border px-2.5 py-2 text-xs text-white focus:outline-none focus:ring-2 focus:ring-emerald-500">
+            <option value="temperate">Ameno / Temperado (22 °C ext.)</option>
+            <option value="hot">Quente / Seco (34 °C ext.)</option>
+            <option value="windy">Chuvoso / Vento forte (14 °C ext.)</option>
+          </select>
+        </div>
+
+        <div>
+          <div class="flex justify-between text-xs mb-1">
+            <label for="rollup-range" class="text-slate-300 font-medium">Abertura cortinas laterais</label>
+            <span id="rollup-val" class="font-semibold text-emerald-400">45%</span>
+          </div>
+          <input id="rollup-range" type="range" min="0" max="100" step="5" value="45" class="w-full accent-emerald-500 cursor-pointer" />
+        </div>
+
+        <div>
+          <label for="capex-input" class="block text-xs text-slate-300 font-medium mb-1">Custo unitário base do kit (€ / m²)</label>
+          <input id="capex-input" type="number" min="15" max="250" step="1" value="34" class="w-full rounded-lg bg-agro-panel border border-agro-border px-2.5 py-1.5 text-xs text-white focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+        </div>
+
+        <div class="flex items-center justify-between pt-1">
+          <span class="text-xs text-slate-300 font-medium">Mapa térmico 3D</span>
+          <button id="btn-heatmap" type="button" class="px-3 py-1 rounded-lg text-xs font-semibold border transition cursor-pointer bg-agro-panel text-slate-300 border-agro-border">
+            Desligado
+          </button>
+        </div>
+      </div>
+
+      <!-- KPIs -->
+      <div class="grid grid-cols-2 gap-2.5">
+        <div class="bg-agro-card border border-agro-border rounded-xl p-3">
+          <div class="text-[11px] text-slate-400">Densidade</div>
+          <div id="kpi-density" class="text-base font-bold text-white mt-0.5">-- m²/cab</div>
+          <div id="kpi-area" class="text-[10px] text-slate-500">-- m²</div>
+        </div>
+        <div class="bg-agro-card border border-agro-border rounded-xl p-3">
+          <div class="text-[11px] text-slate-400">CAPEX estimado</div>
+          <div id="kpi-capex" class="text-base font-bold text-emerald-400 mt-0.5">€ --</div>
+          <div id="kpi-extras" class="text-[10px] text-slate-500">Incl. extras</div>
+        </div>
+        <div class="bg-agro-card border border-agro-border rounded-xl p-3">
+          <div class="text-[11px] text-slate-400">Risco vento/água</div>
+          <div id="kpi-wind-risk" class="text-base font-bold text-amber-300 mt-0.5">--%</div>
+          <div id="kpi-temp-delta" class="text-[10px] text-slate-500">ΔT: -- °C</div>
+        </div>
+        <div class="bg-agro-card border border-agro-border rounded-xl p-3">
+          <div class="text-[11px] text-slate-400">Conforto sanitário</div>
+          <div id="kpi-comfort" class="text-base font-bold text-emerald-400 mt-0.5">--%</div>
+          <div id="kpi-vent-rate" class="text-[10px] text-slate-500">Vent.: --</div>
+        </div>
+      </div>
+
+      <!-- Gráfico comparativo -->
+      <div class="bg-agro-card border border-agro-border rounded-xl p-3">
+        <div class="flex items-center justify-between mb-2">
+          <span class="text-xs font-semibold text-white">Comparativo Cenário A vs. B</span>
+          <div class="flex items-center gap-2.5 text-[10px]">
+            <span class="flex items-center gap-1 text-slate-300"><i class="w-2 h-2 rounded-xs bg-slate-500 inline-block"></i>A</span>
+            <span class="flex items-center gap-1 text-emerald-300"><i class="w-2 h-2 rounded-xs bg-emerald-500 inline-block"></i>B</span>
+          </div>
+        </div>
+        <div class="h-36 w-full">
+          <canvas id="compare-chart" class="w-full h-full block"></canvas>
+        </div>
+      </div>
+
+      <!-- Nota técnica curta -->
+      <div id="scenario-note" class="bg-agro-card border border-agro-border rounded-xl p-3 text-xs text-slate-300 leading-relaxed">
+        --
+      </div>
+    </aside>
+  </div>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+
+  <script>
+    /**
+     * Simulador 3D de Pavilhão Túnel Pecuário (10 m largura, 3,5 m cumeeira, 2,0 m ombro)
+     */
+    const WIDTH_M = 10;
+    const SHOULDER_H = 2.0;
+    const RIDGE_H = 3.5;
+
+    const CLIMATE_CFG = {
+      temperate: { label: 'Ameno / Temperado', extTemp: 22, windFactor: 0.55, rainFactor: 0.45 },
+      hot: { label: 'Quente / Seco', extTemp: 34, windFactor: 0.4, rainFactor: 0.15 },
+      windy: { label: 'Chuvoso / Vento forte', extTemp: 14, windFactor: 0.95, rainFactor: 0.9 },
+    };
+
+    const CAMERA_PRESETS = {
+      overview: { pos: [19, 11.5, 22], target: [0, 1.4, 0] },
+      aisle: { pos: [0, 2.0, 12.5], target: [0, 1.4, -4] },
+      side: { pos: [16.5, 4.2, 2.0], target: [0, 1.6, 0] },
+      top: { pos: [0.01, 27, 0.01], target: [0, 0, 0] },
+    };
+
+    const state = {
+      lengthM: 20,
+      headcount: 120,
+      climate: 'temperate',
+      rollupPct: 45,
+      capexPerM2: 34,
+      mode: 'A', // 'A' = Túnel base, 'B' = Adaptado
+      heatmap: false,
+      cameraPreset: 'overview',
+    };
+
+    const dom = {
+      container: document.getElementById('three-container'),
+      fallback: document.getElementById('webgl-fallback'),
+      banner: document.getElementById('banner'),
+      bannerText: document.getElementById('banner-text'),
+      btnBannerClose: document.getElementById('btn-banner-close'),
+      hudScenario: document.getElementById('hud-scenario'),
+      hudArea: document.getElementById('hud-area'),
+      hudTemp: document.getElementById('hud-temp'),
+      btnCamReset: document.getElementById('btn-cam-reset'),
+      btnHeatmap: document.getElementById('btn-heatmap'),
+      lengthRange: document.getElementById('length-range'),
+      lengthVal: document.getElementById('length-val'),
+      headcountRange: document.getElementById('headcount-range'),
+      headcountVal: document.getElementById('headcount-val'),
+      climateSelect: document.getElementById('climate-select'),
+      rollupRange: document.getElementById('rollup-range'),
+      rollupVal: document.getElementById('rollup-val'),
+      capexInput: document.getElementById('capex-input'),
+      kpiDensity: document.getElementById('kpi-density'),
+      kpiArea: document.getElementById('kpi-area'),
+      kpiCapex: document.getElementById('kpi-capex'),
+      kpiExtras: document.getElementById('kpi-extras'),
+      kpiWindRisk: document.getElementById('kpi-wind-risk'),
+      kpiTempDelta: document.getElementById('kpi-temp-delta'),
+      kpiComfort: document.getElementById('kpi-comfort'),
+      kpiVentRate: document.getElementById('kpi-vent-rate'),
+      compareChart: document.getElementById('compare-chart'),
+      scenarioNote: document.getElementById('scenario-note'),
+    };
+
+    function clamp(v, min, max) {
+      return Math.max(min, Math.min(max, v));
+    }
+
+    function showBanner(msg) {
+      dom.bannerText.textContent = msg;
+      dom.banner.classList.remove('hidden');
+    }
+
+    function computeMetrics(mode) {
+      const areaM2 = WIDTH_M * state.lengthM;
+      const densityM2PerHead = areaM2 / Math.max(1, state.headcount);
+      const clim = CLIMATE_CFG[state.climate] || CLIMATE_CFG.temperate;
+      const isB = mode === 'B';
+
+      const baseCapex = areaM2 * state.capexPerM2;
+      const extrasMult = isB ? 1.34 : 1.06; // Ancoragem, drenagem, chaminé/sombrite no Cenário B
+      const capexEur = baseCapex * extrasMult;
+
+      const ventEffect = (state.rollupPct / 100) * (isB ? 1.35 : 0.9) + (isB ? 0.25 : 0);
+      const heatLoad = (state.headcount / areaM2) * 5.2 + (state.climate === 'hot' ? 4.5 : 1.5);
+      const tempDelta = clamp(heatLoad - ventEffect * 4.2, -1.5, 11.5);
+      const interiorTemp = Number((clim.extTemp + tempDelta).toFixed(1));
+
+      const windRisk = clamp(
+        Math.round(clim.windFactor * 62 + (state.rollupPct > 70 ? 12 : 0) + (isB ? -24 : 16)),
+        8,
+        96
+      );
+
+      const comfortScore = clamp(
+        Math.round(
+          92 -
+          Math.max(0, tempDelta - 2) * 4.5 -
+          (densityM2PerHead < 1.1 ? 18 : 0) -
+          windRisk * 0.22 +
+          (isB ? 10 : -4)
+        ),
+        25,
+        98
+      );
+
+      return {
+        areaM2,
+        densityM2PerHead,
+        capexEur,
+        extrasMult,
+        interiorTemp,
+        tempDelta,
+        windRisk,
+        comfortScore,
+        ventEffect,
+      };
+    }
+
+    function drawComparisonChart(mA, mB) {
+      const canvas = dom.compareChart;
+      const rect = canvas.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+      const w = Math.max(220, Math.floor(rect.width));
+      const h = Math.max(110, Math.floor(rect.height));
+
+      if (canvas.width !== w * dpr || canvas.height !== h * dpr) {
+        canvas.width = w * dpr;
+        canvas.height = h * dpr;
+      }
+
+      const ctx = canvas.getContext('2d');
+      ctx.save();
+      ctx.scale(dpr, dpr);
+      ctx.clearRect(0, 0, w, h);
+
+      const groups = [
+        { label: 'CAPEX', a: mA.capexEur / 1000, b: mB.capexEur / 1000, unit: 'k' },
+        { label: 'Vento', a: mA.windRisk, b: mB.windRisk, unit: '%' },
+        { label: 'Conforto', a: mA.comfortScore, b: mB.comfortScore, unit: '%' },
+      ];
+
+      const pad = { top: 18, bottom: 26, left: 12, right: 12 };
+      const plotH = h - pad.top - pad.bottom;
+      const slot = (w - pad.left - pad.right) / groups.length;
+      const barW = Math.min(24, slot * 0.28);
+
+      groups.forEach((g, i) => {
+        const maxV = Math.max(g.a, g.b, 1);
+        const cx = pad.left + slot * i + slot / 2;
+        const hA = (g.a / maxV) * (plotH - 12);
+        const hB = (g.b / maxV) * (plotH - 12);
+
+        ctx.fillStyle = '#64748b';
+        ctx.beginPath();
+        ctx.roundRect(cx - barW - 3, pad.top + plotH - hA, barW, hA, 3);
+        ctx.fill();
+
+        ctx.fillStyle = '#10b981';
+        ctx.beginPath();
+        ctx.roundRect(cx + 3, pad.top + plotH - hB, barW, hB, 3);
+        ctx.fill();
+
+        ctx.font = '600 9px Inter, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#cbd5e1';
+        ctx.fillText(`${g.a.toFixed(1)}${g.unit}`, cx - barW / 2 - 3, Math.max(10, pad.top + plotH - hA - 3));
+        ctx.fillStyle = '#6ee7b7';
+        ctx.fillText(`${g.b.toFixed(1)}${g.unit}`, cx + barW / 2 + 3, Math.max(10, pad.top + plotH - hB - 3));
+
+        ctx.fillStyle = '#94a3b8';
+        ctx.font = '500 10px Inter, sans-serif';
+        ctx.fillText(g.label, cx, h - 8);
+      });
+
+      ctx.restore();
+    }
+
+    // =========================
+    // Cena Three.js 3D
+    // =========================
+    const ctx3d = {
+      ready: false,
+      scene: null,
+      camera: null,
+      renderer: null,
+      controls: null,
+      targetPos: null,
+      targetLook: null,
+      pavilionGroup: null,
+      sheepGroup: null,
+      airflowGroup: null,
+      heatmapGroup: null,
+      curtains: [],
+      airflowArrows: [],
+    };
+
+    function createArchCurve(lengthHalf) {
+      // Perfil em arco com ombro ~2.0m e cumeeira ~3.5m sobre largura de 10m (-5..+5)
+      const pts = [
+        new THREE.Vector3(-WIDTH_M / 2, 0, lengthHalf),
+        new THREE.Vector3(-WIDTH_M / 2, SHOULDER_H, lengthHalf),
+        new THREE.Vector3(-2.6, RIDGE_H - 0.18, lengthHalf),
+        new THREE.Vector3(0, RIDGE_H, lengthHalf),
+        new THREE.Vector3(2.6, RIDGE_H - 0.18, lengthHalf),
+        new THREE.Vector3(WIDTH_M / 2, SHOULDER_H, lengthHalf),
+        new THREE.Vector3(WIDTH_M / 2, 0, lengthHalf),
+      ];
+      return new THREE.CatmullRomCurve3(pts);
+    }
+
+    function initThree() {
+      if (!window.THREE || typeof THREE.WebGLRenderer !== 'function') {
+        dom.fallback.classList.remove('hidden');
+        return;
+      }
+
+      try {
+        const w = dom.container.clientWidth || 900;
+        const h = dom.container.clientHeight || 560;
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        renderer.setSize(w, h);
+        renderer.shadowMap.enabled = true;
+        renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        renderer.toneMappingExposure = 1.05;
+
+        dom.container.innerHTML = '';
+        dom.container.appendChild(renderer.domElement);
+
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x090d12);
+        scene.fog = new THREE.FogExp2(0x090d12, 0.018);
+
+        const camera = new THREE.PerspectiveCamera(45, w / h, 0.1, 140);
+        const p = CAMERA_PRESETS.overview;
+        camera.position.set(...p.pos);
+
+        const controls = new THREE.OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true;
+        controls.dampingFactor = 0.07;
+        controls.target.set(...p.target);
+        controls.maxPolarAngle = Math.PI * 0.49;
+        controls.minDistance = 4;
+        controls.maxDistance = 65;
+        controls.addEventListener('start', () => {
+          ctx3d.targetPos = null;
+          ctx3d.targetLook = null;
+        });
+
+        scene.add(new THREE.HemisphereLight(0xdbeafe, 0x1e293b, 0.9));
+        const sun = new THREE.DirectionalLight(0xffffff, 1.25);
+        sun.position.set(18, 26, 16);
+        sun.castShadow = true;
+        sun.shadow.mapSize.set(1024, 1024);
+        scene.add(sun);
+
+        // Terreno
+        const ground = new THREE.Mesh(
+          new THREE.PlaneGeometry(110, 110),
+          new THREE.MeshStandardMaterial({ color: 0x141c18, roughness: 0.95, metalness: 0.05 })
+        );
+        ground.rotation.x = -Math.PI / 2;
+        ground.receiveShadow = true;
+        scene.add(ground);
+
+        const grid = new THREE.GridHelper(80, 40, 0x263449, 0x121924);
+        grid.position.y = 0.02;
+        scene.add(grid);
+
+        ctx3d.pavilionGroup = new THREE.Group();
+        ctx3d.sheepGroup = new THREE.Group();
+        ctx3d.airflowGroup = new THREE.Group();
+        ctx3d.heatmapGroup = new THREE.Group();
+        scene.add(ctx3d.pavilionGroup, ctx3d.sheepGroup, ctx3d.airflowGroup, ctx3d.heatmapGroup);
+
+        ctx3d.scene = scene;
+        ctx3d.camera = camera;
+        ctx3d.renderer = renderer;
+        ctx3d.controls = controls;
+        ctx3d.ready = true;
+
+        rebuildPavilion3D();
+        window.addEventListener('resize', handleResize);
+        dom.container.addEventListener('dblclick', () => setCameraPreset('overview'));
+        requestAnimationFrame(animate);
+      } catch (err) {
+        dom.fallback.classList.remove('hidden');
+        showBanner('Falha ao inicializar WebGL 3D.');
+      }
+    }
+
+    function clearGroup(group) {
+      while (group.children.length > 0) {
+        group.remove(group.children[0]);
+      }
+    }
+
+    function rebuildPavilion3D() {
+      if (!ctx3d.ready) return;
+
+      clearGroup(ctx3d.pavilionGroup);
+      clearGroup(ctx3d.sheepGroup);
+      clearGroup(ctx3d.airflowGroup);
+      clearGroup(ctx3d.heatmapGroup);
+      ctx3d.curtains = [];
+      ctx3d.airflowArrows = [];
+
+      const L = state.lengthM;
+      const halfL = L / 2;
+      const isB = state.mode === 'B';
+
+      // Piso interior + corredor central
+      const floorSlab = new THREE.Mesh(
+        new THREE.BoxGeometry(WIDTH_M, 0.08, L),
+        new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.85 })
+      );
+      floorSlab.position.y = 0.04;
+      floorSlab.receiveShadow = true;
+      ctx3d.pavilionGroup.add(floorSlab);
+
+      const aisle = new THREE.Mesh(
+        new THREE.PlaneGeometry(1.7, L - 0.4),
+        new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.7 })
+      );
+      aisle.rotation.x = -Math.PI / 2;
+      aisle.position.y = 0.09;
+      ctx3d.pavilionGroup.add(aisle);
+
+      // Comedouros duplos ao longo do corredor
+      const troughMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.65, roughness: 0.35 });
+      [-1.05, 1.05].forEach((x) => {
+        const trough = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.42, L - 1.4), troughMat);
+        trough.position.set(x, 0.28, 0);
+        trough.castShadow = true;
+        ctx3d.pavilionGroup.add(trough);
+      });
+
+      // Arcos metálicos galvanizados + cobertura 3 camadas translúcida
+      const archCount = Math.max(4, Math.floor(L / 2.5) + 1);
+      const archMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 0.8, roughness: 0.3 });
+
+      for (let i = 0; i < archCount; i++) {
+        const z = -halfL + (i / (archCount - 1)) * L;
+        const curve = createArchCurve(z);
+        const tube = new THREE.Mesh(new THREE.TubeGeometry(curve, 24, 0.075, 8, false), archMat);
+        tube.castShadow = true;
+        ctx3d.pavilionGroup.add(tube);
+
+        // Estacas / sapatas de ancoragem (mais robustas no Cenário B)
+        if (isB) {
+          const anchorMat = new THREE.MeshStandardMaterial({ color: 0x10b981, metalness: 0.5, roughness: 0.4 });
+          [-WIDTH_M / 2, WIDTH_M / 2].forEach((ax) => {
+            const plate = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.14, 0.42), anchorMat);
+            plate.position.set(ax, 0.09, z);
+            ctx3d.pavilionGroup.add(plate);
+          });
+        }
+      }
+
+      // Lona superior (3 camadas simuladas com opacidade e tom)
+      const coverGeo = new THREE.CylinderGeometry(
+        WIDTH_M / 2,
+        WIDTH_M / 2,
+        L,
+        24,
+        1,
+        true,
+        -Math.PI * 0.44,
+        Math.PI * 0.88
+      );
+      coverGeo.rotateZ(Math.PI / 2);
+      coverGeo.rotateY(Math.PI / 2);
+
+      const coverMat = new THREE.MeshPhysicalMaterial({
+        color: isB ? 0xe2e8f0 : 0xf1f5f9,
+        transparent: true,
+        opacity: isB ? 0.36 : 0.28,
+        roughness: 0.45,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const cover = new THREE.Mesh(coverGeo, coverMat);
+      cover.scale.set(1, (RIDGE_H - SHOULDER_H) / (WIDTH_M / 2) * 1.65, 1);
+      cover.position.set(0, SHOULDER_H - 0.1, 0);
+      ctx3d.pavilionGroup.add(cover);
+
+      // Cortinas laterais enroláveis (controladas por rollupPct)
+      const curtainHeight = SHOULDER_H * (1 - state.rollupPct / 100);
+      const curtainMat = new THREE.MeshStandardMaterial({
+        color: 0xe2e8f0,
+        transparent: true,
+        opacity: 0.65,
+        side: THREE.DoubleSide,
+      });
+
+      [-WIDTH_M / 2, WIDTH_M / 2].forEach((sideX) => {
+        if (curtainHeight > 0.08) {
+          const curt = new THREE.Mesh(new THREE.PlaneGeometry(L, curtainHeight), curtainMat);
+          curt.rotation.y = Math.PI / 2;
+          curt.position.set(sideX, curtainHeight / 2 + 0.08, 0);
+          ctx3d.pavilionGroup.add(curt);
+          ctx3d.curtains.push(curt);
+        }
+
+        // Tubo de manivela lateral
+        const roller = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.06, 0.06, L, 12),
+          new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.6, roughness: 0.4 })
+        );
+        roller.rotation.x = Math.PI / 2;
+        roller.position.set(sideX, SHOULDER_H - (curtainHeight > 0.08 ? curtainHeight : 0) + 0.08, 0);
+        ctx3d.pavilionGroup.add(roller);
+      });
+
+      // Elementos exclusivos do Cenário B: valetas de drenagem + chaminés de cumeeira
+      if (isB) {
+        const drainMat = new THREE.MeshStandardMaterial({ color: 0x0f766e, roughness: 0.6 });
+        [-WIDTH_M / 2 - 0.45, WIDTH_M / 2 + 0.45].forEach((dx) => {
+          const ditch = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.06, L), drainMat);
+          ditch.position.set(dx, 0.03, 0);
+          ctx3d.pavilionGroup.add(ditch);
+        });
+
+        const chimneyCount = Math.max(2, Math.floor(L / 6));
+        const chimMat = new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.7, roughness: 0.35 });
+        for (let i = 0; i < chimneyCount; i++) {
+          const z = -halfL + 3 + i * ((L - 6) / Math.max(1, chimneyCount - 1));
+          const vent = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.38, 0.65, 14), chimMat);
+          vent.position.set(0, RIDGE_H + 0.25, z);
+          ctx3d.pavilionGroup.add(vent);
+        }
+      }
+
+      // Ovinos 3D alimentando-se nas duas filas
+      const visualSheepCount = Math.min(state.headcount, 72);
+      const perSide = Math.ceil(visualSheepCount / 2);
+      const woolMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.9 });
+      const headMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.7 });
+
+      for (let side = 0; side < 2; side++) {
+        const dir = side === 0 ? -1 : 1;
+        for (let i = 0; i < perSide; i++) {
+          if (side * perSide + i >= visualSheepCount) break;
+          const z = -halfL + 1.4 + (i / Math.max(1, perSide - 1)) * (L - 2.8);
+          const sheep = new THREE.Group();
+          const body = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.48, 0.85), woolMat);
+          body.position.y = 0.52;
+          body.castShadow = true;
+          sheep.add(body);
+
+          const head = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.26, 0.3), headMat);
+          head.position.set(0, 0.58, -dir * 0.52);
+          sheep.add(head);
+
+          sheep.position.set(dir * 1.95, 0.08, z);
+          ctx3d.sheepGroup.add(sheep);
+        }
+      }
+
+      // Fluxo de ar animado (setas/indicadores)
+      const arrowMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.75 });
+      for (let i = 0; i < 12; i++) {
+        const cone = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.55, 10), arrowMat);
+        cone.rotation.z = -Math.PI / 2;
+        const z = -halfL + 2 + ((i * 3.7) % Math.max(4, L - 4));
+        cone.position.set(-WIDTH_M / 2 + 0.5, 1.45, z);
+        ctx3d.airflowGroup.add(cone);
+        ctx3d.airflowArrows.push({ mesh: cone, phase: i * 0.55, z });
+      }
+
+      // Mapa térmico 3D no piso
+      const m = computeMetrics(state.mode);
+      const heatRatio = clamp((m.interiorTemp - 16) / 22, 0, 1);
+      const heatColor = new THREE.Color().setHSL((1 - heatRatio) * 0.58, 0.9, 0.5);
+      const heatMat = new THREE.MeshBasicMaterial({
+        color: heatColor,
+        transparent: true,
+        opacity: 0.38,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const heatPlane = new THREE.Mesh(new THREE.PlaneGeometry(WIDTH_M - 0.8, L - 0.8), heatMat);
+      heatPlane.rotation.x = -Math.PI / 2;
+      heatPlane.position.y = 0.11;
+      ctx3d.heatmapGroup.add(heatPlane);
+      ctx3d.heatmapGroup.visible = state.heatmap;
+    }
+
+    function setCameraPreset(name) {
+      const p = CAMERA_PRESETS[name] || CAMERA_PRESETS.overview;
+      state.cameraPreset = name;
+      syncCameraButtons();
+      if (!ctx3d.ready) return;
+      ctx3d.targetPos = new THREE.Vector3(...p.pos);
+      ctx3d.targetLook = new THREE.Vector3(...p.target);
+    }
+
+    function handleResize() {
+      if (!ctx3d.ready) return;
+      const w = dom.container.clientWidth || 900;
+      const h = dom.container.clientHeight || 560;
+      ctx3d.camera.aspect = w / h;
+      ctx3d.camera.updateProjectionMatrix();
+      ctx3d.renderer.setSize(w, h);
+      updateUI();
+    }
+
+    let t0 = performance.now();
+    function animate(now) {
+      requestAnimationFrame(animate);
+      if (!ctx3d.ready) return;
+
+      const dt = Math.min((now - t0) / 1000, 0.05);
+      t0 = now;
+
+      if (ctx3d.targetPos && ctx3d.targetLook) {
+        ctx3d.camera.position.lerp(ctx3d.targetPos, 0.08);
+        ctx3d.controls.target.lerp(ctx3d.targetLook, 0.08);
+        if (ctx3d.camera.position.distanceTo(ctx3d.targetPos) < 0.06) {
+          ctx3d.targetPos = null;
+          ctx3d.targetLook = null;
+        }
+      }
+      ctx3d.controls.update();
+
+      // Animação do fluxo de ar lateral -> interior -> topo
+      const speed = (0.4 + state.rollupPct / 100) * (state.mode === 'B' ? 1.35 : 1.0);
+      ctx3d.airflowArrows.forEach((item) => {
+        item.phase = (item.phase + dt * speed) % 1;
+        const x = -WIDTH_M / 2 + item.phase * WIDTH_M;
+        const y = 1.2 + Math.sin(item.phase * Math.PI) * (state.mode === 'B' ? 1.85 : 1.15);
+        item.mesh.position.set(x, y, item.z);
+        item.mesh.rotation.z = -Math.PI / 2 + item.phase * Math.PI * 0.65;
+      });
+
+      ctx3d.renderer.render(ctx3d.scene, ctx3d.camera);
+    }
+
+    function syncCameraButtons() {
+      document.querySelectorAll('.cam-btn').forEach((btn) => {
+        const active = btn.dataset.cam === state.cameraPreset;
+        btn.className = active
+          ? 'cam-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition cursor-pointer bg-emerald-500 text-slate-950 border-emerald-400'
+          : 'cam-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition cursor-pointer bg-agro-card text-slate-300 border-agro-border hover:border-emerald-500/50';
+      });
+    }
+
+    function syncModeButtons() {
+      document.querySelectorAll('.mode-btn').forEach((btn) => {
+        const active = btn.dataset.mode === state.mode;
+        btn.className = active
+          ? 'mode-btn p-2.5 rounded-xl border text-left transition cursor-pointer bg-emerald-500/15 border-emerald-500'
+          : 'mode-btn p-2.5 rounded-xl border text-left transition cursor-pointer bg-agro-panel border-agro-border hover:border-slate-500';
+      });
+    }
+
+    function updateUI() {
+      syncCameraButtons();
+      syncModeButtons();
+
+      const mA = computeMetrics('A');
+      const mB = computeMetrics('B');
+      const active = state.mode === 'B' ? mB : mA;
+
+      dom.lengthVal.textContent = `${state.lengthM} m`;
+      dom.headcountVal.textContent = `${state.headcount} cab.`;
+      dom.rollupVal.textContent = `${state.rollupPct}%`;
+
+      dom.hudScenario.textContent = state.mode === 'B' ? 'Cenário B · Túnel adaptado' : 'Cenário A · Túnel base';
+      dom.hudArea.textContent = `${active.areaM2} m² · ${state.headcount} ovinos`;
+      dom.hudTemp.textContent = `Temp. int.: ${active.interiorTemp} °C`;
+
+      dom.kpiDensity.textContent = `${active.densityM2PerHead.toFixed(2)} m²/cab`;
+      dom.kpiArea.textContent = `${active.areaM2} m² cobertos`;
+      dom.kpiCapex.textContent = active.capexEur.toLocaleString('pt-PT', {
+        style: 'currency',
+        currency: 'EUR',
+        maximumFractionDigits: 0,
+      });
+      dom.kpiExtras.textContent = `Fator escopo: ×${active.extrasMult.toFixed(2)}`;
+      dom.kpiWindRisk.textContent = `${active.windRisk}%`;
+      dom.kpiTempDelta.textContent = `ΔT: ${active.tempDelta >= 0 ? '+' : ''}${active.tempDelta.toFixed(1)} °C`;
+      dom.kpiComfort.textContent = `${active.comfortScore}%`;
+      dom.kpiVentRate.textContent = `Vent.: ${Math.round(active.ventEffect * 65)}%`;
+
+      dom.btnHeatmap.textContent = state.heatmap ? 'Ligado' : 'Desligado';
+      dom.btnHeatmap.className = state.heatmap
+        ? 'px-3 py-1 rounded-lg text-xs font-semibold border transition cursor-pointer bg-emerald-500 text-slate-950 border-emerald-400'
+        : 'px-3 py-1 rounded-lg text-xs font-semibold border transition cursor-pointer bg-agro-panel text-slate-300 border-agro-border';
+
+      dom.scenarioNote.textContent =
+        state.mode === 'B'
+          ? 'Cenário B ativo: inclui ancoragem reforçada, valetas laterais de drenagem e chaminés de cumeeira para reduzir condensação e carga de vento.'
+          : 'Cenário A ativo: kit base com cortinas manuais. Atenção a drenagem perimetral, ancoragem ao solo e custos ocultos de implantação.';
+
+      drawComparisonChart(mA, mB);
+    }
+
+    // Listeners
+    document.querySelectorAll('.cam-btn').forEach((btn) => {
+      btn.addEventListener('click', () => setCameraPreset(btn.dataset.cam));
+    });
+    dom.btnCamReset.addEventListener('click', () => setCameraPreset('overview'));
+
+    document.querySelectorAll('.mode-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.mode = btn.dataset.mode;
+        rebuildPavilion3D();
+        updateUI();
+      });
+    });
+
+    dom.lengthRange.addEventListener('input', (e) => {
+      state.lengthM = parseInt(e.target.value, 10);
+      rebuildPavilion3D();
+      updateUI();
+    });
+
+    dom.headcountRange.addEventListener('input', (e) => {
+      state.headcount = parseInt(e.target.value, 10);
+      rebuildPavilion3D();
+      updateUI();
+    });
+
+    dom.climateSelect.addEventListener('change', (e) => {
+      state.climate = e.target.value;
+      rebuildPavilion3D();
+      updateUI();
+    });
+
+    dom.rollupRange.addEventListener('input', (e) => {
+      state.rollupPct = parseInt(e.target.value, 10);
+      rebuildPavilion3D();
+      updateUI();
+    });
+
+    dom.capexInput.addEventListener('input', (e) => {
+      const v = parseFloat(e.target.value);
+      state.capexPerM2 = Number.isFinite(v) && v > 0 ? v : 34;
+      updateUI();
+    });
+
+    dom.btnHeatmap.addEventListener('click', () => {
+      state.heatmap = !state.heatmap;
+      if (ctx3d.heatmapGroup) ctx3d.heatmapGroup.visible = state.heatmap;
+      updateUI();
+    });
+
+    dom.btnBannerClose.addEventListener('click', () => dom.banner.classList.add('hidden'));
+
+    window.addEventListener('load', () => {
+      updateUI();
+      initThree();
+    });
+  </script>
+</body>
+</html>

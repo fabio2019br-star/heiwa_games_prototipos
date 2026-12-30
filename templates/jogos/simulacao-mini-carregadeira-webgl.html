@@ -1,0 +1,706 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Simulador 3D WebGL — Mini Carregadeira</title>
+  <style>
+    :root {
+      --bg: #090d16;
+      --panel: rgba(15, 23, 42, 0.86);
+      --panel-2: rgba(30, 41, 59, 0.72);
+      --border: rgba(148, 163, 184, 0.2);
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #f59e0b;
+      --accent-2: #38bdf8;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--text);
+      font-family: Inter, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    }
+    #app {
+      position: relative;
+      width: 100%;
+      height: 100%;
+    }
+    canvas#glcanvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      cursor: grab;
+      touch-action: none;
+    }
+    canvas#glcanvas.dragging { cursor: grabbing; }
+
+    .hud-top {
+      position: fixed;
+      top: 16px;
+      left: 16px;
+      right: 16px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      pointer-events: none;
+      z-index: 10;
+    }
+    .brand {
+      pointer-events: auto;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      backdrop-filter: blur(12px);
+      border-radius: 14px;
+      padding: 10px 16px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      box-shadow: 0 12px 32px rgba(0,0,0,0.4);
+    }
+    .dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: var(--accent);
+      box-shadow: 0 0 12px var(--accent);
+    }
+    .brand h1 {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+    }
+    .brand span {
+      display: block;
+      font-size: 11.5px;
+      color: var(--muted);
+    }
+    .actions {
+      pointer-events: auto;
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    button {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 9px 13px;
+      border-radius: 10px;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      backdrop-filter: blur(12px);
+      transition: transform 0.12s ease, border-color 0.12s ease, background 0.12s ease;
+    }
+    button:hover { border-color: rgba(245, 158, 11, 0.65); transform: translateY(-1px); }
+    button.active { background: rgba(245, 158, 11, 0.2); border-color: var(--accent); color: #fde68a; }
+
+    .drawer {
+      position: fixed;
+      top: 78px;
+      right: 16px;
+      bottom: 16px;
+      width: 350px;
+      max-width: calc(100vw - 32px);
+      background: var(--panel);
+      border: 1px solid var(--border);
+      backdrop-filter: blur(14px);
+      border-radius: 16px;
+      padding: 16px;
+      overflow-y: auto;
+      box-shadow: 0 20px 50px rgba(0,0,0,0.5);
+      z-index: 10;
+      transition: transform 0.25s ease, opacity 0.25s ease;
+    }
+    .drawer.collapsed {
+      transform: translateX(calc(100% + 24px));
+      opacity: 0;
+      pointer-events: none;
+    }
+    .section-title {
+      font-size: 11.5px;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--accent-2);
+      font-weight: 700;
+      margin: 16px 0 10px;
+    }
+    .section-title:first-child { margin-top: 0; }
+    .control {
+      margin-bottom: 12px;
+    }
+    .control-head {
+      display: flex;
+      justify-content: space-between;
+      font-size: 12px;
+      color: #cbd5e1;
+      margin-bottom: 5px;
+    }
+    input[type="range"] {
+      width: 100%;
+      accent-color: var(--accent);
+      cursor: pointer;
+    }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+    label.field {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      font-size: 11.5px;
+      color: var(--muted);
+    }
+    input[type="number"] {
+      width: 100%;
+      padding: 8px 10px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: rgba(2, 6, 23, 0.75);
+      color: var(--text);
+      font-size: 13px;
+    }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      margin-top: 10px;
+    }
+    .kpi {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px 12px;
+    }
+    .kpi .k { font-size: 10.5px; color: var(--muted); text-transform: uppercase; }
+    .kpi .v { font-size: 17px; font-weight: 800; color: #fbbf24; margin-top: 2px; }
+    .alert {
+      margin-top: 14px;
+      padding: 11px 12px;
+      border-radius: 12px;
+      background: rgba(245, 158, 11, 0.12);
+      border: 1px solid rgba(245, 158, 11, 0.35);
+      font-size: 12px;
+      line-height: 1.45;
+      color: #fef3c7;
+    }
+    .hint {
+      position: fixed;
+      left: 16px;
+      bottom: 16px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      backdrop-filter: blur(10px);
+      border-radius: 10px;
+      padding: 8px 12px;
+      font-size: 11.5px;
+      color: var(--muted);
+      z-index: 9;
+    }
+    .error-banner {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: #090d16;
+      color: #fecaca;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      text-align: center;
+      z-index: 50;
+    }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <canvas id="glcanvas"></canvas>
+
+    <div class="hud-top">
+      <div class="brand">
+        <div class="dot"></div>
+        <div>
+          <h1>Mini Carregadeira — WebGL 3D</h1>
+          <span>Modelo articulado real com iluminação PBR-like e sombras</span>
+        </div>
+      </div>
+      <div class="actions">
+        <button id="btnOrbit" class="active">Auto-rotar</button>
+        <button id="btnDemo">Ciclo hidráulico</button>
+        <button id="btnReset">Reset câmara</button>
+        <button id="btnToggle">Painel</button>
+      </div>
+    </div>
+
+    <aside class="drawer" id="drawer">
+      <div class="section-title">Articulação &amp; Física Visual</div>
+      <div class="control">
+        <div class="control-head"><span>Elevação dos braços</span><strong id="vLift">28°</strong></div>
+        <input id="lift" type="range" min="-10" max="62" value="28" />
+      </div>
+      <div class="control">
+        <div class="control-head"><span>Inclinação da caçamba</span><strong id="vTilt">-12°</strong></div>
+        <input id="tilt" type="range" min="-45" max="38" value="-12" />
+      </div>
+      <div class="control">
+        <div class="control-head"><span>Velocidade das rodas</span><strong id="vDrive">0.0</strong></div>
+        <input id="drive" type="range" min="-4" max="4" step="0.2" value="0" />
+      </div>
+
+      <div class="section-title">Simulação de Importação</div>
+      <div class="grid-2">
+        <label class="field">Preço FOB (USD)
+          <input id="fob" type="number" value="1000" min="0" step="100" />
+        </label>
+        <label class="field">Unidades
+          <input id="qty" type="number" value="1" min="1" max="40" step="1" />
+        </label>
+        <label class="field">Frete/seguro / un.
+          <input id="freight" type="number" value="1850" min="0" step="50" />
+        </label>
+        <label class="field">Porto/desp. / un.
+          <input id="port" type="number" value="650" min="0" step="50" />
+        </label>
+        <label class="field">Impostos (%)
+          <input id="tax" type="number" value="0" min="0" max="150" step="1" />
+        </label>
+        <label class="field">Câmbio (local/USD)
+          <input id="fx" type="number" value="1" min="0.01" step="0.05" />
+        </label>
+      </div>
+
+      <div class="kpi-grid">
+        <div class="kpi"><div class="k">Subtotal USD</div><div class="v" id="kSub">$3.500</div></div>
+        <div class="kpi"><div class="k">Total c/ imp.</div><div class="v" id="kTot">$3.500</div></div>
+        <div class="kpi"><div class="k">Unitário final</div><div class="v" id="kUnit">$3.500</div></div>
+        <div class="kpi"><div class="k">Convertido</div><div class="v" id="kFx">3.500</div></div>
+      </div>
+
+      <div class="alert">
+        <strong>Alerta do vídeo ($1.000):</strong> valor muito abaixo do mercado para mini carregadeira completa. Exija vídeo ao vivo com placa/chassi, Incoterm explícito e inspeção pré-embarque.
+      </div>
+    </aside>
+
+    <div class="hint">Arraste para orbitar · Scroll para zoom · Botão direito (ou Shift+arraste) para pan</div>
+    <div class="error-banner" id="errBanner">
+      <div>
+        <h2>WebGL indisponível neste navegador</h2>
+        <p>Ative a aceleração gráfica ou use um navegador moderno com suporte a WebGL.</p>
+      </div>
+    </div>
+  </div>
+
+  <script>
+  (() => {
+    const canvas = document.getElementById('glcanvas');
+    const gl = canvas.getContext('webgl', { antialias: true, alpha: false });
+    if (!gl) {
+      document.getElementById('errBanner').style.display = 'flex';
+      return;
+    }
+
+    // --- Shaders (Phong + Rim + Hemisphere + Fog) ---
+    const VS = `
+      attribute vec3 aPos;
+      attribute vec3 aNorm;
+      uniform mat4 uMVP;
+      uniform mat4 uModel;
+      varying vec3 vNorm;
+      varying vec3 vWorldPos;
+      void main() {
+        vec4 wp = uModel * vec4(aPos, 1.0);
+        vWorldPos = wp.xyz;
+        vNorm = mat3(uModel) * aNorm;
+        gl_Position = uMVP * vec4(aPos, 1.0);
+      }
+    `;
+    const FS = `
+      precision mediump float;
+      varying vec3 vNorm;
+      varying vec3 vWorldPos;
+      uniform vec3 uColor;
+      uniform vec3 uCamPos;
+      uniform float uMetallic;
+      uniform float uIsGrid;
+      void main() {
+        if (uIsGrid > 0.5) {
+          float gx = abs(fract(vWorldPos.x * 0.5) - 0.5);
+          float gz = abs(fract(vWorldPos.z * 0.5) - 0.5);
+          float line = smoothstep(0.03, 0.0, min(gx, gz));
+          float dist = length(vWorldPos.xz - uCamPos.xz);
+          float fade = clamp(1.0 - dist / 28.0, 0.0, 1.0);
+          vec3 base = mix(vec3(0.06, 0.09, 0.16), vec3(0.22, 0.31, 0.45), line * 0.55);
+          float fog = clamp((dist - 6.0) / 26.0, 0.0, 1.0);
+          gl_FragColor = vec4(mix(base, vec3(0.035, 0.05, 0.09), fog), 1.0);
+          return;
+        }
+        vec3 N = normalize(vNorm);
+        vec3 L1 = normalize(vec3(0.65, 1.0, 0.55));
+        vec3 L2 = normalize(vec3(-0.7, 0.35, -0.5));
+        vec3 V = normalize(uCamPos - vWorldPos);
+        vec3 H1 = normalize(L1 + V);
+
+        float hemi = N.y * 0.5 + 0.5;
+        vec3 ambient = mix(vec3(0.11, 0.14, 0.22), vec3(0.32, 0.38, 0.50), hemi) * uColor;
+        float diff1 = max(dot(N, L1), 0.0);
+        float diff2 = max(dot(N, L2), 0.0) * 0.35;
+        float spec = pow(max(dot(N, H1), 0.0), mix(18.0, 96.0, uMetallic)) * mix(0.18, 0.85, uMetallic);
+        float rim = pow(1.0 - max(dot(N, V), 0.0), 3.0) * 0.25;
+
+        vec3 col = ambient + uColor * (diff1 * 0.92 + diff2) + vec3(1.0, 0.97, 0.9) * spec + vec3(0.3, 0.65, 1.0) * rim;
+        float dist = length(vWorldPos.xz - uCamPos.xz);
+        float fog = clamp((dist - 12.0) / 28.0, 0.0, 1.0);
+        gl_FragColor = vec4(mix(col, vec3(0.035, 0.05, 0.09), fog), 1.0);
+      }
+    `;
+
+    function compile(type, src) {
+      const sh = gl.createShader(type);
+      gl.shaderSource(sh, src);
+      gl.compileShader(sh);
+      return sh;
+    }
+    const prog = gl.createProgram();
+    gl.attachShader(prog, compile(gl.VERTEX_SHADER, VS));
+    gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, FS));
+    gl.linkProgram(prog);
+    gl.useProgram(prog);
+
+    const loc = {
+      aPos: gl.getAttribLocation(prog, 'aPos'),
+      aNorm: gl.getAttribLocation(prog, 'aNorm'),
+      uMVP: gl.getUniformLocation(prog, 'uMVP'),
+      uModel: gl.getUniformLocation(prog, 'uModel'),
+      uColor: gl.getUniformLocation(prog, 'uColor'),
+      uCamPos: gl.getUniformLocation(prog, 'uCamPos'),
+      uMetallic: gl.getUniformLocation(prog, 'uMetallic'),
+      uIsGrid: gl.getUniformLocation(prog, 'uIsGrid'),
+    };
+
+    // --- Geometry builders ---
+    function createBoxMesh() {
+      const p = [
+        // +Z
+        -0.5,-0.5,0.5,  0.5,-0.5,0.5,  0.5,0.5,0.5, -0.5,-0.5,0.5,  0.5,0.5,0.5, -0.5,0.5,0.5,
+        // -Z
+         0.5,-0.5,-0.5, -0.5,-0.5,-0.5, -0.5,0.5,-0.5,  0.5,-0.5,-0.5, -0.5,0.5,-0.5,  0.5,0.5,-0.5,
+        // +X
+         0.5,-0.5,0.5,  0.5,-0.5,-0.5,  0.5,0.5,-0.5,  0.5,-0.5,0.5,  0.5,0.5,-0.5,  0.5,0.5,0.5,
+        // -X
+        -0.5,-0.5,-0.5, -0.5,-0.5,0.5, -0.5,0.5,0.5, -0.5,-0.5,-0.5, -0.5,0.5,0.5, -0.5,0.5,-0.5,
+        // +Y
+        -0.5,0.5,0.5,  0.5,0.5,0.5,  0.5,0.5,-0.5, -0.5,0.5,0.5,  0.5,0.5,-0.5, -0.5,0.5,-0.5,
+        // -Y
+        -0.5,-0.5,-0.5,  0.5,-0.5,-0.5,  0.5,-0.5,0.5, -0.5,-0.5,-0.5,  0.5,-0.5,0.5, -0.5,-0.5,0.5,
+      ];
+      const n = [];
+      const fn = [
+        [0,0,1],[0,0,-1],[1,0,0],[-1,0,0],[0,1,0],[0,-1,0]
+      ];
+      for (let f = 0; f < 6; f++) for (let v = 0; v < 6; v++) n.push(...fn[f]);
+      return uploadMesh(p, n);
+    }
+
+    function createCylinderMesh(segs = 20) {
+      const p = [], n = [];
+      const r = 0.5, h = 0.5;
+      for (let i = 0; i < segs; i++) {
+        const a0 = (i / segs) * Math.PI * 2;
+        const a1 = ((i + 1) / segs) * Math.PI * 2;
+        const c0 = Math.cos(a0), s0 = Math.sin(a0);
+        const c1 = Math.cos(a1), s1 = Math.sin(a1);
+        // side
+        p.push(c0*r,-h,s0*r, c1*r,-h,s1*r, c1*r,h,s1*r, c0*r,-h,s0*r, c1*r,h,s1*r, c0*r,h,s0*r);
+        n.push(c0,0,s0, c1,0,s1, c1,0,s1, c0,0,s0, c1,0,s1, c0,0,s0);
+        // top
+        p.push(0,h,0, c0*r,h,s0*r, c1*r,h,s1*r);
+        n.push(0,1,0, 0,1,0, 0,1,0);
+        // bottom
+        p.push(0,-h,0, c1*r,-h,s1*r, c0*r,-h,s0*r);
+        n.push(0,-1,0, 0,-1,0, 0,-1,0);
+      }
+      return uploadMesh(p, n);
+    }
+
+    function createFloorMesh() {
+      const s = 45;
+      const p = [-s,0,-s, s,0,-s, s,0,s, -s,0,-s, s,0,s, -s,0,s];
+      const n = Array(18).fill(0).map((_, i) => i % 3 === 1 ? 1 : 0);
+      return uploadMesh(p, n);
+    }
+
+    function uploadMesh(pos, norm) {
+      const pb = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, pb);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(pos), gl.STATIC_DRAW);
+      const nb = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, nb);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(norm), gl.STATIC_DRAW);
+      return { pb, nb, count: pos.length / 3 };
+    }
+
+    const boxMesh = createBoxMesh();
+    const cylMesh = createCylinderMesh(24);
+    const floorMesh = createFloorMesh();
+
+    // --- Minimal Mat4 helpers ---
+    const M4 = {
+      id: () => [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1],
+      mul(a, b) {
+        const o = new Array(16);
+        for (let r = 0; r < 4; r++) for (let c = 0; c < 4; c++) {
+          o[c*4+r] = a[0*4+r]*b[c*4+0] + a[1*4+r]*b[c*4+1] + a[2*4+r]*b[c*4+2] + a[3*4+r]*b[c*4+3];
+        }
+        return o;
+      },
+      trs(tx, ty, tz, rx, ry, rz, sx, sy, sz) {
+        const cx = Math.cos(rx), sx_ = Math.sin(rx);
+        const cy = Math.cos(ry), sy_ = Math.sin(ry);
+        const cz = Math.cos(rz), sz_ = Math.sin(rz);
+        let m = M4.id();
+        const rotX = [1,0,0,0, 0,cx,sx_,0, 0,-sx_,cx,0, 0,0,0,1];
+        const rotY = [cy,0,-sy_,0, 0,1,0,0, sy_,0,cy,0, 0,0,0,1];
+        const rotZ = [cz,sz_,0,0, -sz_,cz,0,0, 0,0,1,0, 0,0,0,1];
+        m = M4.mul(rotZ, M4.mul(rotY, rotX));
+        m[0]*=sx; m[1]*=sx; m[2]*=sx;
+        m[4]*=sy; m[5]*=sy; m[6]*=sy;
+        m[8]*=sz; m[9]*=sz; m[10]*=sz;
+        m[12]=tx; m[13]=ty; m[14]=tz;
+        return m;
+      },
+      persp(fov, aspect, near, far) {
+        const f = 1 / Math.tan(fov / 2);
+        const nf = 1 / (near - far);
+        return [f/aspect,0,0,0, 0,f,0,0, 0,0,(far+near)*nf,-1, 0,0,2*far*near*nf,0];
+      },
+      lookAt(eye, target, up) {
+        const z = norm(sub(eye, target));
+        const x = norm(cross(up, z));
+        const y = cross(z, x);
+        return [
+          x[0],y[0],z[0],0,
+          x[1],y[1],z[1],0,
+          x[2],y[2],z[2],0,
+          -dot(x,eye),-dot(y,eye),-dot(z,eye),1
+        ];
+      }
+    };
+    const sub = (a,b) => [a[0]-b[0],a[1]-b[1],a[2]-b[2]];
+    const dot = (a,b) => a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+    const cross = (a,b) => [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]];
+    const norm = (v) => { const l = Math.hypot(v[0],v[1],v[2]) || 1; return [v[0]/l,v[1]/l,v[2]/l]; };
+
+    function drawMesh(mesh, model, vp, color, metallic = 0.2, isGrid = 0.0) {
+      const mvp = M4.mul(vp, model);
+      gl.uniformMatrix4fv(loc.uMVP, false, mvp);
+      gl.uniformMatrix4fv(loc.uModel, false, model);
+      gl.uniform3fv(loc.uColor, color);
+      gl.uniform1f(loc.uMetallic, metallic);
+      gl.uniform1f(loc.uIsGrid, isGrid);
+
+      gl.bindBuffer(gl.ARRAY_BUFFER, mesh.pb);
+      gl.enableVertexAttribArray(loc.aPos);
+      gl.vertexAttribPointer(loc.aPos, 3, gl.FLOAT, false, 0, 0);
+
+      gl.bindBuffer(gl.ARRAY_BUFFER, mesh.nb);
+      gl.enableVertexAttribArray(loc.aNorm);
+      gl.vertexAttribPointer(loc.aNorm, 3, gl.FLOAT, false, 0, 0);
+
+      gl.drawArrays(gl.TRIANGLES, 0, mesh.count);
+    }
+
+    // --- Camera & Controls ---
+    let yaw = 0.72, pitch = 0.34, dist = 6.4;
+    let target = [0, 0.9, 0];
+    let autoOrbit = true, demoCycle = false;
+    let wheelAngle = 0;
+
+    let dragMode = null, lx = 0, ly = 0;
+    canvas.addEventListener('pointerdown', e => {
+      dragMode = (e.button === 2 || e.shiftKey) ? 'pan' : 'orbit';
+      lx = e.clientX; ly = e.clientY;
+      canvas.classList.add('dragging');
+      autoOrbit = false;
+      document.getElementById('btnOrbit').classList.remove('active');
+    });
+    window.addEventListener('pointerup', () => { dragMode = null; canvas.classList.remove('dragging'); });
+    window.addEventListener('pointermove', e => {
+      if (!dragMode) return;
+      const dx = e.clientX - lx, dy = e.clientY - ly;
+      lx = e.clientX; ly = e.clientY;
+      if (dragMode === 'orbit') {
+        yaw -= dx * 0.008;
+        pitch = Math.max(0.08, Math.min(1.25, pitch + dy * 0.007));
+      } else {
+        const right = [Math.cos(yaw), 0, -Math.sin(yaw)];
+        target[0] -= right[0] * dx * 0.008;
+        target[2] -= right[2] * dx * 0.008;
+        target[1] = Math.max(0.2, Math.min(2.5, target[1] + dy * 0.006));
+      }
+    });
+    canvas.addEventListener('contextmenu', e => e.preventDefault());
+    canvas.addEventListener('wheel', e => {
+      e.preventDefault();
+      dist = Math.max(3.2, Math.min(15, dist + e.deltaY * 0.004));
+    }, { passive: false });
+
+    const liftEl = document.getElementById('lift');
+    const tiltEl = document.getElementById('tilt');
+    const driveEl = document.getElementById('drive');
+
+    document.getElementById('btnOrbit').onclick = function () {
+      autoOrbit = !autoOrbit;
+      this.classList.toggle('active', autoOrbit);
+    };
+    document.getElementById('btnDemo').onclick = function () {
+      demoCycle = !demoCycle;
+      this.classList.toggle('active', demoCycle);
+    };
+    document.getElementById('btnReset').onclick = () => {
+      yaw = 0.72; pitch = 0.34; dist = 6.4; target = [0, 0.9, 0];
+    };
+    document.getElementById('btnToggle').onclick = () => {
+      document.getElementById('drawer').classList.toggle('collapsed');
+    };
+
+    function resize() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.floor(canvas.clientWidth * dpr);
+      canvas.height = Math.floor(canvas.clientHeight * dpr);
+      gl.viewport(0, 0, canvas.width, canvas.height);
+    }
+    window.addEventListener('resize', resize);
+    resize();
+
+    gl.enable(gl.DEPTH_TEST);
+    gl.clearColor(0.035, 0.05, 0.09, 1.0);
+
+    function drawWheel(x, y, z, angle) {
+      // Tire
+      let m = M4.trs(x, y, z, 0, 0, Math.PI/2, 0.88, 0.42, 0.88);
+      m = M4.mul(m, M4.trs(0, 0, 0, 0, angle, 0, 1, 1, 1));
+      drawMesh(cylMesh, m, vp, [0.11, 0.12, 0.15], 0.15);
+      // Rim
+      let r = M4.trs(x, y, z, 0, 0, Math.PI/2, 0.48, 0.45, 0.48);
+      drawMesh(cylMesh, r, vp, [0.95, 0.62, 0.04], 0.65);
+    }
+
+    let vp = M4.id();
+    let t0 = performance.now();
+
+    function frame(now) {
+      const dt = (now - t0) / 1000;
+      t0 = now;
+
+      if (autoOrbit) yaw += dt * 0.22;
+      if (demoCycle) {
+        const l = Math.round(26 + Math.sin(now * 0.0018) * 28);
+        const t = Math.round(-10 + Math.cos(now * 0.0024) * 24);
+        liftEl.value = l; tiltEl.value = t;
+      }
+
+      const liftDeg = Number(liftEl.value);
+      const tiltDeg = Number(tiltEl.value);
+      const driveSpeed = Number(driveEl.value);
+      document.getElementById('vLift').textContent = `${liftDeg}°`;
+      document.getElementById('vTilt').textContent = `${tiltDeg}°`;
+      document.getElementById('vDrive').textContent = driveSpeed.toFixed(1);
+      wheelAngle += dt * driveSpeed * 3.2;
+
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+
+      const camPos = [
+        target[0] + Math.sin(yaw) * Math.cos(pitch) * dist,
+        target[1] + Math.sin(pitch) * dist,
+        target[2] + Math.cos(yaw) * Math.cos(pitch) * dist
+      ];
+      gl.uniform3fv(loc.uCamPos, camPos);
+
+      const proj = M4.persp(0.78, canvas.width / Math.max(1, canvas.height), 0.1, 100);
+      const view = M4.lookAt(camPos, target, [0, 1, 0]);
+      vp = M4.mul(proj, view);
+
+      // Floor grid
+      drawMesh(floorMesh, M4.id(), vp, [0.1, 0.14, 0.22], 0.0, 1.0);
+
+      // Chassis body
+      drawMesh(boxMesh, M4.trs(0, 0.85, 0, 0, 0, 0, 1.65, 0.72, 2.35), vp, [0.95, 0.62, 0.04], 0.55);
+      // Rear counterweight
+      drawMesh(boxMesh, M4.trs(0, 0.92, -1.28, 0, 0, 0, 1.58, 0.66, 0.34), vp, [0.16, 0.18, 0.23], 0.45);
+      // Cab cage & glass
+      drawMesh(boxMesh, M4.trs(0, 1.62, -0.1, 0, 0, 0, 1.32, 0.86, 1.25), vp, [0.12, 0.15, 0.22], 0.3);
+      drawMesh(boxMesh, M4.trs(0, 1.66, 0.52, 0, 0, 0, 1.18, 0.64, 0.08), vp, [0.28, 0.58, 0.78], 0.85);
+      // Beacon light
+      drawMesh(cylMesh, M4.trs(0, 2.13, -0.5, 0, 0, 0, 0.18, 0.14, 0.18), vp, [1.0, 0.45, 0.05], 0.2);
+
+      // Wheels
+      drawWheel(-0.98, 0.44,  0.82, wheelAngle);
+      drawWheel( 0.98, 0.44,  0.82, wheelAngle);
+      drawWheel(-0.98, 0.44, -0.82, wheelAngle);
+      drawWheel( 0.98, 0.44, -0.82, wheelAngle);
+
+      // Articulated Lift Arms (left & right)
+      const liftRad = liftDeg * Math.PI / 180;
+      const pivotY = 1.05, pivotZ = -0.35;
+      const armLen = 1.95;
+      const endY = pivotY + Math.sin(liftRad) * armLen;
+      const endZ = pivotZ + Math.cos(liftRad) * armLen;
+
+      for (const sx of [-0.74, 0.74]) {
+        const midY = (pivotY + endY) * 0.5;
+        const midZ = (pivotZ + endZ) * 0.5;
+        drawMesh(boxMesh, M4.trs(sx, midY, midZ, -liftRad, 0, 0, 0.16, 0.22, armLen), vp, [0.24, 0.28, 0.35], 0.65);
+        // Hydraulic piston
+        const cylY = 0.85 + Math.sin(liftRad * 0.7) * 0.45;
+        const cylZ = 0.35 + Math.cos(liftRad * 0.7) * 0.35;
+        drawMesh(cylMesh, M4.trs(sx, cylY, cylZ, Math.PI/2 - liftRad * 0.6, 0, 0, 0.14, 0.95, 0.14), vp, [0.78, 0.84, 0.9], 0.9);
+      }
+
+      // Bucket at arm tip
+      const tiltRad = tiltDeg * Math.PI / 180;
+      const bZ = endZ + 0.38;
+      const bY = endY - 0.12;
+      // Back plate
+      drawMesh(boxMesh, M4.trs(0, bY, bZ, tiltRad, 0, 0, 1.72, 0.76, 0.12), vp, [0.2, 0.23, 0.29], 0.6);
+      // Bottom
+      drawMesh(boxMesh, M4.trs(0, bY - 0.34, bZ + 0.34, tiltRad, 0, 0, 1.72, 0.12, 0.78), vp, [0.28, 0.32, 0.39], 0.65);
+      // Side cheeks
+      drawMesh(boxMesh, M4.trs(-0.82, bY - 0.04, bZ + 0.32, tiltRad, 0, 0, 0.11, 0.66, 0.74), vp, [0.95, 0.62, 0.04], 0.55);
+      drawMesh(boxMesh, M4.trs( 0.82, bY - 0.04, bZ + 0.32, tiltRad, 0, 0, 0.11, 0.66, 0.74), vp, [0.95, 0.62, 0.04], 0.55);
+
+      requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
+
+    // --- Import Calculator ---
+    const calcIds = ['fob', 'qty', 'freight', 'port', 'tax', 'fx'];
+    function calc() {
+      const fob = Math.max(0, Number(document.getElementById('fob').value) || 0);
+      const qty = Math.max(1, Number(document.getElementById('qty').value) || 1);
+      const freight = Math.max(0, Number(document.getElementById('freight').value) || 0);
+      const port = Math.max(0, Number(document.getElementById('port').value) || 0);
+      const tax = Math.max(0, Number(document.getElementById('tax').value) || 0);
+      const fx = Math.max(0.01, Number(document.getElementById('fx').value) || 1);
+
+      const sub = (fob + freight + port) * qty;
+      const tot = sub * (1 + tax / 100);
+      const fmt = n => n.toLocaleString('pt-PT', { maximumFractionDigits: 0 });
+      document.getElementById('kSub').textContent = `$${fmt(sub)}`;
+      document.getElementById('kTot').textContent = `$${fmt(tot)}`;
+      document.getElementById('kUnit').textContent = `$${fmt(tot / qty)}`;
+      document.getElementById('kFx').textContent = fmt(tot * fx);
+    }
+    calcIds.forEach(id => document.getElementById(id).addEventListener('input', calc));
+    calc();
+  })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,657 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Simulador 3D - Armazém de Motores</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      font-family: 'Inter', sans-serif;
+      background: #0d1016;
+      color: #f8fafc;
+      user-select: none;
+    }
+    #canvas-wrap {
+      position: fixed;
+      inset: 0;
+      z-index: 1;
+    }
+    .glass {
+      background: rgba(15, 23, 42, 0.72);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+    }
+    .subtitle-shadow {
+      text-shadow: 0 2px 6px rgba(0, 0, 0, 0.95), 0 0 16px rgba(0, 0, 0, 0.85);
+    }
+    input[type="range"] {
+      accent-color: #f59e0b;
+    }
+  </style>
+</head>
+<body>
+  <div id="canvas-wrap"></div>
+
+  <!-- Fallback WebGL -->
+  <div id="webgl-fallback" class="hidden fixed inset-0 z-50 flex items-center justify-center p-6 bg-slate-950">
+    <div class="glass max-w-md w-full rounded-2xl p-6 text-center space-y-3">
+      <h2 class="text-lg font-semibold text-amber-400">WebGL indisponível</h2>
+      <p class="text-sm text-slate-300">
+        Seu navegador ou dispositivo não conseguiu inicializar o contexto WebGL necessário para o simulador 3D.
+      </p>
+      <p class="text-xs text-slate-400">
+        Transcrição: "You treated my love, get my low prices. In the end, you go buy another engine..."
+      </p>
+    </div>
+  </div>
+
+  <!-- Barra Superior -->
+  <header class="fixed top-3 left-3 right-3 z-20 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+    <div class="glass rounded-2xl px-4 py-2.5 pointer-events-auto flex items-center gap-3">
+      <div class="w-9 h-9 rounded-xl bg-amber-500/20 border border-amber-400/40 flex items-center justify-center text-amber-300 font-bold text-sm">
+        3D
+      </div>
+      <div>
+        <h1 class="text-sm sm:text-base font-semibold text-white leading-tight">Fábrica de Motores 3D</h1>
+        <p class="text-[11px] text-slate-300">Arraste para orbitar • Clique em um motor para inspecionar</p>
+      </div>
+    </div>
+
+    <div class="glass rounded-2xl p-1.5 pointer-events-auto flex flex-wrap items-center gap-1">
+      <button class="cam-btn px-3 py-1.5 rounded-xl text-xs font-medium bg-amber-500 text-slate-950 transition" data-cam="presenter">Apresentadora</button>
+      <button class="cam-btn px-3 py-1.5 rounded-xl text-xs font-medium text-slate-200 hover:bg-white/10 transition" data-cam="overview">Vista Geral</button>
+      <button class="cam-btn px-3 py-1.5 rounded-xl text-xs font-medium text-slate-200 hover:bg-white/10 transition" data-cam="engine">Inspeção de Motor</button>
+      <button class="cam-btn px-3 py-1.5 rounded-xl text-xs font-medium text-slate-200 hover:bg-white/10 transition" data-cam="aisle">Corredor</button>
+      <div class="w-px h-5 bg-white/15 mx-1 hidden sm:block"></div>
+      <button id="btn-light" class="px-3 py-1.5 rounded-xl text-xs font-medium text-slate-100 hover:bg-white/10 border border-white/10 transition flex items-center gap-1.5">
+        <span id="light-dot" class="w-2 h-2 rounded-full bg-sky-300"></span>
+        <span id="light-label">Dia</span>
+      </button>
+      <button id="btn-rotate" class="px-3 py-1.5 rounded-xl text-xs font-medium text-slate-100 hover:bg-white/10 border border-white/10 transition flex items-center gap-1.5">
+        <span id="rotate-dot" class="w-2 h-2 rounded-full bg-slate-500"></span>
+        <span class="hidden sm:inline">Auto-Rodar</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Painel de Inspeção de Motor -->
+  <aside id="inspector" class="fixed right-3 top-20 z-20 w-72 sm:w-80 glass rounded-2xl p-4 transition-all duration-300 translate-x-[120%] opacity-0">
+    <div class="flex items-start justify-between gap-2 mb-3">
+      <div>
+        <span class="inline-block px-2 py-0.5 rounded-md text-[10px] font-semibold uppercase tracking-wider bg-amber-500/20 text-amber-300 border border-amber-400/30 mb-1">
+          Com Transmissão
+        </span>
+        <h2 id="insp-title" class="text-sm font-semibold text-white">Motor 4 Cilindros DOHC</h2>
+        <p id="insp-ref" class="text-xs text-slate-400 font-mono">REF: ENG-101</p>
+      </div>
+      <button id="insp-close" class="p-1.5 rounded-lg hover:bg-white/10 text-slate-300" aria-label="Fechar">✕</button>
+    </div>
+
+    <div class="space-y-2 text-xs">
+      <div class="flex justify-between py-1.5 border-b border-white/10">
+        <span class="text-slate-400">Configuração</span>
+        <span id="insp-config" class="text-slate-100 font-medium">16V DOHC</span>
+      </div>
+      <div class="flex justify-between py-1.5 border-b border-white/10">
+        <span class="text-slate-400">Caixa</span>
+        <span id="insp-gearbox" class="text-slate-100 font-medium">Manual 5 Marchas</span>
+      </div>
+      <div class="flex justify-between py-1.5 border-b border-white/10">
+        <span class="text-slate-400">Estado</span>
+        <span id="insp-status" class="text-emerald-400 font-medium">Testado</span>
+      </div>
+      <div class="flex justify-between items-center pt-1.5">
+        <span class="text-slate-300">Preço Fábrica</span>
+        <span id="insp-price" class="text-base font-bold text-amber-400">$ 620</span>
+      </div>
+    </div>
+
+    <div class="mt-4 flex gap-2">
+      <button id="insp-focus" class="flex-1 py-2 px-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold text-xs transition">Focar</button>
+      <button id="insp-quote" class="flex-1 py-2 px-3 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs border border-white/10 transition">Orçamento</button>
+    </div>
+  </aside>
+
+  <!-- Toast -->
+  <div id="toast" class="fixed top-20 left-1/2 -translate-x-1/2 z-30 glass rounded-xl px-4 py-2 text-xs font-medium text-amber-200 border border-amber-400/40 opacity-0 pointer-events-none transition-opacity duration-300">
+    Orçamento simulado!
+  </div>
+
+  <!-- Legendas -->
+  <div class="fixed bottom-24 sm:bottom-20 left-1/2 -translate-x-1/2 z-20 w-[92%] max-w-2xl text-center pointer-events-none">
+    <div id="sub-main" class="subtitle-shadow text-amber-300 font-bold text-base sm:text-xl leading-snug">
+      You treated my love, get my low prices.
+    </div>
+    <div id="sub-pt" class="subtitle-shadow text-slate-100 text-xs sm:text-sm mt-0.5">
+      Você tratou meu amor, pegou meus preços baixos.
+    </div>
+  </div>
+
+  <!-- Barra Inferior de Reprodução -->
+  <footer class="fixed bottom-3 left-3 right-3 z-20 flex justify-center pointer-events-none">
+    <div class="glass rounded-2xl px-4 py-2.5 w-full max-w-3xl pointer-events-auto flex flex-wrap sm:flex-nowrap items-center gap-3">
+      <button id="btn-play" class="w-9 h-9 rounded-full bg-amber-500 hover:bg-amber-400 text-slate-950 flex items-center justify-center font-bold shrink-0 transition" aria-label="Play/Pause">
+        ❚❚
+      </button>
+      <span id="time-cur" class="text-xs font-mono text-slate-300 w-10 text-right shrink-0">00:00</span>
+      <input id="seek" type="range" min="0" max="42" step="0.1" value="0" class="flex-1 min-w-[120px] h-1.5 rounded-lg cursor-pointer" />
+      <span class="text-xs font-mono text-slate-400 w-10 shrink-0">00:42</span>
+      <select id="speed" class="bg-slate-900/90 border border-white/15 rounded-lg px-2 py-1 text-xs text-slate-200">
+        <option value="0.75">0.75x</option>
+        <option value="1" selected>1.0x</option>
+        <option value="1.25">1.25x</option>
+        <option value="1.5">1.5x</option>
+      </select>
+    </div>
+  </footer>
+
+  <script>
+    const TOTAL_TIME = 42;
+    const LINES = [
+      { start: 0, end: 5.5, en: "You treated my love, get my low prices.", pt: "Você tratou meu amor, pegou meus preços baixos." },
+      { start: 5.5, end: 11, en: "In the end, you go buy another engine.", pt: "No final, você foi comprar outro motor." },
+      { start: 11, end: 16.5, en: "Why did you lie to me? Why did you hurt me?", pt: "Por que você mentiu para mim? Por que me machucou?" },
+      { start: 16.5, end: 22.5, en: "I told you I have a lot of beautiful engines.", pt: "Eu disse que tenho muitos motores bonitos." },
+      { start: 22.5, end: 28.5, en: "Many beautiful engines in my factory. They are very company with transmission.", pt: "Muitos motores bonitos na minha fábrica. Muito completos com transmissão." },
+      { start: 28.5, end: 42, en: "If you need the good engine, you can find me. Many engine beautiful engine in my factory.", pt: "Se precisar de um bom motor, você me encontra. Muitos motores na minha fábrica." }
+    ];
+
+    const SPECS = [
+      { title: "Motor 4 Cilindros DOHC 1.8L", config: "16V Gasolina", gearbox: "Manual 5 Marchas", status: "Testado", price: "$ 620" },
+      { title: "Motor 2.0L Turbo + Caixa", config: "DOHC Turbo", gearbox: "Automática 6 Marchas", status: "Revisado", price: "$ 1.180" },
+      { title: "Motor 1.6L Compacto", config: "16V Injeção", gearbox: "Manual 5 Marchas", status: "Pronto p/ envio", price: "$ 540" },
+      { title: "Motor Diesel 2.2L Industrial", config: "Common Rail", gearbox: "Manual 6 Marchas", status: "Alta compressão", price: "$ 960" }
+    ];
+
+    let scene, camera, renderer, controls;
+    let hemiLight, dirLight, pointLights = [], windowMats = [];
+    let engines = [], hovered = null, selected = null;
+    let presenter, leftArm, rightArm, headPivot, torso;
+    let isDay = true, isPlaying = true, isTransition = false;
+    let currentTime = 0, playbackSpeed = 1.0;
+
+    const targetPos = new THREE.Vector3(0, 1.75, 5.1);
+    const targetLook = new THREE.Vector3(0, 1.2, -0.5);
+    const raycaster = new THREE.Raycaster();
+    const pointer = new THREE.Vector2();
+    const clock = new THREE.Clock();
+
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.remove('opacity-0');
+      clearTimeout(showToast._t);
+      showToast._t = setTimeout(() => el.classList.add('opacity-0'), 2400);
+    }
+
+    function makeConcreteTex(base = '#6d7176') {
+      const c = document.createElement('canvas');
+      c.width = c.height = 256;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = base;
+      ctx.fillRect(0, 0, 256, 256);
+      for (let i = 0; i < 4500; i++) {
+        const v = 80 + Math.floor(Math.random() * 80);
+        ctx.fillStyle = `rgba(${v},${v},${v},0.14)`;
+        ctx.fillRect(Math.random() * 256, Math.random() * 256, 2, 2);
+      }
+      const tex = new THREE.CanvasTexture(c);
+      tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+      return tex;
+    }
+
+    function makeBrickTex() {
+      const c = document.createElement('canvas');
+      c.width = c.height = 256;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#5c5752';
+      ctx.fillRect(0, 0, 256, 256);
+      const rows = 12, cols = 6, bh = 256 / rows, bw = 256 / cols;
+      for (let r = 0; r < rows; r++) {
+        const off = (r % 2) * (bw / 2);
+        for (let col = -1; col <= cols; col++) {
+          ctx.fillStyle = `rgb(${105 + (Math.random() * 32) | 0}, ${62 + (Math.random() * 20) | 0}, ${52 + (Math.random() * 14) | 0})`;
+          ctx.fillRect(col * bw + off + 2, r * bh + 2, bw - 4, bh - 4);
+        }
+      }
+      const tex = new THREE.CanvasTexture(c);
+      tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(4, 2);
+      return tex;
+    }
+
+    function initThree() {
+      const wrap = document.getElementById('canvas-wrap');
+      try {
+        scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x1e242c);
+        scene.fog = new THREE.FogExp2(0x1e242c, 0.024);
+
+        camera = new THREE.PerspectiveCamera(48, window.innerWidth / window.innerHeight, 0.1, 80);
+        camera.position.copy(targetPos);
+
+        renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        wrap.appendChild(renderer.domElement);
+
+        controls = new THREE.OrbitControls(camera, renderer.domElement);
+        controls.target.copy(targetLook);
+        controls.enableDamping = true;
+        controls.maxPolarAngle = Math.PI / 2 - 0.03;
+        controls.minDistance = 1.6;
+        controls.maxDistance = 17;
+        controls.autoRotateSpeed = 0.7;
+        controls.addEventListener('start', () => { isTransition = false; });
+
+        buildLights();
+        buildWarehouse();
+        buildShelves();
+        buildEngines();
+        buildPresenter();
+        bindUI();
+        updateSubs(0);
+        return true;
+      } catch (e) {
+        console.error(e);
+        document.getElementById('webgl-fallback').classList.remove('hidden');
+        return false;
+      }
+    }
+
+    function buildLights() {
+      hemiLight = new THREE.HemisphereLight(0xdbeafe, 0x3b3d42, 0.9);
+      scene.add(hemiLight);
+
+      dirLight = new THREE.DirectionalLight(0xfff3dc, 1.3);
+      dirLight.position.set(7, 11, 6);
+      dirLight.castShadow = true;
+      dirLight.shadow.mapSize.set(1024, 1024);
+      scene.add(dirLight);
+
+      const lampCoords = [[-3.5, -3], [3.5, -3], [0, -1]];
+      lampCoords.forEach(([x, z]) => {
+        const shade = new THREE.Mesh(
+          new THREE.ConeGeometry(0.36, 0.22, 14, 1, true),
+          new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.7, roughness: 0.4, side: THREE.DoubleSide })
+        );
+        shade.position.set(x, 5.7, z);
+        scene.add(shade);
+
+        const pl = new THREE.PointLight(0xffe7a3, 0.5, 11);
+        pl.position.set(x, 5.5, z);
+        scene.add(pl);
+        pointLights.push(pl);
+      });
+    }
+
+    function buildWarehouse() {
+      const floorTex = makeConcreteTex('#6b6e73');
+      floorTex.repeat.set(6, 6);
+      const floor = new THREE.Mesh(
+        new THREE.PlaneGeometry(30, 30),
+        new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.9 })
+      );
+      floor.rotation.x = -Math.PI / 2;
+      floor.receiveShadow = true;
+      scene.add(floor);
+
+      const ceilTex = makeConcreteTex('#56595e');
+      ceilTex.repeat.set(4, 4);
+      const ceil = new THREE.Mesh(
+        new THREE.PlaneGeometry(30, 30),
+        new THREE.MeshStandardMaterial({ map: ceilTex, roughness: 0.95 })
+      );
+      ceil.rotation.x = Math.PI / 2;
+      ceil.position.y = 7.2;
+      scene.add(ceil);
+
+      const brickMat = new THREE.MeshStandardMaterial({ map: makeBrickTex(), roughness: 0.9 });
+      const backWall = new THREE.Mesh(new THREE.BoxGeometry(24, 7.2, 0.4), brickMat);
+      backWall.position.set(0, 3.6, -9.5);
+      scene.add(backWall);
+
+      const leftWall = new THREE.Mesh(new THREE.BoxGeometry(0.4, 7.2, 22), brickMat);
+      leftWall.position.set(-10.5, 3.6, 0);
+      scene.add(leftWall);
+
+      const rightWall = new THREE.Mesh(
+        new THREE.BoxGeometry(0.4, 7.2, 22),
+        new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.85 })
+      );
+      rightWall.position.set(10.5, 3.6, 0);
+      scene.add(rightWall);
+
+      // Pilares
+      const colMat = new THREE.MeshStandardMaterial({ map: makeConcreteTex('#62656a'), roughness: 0.92 });
+      [[-5.2, -5], [5.2, -5], [-5.2, 1], [5.2, 1]].forEach(([x, z]) => {
+        const col = new THREE.Mesh(new THREE.BoxGeometry(0.65, 7.2, 0.65), colMat);
+        col.position.set(x, 3.6, z);
+        col.castShadow = true;
+        scene.add(col);
+      });
+
+      // Janelas
+      const winMat = new THREE.MeshBasicMaterial({ color: 0xdff2fe });
+      windowMats.push(winMat);
+      [[-3.2, 3.3, -9.25], [3.2, 3.3, -9.25]].forEach(([x, y, z]) => {
+        const win = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 2.0), winMat);
+        win.position.set(x, y, z);
+        scene.add(win);
+      });
+    }
+
+    function buildShelves() {
+      const rackMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.7, roughness: 0.45 });
+      const shelfConfigs = [
+        { x: -7.6, z: -4.2, rotY: Math.PI / 2 },
+        { x: 7.6, z: -4.2, rotY: -Math.PI / 2 }
+      ];
+      shelfConfigs.forEach(cfg => {
+        const g = new THREE.Group();
+        g.position.set(cfg.x, 0, cfg.z);
+        g.rotation.y = cfg.rotY;
+
+        [0.15, 1.5, 2.9].forEach(y => {
+          const deck = new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.12, 1.25), rackMat);
+          deck.position.y = y;
+          deck.castShadow = true;
+          deck.receiveShadow = true;
+          g.add(deck);
+        });
+        [-2.5, 0, 2.5].forEach(x => {
+          const post = new THREE.Mesh(new THREE.BoxGeometry(0.12, 3.6, 1.2), rackMat);
+          post.position.set(x, 1.8, 0);
+          g.add(post);
+        });
+        scene.add(g);
+      });
+    }
+
+    function createEngine(index) {
+      const g = new THREE.Group();
+      const blockMat = new THREE.MeshStandardMaterial({ color: 0x4b5563, metalness: 0.65, roughness: 0.55 });
+      const aluMat = new THREE.MeshStandardMaterial({ color: 0x9ca3af, metalness: 0.8, roughness: 0.35 });
+      const darkMat = new THREE.MeshStandardMaterial({ color: 0x1f2937, metalness: 0.4, roughness: 0.75 });
+
+      const sump = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.15, 0.44), darkMat);
+      sump.position.y = 0.075;
+      const block = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.36, 0.42), blockMat);
+      block.position.y = 0.33;
+      const head = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.15, 0.34), aluMat);
+      head.position.y = 0.58;
+      const gearbox = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.14, 0.46, 12), aluMat);
+      gearbox.rotation.z = Math.PI / 2;
+      gearbox.position.set(0.52, 0.28, 0);
+
+      [sump, block, head, gearbox].forEach(m => {
+        m.castShadow = true;
+        m.receiveShadow = true;
+        g.add(m);
+      });
+
+      const spec = SPECS[index % SPECS.length];
+      g.userData = { ref: `ENG-${101 + index}`, ...spec };
+      return g;
+    }
+
+    function buildEngines() {
+      const coords = [
+        [-2.3, -1.3, 0.35], [-3.6, -1.6, -0.2], [-4.9, -1.9, 0.5],
+        [-2.3, -3.1, -0.3], [-3.7, -3.3, 0.2], [-5.0, -3.5, 0.6],
+        [2.3, -1.3, -0.35], [3.6, -1.6, 0.25], [4.9, -1.9, -0.5],
+        [2.3, -3.1, 0.3], [3.7, -3.3, -0.2], [5.0, -3.5, -0.6],
+        [-1.1, -4.6, 0.15], [0.1, -4.8, -0.15], [1.3, -4.7, 0.3],
+        [-2.5, 0.9, 0.55], [2.5, 0.9, -0.55]
+      ];
+      coords.forEach(([x, z, rot], i) => {
+        const eng = createEngine(i);
+        eng.position.set(x, 0, z);
+        eng.rotation.y = rot;
+        scene.add(eng);
+        engines.push(eng);
+      });
+    }
+
+    function buildPresenter() {
+      presenter = new THREE.Group();
+      presenter.position.set(0, 0, 0.3);
+
+      const skin = new THREE.MeshStandardMaterial({ color: 0xf1c2a5, roughness: 0.65 });
+      const black = new THREE.MeshStandardMaterial({ color: 0x14161a, roughness: 0.8 });
+      const white = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.7 });
+      const hair = new THREE.MeshStandardMaterial({ color: 0x111317, roughness: 0.55 });
+
+      const legL = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.11, 0.88, 12), black);
+      legL.position.set(-0.1, 0.44, 0);
+      const legR = legL.clone();
+      legR.position.x = 0.1;
+      presenter.add(legL, legR);
+
+      torso = new THREE.Group();
+      torso.position.y = 0.92;
+      presenter.add(torso);
+
+      const top = new THREE.Mesh(new THREE.CylinderGeometry(0.135, 0.12, 0.38, 14), white);
+      top.position.y = 0.22;
+      const blazerL = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.42, 0.2), black);
+      blazerL.position.set(-0.14, 0.22, 0);
+      const blazerR = blazerL.clone();
+      blazerR.position.x = 0.14;
+      torso.add(top, blazerL, blazerR);
+
+      leftArm = new THREE.Group();
+      leftArm.position.set(-0.2, 0.38, 0);
+      const armMeshL = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.035, 0.48, 10), black);
+      armMeshL.position.y = -0.24;
+      leftArm.add(armMeshL);
+      torso.add(leftArm);
+
+      rightArm = new THREE.Group();
+      rightArm.position.set(0.2, 0.38, 0);
+      const armMeshR = armMeshL.clone();
+      rightArm.add(armMeshR);
+      torso.add(rightArm);
+
+      headPivot = new THREE.Group();
+      headPivot.position.set(0, 0.46, 0);
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.115, 16, 16), skin);
+      head.position.y = 0.16;
+      const hairBack = new THREE.Mesh(new THREE.BoxGeometry(0.23, 0.46, 0.09), hair);
+      hairBack.position.set(0, 0.0, -0.07);
+      headPivot.add(head, hairBack);
+      torso.add(headPivot);
+
+      presenter.traverse(o => { if (o.isMesh) o.castShadow = true; });
+      scene.add(presenter);
+    }
+
+    function paintEngine(eng, hex, intensity) {
+      if (!eng) return;
+      eng.traverse(m => {
+        if (m.isMesh && m.material && m.material.emissive) {
+          m.material = m.material.clone();
+          m.material.emissive.setHex(hex);
+          m.material.emissiveIntensity = intensity;
+        }
+      });
+    }
+
+    function openInspector(eng) {
+      if (selected && selected !== eng) paintEngine(selected, 0x000000, 0);
+      selected = eng;
+      paintEngine(eng, 0xf59e0b, 0.35);
+
+      const d = eng.userData;
+      document.getElementById('insp-title').textContent = d.title;
+      document.getElementById('insp-ref').textContent = `REF: ${d.ref}`;
+      document.getElementById('insp-config').textContent = d.config;
+      document.getElementById('insp-gearbox').textContent = d.gearbox;
+      document.getElementById('insp-status').textContent = d.status;
+      document.getElementById('insp-price').textContent = d.price;
+      document.getElementById('inspector').classList.remove('translate-x-[120%]', 'opacity-0');
+    }
+
+    function closeInspector() {
+      if (selected) paintEngine(selected, 0x000000, 0);
+      selected = null;
+      document.getElementById('inspector').classList.add('translate-x-[120%]', 'opacity-0');
+    }
+
+    function setCamera(mode) {
+      isTransition = true;
+      if (mode === 'presenter') {
+        targetPos.set(0, 1.75, 5.1);
+        targetLook.set(0, 1.2, -0.5);
+      } else if (mode === 'overview') {
+        targetPos.set(7.6, 5.4, 7.8);
+        targetLook.set(0, 0.8, -2.5);
+      } else if (mode === 'engine') {
+        const e = selected || engines[0];
+        targetPos.set(e.position.x + 1.4, 1.2, e.position.z + 1.7);
+        targetLook.set(e.position.x, 0.35, e.position.z);
+        if (!selected) openInspector(e);
+      } else if (mode === 'aisle') {
+        targetPos.set(-0.6, 1.35, 0.6);
+        targetLook.set(0.2, 0.55, -6.5);
+      }
+    }
+
+    function updateSubs(t) {
+      const m = String((t / 60) | 0).padStart(2, '0');
+      const s = String((t % 60) | 0).padStart(2, '0');
+      document.getElementById('time-cur').textContent = `${m}:${s}`;
+      document.getElementById('seek').value = t;
+      const line = LINES.find(l => t >= l.start && t < l.end) || LINES[LINES.length - 1];
+      document.getElementById('sub-main').textContent = line.en;
+      document.getElementById('sub-pt').textContent = line.pt;
+    }
+
+    function bindUI() {
+      window.addEventListener('resize', () => {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+      });
+
+      document.querySelectorAll('.cam-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          document.querySelectorAll('.cam-btn').forEach(b => {
+            b.className = 'cam-btn px-3 py-1.5 rounded-xl text-xs font-medium text-slate-200 hover:bg-white/10 transition';
+          });
+          btn.className = 'cam-btn px-3 py-1.5 rounded-xl text-xs font-medium bg-amber-500 text-slate-950 transition';
+          setCamera(btn.dataset.cam);
+        });
+      });
+
+      document.getElementById('btn-light').addEventListener('click', () => {
+        isDay = !isDay;
+        scene.background.setHex(isDay ? 0x1e242c : 0x0b0e14);
+        scene.fog.color.setHex(isDay ? 0x1e242c : 0x0b0e14);
+        dirLight.intensity = isDay ? 1.3 : 0.25;
+        hemiLight.intensity = isDay ? 0.9 : 0.35;
+        pointLights.forEach(p => { p.intensity = isDay ? 0.5 : 1.35; });
+        windowMats.forEach(m => m.color.setHex(isDay ? 0xdff2fe : 0x1e293b));
+        document.getElementById('light-label').textContent = isDay ? 'Dia' : 'Noite';
+        document.getElementById('light-dot').className = `w-2 h-2 rounded-full ${isDay ? 'bg-sky-300' : 'bg-amber-400'}`;
+      });
+
+      document.getElementById('btn-rotate').addEventListener('click', () => {
+        controls.autoRotate = !controls.autoRotate;
+        document.getElementById('rotate-dot').className =
+          `w-2 h-2 rounded-full ${controls.autoRotate ? 'bg-emerald-400' : 'bg-slate-500'}`;
+      });
+
+      document.getElementById('insp-close').addEventListener('click', closeInspector);
+      document.getElementById('insp-focus').addEventListener('click', () => setCamera('engine'));
+      document.getElementById('insp-quote').addEventListener('click', () => {
+        showToast(selected ? `Orçamento registrado para ${selected.userData.ref}` : 'Orçamento registrado');
+      });
+
+      const playBtn = document.getElementById('btn-play');
+      playBtn.addEventListener('click', () => {
+        isPlaying = !isPlaying;
+        playBtn.textContent = isPlaying ? '❚❚' : '▶';
+      });
+
+      document.getElementById('seek').addEventListener('input', e => {
+        currentTime = parseFloat(e.target.value) || 0;
+        updateSubs(currentTime);
+      });
+
+      document.getElementById('speed').addEventListener('change', e => {
+        playbackSpeed = parseFloat(e.target.value) || 1;
+      });
+
+      renderer.domElement.addEventListener('pointermove', e => {
+        const r = renderer.domElement.getBoundingClientRect();
+        pointer.x = ((e.clientX - r.left) / r.width) * 2 - 1;
+        pointer.y = -((e.clientY - r.top) / r.height) * 2 + 1;
+        raycaster.setFromCamera(pointer, camera);
+        const hits = raycaster.intersectObjects(engines, true);
+        let target = null;
+        if (hits.length) {
+          target = hits[0].object;
+          while (target.parent && !engines.includes(target)) target = target.parent;
+        }
+        if (target !== hovered) {
+          if (hovered && hovered !== selected) paintEngine(hovered, 0x000000, 0);
+          hovered = target;
+          if (hovered && hovered !== selected) paintEngine(hovered, 0x38bdf8, 0.25);
+          renderer.domElement.style.cursor = hovered ? 'pointer' : 'grab';
+        }
+      });
+
+      renderer.domElement.addEventListener('click', () => {
+        if (hovered) openInspector(hovered);
+      });
+    }
+
+    function animate() {
+      requestAnimationFrame(animate);
+      const dt = clock.getDelta();
+      const t = clock.getElapsedTime();
+
+      if (isPlaying) {
+        currentTime = (currentTime + dt * playbackSpeed) % TOTAL_TIME;
+        updateSubs(currentTime);
+      }
+
+      if (torso) {
+        torso.position.y = 0.92 + Math.sin(t * 2.2) * 0.012;
+        leftArm.rotation.z = -0.25 - Math.sin(t * 1.9) * 0.24;
+        rightArm.rotation.z = 0.25 + Math.sin(t * 1.9 + 0.8) * 0.24;
+        headPivot.rotation.y = Math.sin(t * 0.9) * 0.14;
+      }
+
+      if (isTransition) {
+        camera.position.lerp(targetPos, 0.06);
+        controls.target.lerp(targetLook, 0.06);
+        if (camera.position.distanceTo(targetPos) < 0.05) isTransition = false;
+      }
+
+      controls.update();
+      renderer.render(scene, camera);
+    }
+
+    window.onload = () => {
+      if (initThree()) animate();
+    };
+  </script>
+</body>
+</html>

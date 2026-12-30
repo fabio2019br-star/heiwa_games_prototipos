@@ -1,0 +1,946 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AEYRON — Demonstração 3D de IA no Retalho</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      color-scheme: dark;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #060911;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    }
+    /* Moldura vertical 9:16 responsiva no centro */
+    .phone-frame {
+      aspect-ratio: 9 / 16;
+      height: min(94vh, 920px);
+      max-height: 94vh;
+      max-width: 100vw;
+      width: auto;
+      position: relative;
+      border-radius: 28px;
+      overflow: hidden;
+      background: #000;
+      box-shadow: 0 25px 90px rgba(0, 0, 0, 0.75), 0 0 0 1px rgba(255, 255, 255, 0.1);
+    }
+    @media (max-width: 640px) {
+      .phone-frame {
+        height: 100vh;
+        max-height: 100vh;
+        width: 100vw;
+        border-radius: 0;
+      }
+    }
+    #scene-canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+    #overlay-canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      z-index: 10;
+    }
+    .glass-card {
+      background: rgba(12, 18, 30, 0.78);
+      backdrop-filter: blur(12px);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 16px;
+    }
+    .alert-pulse {
+      animation: pulseAlert 1.25s infinite ease-in-out;
+    }
+    @keyframes pulseAlert {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.55); }
+      50% { box-shadow: 0 0 0 10px rgba(239, 68, 68, 0); }
+    }
+    /* Barra de progresso fina do ciclo de ~14,5 s */
+    .progress-fill {
+      transition: width 0.08s linear;
+    }
+  </style>
+</head>
+<body class="bg-slate-950 text-slate-100 flex items-center justify-center">
+  <!-- Contentor principal responsivo -->
+  <div class="w-full h-full flex flex-col lg:flex-row items-center justify-center gap-4 lg:gap-6 p-0 sm:p-3 lg:p-5 overflow-hidden">
+
+    <!-- Viewport 9:16 da experiência AEYRON -->
+    <main class="phone-frame flex flex-col justify-between select-none" aria-label="Simulador 3D AEYRON">
+      <!-- Cabeçalho superior estilo vídeo -->
+      <header class="relative z-20 pt-4 pb-3 px-4 bg-gradient-to-b from-black via-black/90 to-transparent text-center">
+        <div class="flex items-center justify-center gap-2 mb-1">
+          <!-- Logótipo SVG estilizado AEYRON -->
+          <svg class="w-6 h-6 text-sky-400" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+            <circle cx="16" cy="7" r="3.2" fill="currentColor" />
+            <circle cx="7" cy="24" r="3.2" fill="currentColor" />
+            <circle cx="25" cy="24" r="3.2" fill="currentColor" />
+            <path d="M16 7L7 24M16 7L25 24M10.5 19H21.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" />
+          </svg>
+          <span class="text-xl font-extrabold tracking-[0.18em] text-white">AEYRON</span>
+        </div>
+        <h1 id="mode-headline" class="text-base sm:text-lg font-bold leading-snug text-white">
+          Saiba quem percorre os seus corredores
+        </h1>
+        <!-- Barra de progresso do ciclo automático -->
+        <div class="mt-2.5 h-1 w-full bg-white/15 rounded-full overflow-hidden">
+          <div id="cycle-progress" class="progress-fill h-full bg-sky-400 w-0"></div>
+        </div>
+      </header>
+
+      <!-- Área 3D + Camada de projeção (bounding boxes & etiquetas) -->
+      <div class="relative flex-1 w-full overflow-hidden">
+        <canvas id="scene-canvas"></canvas>
+        <canvas id="overlay-canvas"></canvas>
+
+        <!-- Banner de alerta no Modo 3 -->
+        <div id="alert-banner" class="hidden absolute top-3 left-3 right-3 z-20 glass-card border-red-500/70 bg-red-950/85 px-3.5 py-2.5 flex items-center gap-3 alert-pulse">
+          <span class="inline-flex h-2.5 w-2.5 rounded-full bg-red-500 shrink-0"></span>
+          <div class="text-left leading-tight">
+            <div class="text-xs font-extrabold tracking-wider text-red-300 uppercase">Alerta</div>
+            <div class="text-xs sm:text-sm font-semibold text-white">Equipa notificada · Corredor 2</div>
+          </div>
+        </div>
+
+        <!-- Legenda de calor no Modo 2 -->
+        <div id="heatmap-legend" class="hidden absolute bottom-3 left-3 right-3 z-20 glass-card px-3 py-2">
+          <div class="flex items-center justify-between text-[11px] font-semibold text-slate-200 mb-1">
+            <span>Baixo</span>
+            <span class="text-slate-400 font-normal">Densidade de fluxo</span>
+            <span>Alto</span>
+          </div>
+          <div class="h-2 w-full rounded-full" style="background: linear-gradient(90deg, #1d4ed8 0%, #06b6d4 28%, #22c55e 52%, #eab308 75%, #ef4444 100%);"></div>
+        </div>
+      </div>
+
+      <!-- Rodapé de telemetria + Seletor rápido de modos -->
+      <footer class="relative z-20 px-3 pb-3 pt-2 bg-gradient-to-t from-black via-black/95 to-transparent space-y-2.5">
+        <!-- Dois cartões métricos -->
+        <div class="grid grid-cols-2 gap-2">
+          <div id="metric-left-card" class="glass-card border-sky-400/40 px-3 py-2 text-center">
+            <div id="metric-left-label" class="text-[10px] font-semibold tracking-wider uppercase text-slate-300">
+              Compradores visíveis
+            </div>
+            <div id="metric-left-value" class="text-lg font-extrabold text-white mt-0.5">2</div>
+          </div>
+          <div id="metric-right-card" class="glass-card border-emerald-400/40 px-3 py-2 text-center">
+            <div id="metric-right-label" class="text-[10px] font-semibold tracking-wider uppercase text-slate-300">
+              A detetar
+            </div>
+            <div id="metric-right-value" class="text-sm sm:text-base font-bold text-emerald-300 mt-1">
+              Idade · Género
+            </div>
+          </div>
+        </div>
+
+        <!-- Barra discreta para alternar entre os 3 modos -->
+        <nav class="grid grid-cols-3 gap-1.5 bg-white/5 p-1 rounded-2xl border border-white/10" aria-label="Modos de demonstração">
+          <button data-mode="0" class="mode-btn py-2 px-2 rounded-xl text-xs font-semibold transition bg-sky-500 text-slate-950">
+            1. Demografia
+          </button>
+          <button data-mode="1" class="mode-btn py-2 px-2 rounded-xl text-xs font-semibold transition text-slate-200 hover:bg-white/10">
+            2. Mapa de calor
+          </button>
+          <button data-mode="2" class="mode-btn py-2 px-2 rounded-xl text-xs font-semibold transition text-slate-200 hover:bg-white/10">
+            3. Comportamento
+          </button>
+        </nav>
+      </footer>
+    </main>
+
+    <!-- Painel lateral opcional de controlo e inspeção -->
+    <aside id="control-drawer" class="w-full lg:w-80 xl:w-96 glass-card p-4 sm:p-5 space-y-4 shrink-0 hidden lg:block">
+      <div class="flex items-center justify-between border-b border-white/10 pb-3">
+        <div>
+          <h2 class="text-sm font-bold tracking-wide text-white uppercase">Painel de Controlo</h2>
+          <p class="text-xs text-slate-400">Arraste na cena 3D para orbitar (OrbitControls)</p>
+        </div>
+        <button id="reset-camera-btn" class="text-xs font-semibold px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 transition">
+          Repor vista
+        </button>
+      </div>
+
+      <!-- Reprodução automática -->
+      <div class="space-y-2">
+        <div class="flex items-center justify-between text-xs text-slate-300">
+          <span>Ciclo automático (~14,5 s)</span>
+          <span id="cycle-state-label" class="font-semibold text-sky-400">Ativo</span>
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <button id="toggle-play-btn" class="py-2 px-3 rounded-xl text-xs font-semibold bg-sky-500/20 border border-sky-400/50 text-sky-200 hover:bg-sky-500/30 transition">
+            Pausar ciclo
+          </button>
+          <button id="restart-seq-btn" class="py-2 px-3 rounded-xl text-xs font-semibold bg-white/10 border border-white/15 text-slate-100 hover:bg-white/20 transition">
+            Reiniciar sequência
+          </button>
+        </div>
+      </div>
+
+      <!-- Seletor de fase exclusivo do Modo 3 -->
+      <div class="space-y-2 border-t border-white/10 pt-3">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-semibold text-slate-200">Fases do Modo 3 (Comportamento)</span>
+          <span id="phase-badge" class="text-[11px] px-2 py-0.5 rounded-full bg-white/10 text-slate-300">Modo 3</span>
+        </div>
+        <div class="grid grid-cols-3 gap-1.5">
+          <button data-phase="0" class="phase-btn py-2 px-1.5 rounded-xl text-[11px] font-semibold bg-white/10 hover:bg-white/20 transition">
+            Exploração
+          </button>
+          <button data-phase="1" class="phase-btn py-2 px-1.5 rounded-xl text-[11px] font-semibold bg-white/10 hover:bg-white/20 transition">
+            Item recolhido
+          </button>
+          <button data-phase="2" class="phase-btn py-2 px-1.5 rounded-xl text-[11px] font-semibold bg-white/10 hover:bg-white/20 transition">
+            Ocultação
+          </button>
+        </div>
+      </div>
+
+      <!-- Notas técnicas breves -->
+      <div class="border-t border-white/10 pt-3 space-y-2 text-xs text-slate-300 leading-relaxed">
+        <div class="font-semibold text-white">Resumo dos cenários</div>
+        <p><strong class="text-emerald-300">Demografia:</strong> projeção 3D→2D de <em>bounding boxes</em> com estimativa de faixa etária e género.</p>
+        <p><strong class="text-amber-300">Mapa de calor:</strong> textura dinâmica em <em>canvas</em> sobreposta à planta 3D do corredor e caixa.</p>
+        <p><strong class="text-red-300">Comportamento:</strong> avatar articulado por segmentos corporais com alerta em tempo real.</p>
+      </div>
+    </aside>
+
+    <!-- Botão flutuante para abrir/fechar painel em ecrãs pequenos -->
+    <button id="mobile-drawer-btn" class="lg:hidden fixed bottom-24 right-3 z-30 glass-card px-3 py-2 text-xs font-semibold text-sky-300 border-sky-400/40">
+      Controlos
+    </button>
+  </div>
+
+  <!-- Three.js r158 + OrbitControls via CDN -->
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.158.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.158.0/examples/jsm/"
+      }
+    }
+  </script>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+    // =========================================================================
+    // Configuração geral e temporização (duração total ~14,5 s)
+    // =========================================================================
+    const MODE_CONFIGS = [
+      {
+        id: 0,
+        duration: 4.8,
+        headline: 'Saiba quem percorre os seus corredores',
+        cameraPos: new THREE.Vector3(0, 2.25, 6.2),
+        cameraTarget: new THREE.Vector3(0, 1.35, -1.0),
+        leftLabel: 'Compradores visíveis',
+        leftValue: '2',
+        leftBorder: 'border-sky-400/50',
+        rightLabel: 'A detetar',
+        rightValue: 'Idade · Género',
+        rightColor: 'text-emerald-300',
+        rightBorder: 'border-emerald-400/50'
+      },
+      {
+        id: 1,
+        duration: 4.4,
+        headline: 'Veja onde os clientes se reúnem',
+        cameraPos: new THREE.Vector3(6.8, 7.6, 7.4),
+        cameraTarget: new THREE.Vector3(0, 0.2, 0),
+        leftLabel: 'Zona mais movimentada',
+        leftValue: 'Caixa',
+        leftBorder: 'border-orange-400/60',
+        rightLabel: 'Compradores rastreados',
+        rightValue: '5',
+        rightColor: 'text-sky-300',
+        rightBorder: 'border-sky-400/50'
+      },
+      {
+        id: 2,
+        duration: 5.3,
+        headline: 'Detete comportamentos suspeitos no momento',
+        cameraPos: new THREE.Vector3(-2.3, 2.05, 4.6),
+        cameraTarget: new THREE.Vector3(0.4, 1.25, -0.4),
+        leftLabel: 'Estado',
+        leftValue: 'Normal',
+        leftBorder: 'border-emerald-400/50',
+        rightLabel: 'Comportamento',
+        rightValue: 'A explorar',
+        rightColor: 'text-emerald-300',
+        rightBorder: 'border-emerald-400/50'
+      }
+    ];
+    const TOTAL_DURATION = MODE_CONFIGS.reduce((acc, m) => acc + m.duration, 0);
+
+    // Elementos DOM
+    const sceneCanvas = document.getElementById('scene-canvas');
+    const overlayCanvas = document.getElementById('overlay-canvas');
+    const overlayCtx = overlayCanvas.getContext('2d');
+    const headlineEl = document.getElementById('mode-headline');
+    const progressEl = document.getElementById('cycle-progress');
+    const alertBannerEl = document.getElementById('alert-banner');
+    const heatmapLegendEl = document.getElementById('heatmap-legend');
+    const metricLeftLabel = document.getElementById('metric-left-label');
+    const metricLeftValue = document.getElementById('metric-left-value');
+    const metricLeftCard = document.getElementById('metric-left-card');
+    const metricRightLabel = document.getElementById('metric-right-label');
+    const metricRightValue = document.getElementById('metric-right-value');
+    const metricRightCard = document.getElementById('metric-right-card');
+    const modeButtons = Array.from(document.querySelectorAll('.mode-btn'));
+    const phaseButtons = Array.from(document.querySelectorAll('.phase-btn'));
+
+    // Estado da aplicação
+    let currentMode = 0;
+    let autoCycle = true;
+    let cycleTime = 0;
+    let modeLocalTime = 0;
+    let forcedPhase = null; // null = automático dentro do Modo 3
+
+    // =========================================================================
+    // Inicialização Three.js
+    // =========================================================================
+    const renderer = new THREE.WebGLRenderer({ canvas: sceneCanvas, antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.08;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0d1422);
+
+    const camera = new THREE.PerspectiveCamera(46, 9 / 16, 0.1, 80);
+    camera.position.copy(MODE_CONFIGS[0].cameraPos);
+
+    const controls = new OrbitControls(camera, sceneCanvas);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.06;
+    controls.maxPolarAngle = Math.PI * 0.49;
+    controls.target.copy(MODE_CONFIGS[0].cameraTarget);
+
+    // Iluminação
+    const ambientLight = new THREE.AmbientLight(0xdbeafe, 0.75);
+    scene.add(ambientLight);
+
+    const dirLight = new THREE.DirectionalLight(0xffffff, 1.35);
+    dirLight.position.set(5, 10, 6);
+    dirLight.castShadow = true;
+    dirLight.shadow.mapSize.set(1024, 1024);
+    scene.add(dirLight);
+
+    const fillLight = new THREE.PointLight(0x38bdf8, 0.8, 18);
+    fillLight.position.set(-3, 3.6, 1);
+    scene.add(fillLight);
+
+    // =========================================================================
+    // Grupos dos 3 modos
+    // =========================================================================
+    const mode1Group = new THREE.Group();
+    const mode2Group = new THREE.Group();
+    const mode3Group = new THREE.Group();
+    mode2Group.visible = false;
+    mode3Group.visible = false;
+    scene.add(mode1Group, mode2Group, mode3Group);
+
+    // Utilitário para criar prateleiras com produtos coloridos
+    function buildShelfUnit(width, height, depth, rows, palette) {
+      const group = new THREE.Group();
+      const frameMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.6, metalness: 0.25 });
+
+      // Montantes laterais e fundo
+      const back = new THREE.Mesh(new THREE.BoxGeometry(width, height, 0.08), frameMat);
+      back.position.set(0, height / 2, -depth / 2 + 0.04);
+      back.castShadow = true;
+      back.receiveShadow = true;
+      group.add(back);
+
+      for (const side of [-1, 1]) {
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.08, height, depth), frameMat);
+        post.position.set(side * (width / 2 - 0.04), height / 2, 0);
+        group.add(post);
+      }
+
+      // Prateleiras e itens
+      for (let r = 0; r < rows; r++) {
+        const y = 0.22 + r * ((height - 0.35) / rows);
+        const shelf = new THREE.Mesh(new THREE.BoxGeometry(width - 0.08, 0.06, depth), frameMat);
+        shelf.position.set(0, y, 0);
+        shelf.castShadow = true;
+        shelf.receiveShadow = true;
+        group.add(shelf);
+
+        const itemCount = Math.max(4, Math.floor((width - 0.3) / 0.34));
+        for (let i = 0; i < itemCount; i++) {
+          const color = palette[(r * 3 + i) % palette.length];
+          const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.45 });
+          const w = 0.22 + ((i + r) % 3) * 0.04;
+          const h = 0.24 + ((i * 2 + r) % 3) * 0.06;
+          const item = new THREE.Mesh(new THREE.BoxGeometry(w, h, depth * 0.55), mat);
+          const x = -width / 2 + 0.28 + i * ((width - 0.56) / Math.max(1, itemCount - 1));
+          item.position.set(x, y + 0.03 + h / 2, 0.04);
+          item.castShadow = true;
+          group.add(item);
+        }
+      }
+      return group;
+    }
+
+    // Utilitário para avatar estilizado
+    function createStylizedAvatar(shirtColor, pantsColor, skinColor = 0xf1c27d) {
+      const root = new THREE.Group();
+      const torso = new THREE.Mesh(
+        new THREE.CapsuleGeometry(0.24, 0.52, 6, 12),
+        new THREE.MeshStandardMaterial({ color: shirtColor, roughness: 0.65 })
+      );
+      torso.position.y = 1.15;
+      torso.castShadow = true;
+      root.add(torso);
+
+      const head = new THREE.Mesh(
+        new THREE.SphereGeometry(0.18, 16, 16),
+        new THREE.MeshStandardMaterial({ color: skinColor, roughness: 0.55 })
+      );
+      head.position.y = 1.72;
+      head.castShadow = true;
+      root.add(head);
+
+      const legGeo = new THREE.CapsuleGeometry(0.09, 0.55, 4, 8);
+      const legMat = new THREE.MeshStandardMaterial({ color: pantsColor, roughness: 0.7 });
+      const leftLeg = new THREE.Mesh(legGeo, legMat);
+      leftLeg.position.set(-0.12, 0.42, 0);
+      const rightLeg = new THREE.Mesh(legGeo, legMat);
+      rightLeg.position.set(0.12, 0.42, 0);
+      root.add(leftLeg, rightLeg);
+
+      return { root, leftLeg, rightLeg };
+    }
+
+    // =========================================================================
+    // MODO 1 — Corredor de supermercado + 2 compradores
+    // =========================================================================
+    (() => {
+      const floor = new THREE.Mesh(
+        new THREE.PlaneGeometry(12, 18),
+        new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.35, metalness: 0.05 })
+      );
+      floor.rotation.x = -Math.PI / 2;
+      floor.receiveShadow = true;
+      mode1Group.add(floor);
+
+      const paletteA = [0x38bdf8, 0xf59e0b, 0xef4444, 0x22c55e, 0xa855f7];
+      const paletteB = [0xf97316, 0x06b6d4, 0xeab308, 0xec4899, 0x3b82f6];
+
+      const shelfLeft = buildShelfUnit(4.4, 2.7, 0.75, 5, paletteA);
+      shelfLeft.position.set(-2.35, 0, -1.2);
+      shelfLeft.rotation.y = Math.PI / 2;
+      mode1Group.add(shelfLeft);
+
+      const shelfRight = buildShelfUnit(4.4, 2.7, 0.75, 5, paletteB);
+      shelfRight.position.set(2.35, 0, -1.2);
+      shelfRight.rotation.y = -Math.PI / 2;
+      mode1Group.add(shelfRight);
+
+      // Faixas de iluminação no teto
+      for (let z = -3.5; z <= 2.5; z += 2.2) {
+        const strip = new THREE.Mesh(
+          new THREE.BoxGeometry(2.2, 0.06, 0.25),
+          new THREE.MeshBasicMaterial({ color: 0xf8fafc })
+        );
+        strip.position.set(0, 3.6, z);
+        mode1Group.add(strip);
+      }
+    })();
+
+    const shopperMale = createStylizedAvatar(0x94a3b8, 0x334155);
+    shopperMale.root.position.set(-0.55, 0, 1.5);
+    mode1Group.add(shopperMale.root);
+
+    const shopperFemale = createStylizedAvatar(0x1e293b, 0xf1f5f9);
+    shopperFemale.root.position.set(0.85, 0, -0.5);
+    mode1Group.add(shopperFemale.root);
+
+    // =========================================================================
+    // MODO 2 — Vista isométrica 3D + Mapa de calor dinâmico em Canvas
+    // =========================================================================
+    const heatmapCanvas = document.createElement('canvas');
+    heatmapCanvas.width = 512;
+    heatmapCanvas.height = 512;
+    const heatmapCtx = heatmapCanvas.getContext('2d');
+    const heatmapTexture = new THREE.CanvasTexture(heatmapCanvas);
+
+    const heatmapAnchors = [
+      { x: -3.2, z: 2.3, label: 'Caixa · Alto', color: '#ef4444', baseR: 1.55, growth: 1.0 },
+      { x: -0.35, z: -0.2, label: 'Corredor 2 · Médio', color: '#f59e0b', baseR: 1.05, growth: 0.72 },
+      { x: 2.95, z: -1.4, label: 'Corredor 1 · Baixo', color: '#06b6d4', baseR: 0.72, growth: 0.42 }
+    ];
+    const trackedShoppers = [];
+
+    (() => {
+      const baseFloor = new THREE.Mesh(
+        new THREE.PlaneGeometry(11, 11),
+        new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.7 })
+      );
+      baseFloor.rotation.x = -Math.PI / 2;
+      baseFloor.receiveShadow = true;
+      mode2Group.add(baseFloor);
+
+      const heatPlane = new THREE.Mesh(
+        new THREE.PlaneGeometry(10.8, 10.8),
+        new THREE.MeshBasicMaterial({ map: heatmapTexture, transparent: true, opacity: 0.88, depthWrite: false })
+      );
+      heatPlane.rotation.x = -Math.PI / 2;
+      heatPlane.position.y = 0.02;
+      mode2Group.add(heatPlane);
+
+      // Três gôndolas principais
+      const shelfColors = [0x6366f1, 0x10b981, 0xf59e0b, 0xec4899, 0x38bdf8];
+      for (const x of [-2.4, 0.35, 3.1]) {
+        const gondola = buildShelfUnit(5.6, 1.85, 0.85, 4, shelfColors);
+        gondola.position.set(x, 0, -0.4);
+        gondola.rotation.y = Math.PI / 2;
+        mode2Group.add(gondola);
+      }
+
+      // Bancada de caixa (checkout)
+      const checkout = new THREE.Mesh(
+        new THREE.BoxGeometry(2.6, 0.95, 1.25),
+        new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.5 })
+      );
+      checkout.position.set(-3.4, 0.475, 2.5);
+      checkout.castShadow = true;
+      mode2Group.add(checkout);
+
+      // Expositores inferiores à direita
+      for (let i = 0; i < 3; i++) {
+        const bin = new THREE.Mesh(
+          new THREE.BoxGeometry(0.95, 0.7, 0.95),
+          new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.75 })
+        );
+        bin.position.set(1.6 + i * 1.15, 0.35, 3.45);
+        mode2Group.add(bin);
+      }
+
+      // 5 marcadores de compradores rastreados
+      const markerGeo = new THREE.SphereGeometry(0.18, 12, 12);
+      const markerMat = new THREE.MeshStandardMaterial({ color: 0x0284c7, emissive: 0x0ea5e9, emissiveIntensity: 0.45 });
+      const paths = [
+        { cx: -3.2, cz: 2.3, rx: 0.8, rz: 0.6, speed: 1.1, phase: 0.0 },
+        { cx: -3.0, cz: 1.9, rx: 0.5, rz: 0.7, speed: 0.8, phase: 1.4 },
+        { cx: -0.5, cz: 0.2, rx: 0.7, rz: 1.6, speed: 0.7, phase: 2.2 },
+        { cx: 1.7, cz: -0.5, rx: 0.5, rz: 1.8, speed: 0.6, phase: 3.9 },
+        { cx: 2.8, cz: 2.7, rx: 1.1, rz: 0.5, speed: 0.9, phase: 5.1 }
+      ];
+      paths.forEach((p) => {
+        const mesh = new THREE.Mesh(markerGeo, markerMat);
+        mesh.position.set(p.cx, 0.35, p.cz);
+        mode2Group.add(mesh);
+        trackedShoppers.push({ mesh, ...p });
+      });
+    })();
+
+    function updateHeatmapTexture(progress) {
+      heatmapCtx.clearRect(0, 0, 512, 512);
+      const toPx = (worldVal) => ((worldVal + 5.4) / 10.8) * 512;
+
+      const drawBlob = (wx, wz, radiusWorld, intensity) => {
+        const cx = toPx(wx);
+        const cy = toPx(wz);
+        const r = (radiusWorld / 10.8) * 512;
+        const grad = heatmapCtx.createRadialGradient(cx, cy, r * 0.05, cx, cy, r);
+        grad.addColorStop(0.0, `rgba(239, 68, 68, ${0.88 * intensity})`);
+        grad.addColorStop(0.35, `rgba(245, 158, 11, ${0.72 * intensity})`);
+        grad.addColorStop(0.65, `rgba(34, 197, 94, ${0.42 * intensity})`);
+        grad.addColorStop(0.85, `rgba(6, 182, 212, ${0.22 * intensity})`);
+        grad.addColorStop(1.0, 'rgba(29, 78, 216, 0)');
+        heatmapCtx.fillStyle = grad;
+        heatmapCtx.beginPath();
+        heatmapCtx.arc(cx, cy, r, 0, Math.PI * 2);
+        heatmapCtx.fill();
+      };
+
+      const ramp = Math.min(1, 0.35 + progress * 0.75);
+      heatmapAnchors.forEach((a) => {
+        drawBlob(a.x, a.z, a.baseR * (0.7 + 0.35 * ramp), a.growth * ramp);
+      });
+      trackedShoppers.forEach((s) => {
+        drawBlob(s.mesh.position.x, s.mesh.position.z, 0.85, 0.45);
+      });
+      heatmapTexture.needsUpdate = true;
+    }
+
+    // =========================================================================
+    // MODO 3 — Avatar articulado por partes corporais + alerta de ocultação
+    // =========================================================================
+    const poseAvatar = new THREE.Group();
+    const torsoPart = new THREE.Mesh(
+      new THREE.BoxGeometry(0.46, 0.62, 0.26),
+      new THREE.MeshStandardMaterial({ color: 0x2563eb, roughness: 0.45 })
+    );
+    torsoPart.position.y = 1.18;
+    poseAvatar.add(torsoPart);
+
+    const headPart = new THREE.Mesh(
+      new THREE.SphereGeometry(0.19, 16, 16),
+      new THREE.MeshStandardMaterial({ color: 0xf472b6, roughness: 0.4 })
+    );
+    headPart.position.y = 1.72;
+    poseAvatar.add(headPart);
+
+    const armGeo = new THREE.CapsuleGeometry(0.075, 0.42, 4, 8);
+    const leftArm = new THREE.Mesh(armGeo, new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.5 }));
+    leftArm.position.set(-0.32, 1.22, 0);
+    const rightArm = new THREE.Mesh(armGeo, new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.5 }));
+    rightArm.position.set(0.32, 1.22, 0);
+    poseAvatar.add(leftArm, rightArm);
+
+    const legGeoM3 = new THREE.CapsuleGeometry(0.095, 0.55, 4, 8);
+    const leftLegM3 = new THREE.Mesh(legGeoM3, new THREE.MeshStandardMaterial({ color: 0x4ade80, roughness: 0.6 }));
+    leftLegM3.position.set(-0.13, 0.42, 0);
+    const rightLegM3 = new THREE.Mesh(legGeoM3, new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.6 }));
+    rightLegM3.position.set(0.13, 0.42, 0);
+    poseAvatar.add(leftLegM3, rightLegM3);
+
+    // Item recolhido / ocultado
+    const targetItem = new THREE.Mesh(
+      new THREE.BoxGeometry(0.24, 0.3, 0.14),
+      new THREE.MeshStandardMaterial({ color: 0xfacc15, emissive: 0xeab308, emissiveIntensity: 0.35 })
+    );
+    targetItem.position.set(0.58, 1.28, -0.35);
+    mode3Group.add(targetItem);
+
+    // Anel vermelho pulsante na zona do tronco/cintura
+    const concealRing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.36, 0.035, 12, 32),
+      new THREE.MeshBasicMaterial({ color: 0xef4444 })
+    );
+    concealRing.position.set(0, 0.96, 0);
+    concealRing.visible = false;
+    poseAvatar.add(concealRing);
+
+    poseAvatar.position.set(0, 0, 0);
+    mode3Group.add(poseAvatar);
+
+    (() => {
+      const floor3 = new THREE.Mesh(
+        new THREE.PlaneGeometry(8, 10),
+        new THREE.MeshStandardMaterial({ color: 0xd1d5db, roughness: 0.5 })
+      );
+      floor3.rotation.x = -Math.PI / 2;
+      mode3Group.add(floor3);
+
+      const shelfA = buildShelfUnit(5.8, 2.5, 0.7, 5, [0x3b82f6, 0xef4444, 0x10b981, 0xf59e0b, 0x8b5cf6]);
+      shelfA.position.set(1.15, 0, -0.4);
+      shelfA.rotation.y = -Math.PI / 2;
+      mode3Group.add(shelfA);
+
+      const shelfB = buildShelfUnit(5.8, 2.5, 0.7, 5, [0x06b6d4, 0xec4899, 0x84cc16, 0xf97316]);
+      shelfB.position.set(-1.95, 0, -0.4);
+      shelfB.rotation.y = Math.PI / 2;
+      mode3Group.add(shelfB);
+    })();
+
+    // =========================================================================
+    // Projeção 3D -> 2D para bounding boxes e etiquetas
+    // =========================================================================
+    function projectBox(object3D, label, colorHex, isAlert = false) {
+      const box = new THREE.Box3().setFromObject(object3D);
+      const corners = [
+        new THREE.Vector3(box.min.x, box.min.y, box.min.z),
+        new THREE.Vector3(box.min.x, box.min.y, box.max.z),
+        new THREE.Vector3(box.min.x, box.max.y, box.min.z),
+        new THREE.Vector3(box.min.x, box.max.y, box.max.z),
+        new THREE.Vector3(box.max.x, box.min.y, box.min.z),
+        new THREE.Vector3(box.max.x, box.min.y, box.max.z),
+        new THREE.Vector3(box.max.x, box.max.y, box.min.z),
+        new THREE.Vector3(box.max.x, box.max.y, box.max.z)
+      ];
+
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      const w = overlayCanvas.clientWidth;
+      const h = overlayCanvas.clientHeight;
+
+      corners.forEach((c) => {
+        c.project(camera);
+        const sx = (c.x * 0.5 + 0.5) * w;
+        const sy = (-c.y * 0.5 + 0.5) * h;
+        minX = Math.min(minX, sx);
+        maxX = Math.max(maxX, sx);
+        minY = Math.min(minY, sy);
+        maxY = Math.max(maxY, sy);
+      });
+
+      const bw = Math.max(24, maxX - minX);
+      const bh = Math.max(24, maxY - minY);
+
+      overlayCtx.save();
+      overlayCtx.strokeStyle = colorHex;
+      overlayCtx.lineWidth = isAlert ? 3 : 2.2;
+      overlayCtx.strokeRect(minX, minY, bw, bh);
+
+      // Etiqueta superior
+      overlayCtx.font = '700 12px Inter, sans-serif';
+      const padX = 8;
+      const textW = overlayCtx.measureText(label).width;
+      const tagH = 22;
+      const tagY = Math.max(6, minY - tagH - 4);
+      overlayCtx.fillStyle = colorHex;
+      overlayCtx.beginPath();
+      overlayCtx.roundRect(minX, tagY, textW + padX * 2, tagH, 6);
+      overlayCtx.fill();
+
+      overlayCtx.fillStyle = '#060911';
+      if (isAlert) overlayCtx.fillStyle = '#ffffff';
+      overlayCtx.fillText(label, minX + padX, tagY + 15);
+      overlayCtx.restore();
+    }
+
+    function projectWorldLabel(worldPos, label, colorHex) {
+      const v = worldPos.clone().project(camera);
+      const w = overlayCanvas.clientWidth;
+      const h = overlayCanvas.clientHeight;
+      const sx = (v.x * 0.5 + 0.5) * w;
+      const sy = (-v.y * 0.5 + 0.5) * h;
+
+      overlayCtx.save();
+      overlayCtx.font = '700 11px Inter, sans-serif';
+      const textW = overlayCtx.measureText(label).width;
+      overlayCtx.fillStyle = colorHex;
+      overlayCtx.beginPath();
+      overlayCtx.roundRect(sx - textW / 2 - 8, sy - 24, textW + 16, 20, 6);
+      overlayCtx.fill();
+      overlayCtx.fillStyle = '#ffffff';
+      overlayCtx.fillText(label, sx - textW / 2, sy - 10);
+      overlayCtx.restore();
+    }
+
+    // =========================================================================
+    // Alternância de modo e sincronização de UI
+    // =========================================================================
+    function applyMode(modeIndex, resetCamera = true) {
+      currentMode = ((modeIndex % 3) + 3) % 3;
+      const cfg = MODE_CONFIGS[currentMode];
+
+      mode1Group.visible = currentMode === 0;
+      mode2Group.visible = currentMode === 1;
+      mode3Group.visible = currentMode === 2;
+
+      headlineEl.textContent = cfg.headline;
+      metricLeftLabel.textContent = cfg.leftLabel;
+      metricLeftValue.textContent = cfg.leftValue;
+      metricLeftCard.className = `glass-card ${cfg.leftBorder} px-3 py-2 text-center`;
+      metricRightLabel.textContent = cfg.rightLabel;
+      metricRightValue.textContent = cfg.rightValue;
+      metricRightValue.className = `text-sm sm:text-base font-bold ${cfg.rightColor} mt-1`;
+      metricRightCard.className = `glass-card ${cfg.rightBorder} px-3 py-2 text-center`;
+
+      heatmapLegendEl.classList.toggle('hidden', currentMode !== 1);
+      if (currentMode !== 2) {
+        alertBannerEl.classList.add('hidden');
+        forcedPhase = null;
+      }
+
+      modeButtons.forEach((btn, idx) => {
+        const active = idx === currentMode;
+        btn.className = active
+          ? 'mode-btn py-2 px-2 rounded-xl text-xs font-semibold transition bg-sky-500 text-slate-950'
+          : 'mode-btn py-2 px-2 rounded-xl text-xs font-semibold transition text-slate-200 hover:bg-white/10';
+      });
+
+      if (resetCamera) {
+        camera.position.copy(cfg.cameraPos);
+        controls.target.copy(cfg.cameraTarget);
+        controls.update();
+      }
+
+      // Acerta cycleTime para o início do modo selecionado
+      let offset = 0;
+      for (let i = 0; i < currentMode; i++) offset += MODE_CONFIGS[i].duration;
+      cycleTime = offset;
+      modeLocalTime = 0;
+    }
+
+    // Eventos de interface
+    modeButtons.forEach((btn) => {
+      btn.addEventListener('click', () => applyMode(Number(btn.dataset.mode), true));
+    });
+
+    phaseButtons.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        forcedPhase = Number(btn.dataset.phase);
+        applyMode(2, false);
+        phaseButtons.forEach((b) => b.classList.toggle('ring-2', b === btn));
+        phaseButtons.forEach((b) => b.classList.toggle('ring-sky-400', b === btn));
+      });
+    });
+
+    const togglePlayBtn = document.getElementById('toggle-play-btn');
+    const cycleStateLabel = document.getElementById('cycle-state-label');
+    togglePlayBtn.addEventListener('click', () => {
+      autoCycle = !autoCycle;
+      togglePlayBtn.textContent = autoCycle ? 'Pausar ciclo' : 'Retomar ciclo';
+      cycleStateLabel.textContent = autoCycle ? 'Ativo' : 'Pausado';
+    });
+
+    document.getElementById('restart-seq-btn').addEventListener('click', () => {
+      forcedPhase = null;
+      applyMode(0, true);
+    });
+
+    document.getElementById('reset-camera-btn').addEventListener('click', () => {
+      const cfg = MODE_CONFIGS[currentMode];
+      camera.position.copy(cfg.cameraPos);
+      controls.target.copy(cfg.cameraTarget);
+      controls.update();
+    });
+
+    const drawerEl = document.getElementById('control-drawer');
+    document.getElementById('mobile-drawer-btn').addEventListener('click', () => {
+      drawerEl.classList.toggle('hidden');
+      drawerEl.classList.toggle('fixed');
+      drawerEl.classList.toggle('inset-x-3');
+      drawerEl.classList.toggle('bottom-24');
+      drawerEl.classList.toggle('z-40');
+    });
+
+    // Redimensionamento responsivo
+    function handleResize() {
+      const parent = sceneCanvas.parentElement;
+      const w = parent.clientWidth;
+      const h = parent.clientHeight;
+      camera.aspect = w / Math.max(1, h);
+      camera.updateProjectionMatrix();
+      renderer.setSize(w, h, false);
+      const dpr = Math.min(window.devicePixelRatio, 2);
+      overlayCanvas.width = Math.floor(w * dpr);
+      overlayCanvas.height = Math.floor(h * dpr);
+      overlayCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    window.addEventListener('resize', handleResize);
+    handleResize();
+
+    // =========================================================================
+    // Loop principal de animação
+    // =========================================================================
+    let lastTime = performance.now();
+    function animate(now) {
+      requestAnimationFrame(animate);
+      const dt = Math.min(0.05, (now - lastTime) / 1000);
+      lastTime = now;
+
+      if (autoCycle) {
+        cycleTime = (cycleTime + dt) % TOTAL_DURATION;
+        let acc = 0;
+        let targetMode = 0;
+        for (let i = 0; i < MODE_CONFIGS.length; i++) {
+          if (cycleTime >= acc && cycleTime < acc + MODE_CONFIGS[i].duration) {
+            targetMode = i;
+            modeLocalTime = cycleTime - acc;
+            break;
+          }
+          acc += MODE_CONFIGS[i].duration;
+        }
+        if (targetMode !== currentMode) {
+          applyMode(targetMode, true);
+        }
+      } else {
+        modeLocalTime += dt;
+      }
+
+      progressEl.style.width = `${(cycleTime / TOTAL_DURATION) * 100}%`;
+      controls.update();
+
+      // Limpa camada 2D de projeções
+      overlayCtx.clearRect(0, 0, overlayCanvas.clientWidth, overlayCanvas.clientHeight);
+
+      if (currentMode === 0) {
+        const t = now * 0.0012;
+        shopperMale.root.position.z = 1.5 - ((t * 0.55) % 2.8);
+        shopperMale.leftLeg.rotation.x = Math.sin(t * 5) * 0.35;
+        shopperMale.rightLeg.rotation.x = -Math.sin(t * 5) * 0.35;
+
+        shopperFemale.root.position.z = -0.3 + Math.sin(t * 0.7) * 0.85;
+        shopperFemale.leftLeg.rotation.x = Math.sin(t * 4) * 0.25;
+        shopperFemale.rightLeg.rotation.x = -Math.sin(t * 4) * 0.25;
+
+        renderer.render(scene, camera);
+        projectBox(shopperMale.root, 'Male · 25–35', '#22c55e', false);
+        projectBox(shopperFemale.root, 'Female · 30–40', '#38bdf8', false);
+      } else if (currentMode === 1) {
+        const t = now * 0.001;
+        trackedShoppers.forEach((s) => {
+          s.mesh.position.x = s.cx + Math.cos(t * s.speed + s.phase) * s.rx;
+          s.mesh.position.z = s.cz + Math.sin(t * s.speed + s.phase) * s.rz;
+        });
+        updateHeatmapTexture(modeLocalTime / MODE_CONFIGS[1].duration);
+
+        renderer.render(scene, camera);
+        heatmapAnchors.forEach((a) => {
+          projectWorldLabel(new THREE.Vector3(a.x, 0.9, a.z), a.label, a.color);
+        });
+      } else {
+        const phase = forcedPhase !== null
+          ? forcedPhase
+          : modeLocalTime < 1.8 ? 0 : modeLocalTime < 3.5 ? 1 : 2;
+
+        if (phase === 0) {
+          targetItem.visible = true;
+          targetItem.position.set(0.58, 1.28, -0.35);
+          concealRing.visible = false;
+          alertBannerEl.classList.add('hidden');
+          metricLeftValue.textContent = 'Normal';
+          metricLeftCard.className = 'glass-card border-emerald-400/50 px-3 py-2 text-center';
+          metricRightValue.textContent = 'A explorar';
+          metricRightValue.className = 'text-sm sm:text-base font-bold text-emerald-300 mt-1';
+          rightArm.rotation.x = -0.35;
+
+          renderer.render(scene, camera);
+          projectBox(poseAvatar, 'Pessoa · a explorar', '#22c55e', false);
+        } else if (phase === 1) {
+          targetItem.visible = true;
+          targetItem.position.set(0.38, 1.24, 0.14);
+          concealRing.visible = false;
+          alertBannerEl.classList.add('hidden');
+          metricLeftValue.textContent = 'A vigiar';
+          metricLeftCard.className = 'glass-card border-amber-400/60 px-3 py-2 text-center';
+          metricRightValue.textContent = 'A segurar item';
+          metricRightValue.className = 'text-sm sm:text-base font-bold text-amber-300 mt-1';
+          rightArm.rotation.x = -0.9;
+
+          renderer.render(scene, camera);
+          projectBox(poseAvatar, 'Item recolhido', '#f59e0b', false);
+        } else {
+          targetItem.visible = false;
+          concealRing.visible = true;
+          const pulse = 1 + Math.sin(now * 0.01) * 0.18;
+          concealRing.scale.set(pulse, pulse, 1);
+          alertBannerEl.classList.remove('hidden');
+          metricLeftValue.textContent = 'Alerta';
+          metricLeftCard.className = 'glass-card border-red-500/80 px-3 py-2 text-center';
+          metricRightValue.textContent = 'Ocultação';
+          metricRightValue.className = 'text-sm sm:text-base font-bold text-red-400 mt-1';
+          rightArm.rotation.x = -0.2;
+
+          renderer.render(scene, camera);
+          projectBox(poseAvatar, 'Item ocultado', '#ef4444', true);
+        }
+      }
+    }
+
+    requestAnimationFrame(animate);
+  </script>
+</body>
+</html>

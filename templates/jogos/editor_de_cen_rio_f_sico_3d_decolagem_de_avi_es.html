@@ -1,0 +1,1243 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Editor de Cenário Físico 3D — Decolagem de Aviões</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #0b1018;
+      color: #e6edf3;
+      font-family: "Inter", system-ui, -apple-system, sans-serif;
+    }
+    #viewport {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+    /* Scrollbars discretas para painéis */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: rgba(15, 23, 42, 0.4); }
+    ::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.35); border-radius: 999px; }
+    .glass {
+      background: rgba(13, 19, 30, 0.84);
+      backdrop-filter: blur(10px);
+      border: 1px solid rgba(148, 163, 184, 0.18);
+    }
+    .panel-collapsed { display: none !important; }
+  </style>
+</head>
+<body>
+  <!-- Canvas 3D -->
+  <canvas id="viewport"></canvas>
+
+  <!-- Barra Superior -->
+  <header class="fixed top-3 left-3 right-3 z-30 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+    <div class="glass pointer-events-auto rounded-xl px-3 py-2 flex items-center gap-3 shadow-lg">
+      <div class="w-8 h-8 rounded-lg bg-sky-500/20 border border-sky-400/40 flex items-center justify-center text-sky-300 font-bold">✈</div>
+      <div>
+        <div class="text-sm font-bold leading-tight">Editor de Cenário Físico 3D — Decolagem de Aviões</div>
+        <div class="text-[11px] text-slate-400">Física I–IV • Aeroporto, Pista, Editor &amp; Jogo</div>
+      </div>
+      <div class="h-6 w-px bg-slate-700 mx-1"></div>
+      <button id="btnModeEditor" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-sky-600 text-white hover:bg-sky-500 transition">Editor</button>
+      <button id="btnModePlay" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 text-slate-200 border border-slate-600 hover:bg-slate-700 transition">Play (Espaço)</button>
+      <button id="btnResetScene" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 text-slate-200 border border-slate-600 hover:bg-slate-700 transition" title="Reiniciar (R)">Reset (R)</button>
+    </div>
+
+    <div class="glass pointer-events-auto rounded-xl px-3 py-2 flex flex-wrap items-center gap-2 shadow-lg text-xs">
+      <select id="presetSelect" class="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-slate-100">
+        <option value="classic">Preset: Pista Principal (VFR)</option>
+        <option value="crosswind">Preset: Vento Cruzado</option>
+        <option value="short">Preset: Pista Curta &amp; Térmicas</option>
+        <option value="night">Preset: Decolagem Noturna</option>
+      </select>
+      <button id="btnHorn" class="px-2.5 py-1.5 rounded-lg bg-amber-600/80 hover:bg-amber-500 text-white font-semibold" title="Rádio / Doppler">Rádio</button>
+      <button id="btnExportJson" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 font-semibold">JSON</button>
+      <label class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 font-semibold cursor-pointer">
+        Importar
+        <input id="importJsonInput" type="file" accept=".json" class="hidden" />
+      </label>
+      <button id="btnExportGame" class="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold">Exportar Jogo .HTML</button>
+      <button id="btnHelp" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 font-semibold">Ajuda</button>
+      <button id="btnToggleHud" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 font-semibold">HUD</button>
+    </div>
+  </header>
+
+  <!-- HUD de Voo / Decolagem (topo centro) -->
+  <div id="raceHud" class="glass fixed top-20 left-1/2 -translate-x-1/2 z-20 rounded-xl px-4 py-2 flex flex-wrap items-center gap-4 text-xs shadow-lg pointer-events-none">
+    <div><span class="text-slate-400">Setor:</span> <strong id="hudLap" class="font-mono text-sky-300">0/3</strong></div>
+    <div><span class="text-slate-400">Alt:</span> <strong id="hudMarks" class="font-mono text-emerald-300">0.0 m</strong></div>
+    <div><span class="text-slate-400">Tempo:</span> <strong id="hudTime" class="font-mono text-amber-300">00.0s</strong></div>
+    <div><span class="text-slate-400">Manete:</span> <strong id="hudWindApp" class="font-mono text-cyan-300">0%</strong></div>
+    <div><span class="text-slate-400">Flapes:</span> <strong id="hudTrim" class="font-mono text-purple-300">10°</strong></div>
+    <div id="hudStatus" class="px-2 py-0.5 rounded bg-slate-800 text-slate-200 font-semibold">Pronto p/ Decolagem</div>
+  </div>
+
+  <!-- Painel Esquerdo: Ferramentas, Objetos e Leis Físicas -->
+  <aside id="leftPanel" class="glass fixed top-32 left-3 bottom-3 w-72 z-20 rounded-xl p-3 flex flex-col gap-3 overflow-y-auto shadow-xl text-xs">
+    <div class="grid grid-cols-4 gap-1">
+      <button data-tool="select" class="tool-btn py-1.5 rounded-lg bg-sky-600 text-white font-semibold">Mover</button>
+      <button data-tool="place" class="tool-btn py-1.5 rounded-lg bg-slate-800 border border-slate-700 font-semibold">Inserir</button>
+      <button data-tool="impulse" class="tool-btn py-1.5 rounded-lg bg-slate-800 border border-slate-700 font-semibold">Impulso</button>
+      <button data-tool="delete" class="tool-btn py-1.5 rounded-lg bg-slate-800 border border-slate-700 font-semibold">Apagar</button>
+    </div>
+
+    <div>
+      <div class="font-bold text-slate-200 uppercase tracking-wider text-[11px] mb-1.5">Objetos do Aeroporto</div>
+      <div id="objectCatalog" class="grid grid-cols-2 gap-1.5"></div>
+    </div>
+
+    <div class="border-t border-slate-700/70 pt-2.5 space-y-2">
+      <div class="font-bold text-slate-200 uppercase tracking-wider text-[11px]">Leis e Campos (Física I–IV)</div>
+      <label class="block">
+        <div class="flex justify-between text-slate-300"><span>Vento Superfície (m/s)</span><span id="valWindSpeed">4.5</span></div>
+        <input id="cfgWindSpeed" type="range" min="0" max="22" step="0.5" value="4.5" class="w-full accent-sky-500" />
+      </label>
+      <label class="block">
+        <div class="flex justify-between text-slate-300"><span>Direção Vento (°)</span><span id="valWindDir">180</span></div>
+        <input id="cfgWindDir" type="range" min="0" max="360" step="5" value="180" class="w-full accent-cyan-400" />
+      </label>
+      <label class="block">
+        <div class="flex justify-between text-slate-300"><span>Turbulência / Ondulação</span><span id="valWaveAmp">0.15</span></div>
+        <input id="cfgWaveAmp" type="range" min="0" max="1.2" step="0.05" value="0.15" class="w-full accent-blue-400" />
+      </label>
+      <label class="block">
+        <div class="flex justify-between text-slate-300"><span>Declinação Magnética (°)</span><span id="valDeclination">12</span></div>
+        <input id="cfgDeclination" type="range" min="-45" max="45" step="1" value="12" class="w-full accent-purple-400" />
+      </label>
+      <label class="block">
+        <div class="flex justify-between text-slate-300"><span>Ciclo Dia/Noite</span><span id="valDayNight">0.20</span></div>
+        <input id="cfgDayNight" type="range" min="0" max="1" step="0.05" value="0.20" class="w-full accent-amber-400" />
+      </label>
+      <div class="grid grid-cols-2 gap-1.5 pt-1">
+        <label class="flex items-center gap-1.5 text-slate-300 cursor-pointer">
+          <input id="cfgPhys1" type="checkbox" checked class="accent-sky-500" /> I: Sustentação/Empuxo
+        </label>
+        <label class="flex items-center gap-1.5 text-slate-300 cursor-pointer">
+          <input id="cfgPhys2" type="checkbox" checked class="accent-blue-400" /> II: Térmica/Densidade
+        </label>
+        <label class="flex items-center gap-1.5 text-slate-300 cursor-pointer">
+          <input id="cfgPhys3" type="checkbox" checked class="accent-purple-400" /> III: Radar/Bússola
+        </label>
+        <label class="flex items-center gap-1.5 text-slate-300 cursor-pointer">
+          <input id="cfgPhys4" type="checkbox" checked class="accent-emerald-400" /> IV: Ruído/Doppler
+        </label>
+        <label class="flex items-center gap-1.5 text-slate-300 cursor-pointer">
+          <input id="cfgVectors" type="checkbox" checked class="accent-sky-500" /> Vetores Vento/RF
+        </label>
+        <label class="flex items-center gap-1.5 text-slate-300 cursor-pointer">
+          <input id="cfgGridScale" type="checkbox" class="accent-sky-500" /> Grid 2x
+        </label>
+      </div>
+    </div>
+
+    <div class="border-t border-slate-700/70 pt-2.5 mt-auto">
+      <div class="font-bold text-slate-200 uppercase tracking-wider text-[11px] mb-1">Telemetria &amp; Física IV</div>
+      <div id="telemetryBox" class="grid grid-cols-2 gap-1.5 text-[11px] bg-slate-900/80 p-2 rounded-lg border border-slate-800">
+        <div>FPS: <span id="telFps" class="font-mono text-emerald-400">60</span></div>
+        <div>Vel (kt): <span id="telKnots" class="font-mono text-sky-300">0.0</span></div>
+        <div>Arfagem: <span id="telRoll" class="font-mono text-amber-300">0.0°</span></div>
+        <div>Proa/Mag: <span id="telHeading" class="font-mono text-purple-300">000°</span></div>
+        <div class="col-span-2">Pressão/IMU: <span id="telImu" class="font-mono text-cyan-300">101.3 kPa</span></div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Painel Direito: Propriedades do Objeto Selecionado -->
+  <aside id="rightPanel" class="glass fixed top-32 right-3 bottom-3 w-72 z-20 rounded-xl p-3 flex flex-col gap-2.5 overflow-y-auto shadow-xl text-xs">
+    <div class="flex items-center justify-between border-b border-slate-700/70 pb-2">
+      <div class="font-bold text-slate-200 uppercase tracking-wider text-[11px]">Inspetor</div>
+      <div class="flex items-center gap-1.5">
+        <label class="flex items-center gap-1 text-slate-300 cursor-pointer" title="Ajustar à grade">
+          <input id="snapToggle" type="checkbox" checked class="accent-sky-500" /> Snap
+        </label>
+        <button id="btnClone" type="button" class="px-2 py-0.5 rounded bg-slate-800 border border-slate-700 hover:bg-slate-700 font-semibold">Clonar</button>
+        <button id="btnDelete" type="button" class="px-2 py-0.5 rounded bg-rose-900/70 border border-rose-700 hover:bg-rose-800 font-semibold">Excluir</button>
+      </div>
+    </div>
+    <div id="propEmpty" class="text-slate-400 py-4 text-center">Selecione um objeto na cena para editar.</div>
+
+    <div id="propForm" class="space-y-2 hidden">
+      <label class="block">
+        <span class="text-slate-400">Nome</span>
+        <input id="pName" type="text" class="mt-0.5 w-full bg-slate-900 border border-slate-700 rounded px-2 py-1" />
+      </label>
+
+      <div class="grid grid-cols-3 gap-1.5">
+        <label class="block"><span class="text-slate-400">X</span><input id="pX" type="number" step="0.5" class="w-full bg-slate-900 border border-slate-700 rounded px-1.5 py-1 font-mono" /></label>
+        <label class="block"><span class="text-slate-400">Y</span><input id="pY" type="number" step="0.5" class="w-full bg-slate-900 border border-slate-700 rounded px-1.5 py-1 font-mono" /></label>
+        <label class="block"><span class="text-slate-400">Z</span><input id="pZ" type="number" step="0.5" class="w-full bg-slate-900 border border-slate-700 rounded px-1.5 py-1 font-mono" /></label>
+      </div>
+
+      <div class="grid grid-cols-3 gap-1.5">
+        <label class="block"><span class="text-slate-400">Rot X°</span><input id="pRx" type="number" step="15" class="w-full bg-slate-900 border border-slate-700 rounded px-1.5 py-1 font-mono" /></label>
+        <label class="block"><span class="text-slate-400">Rot Y°</span><input id="pRy" type="number" step="15" class="w-full bg-slate-900 border border-slate-700 rounded px-1.5 py-1 font-mono" /></label>
+        <label class="block"><span class="text-slate-400">Escala</span><input id="pScale" type="number" min="0.3" max="4" step="0.1" class="w-full bg-slate-900 border border-slate-700 rounded px-1.5 py-1 font-mono" /></label>
+      </div>
+
+      <div class="grid grid-cols-2 gap-1.5">
+        <label class="block"><span class="text-slate-400">Massa (kg)</span><input id="pMass" type="number" min="0.1" max="100" step="0.5" class="w-full bg-slate-900 border border-slate-700 rounded px-1.5 py-1 font-mono" /></label>
+        <label class="block"><span class="text-slate-400">Restituição</span><input id="pRest" type="number" min="0" max="1.2" step="0.05" class="w-full bg-slate-900 border border-slate-700 rounded px-1.5 py-1 font-mono" /></label>
+        <label class="block"><span class="text-slate-400">Atrito</span><input id="pFriction" type="number" min="0" max="1" step="0.05" class="w-full bg-slate-900 border border-slate-700 rounded px-1.5 py-1 font-mono" /></label>
+        <label class="block"><span class="text-slate-400">Densidade</span><input id="pDensity" type="number" min="0.1" max="10" step="0.1" class="w-full bg-slate-900 border border-slate-700 rounded px-1.5 py-1 font-mono" /></label>
+        <label class="block"><span class="text-slate-400">Carga (µC)</span><input id="pCharge" type="number" min="-20" max="20" step="0.5" class="w-full bg-slate-900 border border-slate-700 rounded px-1.5 py-1 font-mono" /></label>
+        <label class="block"><span class="text-slate-400">Mom. Mag.</span><input id="pMag" type="number" min="-15" max="15" step="0.5" class="w-full bg-slate-900 border border-slate-700 rounded px-1.5 py-1 font-mono" /></label>
+        <label class="block"><span class="text-slate-400">Temp. (K)</span><input id="pTemp" type="number" min="100" max="1200" step="10" class="w-full bg-slate-900 border border-slate-700 rounded px-1.5 py-1 font-mono" /></label>
+        <label class="block"><span class="text-slate-400">Meia-vida (s)</span><input id="pHalfLife" type="number" min="0" max="120" step="2" class="w-full bg-slate-900 border border-slate-700 rounded px-1.5 py-1 font-mono" /></label>
+      </div>
+
+      <div class="grid grid-cols-3 gap-1.5">
+        <label class="block"><span class="text-slate-400">Vx</span><input id="pVx" type="number" step="0.5" class="w-full bg-slate-900 border border-slate-700 rounded px-1.5 py-1 font-mono" /></label>
+        <label class="block"><span class="text-slate-400">Vy</span><input id="pVy" type="number" step="0.5" class="w-full bg-slate-900 border border-slate-700 rounded px-1.5 py-1 font-mono" /></label>
+        <label class="block"><span class="text-slate-400">Vz</span><input id="pVz" type="number" step="0.5" class="w-full bg-slate-900 border border-slate-700 rounded px-1.5 py-1 font-mono" /></label>
+      </div>
+
+      <label class="block">
+        <span class="text-slate-400">Tag de Jogo</span>
+        <select id="pTag" class="mt-0.5 w-full bg-slate-900 border border-slate-700 rounded px-2 py-1">
+          <option value="obstaculo">Obstáculo</option>
+          <option value="coletavel">Coletável</option>
+          <option value="gatilho">Gatilho</option>
+          <option value="vitoria">Vitória</option>
+        </select>
+      </label>
+
+      <label class="flex items-center gap-2 text-slate-300 cursor-pointer pt-1">
+        <input id="pStatic" type="checkbox" class="accent-sky-500" /> Objeto Estático (âncora)
+      </label>
+    </div>
+  </aside>
+
+  <!-- Modal de Ajuda Rápida -->
+  <div id="helpModal" class="fixed inset-0 z-50 bg-black/70 hidden items-center justify-center p-4">
+    <div class="glass rounded-2xl max-w-lg w-full p-5 space-y-3 text-sm">
+      <div class="flex items-center justify-between border-b border-slate-700 pb-2">
+        <h2 class="font-bold text-base">Guia Rápido — Editor de Cenário Físico 3D</h2>
+        <button id="btnCloseHelp" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700">✕</button>
+      </div>
+      <ul class="space-y-1.5 text-slate-300 text-xs">
+        <li><strong>Controles de Voo (Play):</strong> <kbd class="px-1 bg-slate-800 rounded">W/S</kbd> Manete (acelerar/frear), <kbd class="px-1 bg-slate-800 rounded">A/D</kbd> Leme/Curva, <kbd class="px-1 bg-slate-800 rounded">Q/E</kbd> Profundor (cabrar/picar), <kbd class="px-1 bg-slate-800 rounded">Espaço</kbd> Flapes, <kbd class="px-1 bg-slate-800 rounded">R</kbd> Reset.</li>
+        <li><strong>Física I–IV:</strong> Empuxo de hélice, sustentação aerodinâmica (efeito solo + estol), convecção térmica, radares/faróis e Doppler.</li>
+        <li><strong>Editor:</strong> Insira aeronaves leves, hangares, torre, biruta, portais de subida, zonas térmicas e obstáculos; exporte jogo `.html` autocontido.</li>
+      </ul>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div id="toast" class="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 glass px-4 py-2 rounded-full text-xs font-semibold opacity-0 pointer-events-none transition"></div>
+
+  <script>
+    // ==================== CATÁLOGO DE TIPOS (AEROPORTO + AVIAÇÃO LEVE) ====================
+    const OBJECT_TYPES = [
+      { type: "player_plane", label: "Cessna / Jogador", color: "#38bdf8", tag: "jogador", static: false, mass: 950 },
+      { type: "ai_plane", label: "Aeronave IA", color: "#f97316", tag: "obstaculo", static: false, mass: 900 },
+      { type: "runway_strip", label: "Pista Asfalto", color: "#334155", tag: "gatilho", static: true },
+      { type: "hangar", label: "Hangar", color: "#64748b", tag: "obstaculo", static: true },
+      { type: "control_tower", label: "Torre de Controle", color: "#e2e8f0", tag: "obstaculo", static: true },
+      { type: "windsock", label: "Biruta / Vento", color: "#fb923c", tag: "gatilho", static: true },
+      { type: "glide_gate", label: "Portal Rampa", color: "#22c55e", tag: "gatilho", static: true, markIndex: 1 },
+      { type: "thermal_vent", label: "Térmica Ascendente", color: "#f59e0b", tag: "gatilho", static: true, temp: 325 },
+      { type: "wind_zone", label: "Rajada / Cis.", color: "#22d3ee", tag: "gatilho", static: true, gust: 6.5 },
+      { type: "beacon", label: "Farol / VOR Radar", color: "#facc15", tag: "gatilho", static: true },
+      { type: "obstacle_tree", label: "Bosque / Obstáculo", color: "#15803d", tag: "obstaculo", static: true },
+      { type: "collectible", label: "Anel Bônus", color: "#a855f7", tag: "coletavel", static: true }
+    ];
+
+    // ==================== ESTADO GLOBAL ====================
+    const state = {
+      mode: "editor", // 'editor' | 'play'
+      tool: "select", // 'select' | 'place' | 'impulse' | 'delete'
+      placeType: "player_plane",
+      snap: true,
+      selectedId: null,
+      objects: [],
+      initialSnapshot: null,
+      race: {
+        lap: 0,
+        maxLaps: 3,
+        marksHit: new Set(),
+        totalMarks: 3,
+        elapsed: 0,
+        finished: false,
+        sailTrimDeg: 10, // Ângulo de flapes
+        tackSign: 1,
+        throttle: 0.85,
+        pitch: 0
+      },
+      config: {
+        windSpeed: 4.5,
+        windDirDeg: 180,
+        waveAmp: 0.15,
+        declinationDeg: 12,
+        dayNight: 0.20,
+        phys1: true,
+        phys2: true,
+        phys3: true,
+        phys4: true,
+        vectors: true,
+        gridScale2x: false
+      }
+    };
+
+    function showToast(msg) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.style.opacity = "1";
+      clearTimeout(showToast._t);
+      showToast._t = setTimeout(() => { el.style.opacity = "0"; }, 2100);
+    }
+
+    function snapVal(v) {
+      return state.snap ? Math.round(v * 2) / 2 : v;
+    }
+
+    // ==================== ÁUDIO DOPPLER (WEBAUDIO) ====================
+    let audioCtx = null;
+    function playDopplerHorn(relSpeed = 0) {
+      try {
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        const baseFreq = 260;
+        const factor = Math.max(0.75, Math.min(1.4, 1 + relSpeed / 55));
+        osc.type = "triangle";
+        osc.frequency.setValueAtTime(baseFreq * factor, audioCtx.currentTime);
+        gain.gain.setValueAtTime(0.001, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.055, audioCtx.currentTime + 0.06);
+        gain.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + 0.55);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start();
+        osc.stop(audioCtx.currentTime + 0.6);
+      } catch (_) {}
+    }
+
+    // ==================== THREE.JS SETUP ====================
+    const canvas = document.getElementById("viewport");
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0c1b2e);
+    scene.fog = new THREE.FogExp2(0x0c1b2e, 0.0085);
+
+    const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.1, 360);
+    camera.position.set(22, 13, 30);
+
+    const controls = new THREE.OrbitControls(camera, canvas);
+    controls.enableDamping = true;
+    controls.target.set(0, 1.5, -4);
+
+    const hemiLight = new THREE.HemisphereLight(0xbae6fd, 0x1e293b, 0.9);
+    scene.add(hemiLight);
+
+    const dirLight = new THREE.DirectionalLight(0xfffbeb, 1.3);
+    dirLight.position.set(22, 34, 16);
+    dirLight.castShadow = true;
+    dirLight.shadow.mapSize.set(2048, 2048);
+    scene.add(dirLight);
+
+    // Terreno do Aeroporto com leve ondulação térmica (Física II)
+    const waterGeom = new THREE.PlaneGeometry(140, 140, 64, 64);
+    waterGeom.rotateX(-Math.PI / 2);
+    const waterBasePos = waterGeom.attributes.position.array.slice();
+    const waterMat = new THREE.MeshStandardMaterial({
+      color: 0x1e3a2f,
+      roughness: 0.88,
+      metalness: 0.06
+    });
+    const floorMesh = new THREE.Mesh(waterGeom, waterMat);
+    floorMesh.receiveShadow = true;
+    scene.add(floorMesh);
+
+    // Pista central fixa de referência visual
+    const mainRunway = new THREE.Mesh(
+      new THREE.BoxGeometry(6.4, 0.08, 66),
+      new THREE.MeshStandardMaterial({ color: 0x1f2937, roughness: 0.8 })
+    );
+    mainRunway.position.set(0, 0.04, -6);
+    mainRunway.receiveShadow = true;
+    scene.add(mainRunway);
+
+    // Grid 3D e Eixos
+    let gridHelper = new THREE.GridHelper(64, 64, 0x38bdf8, 0x263b52);
+    gridHelper.position.y = 0.09;
+    scene.add(gridHelper);
+    const axesHelper = new THREE.AxesHelper(6);
+    scene.add(axesHelper);
+
+    const overlayGroup = new THREE.Group();
+    scene.add(overlayGroup);
+
+    const selectionBox = new THREE.BoxHelper(new THREE.Object3D(), 0x38bdf8);
+    selectionBox.visible = false;
+    scene.add(selectionBox);
+
+    function sampleWaveHeight(x, z, t) {
+      if (!state.config.phys2) return 0;
+      // Mantém a pista plana para rolagem realista
+      if (Math.abs(x) < 4.2 && z > -42 && z < 32) return 0;
+      const amp = state.config.waveAmp * 0.35;
+      return amp * (Math.sin(x * 0.14 + t * 0.6) * 0.5 + Math.cos(z * 0.12 - t * 0.5) * 0.5);
+    }
+
+    function updateWaterMesh(t) {
+      const pos = waterGeom.attributes.position;
+      for (let i = 0; i < pos.count; i++) {
+        const bx = waterBasePos[i * 3];
+        const bz = waterBasePos[i * 3 + 2];
+        pos.array[i * 3 + 1] = sampleWaveHeight(bx, bz, t);
+      }
+      pos.needsUpdate = true;
+      waterGeom.computeVertexNormals();
+    }
+
+    // ==================== CRIAÇÃO DE OBJETOS (AVIÕES LEVES, HANGARES, TORRE) ====================
+    let nextId = 1;
+
+    function buildLightPlaneMesh(color, isPlayer) {
+      const g = new THREE.Group();
+      const fuseMat = new THREE.MeshStandardMaterial({ color, roughness: 0.35, metalness: 0.35 });
+      const fuselage = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.52, 3.8, 12), fuseMat);
+      fuselage.rotation.x = Math.PI / 2;
+      fuselage.position.y = 0.85;
+      fuselage.castShadow = true;
+      g.add(fuselage);
+
+      // Asas altas (estilo Cessna)
+      const wing = new THREE.Mesh(
+        new THREE.BoxGeometry(6.2, 0.14, 1.15),
+        new THREE.MeshStandardMaterial({ color: isPlayer ? 0xf8fafc : 0xfef08a, roughness: 0.45 })
+      );
+      wing.position.set(0, 1.25, 0.25);
+      wing.castShadow = true;
+      g.add(wing);
+
+      // Estabilizador horizontal traseiro
+      const tail = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.1, 0.65), fuseMat);
+      tail.position.set(0, 1.0, -1.75);
+      g.add(tail);
+
+      // Leme vertical
+      const fin = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.95, 0.75), fuseMat);
+      fin.position.set(0, 1.35, -1.65);
+      g.add(fin);
+
+      // Trem de pouso
+      const wheelMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.9 });
+      [-1.0, 1.0].forEach(wx => {
+        const w = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.18, 10), wheelMat);
+        w.rotation.z = Math.PI / 2;
+        w.position.set(wx, 0.24, 0.45);
+        g.add(w);
+      });
+      const noseW = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.16, 10), wheelMat);
+      noseW.rotation.z = Math.PI / 2;
+      noseW.position.set(0, 0.2, 1.55);
+      g.add(noseW);
+
+      // Hélice animada
+      const propGroup = new THREE.Group();
+      propGroup.position.set(0, 0.85, 1.98);
+      const blade = new THREE.Mesh(
+        new THREE.BoxGeometry(1.75, 0.12, 0.06),
+        new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.7 })
+      );
+      propGroup.add(blade);
+      g.add(propGroup);
+      g.userData.boomGroup = propGroup;
+      return g;
+    }
+
+    function createMeshForType(type, color, scale = 1) {
+      if (type === "player_plane" || type === "ai_plane") {
+        const mesh = buildLightPlaneMesh(color, type === "player_plane");
+        mesh.scale.setScalar(scale);
+        return mesh;
+      }
+      let geom, mat;
+      switch (type) {
+        case "hangar":
+          geom = new THREE.BoxGeometry(8.5, 4.2, 7.0);
+          mat = new THREE.MeshStandardMaterial({ color, roughness: 0.7 });
+          break;
+        case "control_tower":
+          geom = new THREE.CylinderGeometry(1.4, 2.2, 11.5, 10);
+          mat = new THREE.MeshStandardMaterial({ color, roughness: 0.5 });
+          break;
+        case "windsock":
+          geom = new THREE.ConeGeometry(0.55, 3.2, 10);
+          mat = new THREE.MeshStandardMaterial({ color, emissive: 0x9a3412, emissiveIntensity: 0.35 });
+          break;
+        case "glide_gate":
+          geom = new THREE.BoxGeometry(8.0, 0.5, 0.9);
+          mat = new THREE.MeshStandardMaterial({ color, transparent: true, opacity: 0.55, emissive: color, emissiveIntensity: 0.3 });
+          break;
+        case "thermal_vent":
+          geom = new THREE.CylinderGeometry(3.2, 3.8, 1.4, 20);
+          mat = new THREE.MeshStandardMaterial({ color, transparent: true, opacity: 0.24, emissive: 0xb45309, emissiveIntensity: 0.35 });
+          break;
+        case "wind_zone":
+          geom = new THREE.BoxGeometry(7.5, 3.5, 7.5);
+          mat = new THREE.MeshStandardMaterial({ color, transparent: true, opacity: 0.16 });
+          break;
+        case "beacon":
+          geom = new THREE.CylinderGeometry(0.4, 0.8, 6.2, 12);
+          mat = new THREE.MeshStandardMaterial({ color, emissive: 0x713f12, roughness: 0.3 });
+          break;
+        case "obstacle_tree":
+          geom = new THREE.ConeGeometry(2.6, 6.8, 8);
+          mat = new THREE.MeshStandardMaterial({ color, roughness: 0.85 });
+          break;
+        case "runway_strip":
+          geom = new THREE.BoxGeometry(6.2, 0.1, 20);
+          mat = new THREE.MeshStandardMaterial({ color, roughness: 0.8 });
+          break;
+        default:
+          geom = new THREE.TorusGeometry(1.5, 0.22, 10, 24);
+          mat = new THREE.MeshStandardMaterial({ color, emissive: 0x581c87, emissiveIntensity: 0.35 });
+      }
+      const mesh = new THREE.Mesh(geom, mat);
+      mesh.scale.setScalar(scale);
+      mesh.castShadow = type !== "wind_zone";
+      mesh.receiveShadow = true;
+      return mesh;
+    }
+
+    function addObject(opts) {
+      const def = OBJECT_TYPES.find(o => o.type === opts.type) || OBJECT_TYPES[0];
+      const obj = {
+        id: opts.id || nextId++,
+        name: opts.name || `${def.label} ${nextId - 1}`,
+        type: opts.type,
+        color: opts.color || def.color,
+        pos: { x: opts.x ?? 0, y: opts.y ?? 0.3, z: opts.z ?? 0 },
+        rot: { x: opts.rx ?? 0, y: opts.ry ?? 0 },
+        scale: opts.scale ?? 1,
+        vel: { x: opts.vx ?? 0, y: opts.vy ?? 0, z: opts.vz ?? 0 },
+        heading: opts.heading ?? 0,
+        yawRate: 0,
+        roll: 0,
+        pitch: 0,
+        mass: opts.mass ?? def.mass ?? 50,
+        restitution: opts.restitution ?? 0.55,
+        friction: opts.friction ?? 0.12,
+        density: opts.density ?? 1.0,
+        charge: opts.charge ?? 0,
+        mag: opts.mag ?? 0,
+        temp: opts.temp ?? 295,
+        gust: opts.gust ?? def.gust ?? 0,
+        tag: opts.tag || def.tag,
+        static: opts.static ?? !!def.static,
+        markIndex: opts.markIndex ?? null,
+        mesh: null
+      };
+
+      const mesh = createMeshForType(obj.type, obj.color, obj.scale);
+      mesh.position.set(obj.pos.x, obj.pos.y, obj.pos.z);
+      mesh.rotation.set(THREE.MathUtils.degToRad(obj.rot.x), obj.heading, 0);
+      mesh.userData.objId = obj.id;
+      scene.add(mesh);
+      obj.mesh = mesh;
+      state.objects.push(obj);
+      return obj;
+    }
+
+    function clearSceneObjects() {
+      state.objects.forEach(o => scene.remove(o.mesh));
+      state.objects = [];
+      state.selectedId = null;
+      selectionBox.visible = false;
+      syncInspector();
+    }
+
+    function syncInspector() {
+      const emptyEl = document.getElementById("propEmpty");
+      const formEl = document.getElementById("propForm");
+      const obj = state.objects.find(o => o.id === state.selectedId);
+
+      if (!obj) {
+        if (emptyEl) emptyEl.classList.remove("hidden");
+        if (formEl) formEl.classList.add("hidden");
+        selectionBox.visible = false;
+        return;
+      }
+
+      if (emptyEl) emptyEl.classList.add("hidden");
+      if (formEl) formEl.classList.remove("hidden");
+
+      const setVal = (id, v) => {
+        const el = document.getElementById(id);
+        if (el) el.value = v;
+      };
+      setVal("pName", obj.name);
+      setVal("pX", obj.pos.x);
+      setVal("pY", obj.pos.y);
+      setVal("pZ", obj.pos.z);
+      setVal("pRx", obj.rot.x);
+      setVal("pRy", Math.round(THREE.MathUtils.radToDeg(obj.heading)));
+      setVal("pScale", obj.scale);
+      setVal("pMass", obj.mass);
+      setVal("pRest", obj.restitution);
+      setVal("pFriction", obj.friction);
+      setVal("pDensity", obj.density);
+      setVal("pCharge", obj.charge);
+      setVal("pMag", obj.mag);
+      setVal("pTemp", obj.temp);
+      setVal("pHalfLife", obj.halfLife ?? 0);
+      setVal("pVx", obj.vel.x);
+      setVal("pVy", obj.vel.y);
+      setVal("pVz", obj.vel.z);
+      setVal("pTag", obj.tag);
+
+      const staticEl = document.getElementById("pStatic");
+      if (staticEl) staticEl.checked = !!obj.static;
+
+      selectionBox.setFromObject(obj.mesh);
+      selectionBox.visible = true;
+    }
+
+    function selectObject(id) {
+      state.selectedId = id;
+      syncInspector();
+    }
+
+    function deleteSelected() {
+      if (state.selectedId == null) return;
+      const idx = state.objects.findIndex(o => o.id === state.selectedId);
+      if (idx === -1) return;
+      const [removed] = state.objects.splice(idx, 1);
+      if (removed?.mesh) scene.remove(removed.mesh);
+      state.selectedId = state.objects[0]?.id ?? null;
+      syncInspector();
+      showToast("Objeto removido.");
+    }
+
+    function serializeScene() {
+      return {
+        version: 2,
+        config: { ...state.config },
+        objects: state.objects.map(o => ({
+          name: o.name, type: o.type, color: o.color,
+          x: o.pos.x, y: o.pos.y, z: o.pos.z,
+          rx: o.rot.x, ry: o.rot.y, scale: o.scale,
+          vx: o.vel.x, vy: o.vel.y, vz: o.vel.z,
+          heading: o.heading, mass: o.mass, restitution: o.restitution,
+          friction: o.friction, density: o.density, temp: o.temp, gust: o.gust,
+          markIndex: o.markIndex, tag: o.tag, static: o.static
+        }))
+      };
+    }
+
+    function loadPreset(name) {
+      clearSceneObjects();
+      state.race.lap = 0;
+      state.race.marksHit.clear();
+      state.race.elapsed = 0;
+      state.race.finished = false;
+      state.race.throttle = 0.85;
+      state.race.pitch = 0;
+
+      if (name === "crosswind") {
+        state.config.windSpeed = 11.5;
+        state.config.windDirDeg = 90;
+        state.config.dayNight = 0.25;
+        addObject({ type: "player_plane", name: "Cessna 172 Jogador", x: 0, y: 0.08, z: 18, heading: Math.PI });
+        addObject({ type: "ai_plane", name: "IA Lateral", x: -12, y: 0.08, z: 10, heading: Math.PI });
+        addObject({ type: "wind_zone", name: "Rajada Cruzada", x: 0, y: 1.5, z: -4, gust: 7.0 });
+        addObject({ type: "glide_gate", name: "Setor 1 (Rotação)", x: 0, y: 3.2, z: -12, markIndex: 1 });
+        addObject({ type: "glide_gate", name: "Setor 2 (Subida)", x: 0, y: 7.0, z: -26, markIndex: 2 });
+        addObject({ type: "glide_gate", name: "Setor 3 (Cruzeiro)", x: 0, y: 11.0, z: -42, markIndex: 3 });
+        addObject({ type: "control_tower", name: "Torre ATC", x: 12, y: 5.7, z: 6 });
+        addObject({ type: "hangar", name: "Hangar Norte", x: -14, y: 2.1, z: -8 });
+        addObject({ type: "windsock", name: "Biruta Pista", x: 7, y: 2.0, z: -10 });
+        addObject({ type: "beacon", name: "VOR Aeroporto", x: 0, y: 3.1, z: -52 });
+      } else if (name === "short") {
+        state.config.windSpeed = 7.0;
+        state.config.windDirDeg = 180;
+        state.config.dayNight = 0.15;
+        addObject({ type: "player_plane", name: "Cessna 172 Jogador", x: 0, y: 0.08, z: 16, heading: Math.PI });
+        addObject({ type: "thermal_vent", name: "Térmica Cabeceira", x: 0, y: 0.7, z: -14, temp: 328 });
+        addObject({ type: "glide_gate", name: "Setor 1", x: 0, y: 4.0, z: -18, markIndex: 1 });
+        addObject({ type: "glide_gate", name: "Setor 2", x: 0, y: 8.5, z: -32, markIndex: 2 });
+        addObject({ type: "glide_gate", name: "Setor 3", x: 0, y: 13.0, z: -46, markIndex: 3 });
+        addObject({ type: "obstacle_tree", name: "Bosque Esq.", x: -9, y: 3.4, z: -22 });
+        addObject({ type: "obstacle_tree", name: "Bosque Dir.", x: 9, y: 3.4, z: -22 });
+        addObject({ type: "hangar", name: "Hangar 1", x: -13, y: 2.1, z: 4 });
+      } else if (name === "night") {
+        state.config.windSpeed = 5.5;
+        state.config.windDirDeg = 180;
+        state.config.dayNight = 0.85;
+        addObject({ type: "player_plane", name: "Cessna 172 Noturno", x: 0, y: 0.08, z: 18, heading: Math.PI });
+        addObject({ type: "ai_plane", name: "IA Tráfego", x: 14, y: 8.0, z: -28, heading: Math.PI });
+        addObject({ type: "glide_gate", name: "Setor 1", x: 0, y: 3.5, z: -14, markIndex: 1 });
+        addObject({ type: "glide_gate", name: "Setor 2", x: 0, y: 7.5, z: -28, markIndex: 2 });
+        addObject({ type: "glide_gate", name: "Setor 3", x: 0, y: 12.0, z: -44, markIndex: 3 });
+        addObject({ type: "beacon", name: "Farol Principal", x: 11, y: 3.1, z: -18 });
+        addObject({ type: "control_tower", name: "Torre ATC", x: 12, y: 5.7, z: 6 });
+        addObject({ type: "windsock", name: "Biruta Iluminada", x: -7, y: 2.0, z: 8 });
+      } else {
+        // classic
+        state.config.windSpeed = 4.5;
+        state.config.windDirDeg = 180;
+        state.config.dayNight = 0.20;
+        addObject({ type: "player_plane", name: "Cessna 172 Jogador", x: 0, y: 0.08, z: 18, heading: Math.PI });
+        addObject({ type: "ai_plane", name: "IA Alfa", x: -13, y: 0.08, z: 14, heading: Math.PI });
+        addObject({ type: "ai_plane", name: "IA Bravo", x: 13, y: 6.5, z: -22, heading: Math.PI });
+        addObject({ type: "glide_gate", name: "Setor 1 (Rotação)", x: 0, y: 3.0, z: -12, markIndex: 1 });
+        addObject({ type: "glide_gate", name: "Setor 2 (Subida)", x: 0, y: 7.0, z: -28, markIndex: 2 });
+        addObject({ type: "glide_gate", name: "Setor 3 (Cruzeiro)", x: 0, y: 11.5, z: -44, markIndex: 3 });
+        addObject({ type: "hangar", name: "Hangar Principal", x: -14, y: 2.1, z: -4 });
+        addObject({ type: "control_tower", name: "Torre de Controle", x: 12, y: 5.7, z: 6 });
+        addObject({ type: "windsock", name: "Biruta", x: 7, y: 2.0, z: -12 });
+        addObject({ type: "beacon", name: "Radar VOR", x: 0, y: 3.1, z: -56 });
+        addObject({ type: "collectible", name: "Anel VFR", x: 0, y: 5.2, z: -20 });
+      }
+
+      syncConfigUI();
+      state.initialSnapshot = serializeScene();
+      if (state.objects[0]) selectObject(state.objects[0].id);
+      showToast(`Preset aeroportuário "${name}" carregado.`);
+    }
+
+    function restoreSnapshot() {
+      if (!state.initialSnapshot) return;
+      const snap = state.initialSnapshot;
+      clearSceneObjects();
+      Object.assign(state.config, snap.config);
+      snap.objects.forEach(o => addObject(o));
+      state.race.lap = 1;
+      state.race.marksHit.clear();
+      state.race.elapsed = 0;
+      state.race.finished = false;
+      syncConfigUI();
+    }
+
+    // ==================== CONTROLES DE VOO ====================
+    const keys = {};
+    window.addEventListener("keydown", e => {
+      keys[e.code] = true;
+      if (["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement.tagName)) return;
+      if (state.mode === "play") {
+        if (e.code === "KeyQ") { state.race.pitch = Math.min(0.45, state.race.pitch + 0.06); }
+        if (e.code === "KeyE") { state.race.pitch = Math.max(-0.35, state.race.pitch - 0.06); }
+        if (e.code === "Space") {
+          e.preventDefault();
+          state.race.sailTrimDeg = (state.race.sailTrimDeg + 10) % 40;
+          showToast(`Flapes: ${state.race.sailTrimDeg}°`);
+        }
+      } else if (e.code === "Space") {
+        e.preventDefault();
+        setMode("play");
+      }
+      if (e.code === "Digit1") setTool("select");
+      if (e.code === "Digit2") setTool("place");
+      if (e.code === "Digit3") setTool("impulse");
+      if (e.code === "Digit4") setTool("delete");
+      if (e.code === "KeyR") { restoreSnapshot(); showToast("Pista reiniciada."); }
+      if (e.code === "Delete" || e.code === "Backspace") deleteSelected();
+    });
+    window.addEventListener("keyup", e => { keys[e.code] = false; });
+
+    // ==================== MOTOR FÍSICO DE DECOLAGEM (FÍSICA I–IV) ====================
+    function stepRegattaPhysics(dt, t) {
+      const cfg = state.config;
+      const windRad = THREE.MathUtils.degToRad(cfg.windDirDeg);
+      const windVec = { x: Math.sin(windRad) * cfg.windSpeed, z: Math.cos(windRad) * cfg.windSpeed };
+
+      const windZones = state.objects.filter(o => o.type === "wind_zone");
+      const thermals = state.objects.filter(o => o.type === "thermal_vent");
+      const marks = state.objects.filter(o => o.markIndex != null);
+
+      if (!state.race.finished) state.race.elapsed += dt;
+
+      let playerPlane = null;
+      let airspeed = 0;
+
+      for (const o of state.objects) {
+        if (o.type !== "player_plane" && o.type !== "ai_plane") continue;
+
+        // Gira hélice
+        if (o.mesh.userData.boomGroup) {
+          o.mesh.userData.boomGroup.rotation.z += (o.type === "player_plane" ? 18 + state.race.throttle * 28 : 26) * dt;
+        }
+
+        // Vento local + térmicas (Física II)
+        let lwX = windVec.x;
+        let lwZ = windVec.z;
+        let thermalLift = 0;
+        if (cfg.phys2) {
+          for (const wz of windZones) {
+            if (Math.hypot(o.pos.x - wz.pos.x, o.pos.z - wz.pos.z) < 5.5 * wz.scale) {
+              lwX += Math.sin(windRad) * (wz.gust || 5);
+              lwZ += Math.cos(windRad) * (wz.gust || 5);
+            }
+          }
+          for (const th of thermals) {
+            const d = Math.hypot(o.pos.x - th.pos.x, o.pos.z - th.pos.z);
+            if (d < 5.0 * th.scale) {
+              thermalLift += 4.2;
+            }
+          }
+        }
+
+        if (o.type === "player_plane") {
+          playerPlane = o;
+          if (keys["KeyW"] || keys["ArrowUp"]) state.race.throttle = Math.min(1, state.race.throttle + 0.55 * dt);
+          if (keys["KeyS"] || keys["ArrowDown"]) state.race.throttle = Math.max(0, state.race.throttle - 0.65 * dt);
+          let rudder = 0;
+          if (keys["KeyA"] || keys["ArrowLeft"]) rudder += 1;
+          if (keys["KeyD"] || keys["ArrowRight"]) rudder -= 1;
+          o.yawRate += rudder * 1.45 * dt;
+        } else {
+          // IA acelera e sobe progressivamente
+          o.vel.z -= 5.2 * dt;
+          o.vel.z = Math.max(-18, o.vel.z);
+          if (o.pos.z < -8) o.pos.y = Math.min(16, o.pos.y + 1.8 * dt);
+        }
+
+        o.yawRate *= 0.90;
+        o.heading += o.yawRate * dt;
+
+        const fwdX = Math.sin(o.heading);
+        const fwdZ = Math.cos(o.heading);
+        const groundY = sampleWaveHeight(o.pos.x, o.pos.z, t) + 0.08;
+        const airborne = o.pos.y > groundY + 0.25;
+
+        const speed = Math.hypot(o.vel.x, o.vel.z);
+        const relWind = Math.hypot(lwX - o.vel.x, lwZ - o.vel.z);
+        const effectiveSpeed = speed + relWind * 0.25;
+        if (o.type === "player_plane") airspeed = effectiveSpeed;
+
+        // Empuxo + sustentação aerodinâmica (Física I)
+        const throttle = o.type === "player_plane" ? state.race.throttle : 0.85;
+        const flapBonus = 1 + state.race.sailTrimDeg * 0.006;
+        const groundEffect = o.pos.y < groundY + 2.2 ? 1.18 : 1.0;
+        const liftCoeff = cfg.phys1 ? (effectiveSpeed / 11.5) * (effectiveSpeed / 11.5) * flapBonus * groundEffect : 0;
+        const gravity = 9.81;
+
+        const thrustAccel = throttle * 9.2;
+        const dragAccel = -speed * 0.22;
+        o.vel.x += fwdX * (thrustAccel + dragAccel) * dt;
+        o.vel.z += fwdZ * (thrustAccel + dragAccel) * dt;
+
+        const pitchCmd = o.type === "player_plane" ? state.race.pitch : 0.12;
+        const climbAccel = (liftCoeff * gravity - gravity) + pitchCmd * effectiveSpeed * 0.75 + thermalLift;
+        o.vel.y += climbAccel * dt;
+        o.vel.y *= airborne ? 0.97 : 0.75;
+
+        o.pos.x += o.vel.x * dt;
+        o.pos.y += o.vel.y * dt;
+        o.pos.z += o.vel.z * dt;
+
+        if (o.pos.y <= groundY) {
+          o.pos.y = groundY;
+          o.vel.y = Math.max(0, o.vel.y);
+        }
+
+        // Arfagem e rolagem
+        const targetPitch = airborne ? THREE.MathUtils.clamp(o.vel.y * 0.06 + pitchCmd * 0.35, -0.35, 0.42) : 0.03;
+        o.pitch = THREE.MathUtils.lerp(o.pitch, targetPitch, 0.12);
+        o.roll = THREE.MathUtils.lerp(o.roll, THREE.MathUtils.clamp(-o.yawRate * 0.28, -0.45, 0.45), 0.12);
+
+        o.mesh.position.set(o.pos.x, o.pos.y, o.pos.z);
+        o.mesh.rotation.set(o.pitch, o.heading, o.roll);
+
+        // Checagem de setores de subida
+        if (o.type === "player_plane") {
+          for (const m of marks) {
+            const dist = Math.hypot(o.pos.x - m.pos.x, o.pos.y - m.pos.y, o.pos.z - m.pos.z);
+            if (dist < 6.5 && !state.race.marksHit.has(m.markIndex)) {
+              state.race.marksHit.add(m.markIndex);
+              playDopplerHorn(speed * 0.4);
+              showToast(`Setor ${m.markIndex} concluído!`);
+              if (state.race.marksHit.size >= state.race.totalMarks) {
+                state.race.finished = true;
+                state.race.lap = state.race.maxLaps;
+                showToast(`Decolagem concluída em ${state.race.elapsed.toFixed(1)}s!`);
+              }
+            }
+          }
+        }
+      }
+
+      const alt = playerPlane ? Math.max(0, playerPlane.pos.y - 0.08) : 0;
+      document.getElementById("hudLap").textContent = `${state.race.marksHit.size}/${state.race.totalMarks}`;
+      document.getElementById("hudMarks").textContent = `${alt.toFixed(1)} m`;
+      document.getElementById("hudTime").textContent = `${state.race.elapsed.toFixed(1)}s`;
+      document.getElementById("hudWindApp").textContent = `${Math.round(state.race.throttle * 100)}%`;
+      document.getElementById("hudTrim").textContent = `${state.race.sailTrimDeg}°`;
+      document.getElementById("hudStatus").textContent = state.race.finished ? "Em Cruzeiro!" : (state.mode === "play" ? (alt > 0.6 ? "Em Voo" : "Corrida de Pista") : "Modo Editor");
+
+      if (playerPlane) {
+        const knots = airspeed * 1.94384;
+        const deg = ((THREE.MathUtils.radToDeg(playerPlane.heading) + state.config.declinationDeg) % 360 + 360) % 360;
+        const noise = state.config.phys4 ? (Math.random() - 0.5) * 0.35 : 0;
+        document.getElementById("telKnots").textContent = knots.toFixed(1);
+        document.getElementById("telRoll").textContent = `${THREE.MathUtils.radToDeg(playerPlane.pitch).toFixed(1)}°`;
+        document.getElementById("telHeading").textContent = `${String(Math.round(deg)).padStart(3, "0")}°`;
+        document.getElementById("telImu").textContent = `${(101.3 - alt * 0.012 + noise).toFixed(1)} kPa`;
+      }
+    }
+
+    // ==================== VETORES, FARÓIS E CICLO DIA/NOITE ====================
+    function updateOverlays() {
+      overlayGroup.clear();
+      const cfg = state.config;
+      const dn = cfg.dayNight;
+      const skyCol = new THREE.Color().lerpColors(new THREE.Color(0x0ea5e9), new THREE.Color(0x050814), dn);
+      scene.background = skyCol;
+      scene.fog.color.copy(skyCol);
+      dirLight.intensity = THREE.MathUtils.lerp(1.4, 0.22, dn);
+
+      if (cfg.vectors) {
+        const windRad = THREE.MathUtils.degToRad(cfg.windDirDeg);
+        const wDir = new THREE.Vector3(Math.sin(windRad), 0, Math.cos(windRad)).normalize();
+        const arrow = new THREE.ArrowHelper(wDir, new THREE.Vector3(0, 4.2, 0), 5.5, 0x22d3ee);
+        overlayGroup.add(arrow);
+      }
+
+      if (cfg.phys3) {
+        state.objects.filter(o => o.type === "beacon").forEach(b => {
+          const ring = new THREE.Mesh(
+            new THREE.RingGeometry(5.5, 5.75, 36),
+            new THREE.MeshBasicMaterial({ color: 0xfacc15, side: THREE.DoubleSide, transparent: true, opacity: 0.45 })
+          );
+          ring.rotation.x = -Math.PI / 2;
+          ring.position.set(b.pos.x, 0.2, b.pos.z);
+          overlayGroup.add(ring);
+        });
+      }
+    }
+
+    // ==================== LOOP PRINCIPAL ====================
+    let lastTime = performance.now();
+    let fpsAccum = 0, fpsFrames = 0;
+
+    function animate(now) {
+      requestAnimationFrame(animate);
+      const dt = Math.min(0.033, (now - lastTime) / 1000);
+      lastTime = now;
+      const t = now * 0.001;
+
+      fpsAccum += dt;
+      fpsFrames++;
+      if (fpsAccum >= 0.5) {
+        document.getElementById("telFps").textContent = Math.round(fpsFrames / fpsAccum);
+        fpsAccum = 0;
+        fpsFrames = 0;
+      }
+
+      updateWaterMesh(t);
+      if (state.mode === "play") {
+        stepRegattaPhysics(dt, t);
+      }
+
+      updateOverlays();
+      if (state.selectedId) {
+        const sel = state.objects.find(o => o.id === state.selectedId);
+        if (sel) selectionBox.setFromObject(sel.mesh);
+      }
+
+      controls.update();
+      renderer.render(scene, camera);
+    }
+
+    // ==================== EXPORTAR JOGO .HTML ====================
+    function exportStandaloneGame() {
+      const bundleData = JSON.stringify(serializeScene());
+      const gameHtml = `<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <title>Decolagem 3D — Jogo Exportado</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"><\/script>
+  <style>body{margin:0;overflow:hidden;background:#0c1b2e;color:#fff;font-family:Inter,sans-serif}#hud{position:fixed;top:12px;left:12px;background:rgba(15,23,42,.88);padding:10px 14px;border-radius:10px;font-size:13px}</style>
+</head>
+<body>
+  <div id="hud">W/S: Manete • A/D: Leme • Q/E: Cabrar/Picar • Status: <span id="st">Pronto</span></div>
+  <script>
+    const SCENE = ${bundleData};
+    const scene = new THREE.Scene(); scene.background = new THREE.Color(0x0c1b2e);
+    const camera = new THREE.PerspectiveCamera(58, innerWidth/innerHeight, 0.1, 320);
+    const renderer = new THREE.WebGLRenderer({antialias:true}); renderer.setSize(innerWidth, innerHeight);
+    document.body.appendChild(renderer.domElement);
+    scene.add(new THREE.HemisphereLight(0xbae6fd,0x1e293b,0.9));
+    const dir = new THREE.DirectionalLight(0xfffbeb,1.2); dir.position.set(18,28,14); scene.add(dir);
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(160,160), new THREE.MeshStandardMaterial({color:0x1e3a2f,roughness:0.9}));
+    ground.rotation.x = -Math.PI/2; scene.add(ground);
+    const runway = new THREE.Mesh(new THREE.BoxGeometry(6.4,0.08,70), new THREE.MeshStandardMaterial({color:0x1f2937}));
+    runway.position.set(0,0.04,-6); scene.add(runway);
+    const pData = SCENE.objects.find(o=>o.type==="player_plane") || {x:0,y:0.2,z:18,heading:Math.PI};
+    const plane = new THREE.Mesh(new THREE.BoxGeometry(3.2,0.7,3.6), new THREE.MeshStandardMaterial({color:0x38bdf8}));
+    plane.position.set(pData.x,pData.y||0.2,pData.z); plane.rotation.y = pData.heading||Math.PI; scene.add(plane);
+    SCENE.objects.filter(o=>o.type!=="player_plane").forEach(o=>{
+      const m = new THREE.Mesh(new THREE.BoxGeometry(2.4,2.4,2.4), new THREE.MeshStandardMaterial({color:o.color||"#f97316"}));
+      m.position.set(o.x,o.y||1.2,o.z); scene.add(m);
+    });
+    const keys={}; addEventListener("keydown",e=>keys[e.code]=true); addEventListener("keyup",e=>keys[e.code]=false);
+    let heading = pData.heading||Math.PI, speed = 8, alt = 0.2, throttle = 0.9, last = performance.now();
+    function loop(now){
+      requestAnimationFrame(loop); const dt = Math.min(0.033,(now-last)/1000); last=now;
+      if(keys["KeyW"]||keys["ArrowUp"]) throttle = Math.min(1,throttle+0.5*dt);
+      if(keys["KeyS"]||keys["ArrowDown"]) throttle = Math.max(0,throttle-0.5*dt);
+      if(keys["KeyA"]||keys["ArrowLeft"]) heading += 1.1*dt;
+      if(keys["KeyD"]||keys["ArrowRight"]) heading -= 1.1*dt;
+      speed = THREE.MathUtils.lerp(speed, throttle*24, 0.04);
+      if(keys["KeyQ"] && speed > 11) alt += 5.5*dt;
+      if(keys["KeyE"]) alt = Math.max(0.2, alt - 4.5*dt);
+      plane.rotation.y = heading;
+      plane.position.x += Math.sin(heading)*speed*dt;
+      plane.position.z += Math.cos(heading)*speed*dt;
+      plane.position.y = alt;
+      document.getElementById("st").textContent = (speed*1.94).toFixed(0)+" kt | Alt "+alt.toFixed(1)+" m";
+      camera.position.lerp(new THREE.Vector3(plane.position.x - Math.sin(heading)*14, alt+6, plane.position.z - Math.cos(heading)*14), 0.08);
+      camera.lookAt(plane.position);
+      renderer.render(scene,camera);
+    }
+    loop(last);
+  <\/script>
+</body>
+</html>`;
+      const blob = new Blob([gameHtml], { type: "text/html;charset=utf-8" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "decolagem-fisica-3d.html";
+      a.click();
+      showToast("Jogo de Decolagem .HTML exportado!");
+    }
+
+    // ==================== BINDINGS EXTRAS ====================
+    function bindRegattaUI() {
+      document.getElementById("btnHorn").addEventListener("click", () => {
+        playDopplerHorn(0.6);
+        showToast("Sinal sonoro (Doppler) emitido.");
+      });
+      const bindS = (id, key, lbl) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.addEventListener("input", () => {
+          state.config[key] = parseFloat(el.value);
+          document.getElementById(lbl).textContent = el.value;
+        });
+      };
+      bindS("cfgWindSpeed", "windSpeed", "valWindSpeed");
+      bindS("cfgWindDir", "windDirDeg", "valWindDir");
+      bindS("cfgWaveAmp", "waveAmp", "valWaveAmp");
+      bindS("cfgDeclination", "declinationDeg", "valDeclination");
+      bindS("cfgDayNight", "dayNight", "valDayNight");
+
+      ["phys1", "phys2", "phys3", "phys4", "vectors"].forEach(k => {
+        const el = document.getElementById("cfg" + k[0].toUpperCase() + k.slice(1));
+        if (el) el.addEventListener("change", e => { state.config[k] = e.target.checked; });
+      });
+    }
+
+    function syncConfigUI() {
+      const setV = (id, lbl, v) => {
+        const el = document.getElementById(id);
+        if (el) el.value = v;
+        const l = document.getElementById(lbl);
+        if (l) l.textContent = Number(v).toFixed(id === "cfgWaveAmp" || id === "cfgDayNight" ? 2 : 0);
+      };
+      setV("cfgWindSpeed", "valWindSpeed", state.config.windSpeed);
+      setV("cfgWindDir", "valWindDir", state.config.windDirDeg);
+      setV("cfgWaveAmp", "valWaveAmp", state.config.waveAmp);
+      setV("cfgDeclination", "valDeclination", state.config.declinationDeg);
+      setV("cfgDayNight", "valDayNight", state.config.dayNight);
+    }
+
+    function bindInspectorEvents() {
+      const bindInput = (id, fn) => {
+        const el = document.getElementById(id);
+        if (el) el.addEventListener("input", fn);
+      };
+      bindInput("pName", (e) => {
+        const obj = state.objects.find((o) => o.id === state.selectedId);
+        if (obj) obj.name = e.target.value;
+      });
+      bindInput("pX", (e) => {
+        const obj = state.objects.find((o) => o.id === state.selectedId);
+        if (obj) { obj.pos.x = parseFloat(e.target.value) || 0; obj.mesh.position.x = obj.pos.x; }
+      });
+      bindInput("pY", (e) => {
+        const obj = state.objects.find((o) => o.id === state.selectedId);
+        if (obj) { obj.pos.y = parseFloat(e.target.value) || 0; obj.mesh.position.y = obj.pos.y; }
+      });
+      bindInput("pZ", (e) => {
+        const obj = state.objects.find((o) => o.id === state.selectedId);
+        if (obj) { obj.pos.z = parseFloat(e.target.value) || 0; obj.mesh.position.z = obj.pos.z; }
+      });
+    }
+
+    // ==================== UI & ATALHOS ====================
+    function initUI() {
+      const bindEvent = (id, eventName, handler) => {
+        const el = document.getElementById(id);
+        if (!el) return null;
+        el.addEventListener(eventName, handler);
+        return el;
+      };
+
+      const cat = document.getElementById("objectCatalog");
+      if (cat) {
+        OBJECT_TYPES.forEach(item => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-700 hover:border-sky-400 flex items-center gap-1.5 text-left";
+          btn.innerHTML = `<span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${item.color}"></span><span class="truncate">${item.label}</span>`;
+          btn.addEventListener("click", () => {
+            state.placeType = item.type;
+            setTool("place");
+            showToast(`Selecionado: ${item.label}`);
+          });
+          cat.appendChild(btn);
+        });
+      }
+
+      document.querySelectorAll(".tool-btn").forEach(btn => {
+        btn.addEventListener("click", () => setTool(btn.dataset.tool));
+      });
+
+      bindEvent("btnModeEditor", "click", () => setMode("editor"));
+      bindEvent("btnModePlay", "click", () => setMode("play"));
+      bindEvent("btnResetScene", "click", () => { restoreSnapshot(); showToast("Cena reiniciada."); });
+      bindEvent("btnClone", "click", () => {
+        const obj = state.objects.find(o => o.id === state.selectedId);
+        if (!obj) return;
+        const copy = addObject({ ...obj, name: obj.name + " (Cópia)", x: obj.pos.x + 1.2, z: obj.pos.z + 1.2 });
+        selectObject(copy.id);
+        showToast("Objeto clonado.");
+      });
+      bindEvent("btnDelete", "click", () => deleteSelected());
+
+      bindEvent("snapToggle", "change", e => { state.snap = e.target.checked; });
+      bindEvent("presetSelect", "change", e => loadPreset(e.target.value));
+
+      bindEvent("btnExportJson", "click", () => {
+        const blob = new Blob([JSON.stringify(serializeScene(), null, 2)], { type: "application/json" });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = "cenario-fisica-3d.json";
+        a.click();
+        showToast("JSON exportado.");
+      });
+
+      bindEvent("importJsonInput", "change", e => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        file.text().then(txt => {
+          const data = JSON.parse(txt);
+          clearSceneObjects();
+          Object.assign(state.config, data.config || {});
+          (data.objects || []).forEach(o => addObject(o));
+          state.initialSnapshot = serializeScene();
+          syncConfigUI();
+          showToast("Cena JSON importada.");
+        });
+      });
+
+      bindEvent("btnExportGame", "click", exportStandaloneGame);
+
+      const helpModal = document.getElementById("helpModal");
+      bindEvent("btnHelp", "click", () => helpModal?.classList.remove("hidden"));
+      bindEvent("btnCloseHelp", "click", () => helpModal?.classList.add("hidden"));
+
+      bindEvent("btnToggleHud", "click", () => {
+        document.getElementById("leftPanel")?.classList.toggle("panel-collapsed");
+        document.getElementById("rightPanel")?.classList.toggle("panel-collapsed");
+      });
+
+      // Config sliders (com guarda caso algum controle não exista no DOM)
+      const bindSlider = (id, key, labelId) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.addEventListener("input", () => {
+          state.config[key] = parseFloat(el.value);
+          const lbl = document.getElementById(labelId);
+          if (lbl) lbl.textContent = Number(el.value).toFixed(1);
+        });
+      };
+      bindSlider("cfgGravity", "gravity", "valGravity");
+      bindSlider("cfgWind", "wind", "valWind");
+      bindSlider("cfgEField", "eField", "valEField");
+      bindSlider("cfgBField", "bField", "valBField");
+
+      bindEvent("cfgVectors", "change", e => state.config.vectors = e.target.checked);
+      bindEvent("cfgOptics", "change", e => state.config.optics = e.target.checked);
+      bindEvent("cfgThermal", "change", e => state.config.thermal = e.target.checked);
+      bindEvent("cfgGridScale", "change", e => {
+        state.config.gridScale2x = e.target.checked;
+        scene.remove(gridHelper);
+        gridHelper = state.config.gridScale2x
+          ? new THREE.GridHelper(64, 32, 0x38bdf8, 0x1e293b)
+          : new THREE.GridHelper(32, 32, 0x38bdf8, 0x1e293b);
+        scene.add(gridHelper);
+      });
+
+      bindInspectorEvents();
+      bindRegattaUI();
+    }
+
+    function setTool(tool) {
+      state.tool = tool;
+      document.querySelectorAll(".tool-btn").forEach(b => {
+        const active = b.dataset.tool === tool;
+        b.className = active
+          ? "tool-btn py-1.5 rounded-lg bg-sky-600 text-white font-semibold"
+          : "tool-btn py-1.5 rounded-lg bg-slate-800 border border-slate-700 font-semibold";
+      });
+    }
+
+    function setMode(mode) {
+      state.mode = mode;
+      const ed = document.getElementById("btnModeEditor");
+      const pl = document.getElementById("btnModePlay");
+      if (mode === "play") {
+        pl.className = "px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 text-white hover:bg-emerald-500 transition";
+        ed.className = "px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 text-slate-200 border border-slate-600 hover:bg-slate-700 transition";
+        showToast("Simulação / Play ativo (clique nos objetos para aplicar impulso).");
+      } else {
+        ed.className = "px-3 py-1.5 rounded-lg text-xs font-semibold bg-sky-600 text-white hover:bg-sky-500 transition";
+        pl.className = "px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 text-slate-200 border border-slate-600 hover:bg-slate-700 transition";
+        showToast("Modo Editor ativo.");
+      }
+    }
+
+    window.addEventListener("keydown", e => {
+      if (["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement.tagName)) return;
+      if (e.code === "Digit1") setTool("select");
+      if (e.code === "Digit2") setTool("place");
+      if (e.code === "Digit3") setTool("impulse");
+      if (e.code === "Digit4") setTool("delete");
+      if (e.code === "Space") { e.preventDefault(); setMode(state.mode === "play" ? "editor" : "play"); }
+      if (e.code === "KeyR") { restoreSnapshot(); showToast("Cena reiniciada."); }
+      if (e.code === "Delete" || e.code === "Backspace") deleteSelected();
+    });
+
+    window.addEventListener("resize", () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    initUI();
+    loadPreset("classic");
+    requestAnimationFrame(animate);
+  </script>
+</body>
+</html>

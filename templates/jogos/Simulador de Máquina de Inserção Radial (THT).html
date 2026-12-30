@@ -1,0 +1,996 @@
+<!DOCTYPE html>
+<html lang="pt-PT" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Simulador de Máquina de Inserção Radial (THT)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          },
+          colors: {
+            industrial: {
+              950: '#090d16',
+              900: '#0f172a',
+              850: '#162033',
+              800: '#1e293b',
+              700: '#334155',
+              accent: '#38bdf8',
+              amber: '#f59e0b',
+              emerald: '#10b981',
+              rose: '#f43f5e',
+            }
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      background-color: #090d16;
+      color: #e2e8f0;
+      overflow-x: hidden;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+    }
+    /* Custom subtle scrollbars for alarm/event log */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #0f172a;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #334155;
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #475569;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col bg-industrial-950 text-slate-100 antialiased">
+  <!-- Cabeçalho Industrial -->
+  <header class="border-b border-slate-800 bg-industrial-900/90 backdrop-blur px-4 py-3">
+    <div class="max-w-[1600px] mx-auto flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="w-9 h-9 rounded-lg bg-sky-500/15 border border-sky-400/30 flex items-center justify-center text-sky-400 font-mono font-bold text-sm">
+          THT
+        </div>
+        <div>
+          <h1 class="text-base sm:text-lg font-semibold tracking-tight text-white">
+            Inserção Radial Automática — Simulador 2D
+          </h1>
+          <p class="text-xs text-slate-400">
+            Cinemática X/Y/Z, guia de terminais (lead clinch) e telemetria industrial em tempo real
+          </p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2 sm:gap-3">
+        <div id="statusBadge" class="flex items-center gap-2 px-3 py-1.5 rounded-full bg-amber-500/15 border border-amber-500/40 text-amber-300 text-xs font-mono font-medium">
+          <span class="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span>
+          <span id="statusText">EM ESPERA</span>
+        </div>
+        <button id="soundToggleBtn" type="button" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-slate-200 transition rounded-lg">
+          Áudio: OFF
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Conteúdo Principal -->
+  <main class="flex-1 max-w-[1600px] w-full mx-auto p-3 sm:p-4 grid grid-cols-1 xl:grid-cols-12 gap-4">
+    <!-- Coluna Esquerda: Canvas + Controlos -->
+    <section class="xl:col-span-8 flex flex-col gap-3">
+      <!-- Contentor do Canvas -->
+      <div class="relative w-full h-[380px] sm:h-[480px] lg:h-[540px] rounded-xl overflow-hidden border border-slate-800 bg-industrial-900 shadow-2xl">
+        <canvas id="simCanvas"></canvas>
+
+        <!-- Overlay Superior Esquerdo: Estado e Câmera -->
+        <div class="absolute top-3 left-3 flex flex-wrap items-center gap-2 pointer-events-none">
+          <div class="px-2.5 py-1 rounded-md bg-slate-950/80 border border-slate-700/80 text-[11px] font-mono text-sky-300">
+            ESTADO: <span id="overlayState" class="font-semibold text-white">INDEX_PCB</span>
+          </div>
+          <div class="px-2.5 py-1 rounded-md bg-slate-950/80 border border-slate-700/80 text-[11px] font-mono text-slate-300">
+            ALVO: <span id="overlayTarget" class="text-white">#1</span>
+          </div>
+        </div>
+
+        <!-- Overlay Superior Direito: Toast de Alarme -->
+        <div id="alarmBanner" class="hidden absolute top-3 right-3 max-w-xs px-3 py-2 rounded-lg bg-rose-950/90 border border-rose-500/70 text-rose-200 text-xs font-mono shadow-lg">
+          <div class="font-semibold text-rose-300">PARAGEM DE SEGURANÇA</div>
+          <div id="alarmBannerText" class="mt-0.5 text-[11px] text-rose-100"></div>
+        </div>
+      </div>
+
+      <!-- Barra de Controlos Principais -->
+      <div class="rounded-xl bg-industrial-900 border border-slate-800 p-3 sm:p-4 flex flex-col gap-4">
+        <div class="flex flex-wrap items-center gap-2">
+          <button id="playPauseBtn" type="button" class="px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 active:scale-[0.99] text-white text-sm font-semibold shadow-lg shadow-emerald-950/50 transition">
+            Iniciar
+          </button>
+          <button id="stepBtn" type="button" class="px-3.5 py-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 text-sm font-medium transition">
+            Passo a Passo
+          </button>
+          <button id="resetBtn" type="button" class="px-3.5 py-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 text-sm font-medium transition">
+            Resetar Painel
+          </button>
+
+          <div class="h-6 w-px bg-slate-700 mx-1 hidden sm:block"></div>
+
+          <!-- Seletor de Falha + Injetar Falha -->
+          <div class="flex flex-wrap items-center gap-2">
+            <select id="faultTypeSelect" class="px-3 py-2.5 rounded-lg bg-slate-950 border border-slate-700 text-xs sm:text-sm text-slate-200 focus:outline-none focus:border-sky-400">
+              <option value="misaligned">Desalinhamento de terminal</option>
+              <option value="missing_inverted">Capacitor invertido / faltante</option>
+              <option value="clinch_jam">Colisão / atraso no clinch</option>
+            </select>
+            <button id="injectFaultBtn" type="button" class="px-3.5 py-2.5 rounded-lg bg-rose-600/90 hover:bg-rose-500 text-white text-sm font-medium transition">
+              Injetar Falha
+            </button>
+          </div>
+
+          <div class="ml-auto flex items-center gap-1.5 bg-slate-950 p-1 rounded-lg border border-slate-800">
+            <button id="camOverviewBtn" type="button" class="px-3 py-1.5 rounded-md bg-sky-600 text-white text-xs font-medium transition">
+              Vista Geral
+            </button>
+            <button id="camZoomBtn" type="button" class="px-3 py-1.5 rounded-md text-slate-300 hover:text-white text-xs font-medium transition">
+              Zoom Cabeça
+            </button>
+          </div>
+        </div>
+
+        <!-- Sliders -->
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
+          <div class="bg-slate-950/60 border border-slate-800/80 rounded-lg p-3">
+            <div class="flex items-center justify-between text-xs mb-1.5">
+              <label for="cphSlider" class="text-slate-300 font-medium">Velocidade do ciclo (CPH)</label>
+              <span id="cphValue" class="font-mono text-sky-400 font-semibold">3600 CPH</span>
+            </div>
+            <input id="cphSlider" type="range" min="900" max="9000" step="300" value="3600" class="w-full accent-sky-400 cursor-pointer" />
+            <div class="flex justify-between text-[10px] font-mono text-slate-500 mt-1">
+              <span>900</span>
+              <span>4500</span>
+              <span>9000</span>
+            </div>
+          </div>
+
+          <div class="bg-slate-950/60 border border-slate-800/80 rounded-lg p-3">
+            <div class="flex items-center justify-between text-xs mb-1.5">
+              <label for="tolSlider" class="text-slate-300 font-medium">Precisão de alinhamento (tolerância)</label>
+              <span id="tolValue" class="font-mono text-emerald-400 font-semibold">±0.35 mm</span>
+            </div>
+            <input id="tolSlider" type="range" min="0.05" max="1.00" step="0.05" value="0.35" class="w-full accent-emerald-400 cursor-pointer" />
+            <div class="flex justify-between text-[10px] font-mono text-slate-500 mt-1">
+              <span>±0.05 mm</span>
+              <span>±0.50 mm</span>
+              <span>±1.00 mm</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Coluna Direita: Telemetria e Log de Eventos -->
+    <aside class="xl:col-span-4 flex flex-col gap-4">
+      <!-- KPIs -->
+      <div class="rounded-xl bg-industrial-900 border border-slate-800 p-4">
+        <div class="flex items-center justify-between mb-3">
+          <h2 class="text-sm font-semibold text-white tracking-wide uppercase">Telemetria Industrial</h2>
+          <span class="text-[11px] font-mono text-slate-400">PLC-RAD-04</span>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3">
+          <div class="rounded-lg bg-slate-950 border border-slate-800 p-3">
+            <div class="text-[11px] text-slate-400">CPH Estimado</div>
+            <div id="kpiCph" class="text-xl font-mono font-bold text-sky-400 mt-0.5">0</div>
+          </div>
+          <div class="rounded-lg bg-slate-950 border border-slate-800 p-3">
+            <div class="text-[11px] text-slate-400">Inseridos / Painel</div>
+            <div id="kpiCount" class="text-xl font-mono font-bold text-white mt-0.5">0 / 24</div>
+          </div>
+          <div class="rounded-lg bg-slate-950 border border-slate-800 p-3">
+            <div class="text-[11px] text-slate-400">Taxa de Sucesso</div>
+            <div id="kpiYield" class="text-xl font-mono font-bold text-emerald-400 mt-0.5">100.0%</div>
+          </div>
+          <div class="rounded-lg bg-slate-950 border border-slate-800 p-3">
+            <div class="text-[11px] text-slate-400">Tempo de Ciclo</div>
+            <div id="kpiCycleMs" class="text-xl font-mono font-bold text-amber-300 mt-0.5">1000 ms</div>
+          </div>
+        </div>
+
+        <div class="mt-3 rounded-lg bg-slate-950 border border-slate-800 p-3 flex items-center justify-between">
+          <span class="text-xs text-slate-400">Estado atual</span>
+          <span id="kpiState" class="text-xs font-mono font-semibold text-sky-300">INDEX_PCB</span>
+        </div>
+
+        <!-- Barra de progresso do painel -->
+        <div class="mt-3">
+          <div class="flex justify-between text-[11px] text-slate-400 mb-1">
+            <span>Progresso do painel multipainel</span>
+            <span id="progressPct" class="font-mono text-slate-200">0%</span>
+          </div>
+          <div class="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
+            <div id="progressBar" class="h-full bg-sky-500 transition-all duration-200" style="width: 0%"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Sequência Cinemática -->
+      <div class="rounded-xl bg-industrial-900 border border-slate-800 p-4">
+        <h2 class="text-sm font-semibold text-white tracking-wide uppercase mb-3">Ciclo Cinemático</h2>
+        <div id="stateList" class="space-y-1.5 text-xs font-mono">
+          <div data-state="INDEX_PCB" class="state-item flex items-center justify-between px-2.5 py-1.5 rounded-md bg-slate-950/70 border border-slate-800 text-slate-400">
+            <span>1. INDEX_PCB</span>
+            <span class="text-[10px]">Mesa X/Y</span>
+          </div>
+          <div data-state="PICK_ALIGN" class="state-item flex items-center justify-between px-2.5 py-1.5 rounded-md bg-slate-950/70 border border-slate-800 text-slate-400">
+            <span>2. PICK_ALIGN</span>
+            <span class="text-[10px]">Pinça &amp; Ótica</span>
+          </div>
+          <div data-state="INSERT_DOWN" class="state-item flex items-center justify-between px-2.5 py-1.5 rounded-md bg-slate-950/70 border border-slate-800 text-slate-400">
+            <span>3. INSERT_DOWN</span>
+            <span class="text-[10px]">Eixo Z</span>
+          </div>
+          <div data-state="CLINCH_CUT" class="state-item flex items-center justify-between px-2.5 py-1.5 rounded-md bg-slate-950/70 border border-slate-800 text-slate-400">
+            <span>4. CLINCH_CUT</span>
+            <span class="text-[10px]">Dobra Inferior</span>
+          </div>
+          <div data-state="RETRACT" class="state-item flex items-center justify-between px-2.5 py-1.5 rounded-md bg-slate-950/70 border border-slate-800 text-slate-400">
+            <span>5. RETRACT</span>
+            <span class="text-[10px]">Retorno</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Log de Eventos / Alarmes -->
+      <div class="rounded-xl bg-industrial-900 border border-slate-800 p-4 flex-1 flex flex-col min-h-[220px]">
+        <div class="flex items-center justify-between mb-2">
+          <h2 class="text-sm font-semibold text-white tracking-wide uppercase">Log de Eventos / Alarmes</h2>
+          <button id="clearLogBtn" type="button" class="text-[11px] text-slate-400 hover:text-white transition">
+            Limpar
+          </button>
+        </div>
+        <div id="eventLog" class="flex-1 overflow-y-auto space-y-1.5 font-mono text-[11px] pr-1 max-h-[280px]"></div>
+      </div>
+    </aside>
+  </main>
+
+  <script>
+    /**
+     * Simulador 2D de Máquina Automática de Inserção Radial (Through-Hole)
+     * Arquitetura:
+     *  - Estados cinemáticos: INDEX_PCB -> PICK_ALIGN -> INSERT_DOWN -> CLINCH_CUT -> RETRACT
+     *  - PCB multipainel azul (4 sub-placas x 6 capacitores = 24 alvos)
+     *  - Mesa X/Y com fuso de esferas/atuador inferior e trilhos guia
+     *  - Cabeça vertical com garra articulada, molas de retorno e guia de clinch inferior
+     *  - Injeção de falhas com deteção por tolerância e paragem de segurança
+     */
+    (() => {
+      const canvas = document.getElementById('simCanvas');
+      const ctx = canvas.getContext('2d');
+
+      // Definição dos estados cinemáticos
+      const STATES = ['INDEX_PCB', 'PICK_ALIGN', 'INSERT_DOWN', 'CLINCH_CUT', 'RETRACT'];
+
+      // Configuração do painel PCB multipainel (4 blocos x 6 capacitores = 24 posições)
+      const PANEL_COLS = 8;
+      const PANEL_ROWS = 3;
+      const TOTAL_TARGETS = PANEL_COLS * PANEL_ROWS;
+
+      // Estado global da simulação
+      const sim = {
+        running: false,
+        faulted: false,
+        faultReason: '',
+        pendingFault: null, // 'misaligned' | 'missing_inverted' | 'clinch_jam' | null
+        cameraMode: 'overview', // 'overview' | 'zoom'
+        cph: 3600,
+        toleranceMm: 0.35,
+        stateIndex: 0,
+        stateProgress: 0, // 0..1
+        currentTarget: 0,
+        insertedCount: 0,
+        okCount: 0,
+        failCount: 0,
+        cycleStartTime: 0,
+        lastCycleMs: 1000,
+        estimatedCph: 0,
+        // Cinemática suavizada
+        tableOffsetX: 0,
+        tableOffsetY: 0,
+        targetTableX: 0,
+        targetTableY: 0,
+        headZ: 0, // 0 (retraída) .. 1 (inserida)
+        jawOpen: 1, // 0 (fechada) .. 1 (aberta)
+        clinchAngle: 0, // 0..1
+        screwPhase: 0,
+        // Partículas / faíscas / feedback visual
+        flashAlpha: 0,
+        flashColor: '#38bdf8',
+        soundEnabled: false,
+        audioCtx: null,
+        targets: []
+      };
+
+      // Inicializa alvos da PCB
+      function initTargets() {
+        sim.targets = [];
+        for (let r = 0; r < PANEL_ROWS; r++) {
+          for (let c = 0; c < PANEL_COLS; c++) {
+            const isBlueCap = (c + r) % 3 === 0;
+            sim.targets.push({
+              id: r * PANEL_COLS + c + 1,
+              col: c,
+              row: r,
+              status: 'pending', // 'pending' | 'ok' | 'fail' | 'inverted'
+              color: isBlueCap ? '#2563eb' : '#0f766e',
+              topColor: isBlueCap ? '#cbd5e1' : '#e2e8f0',
+              faultType: null,
+              clenched: false
+            });
+          }
+        }
+        sim.currentTarget = 0;
+        sim.insertedCount = 0;
+        sim.okCount = 0;
+        sim.failCount = 0;
+        sim.faulted = false;
+        sim.faultReason = '';
+        sim.pendingFault = null;
+        sim.stateIndex = 0;
+        sim.stateProgress = 0;
+        sim.headZ = 0;
+        sim.clinchAngle = 0;
+        hideAlarmBanner();
+        updateTableTarget();
+        updateKPIs();
+        updateStateHighlight();
+      }
+
+      // Elementos de UI
+      const ui = {
+        playPauseBtn: document.getElementById('playPauseBtn'),
+        stepBtn: document.getElementById('stepBtn'),
+        resetBtn: document.getElementById('resetBtn'),
+        injectFaultBtn: document.getElementById('injectFaultBtn'),
+        faultTypeSelect: document.getElementById('faultTypeSelect'),
+        camOverviewBtn: document.getElementById('camOverviewBtn'),
+        camZoomBtn: document.getElementById('camZoomBtn'),
+        cphSlider: document.getElementById('cphSlider'),
+        cphValue: document.getElementById('cphValue'),
+        tolSlider: document.getElementById('tolSlider'),
+        tolValue: document.getElementById('tolValue'),
+        statusBadge: document.getElementById('statusBadge'),
+        statusText: document.getElementById('statusText'),
+        overlayState: document.getElementById('overlayState'),
+        overlayTarget: document.getElementById('overlayTarget'),
+        alarmBanner: document.getElementById('alarmBanner'),
+        alarmBannerText: document.getElementById('alarmBannerText'),
+        kpiCph: document.getElementById('kpiCph'),
+        kpiCount: document.getElementById('kpiCount'),
+        kpiYield: document.getElementById('kpiYield'),
+        kpiCycleMs: document.getElementById('kpiCycleMs'),
+        kpiState: document.getElementById('kpiState'),
+        progressPct: document.getElementById('progressPct'),
+        progressBar: document.getElementById('progressBar'),
+        eventLog: document.getElementById('eventLog'),
+        clearLogBtn: document.getElementById('clearLogBtn'),
+        soundToggleBtn: document.getElementById('soundToggleBtn')
+      };
+
+      // Som mecânico simples via Web Audio API (sem ficheiros externos)
+      function playMechanicalClick(type = 'tick') {
+        if (!sim.soundEnabled) return;
+        try {
+          if (!sim.audioCtx) {
+            sim.audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+          }
+          const ctxAudio = sim.audioCtx;
+          const osc = ctxAudio.createOscillator();
+          const gain = ctxAudio.createGain();
+          osc.type = type === 'alarm' ? 'sawtooth' : 'triangle';
+          const now = ctxAudio.currentTime;
+          if (type === 'alarm') {
+            osc.frequency.setValueAtTime(520, now);
+            osc.frequency.exponentialRampToValueAtTime(160, now + 0.25);
+            gain.gain.setValueAtTime(0.08, now);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+            osc.connect(gain);
+            gain.connect(ctxAudio.destination);
+            osc.start(now);
+            osc.stop(now + 0.27);
+          } else {
+            osc.frequency.setValueAtTime(type === 'clinch' ? 280 : 190, now);
+            osc.frequency.exponentialRampToValueAtTime(85, now + 0.045);
+            gain.gain.setValueAtTime(0.035, now);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + 0.05);
+            osc.connect(gain);
+            gain.connect(ctxAudio.destination);
+            osc.start(now);
+            osc.stop(now + 0.055);
+          }
+        } catch (_) {
+          // Ignora bloqueios de áudio do navegador
+        }
+      }
+
+      // Registo no log de eventos
+      function logEvent(level, message) {
+        const now = new Date();
+        const ts = now.toTimeString().split(' ')[0];
+        const row = document.createElement('div');
+        let colorClass = 'text-slate-300 border-slate-800 bg-slate-950/60';
+        if (level === 'warn') colorClass = 'text-amber-300 border-amber-500/40 bg-amber-950/30';
+        if (level === 'error') colorClass = 'text-rose-300 border-rose-500/50 bg-rose-950/40';
+        if (level === 'ok') colorClass = 'text-emerald-300 border-emerald-500/30 bg-emerald-950/20';
+
+        row.className = `px-2.5 py-1.5 rounded border ${colorClass} flex items-start gap-2`;
+        row.innerHTML = `<span class="text-slate-500 shrink-0">[${ts}]</span><span class="break-words">${message}</span>`;
+        ui.eventLog.prepend(row);
+
+        while (ui.eventLog.children.length > 60) {
+          ui.eventLog.removeChild(ui.eventLog.lastChild);
+        }
+      }
+
+      function showAlarmBanner(text) {
+        ui.alarmBannerText.textContent = text;
+        ui.alarmBanner.classList.remove('hidden');
+      }
+
+      function hideAlarmBanner() {
+        ui.alarmBanner.classList.add('hidden');
+      }
+
+      function updateStatusBadge() {
+        if (sim.faulted) {
+          ui.statusBadge.className = 'flex items-center gap-2 px-3 py-1.5 rounded-full bg-rose-500/20 border border-rose-500/60 text-rose-300 text-xs font-mono font-semibold';
+          ui.statusText.textContent = 'FALHA / PARAGEM';
+        } else if (sim.running) {
+          ui.statusBadge.className = 'flex items-center gap-2 px-3 py-1.5 rounded-full bg-emerald-500/15 border border-emerald-500/50 text-emerald-300 text-xs font-mono font-semibold';
+          ui.statusText.textContent = 'EM OPERAÇÃO';
+        } else {
+          ui.statusBadge.className = 'flex items-center gap-2 px-3 py-1.5 rounded-full bg-amber-500/15 border border-amber-500/40 text-amber-300 text-xs font-mono font-medium';
+          ui.statusText.textContent = 'EM ESPERA';
+        }
+      }
+
+      function updateStateHighlight() {
+        const current = STATES[sim.stateIndex];
+        ui.overlayState.textContent = current;
+        ui.kpiState.textContent = current;
+        ui.overlayTarget.textContent = `#${Math.min(sim.currentTarget + 1, TOTAL_TARGETS)}`;
+
+        document.querySelectorAll('.state-item').forEach((el) => {
+          const st = el.getAttribute('data-state');
+          if (st === current) {
+            el.className = 'state-item flex items-center justify-between px-2.5 py-1.5 rounded-md bg-sky-500/15 border border-sky-400/60 text-sky-200 font-semibold';
+          } else {
+            el.className = 'state-item flex items-center justify-between px-2.5 py-1.5 rounded-md bg-slate-950/70 border border-slate-800 text-slate-400';
+          }
+        });
+      }
+
+      function updateKPIs() {
+        const cycleMs = Math.round(3600000 / sim.cph);
+        ui.kpiCycleMs.textContent = `${cycleMs} ms`;
+        ui.kpiCph.textContent = sim.running && !sim.faulted ? `${Math.round(sim.estimatedCph || sim.cph)}` : '0';
+        ui.kpiCount.textContent = `${sim.insertedCount} / ${TOTAL_TARGETS}`;
+
+        const yieldPct = sim.insertedCount > 0 ? ((sim.okCount / sim.insertedCount) * 100).toFixed(1) : '100.0';
+        ui.kpiYield.textContent = `${yieldPct}%`;
+
+        const pct = Math.round((sim.insertedCount / TOTAL_TARGETS) * 100);
+        ui.progressPct.textContent = `${pct}%`;
+        ui.progressBar.style.width = `${pct}%`;
+        updateStatusBadge();
+      }
+
+      function updateTableTarget() {
+        const target = sim.targets[sim.currentTarget] || sim.targets[0];
+        const normX = (target.col / (PANEL_COLS - 1)) - 0.5;
+        const normY = (target.row / (PANEL_ROWS - 1)) - 0.5;
+        sim.targetTableX = -normX * 150;
+        sim.targetTableY = -normY * 26;
+      }
+
+      // Executa a lógica de transição de estado
+      function enterState(newIndex) {
+        sim.stateIndex = newIndex % STATES.length;
+        sim.stateProgress = 0;
+        const stateName = STATES[sim.stateIndex];
+
+        if (stateName === 'INDEX_PCB') {
+          sim.cycleStartTime = performance.now();
+          updateTableTarget();
+          playMechanicalClick('tick');
+        } else if (stateName === 'PICK_ALIGN') {
+          sim.jawOpen = 0.25;
+          // Verifica falha de alinhamento em relação à tolerância
+          if (sim.pendingFault === 'misaligned') {
+            const simulatedErrorMm = sim.toleranceMm + 0.45;
+            triggerFault(`Desalinhamento de terminal detetado (${simulatedErrorMm.toFixed(2)} mm > ±${sim.toleranceMm.toFixed(2)} mm) no alvo #${sim.currentTarget + 1}.`);
+            return;
+          }
+        } else if (stateName === 'INSERT_DOWN') {
+          playMechanicalClick('tick');
+          if (sim.pendingFault === 'missing_inverted') {
+            const target = sim.targets[sim.currentTarget];
+            target.status = 'inverted';
+            target.faultType = 'missing_inverted';
+            sim.insertedCount++;
+            sim.failCount++;
+            triggerFault(`Capacitor invertido/faltante detetado por sensor ótico no alvo #${target.id}.`);
+            return;
+          }
+        } else if (stateName === 'CLINCH_CUT') {
+          playMechanicalClick('clinch');
+          if (sim.pendingFault === 'clinch_jam') {
+            const target = sim.targets[sim.currentTarget];
+            target.status = 'fail';
+            target.faultType = 'clinch_jam';
+            sim.insertedCount++;
+            sim.failCount++;
+            triggerFault(`Colisão / atraso no clinch inferior no alvo #${target.id}. Interlock ativado.`);
+            return;
+          }
+          const target = sim.targets[sim.currentTarget];
+          if (target && target.status === 'pending') {
+            target.status = 'ok';
+            target.clenched = true;
+            sim.insertedCount++;
+            sim.okCount++;
+            sim.flashAlpha = 0.7;
+            sim.flashColor = '#38bdf8';
+          }
+        } else if (stateName === 'RETRACT') {
+          sim.jawOpen = 1;
+          const elapsed = performance.now() - sim.cycleStartTime;
+          if (elapsed > 50 && elapsed < 15000) {
+            sim.lastCycleMs = Math.round(elapsed);
+            sim.estimatedCph = Math.min(sim.cph, Math.round(3600000 / elapsed));
+          }
+          updateKPIs();
+        }
+
+        updateStateHighlight();
+      }
+
+      function triggerFault(reason) {
+        sim.running = false;
+        sim.faulted = true;
+        sim.faultReason = reason;
+        sim.pendingFault = null;
+        sim.flashAlpha = 0.9;
+        sim.flashColor = '#f43f5e';
+        ui.playPauseBtn.textContent = 'Retomar';
+        showAlarmBanner(reason);
+        logEvent('error', reason);
+        playMechanicalClick('alarm');
+        updateKPIs();
+      }
+
+      function advanceStep() {
+        if (sim.faulted) {
+          logEvent('warn', 'Limpe ou resete o painel após uma paragem de segurança.');
+          return;
+        }
+        if (sim.currentTarget >= TOTAL_TARGETS) {
+          sim.running = false;
+          ui.playPauseBtn.textContent = 'Iniciar';
+          logEvent('ok', 'Painel concluído (24/24 componentes). Pronto para reset.');
+          updateKPIs();
+          return;
+        }
+
+        const nextIdx = sim.stateIndex + 1;
+        if (nextIdx >= STATES.length) {
+          sim.currentTarget++;
+          if (sim.currentTarget >= TOTAL_TARGETS) {
+            sim.running = false;
+            ui.playPauseBtn.textContent = 'Iniciar';
+            logEvent('ok', `Painel concluído com taxa de sucesso de ${((sim.okCount / TOTAL_TARGETS) * 100).toFixed(1)}%.`);
+            updateKPIs();
+            return;
+          }
+          enterState(0);
+        } else {
+          enterState(nextIdx);
+        }
+      }
+
+      // Redimensionamento responsivo do Canvas
+      function resizeCanvas() {
+        const rect = canvas.parentElement.getBoundingClientRect();
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = Math.max(1, Math.floor(rect.width * dpr));
+        canvas.height = Math.max(1, Math.floor(rect.height * dpr));
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      // Renderização principal
+      function render(now) {
+        const width = canvas.clientWidth;
+        const height = canvas.clientHeight;
+
+        // Fundo industrial escuro
+        const bgGrad = ctx.createLinearGradient(0, 0, 0, height);
+        bgGrad.addColorStop(0, '#0b1220');
+        bgGrad.addColorStop(0.55, '#111c30');
+        bgGrad.addColorStop(1, '#070b12');
+        ctx.fillStyle = bgGrad;
+        ctx.fillRect(0, 0, width, height);
+
+        ctx.save();
+        // Modo Câmara: Zoom na cabeça de inserção
+        if (sim.cameraMode === 'zoom') {
+          const cx = width * 0.5;
+          const cy = height * 0.52;
+          ctx.translate(cx, cy);
+          ctx.scale(1.48, 1.48);
+          ctx.translate(-cx, -cy);
+        }
+
+        const centerX = width * 0.5;
+        const pcbBaseY = height * 0.58;
+        const pcbW = Math.min(width * 0.68, 560);
+        const pcbH = 128;
+
+        // 1. Fileira de alimentadores / carretéis ao fundo
+        const feederY = pcbBaseY - pcbH * 0.5 - 64;
+        ctx.fillStyle = '#1e293b';
+        ctx.fillRect(centerX - pcbW * 0.54, feederY, pcbW * 1.08, 22);
+        ctx.strokeStyle = '#334155';
+        ctx.strokeRect(centerX - pcbW * 0.54, feederY, pcbW * 1.08, 22);
+
+        const reelCount = 10;
+        for (let i = 0; i < reelCount; i++) {
+          const rx = centerX - pcbW * 0.48 + (i / (reelCount - 1)) * (pcbW * 0.96);
+          ctx.fillStyle = i % 2 === 0 ? '#1d4ed8' : '#0f766e';
+          ctx.beginPath();
+          ctx.roundRect(rx - 10, feederY - 18, 20, 18, 3);
+          ctx.fill();
+          ctx.fillStyle = '#cbd5e1';
+          ctx.fillRect(rx - 7, feederY - 21, 14, 4);
+        }
+
+        // 2. Atuador / Fuso X-Y inferior (inspirado no vídeo)
+        const railY = pcbBaseY + pcbH * 0.5 + 36;
+        ctx.fillStyle = '#0f172a';
+        ctx.fillRect(centerX - pcbW * 0.56, railY - 10, pcbW * 1.12, 26);
+        ctx.strokeStyle = '#475569';
+        ctx.strokeRect(centerX - pcbW * 0.56, railY - 10, pcbW * 1.12, 26);
+
+        // Fuso helicoidal animado
+        ctx.strokeStyle = '#94a3b8';
+        ctx.lineWidth = 2;
+        const screwStart = centerX - pcbW * 0.48;
+        const screwEnd = centerX + pcbW * 0.48;
+        ctx.beginPath();
+        ctx.moveTo(screwStart, railY + 3);
+        ctx.lineTo(screwEnd, railY + 3);
+        ctx.stroke();
+
+        for (let x = screwStart; x <= screwEnd; x += 12) {
+          const shift = (sim.screwPhase % 12);
+          ctx.beginPath();
+          ctx.moveTo(x + shift - 4, railY - 4);
+          ctx.lineTo(x + shift + 4, railY + 10);
+          ctx.stroke();
+        }
+
+        // Bloco de acoplamento do fuso
+        const couplerX = centerX + sim.tableOffsetX * 0.7;
+        ctx.fillStyle = '#334155';
+        ctx.fillRect(couplerX - 28, railY - 16, 56, 38);
+        ctx.strokeStyle = '#94a3b8';
+        ctx.strokeRect(couplerX - 28, railY - 16, 56, 38);
+
+        // 3. Mesa X/Y e PCB Azul Multipainel
+        ctx.save();
+        ctx.translate(centerX + sim.tableOffsetX, pcbBaseY + sim.tableOffsetY);
+
+        // Suporte metálico da mesa
+        ctx.fillStyle = '#1e293b';
+        ctx.fillRect(-pcbW * 0.5 - 12, -pcbH * 0.5 - 8, pcbW + 24, pcbH + 16);
+
+        // PCB Azul
+        const pcbGrad = ctx.createLinearGradient(0, -pcbH * 0.5, 0, pcbH * 0.5);
+        pcbGrad.addColorStop(0, '#0b4f9c');
+        pcbGrad.addColorStop(1, '#07356b');
+        ctx.fillStyle = pcbGrad;
+        ctx.fillRect(-pcbW * 0.5, -pcbH * 0.5, pcbW, pcbH);
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(-pcbW * 0.5, -pcbH * 0.5, pcbW, pcbH);
+
+        // Divisórias multipainel (4 blocos)
+        ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+        ctx.setLineDash([5, 4]);
+        for (let b = 1; b < 4; b++) {
+          const bx = -pcbW * 0.5 + (pcbW / 4) * b;
+          ctx.beginPath();
+          ctx.moveTo(bx, -pcbH * 0.5);
+          ctx.lineTo(bx, pcbH * 0.5);
+          ctx.stroke();
+        }
+        ctx.setLineDash([]);
+
+        // Desenha posições e capacitores inseridos
+        const padW = pcbW / PANEL_COLS;
+        const padH = pcbH / PANEL_ROWS;
+
+        sim.targets.forEach((t, idx) => {
+          const tx = -pcbW * 0.5 + (t.col + 0.5) * padW;
+          const ty = -pcbH * 0.5 + (t.row + 0.5) * padH;
+
+          // Serigrafia branca e pads
+          ctx.strokeStyle = idx === sim.currentTarget ? '#fde047' : 'rgba(255,255,255,0.55)';
+          ctx.lineWidth = idx === sim.currentTarget ? 2 : 1;
+          ctx.strokeRect(tx - 13, ty - 13, 26, 26);
+
+          // Ilhas de solda
+          ctx.fillStyle = '#e2e8f0';
+          ctx.beginPath();
+          ctx.arc(tx - 6, ty, 2.3, 0, Math.PI * 2);
+          ctx.arc(tx + 6, ty, 2.3, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Componente já inserido
+          if (t.status !== 'pending') {
+            const isFail = t.status === 'fail' || t.status === 'inverted';
+            ctx.fillStyle = isFail ? '#e11d48' : t.color;
+            ctx.beginPath();
+            ctx.arc(tx, ty - 3, 11, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.fillStyle = isFail ? '#fecdd3' : t.topColor;
+            ctx.beginPath();
+            ctx.arc(tx, ty - 5, 7.5, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Marca de polaridade / falha
+            ctx.fillStyle = '#0f172a';
+            ctx.fillRect(tx - 5, ty - 7, 3, 4);
+          }
+        });
+
+        // Guia de clinch inferior (dobra dos terminais)
+        const activeT = sim.targets[sim.currentTarget] || sim.targets[0];
+        const activeX = -pcbW * 0.5 + (activeT.col + 0.5) * padW;
+        const activeY = -pcbH * 0.5 + (activeT.row + 0.5) * padH;
+        const clinchSpread = 5 + sim.clinchAngle * 6;
+        ctx.strokeStyle = sim.faulted ? '#f43f5e' : '#f59e0b';
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(activeX - 6, activeY + 8);
+        ctx.lineTo(activeX - clinchSpread, activeY + 18);
+        ctx.moveTo(activeX + 6, activeY + 8);
+        ctx.lineTo(activeX + clinchSpread, activeY + 18);
+        ctx.stroke();
+
+        ctx.restore(); // Fim da mesa X/Y
+
+        // 4. Cabeça de Inserção Vertical (Eixo Z) com pinça articulada e molas
+        const headX = centerX;
+        const headTopY = 18;
+        const zTravel = sim.headZ * (pcbBaseY - 125);
+        const carriageY = 76 + zTravel;
+
+        // Coluna do eixo Z
+        ctx.fillStyle = '#334155';
+        ctx.fillRect(headX - 18, headTopY, 36, carriageY - headTopY + 20);
+        ctx.strokeStyle = '#64748b';
+        ctx.strokeRect(headX - 18, headTopY, 36, carriageY - headTopY + 20);
+
+        // Mola de retorno lateral
+        ctx.strokeStyle = '#cbd5e1';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        const springTop = headTopY + 14;
+        const springBot = carriageY - 6;
+        const coils = 7;
+        for (let i = 0; i <= coils; i++) {
+          const sy = springTop + (i / coils) * (springBot - springTop);
+          const sx = headX + 24 + (i % 2 === 0 ? -6 : 6);
+          if (i === 0) ctx.moveTo(headX + 24, sy);
+          else ctx.lineTo(sx, sy);
+        }
+        ctx.stroke();
+
+        // Bloco da cabeça
+        ctx.fillStyle = '#475569';
+        ctx.fillRect(headX - 34, carriageY, 68, 42);
+        ctx.strokeStyle = '#94a3b8';
+        ctx.strokeRect(headX - 34, carriageY, 68, 42);
+
+        // Pinça / Garra articulada
+        const jawSpread = 7 + sim.jawOpen * 8;
+        ctx.strokeStyle = sim.faulted ? '#fb7185' : '#e2e8f0';
+        ctx.lineWidth = 4;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(headX - 14, carriageY + 42);
+        ctx.lineTo(headX - jawSpread, carriageY + 74);
+        ctx.moveTo(headX + 14, carriageY + 42);
+        ctx.lineTo(headX + jawSpread, carriageY + 74);
+        ctx.stroke();
+
+        // Capacitor seguro pela pinça durante PICK_ALIGN e INSERT_DOWN
+        const currentStateName = STATES[sim.stateIndex];
+        if (currentStateName === 'PICK_ALIGN' || currentStateName === 'INSERT_DOWN') {
+          ctx.fillStyle = sim.pendingFault === 'missing_inverted' ? '#f43f5e' : '#3b82f6';
+          ctx.beginPath();
+          ctx.roundRect(headX - 8, carriageY + 52, 16, 22, 4);
+          ctx.fill();
+          ctx.fillStyle = '#e2e8f0';
+          ctx.fillRect(headX - 7, carriageY + 52, 14, 5);
+        }
+
+        // Flash visual de confirmação ou falha
+        if (sim.flashAlpha > 0.01) {
+          ctx.fillStyle = sim.flashColor;
+          ctx.globalAlpha = sim.flashAlpha * 0.25;
+          ctx.beginPath();
+          ctx.arc(headX, pcbBaseY, 44, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.globalAlpha = 1;
+          sim.flashAlpha *= 0.9;
+        }
+
+        ctx.restore();
+      }
+
+      // Loop principal de animação
+      let lastTime = performance.now();
+      function tick(now) {
+        const dt = Math.min((now - lastTime) / 1000, 0.05);
+        lastTime = now;
+
+        // Suavização da mesa X/Y e fuso
+        const prevX = sim.tableOffsetX;
+        sim.tableOffsetX += (sim.targetTableX - sim.tableOffsetX) * Math.min(1, dt * 14);
+        sim.tableOffsetY += (sim.targetTableY - sim.tableOffsetY) * Math.min(1, dt * 14);
+        sim.screwPhase += (sim.tableOffsetX - prevX) * 0.6;
+
+        if (sim.running && !sim.faulted) {
+          const cycleSec = 3600 / sim.cph;
+          const stateDuration = Math.max(0.06, cycleSec / STATES.length);
+          sim.stateProgress += dt / stateDuration;
+
+          if (sim.stateProgress >= 1) {
+            advanceStep();
+          }
+        }
+
+        // Cinemática do eixo Z e clinch por estado
+        const st = STATES[sim.stateIndex];
+        let desiredZ = 0;
+        let desiredClinch = 0;
+        if (st === 'PICK_ALIGN') {
+          desiredZ = 0.22;
+          desiredClinch = 0.1;
+        } else if (st === 'INSERT_DOWN') {
+          desiredZ = 0.85 + Math.sin(sim.stateProgress * Math.PI) * 0.15;
+          desiredClinch = 0.35;
+        } else if (st === 'CLINCH_CUT') {
+          desiredZ = 0.95;
+          desiredClinch = sim.stateProgress;
+        } else if (st === 'RETRACT') {
+          desiredZ = 0.15 * (1 - sim.stateProgress);
+          desiredClinch = 1 - sim.stateProgress;
+        }
+
+        sim.headZ += (desiredZ - sim.headZ) * Math.min(1, dt * 16);
+        sim.clinchAngle += (desiredClinch - sim.clinchAngle) * Math.min(1, dt * 16);
+
+        render(now);
+        requestAnimationFrame(tick);
+      }
+
+      // Eventos de UI
+      ui.playPauseBtn.addEventListener('click', () => {
+        if (sim.faulted) {
+          sim.faulted = false;
+          sim.faultReason = '';
+          hideAlarmBanner();
+          logEvent('warn', 'Alarme reconhecido pelo operador. A retomar ciclo.');
+        }
+        if (sim.currentTarget >= TOTAL_TARGETS) {
+          initTargets();
+        }
+        sim.running = !sim.running;
+        sim.cycleStartTime = performance.now();
+        ui.playPauseBtn.textContent = sim.running ? 'Pausar' : 'Iniciar';
+        logEvent('ok', sim.running ? 'Simulação iniciada.' : 'Simulação em pausa.');
+        updateKPIs();
+      });
+
+      ui.stepBtn.addEventListener('click', () => {
+        sim.running = false;
+        ui.playPauseBtn.textContent = 'Iniciar';
+        advanceStep();
+        updateKPIs();
+      });
+
+      ui.resetBtn.addEventListener('click', () => {
+        sim.running = false;
+        ui.playPauseBtn.textContent = 'Iniciar';
+        initTargets();
+        logEvent('ok', 'Painel reiniciado (0/24).');
+      });
+
+      ui.injectFaultBtn.addEventListener('click', () => {
+        const type = ui.faultTypeSelect.value;
+        sim.pendingFault = type;
+        const labels = {
+          misaligned: 'Desalinhamento de terminal',
+          missing_inverted: 'Capacitor invertido / faltante',
+          clinch_jam: 'Colisão / atraso no clinch'
+        };
+        logEvent('warn', `Falha armada para o próximo ciclo: ${labels[type]}.`);
+      });
+
+      ui.camOverviewBtn.addEventListener('click', () => {
+        sim.cameraMode = 'overview';
+        ui.camOverviewBtn.className = 'px-3 py-1.5 rounded-md bg-sky-600 text-white text-xs font-medium transition';
+        ui.camZoomBtn.className = 'px-3 py-1.5 rounded-md text-slate-300 hover:text-white text-xs font-medium transition';
+      });
+
+      ui.camZoomBtn.addEventListener('click', () => {
+        sim.cameraMode = 'zoom';
+        ui.camZoomBtn.className = 'px-3 py-1.5 rounded-md bg-sky-600 text-white text-xs font-medium transition';
+        ui.camOverviewBtn.className = 'px-3 py-1.5 rounded-md text-slate-300 hover:text-white text-xs font-medium transition';
+      });
+
+      ui.cphSlider.addEventListener('input', (e) => {
+        sim.cph = Number(e.target.value);
+        ui.cphValue.textContent = `${sim.cph} CPH`;
+        updateKPIs();
+      });
+
+      ui.tolSlider.addEventListener('input', (e) => {
+        sim.toleranceMm = Number(e.target.value);
+        ui.tolValue.textContent = `±${sim.toleranceMm.toFixed(2)} mm`;
+      });
+
+      ui.clearLogBtn.addEventListener('click', () => {
+        ui.eventLog.innerHTML = '';
+      });
+
+      ui.soundToggleBtn.addEventListener('click', () => {
+        sim.soundEnabled = !sim.soundEnabled;
+        ui.soundToggleBtn.textContent = `Áudio: ${sim.soundEnabled ? 'ON' : 'OFF'}`;
+        ui.soundToggleBtn.classList.toggle('border-sky-500', sim.soundEnabled);
+        ui.soundToggleBtn.classList.toggle('text-sky-300', sim.soundEnabled);
+      });
+
+      window.addEventListener('resize', resizeCanvas);
+
+      // Arranque
+      resizeCanvas();
+      initTargets();
+      logEvent('ok', 'Simulador pronto. Clique em Iniciar ou Passo a Passo.');
+      requestAnimationFrame(tick);
+    })();
+  </script>
+</body>
+</html>

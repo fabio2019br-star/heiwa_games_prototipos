@@ -1,0 +1,1247 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Simulador 3D de Posto de Gasolina</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #090f1c;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: none;
+    }
+
+    #canvas-container {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      z-index: 1;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    .glass {
+      background: rgba(9, 15, 28, 0.76);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.4);
+    }
+
+    .glass-strong {
+      background: rgba(13, 22, 40, 0.9);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
+    }
+
+    .btn-action {
+      transition: transform 0.1s ease, background-color 0.15s ease, border-color 0.15s ease;
+    }
+    .btn-action:active:not(:disabled) {
+      transform: scale(0.95);
+    }
+    .btn-action:disabled {
+      opacity: 0.42;
+      cursor: not-allowed;
+    }
+
+    #joystick-base {
+      position: relative;
+      width: 108px;
+      height: 108px;
+      border-radius: 9999px;
+      background: rgba(15, 23, 42, 0.78);
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      touch-action: none;
+    }
+    #joystick-knob {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: 44px;
+      height: 44px;
+      margin-left: -22px;
+      margin-top: -22px;
+      border-radius: 9999px;
+      background: radial-gradient(circle at 35% 30%, #7dd3fc, #0284c7);
+      border: 2px solid rgba(255, 255, 255, 0.65);
+      box-shadow: 0 4px 14px rgba(2, 132, 199, 0.5);
+      pointer-events: none;
+    }
+
+    .step-pill {
+      transition: all 0.2s ease;
+    }
+  </style>
+</head>
+<body>
+  <!-- Contêiner 3D -->
+  <div id="canvas-container"></div>
+
+  <!-- Fallback CDN -->
+  <div id="cdn-fallback" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-slate-950 text-white p-6">
+    <div class="max-w-md glass-strong p-6 rounded-2xl text-center space-y-3">
+      <h2 id="cdn-err-title" class="text-xl font-bold text-amber-400">Erro ao carregar Three.js</h2>
+      <p id="cdn-err-msg" class="text-sm text-slate-300">Verifique sua conexão e recarregue a página.</p>
+      <button onclick="location.reload()" class="px-4 py-2 rounded-xl bg-sky-500 text-slate-950 font-semibold">Recarregar</button>
+    </div>
+  </div>
+
+  <!-- HUD SUPERIOR -->
+  <header class="fixed top-2 left-2 right-2 z-20 flex flex-wrap items-center justify-between gap-1.5 pointer-events-none">
+    <div class="flex flex-wrap items-center gap-1.5 pointer-events-auto">
+      <div class="glass rounded-xl px-2.5 py-1.5 flex items-center gap-2">
+        <span id="status-dot" class="w-2.5 h-2.5 rounded-full bg-emerald-400"></span>
+        <span id="lbl-brand" class="text-xs font-extrabold tracking-wide text-white">POSTO 3D</span>
+        <span id="hud-stage" class="text-[11px] font-semibold px-2 py-0.5 rounded bg-sky-500/25 text-sky-200 border border-sky-400/35">1. Estacionar</span>
+      </div>
+
+      <div class="glass rounded-xl px-2.5 py-1.5 flex items-center gap-3 text-xs text-slate-100">
+        <div><span class="text-slate-400">L</span> <strong id="hud-liters" class="text-emerald-400 font-extrabold">0.00</strong></div>
+        <div><span class="text-slate-400">R$</span> <strong id="hud-total" class="text-amber-300 font-extrabold">0.00</strong></div>
+        <div><span id="hud-lbl-tank" class="text-slate-400">TANQUE</span> <strong id="hud-tank" class="text-sky-300 font-bold">24%</strong></div>
+        <div><span id="hud-lbl-eff" class="text-slate-400">KM/L</span> <strong id="hud-eff" class="text-purple-300 font-bold">12.4</strong></div>
+      </div>
+    </div>
+
+    <div class="flex flex-wrap items-center gap-1.5 pointer-events-auto">
+      <select id="lang-select" aria-label="Idioma" class="glass rounded-xl px-2 py-1.5 text-xs font-bold text-sky-200 focus:outline-none">
+        <option value="pt">PT</option>
+        <option value="en">EN</option>
+        <option value="es">ES</option>
+      </select>
+      <button id="btn-cam" class="btn-action glass rounded-xl px-2.5 py-1.5 text-xs font-semibold text-sky-300">📷 3ª Pessoa</button>
+      <button id="btn-audio" class="btn-action glass rounded-xl px-2.5 py-1.5 text-xs font-semibold text-emerald-300">🔊 ON</button>
+      <button id="btn-estop" class="btn-action rounded-xl px-2.5 py-1.5 text-xs font-extrabold bg-rose-600/90 hover:bg-rose-500 text-white border border-rose-300/40">🛑 E-STOP</button>
+      <button id="btn-panel" class="btn-action glass rounded-xl px-2.5 py-1.5 text-xs font-bold text-white">☰ Painel</button>
+    </div>
+  </header>
+
+  <!-- BANNER DE TOAST / ALERTA -->
+  <div id="toast-wrap" class="fixed top-14 left-1/2 -translate-x-1/2 z-30 pointer-events-none transition-all duration-300 opacity-0 -translate-y-2 max-w-[92vw] sm:max-w-xl">
+    <div id="toast-box" class="glass-strong rounded-2xl px-4 py-2 text-center text-xs sm:text-sm font-semibold text-white border border-sky-400/50"></div>
+  </div>
+
+  <!-- PAINEL COMPACTO RETRÁTIL (FLUXO, SEGURANÇA, PAGAMENTO, HISTÓRICO) -->
+  <aside id="side-panel" class="fixed top-14 right-2 z-30 w-80 sm:w-96 max-w-[94vw] max-h-[78vh] overflow-y-auto glass-strong rounded-2xl p-3.5 text-slate-100 space-y-3">
+    <div class="flex items-center justify-between border-b border-white/10 pb-2">
+      <div>
+        <h2 id="panel-title" class="text-sm font-extrabold text-sky-300">Operação de Abastecimento</h2>
+        <p id="panel-sub" class="text-[11px] text-slate-400">Siga as etapas ou clique nas ações</p>
+      </div>
+      <button id="btn-close-panel" class="text-xs px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20">✕</button>
+    </div>
+
+    <!-- Combustível & Preços -->
+    <div class="space-y-1.5">
+      <div class="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-slate-300">
+        <span id="lbl-fuel-select">Combustível</span>
+        <span id="lbl-pressure" class="text-emerald-300">Pressão: 2.2 bar</span>
+      </div>
+      <div id="fuel-buttons" class="grid grid-cols-2 gap-1.5"></div>
+    </div>
+
+    <!-- Etapas Principais -->
+    <div class="grid grid-cols-2 gap-1.5">
+      <button id="act-park" class="btn-action rounded-xl px-2.5 py-2 text-xs font-bold bg-sky-500/25 border border-sky-400/40 text-sky-100">1. Estacionar / Mover</button>
+      <button id="act-engine" class="btn-action rounded-xl px-2.5 py-2 text-xs font-bold bg-amber-500/25 border border-amber-400/40 text-amber-100">2. Desligar Motor</button>
+      <button id="act-cap" class="btn-action rounded-xl px-2.5 py-2 text-xs font-bold bg-indigo-500/25 border border-indigo-400/40 text-indigo-100">3. Abrir Tampa</button>
+      <button id="act-nozzle" class="btn-action rounded-xl px-2.5 py-2 text-xs font-bold bg-emerald-500/25 border border-emerald-400/40 text-emerald-100">4. Encaixar Bico</button>
+    </div>
+
+    <!-- Controle de Abastecimento -->
+    <div class="rounded-xl bg-slate-900/75 border border-white/10 p-2.5 space-y-2">
+      <div class="flex items-center justify-between text-xs">
+        <span id="lbl-target" class="text-slate-300 font-semibold">Meta / Corte Automático</span>
+        <span class="font-mono text-emerald-300"><span id="target-liters-val">25</span> L</span>
+      </div>
+      <input id="target-slider" type="range" min="5" max="50" value="25" class="w-full accent-emerald-400" />
+      <div class="flex gap-1.5">
+        <button id="act-pump" class="btn-action flex-1 rounded-xl py-2 text-xs font-extrabold bg-emerald-500 text-slate-950">▶ Abastecer (Segure / Clique)</button>
+        <button id="act-detach" class="btn-action rounded-xl px-3 py-2 text-xs font-bold bg-white/10 text-white">Retirar Bico</button>
+      </div>
+    </div>
+
+    <!-- Inspeção: Óleo e Pneus -->
+    <div class="grid grid-cols-2 gap-1.5">
+      <button id="act-oil" class="btn-action rounded-xl px-2.5 py-2 text-xs font-semibold bg-white/10 border border-white/15 text-slate-100">🛢️ Conferir Óleo</button>
+      <button id="act-tires" class="btn-action rounded-xl px-2.5 py-2 text-xs font-semibold bg-white/10 border border-white/15 text-slate-100">⚙️ Calibrar Pneus</button>
+    </div>
+
+    <!-- Segurança, Normas e Simulação de Risco -->
+    <div class="rounded-xl bg-slate-900/75 border border-white/10 p-2.5 space-y-2">
+      <div class="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-amber-300">
+        <span id="lbl-safety">Segurança & Normas</span>
+        <span id="safety-status" class="text-emerald-300">OK</span>
+      </div>
+      <div class="grid grid-cols-2 gap-1.5 text-xs">
+        <button id="act-ground" class="btn-action rounded-lg px-2 py-1.5 bg-white/10 border border-white/15 font-semibold">⚡ Aterramento</button>
+        <button id="act-phone" class="btn-action rounded-lg px-2 py-1.5 bg-white/10 border border-white/15 font-semibold">📱 Celular: OFF</button>
+        <button id="act-epi" class="btn-action rounded-lg px-2 py-1.5 bg-white/10 border border-white/15 font-semibold">🦺 EPI / Luvas</button>
+        <button id="act-spill" class="btn-action rounded-lg px-2 py-1.5 bg-rose-500/20 border border-rose-400/35 text-rose-200 font-semibold">⚠️ Simular Risco</button>
+      </div>
+      <button id="act-extinguisher" class="hidden btn-action w-full rounded-lg py-1.5 text-xs font-extrabold bg-rose-600 text-white">🧯 Usar Extintor / Contenção</button>
+    </div>
+
+    <!-- Pagamento & Cupom Fiscal -->
+    <div class="rounded-xl bg-slate-900/75 border border-white/10 p-2.5 space-y-2">
+      <div class="text-[11px] font-bold uppercase tracking-wider text-sky-300" id="lbl-pay">Pagamento & Cupom Fiscal</div>
+      <div class="grid grid-cols-4 gap-1">
+        <button class="pay-btn btn-action rounded-lg py-1.5 text-[11px] font-bold bg-white/10 hover:bg-sky-500/30" data-pay="PIX">PIX</button>
+        <button class="pay-btn btn-action rounded-lg py-1.5 text-[11px] font-bold bg-white/10 hover:bg-sky-500/30" data-pay="CARTÃO">Card</button>
+        <button class="pay-btn btn-action rounded-lg py-1.5 text-[11px] font-bold bg-white/10 hover:bg-sky-500/30" data-pay="NFC">NFC</button>
+        <button class="pay-btn btn-action rounded-lg py-1.5 text-[11px] font-bold bg-white/10 hover:bg-sky-500/30" data-pay="CAIXA">Caixa</button>
+      </div>
+      <pre id="receipt-box" class="hidden text-[10px] font-mono bg-slate-950/90 text-emerald-200 p-2 rounded-lg border border-emerald-500/30 whitespace-pre-wrap leading-tight"></pre>
+    </div>
+
+    <!-- Histórico de Abastecimentos -->
+    <div class="space-y-1">
+      <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400" id="lbl-history">Histórico</div>
+      <div id="history-list" class="space-y-1 text-[11px] text-slate-300">
+        <div class="text-slate-500 italic" id="history-empty">Nenhum abastecimento concluído ainda.</div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- CONTROLES INFERIORES (JOYSTICK MOBILE + AÇÕES RÁPIDAS) -->
+  <footer class="fixed bottom-2 left-2 right-2 z-20 flex items-end justify-between gap-2 pointer-events-none">
+    <div class="pointer-events-auto flex items-center gap-2">
+      <div id="joystick-base" aria-label="Joystick virtual">
+        <div id="joystick-knob"></div>
+      </div>
+      <div class="hidden sm:flex flex-col glass rounded-xl px-2.5 py-1.5 text-[10px] text-slate-300 leading-snug">
+        <span><strong class="text-white">WASD / Setas</strong> Mover</span>
+        <span><strong class="text-sky-300">Arrastar</strong> Órbita</span>
+        <span><strong class="text-emerald-300">Espaço</strong> Abastecer</span>
+      </div>
+    </div>
+
+    <div class="pointer-events-auto flex flex-wrap items-center justify-end gap-1.5">
+      <button id="quick-interact" class="btn-action glass-strong rounded-2xl px-3.5 py-2.5 text-xs font-extrabold text-emerald-300 border border-emerald-400/50">⚡ Ação Contextual</button>
+      <button id="quick-pump" class="btn-action rounded-2xl px-4 py-2.5 text-xs font-extrabold bg-emerald-500 text-slate-950 shadow-lg">⛽ Abastecer</button>
+      <button id="quick-newcar" class="btn-action glass rounded-2xl px-3 py-2.5 text-xs font-bold text-slate-200">↺ Novo Ciclo</button>
+    </div>
+  </footer>
+
+  <script>
+    // =========================================================================
+    // 1. DICIONÁRIO MULTI-IDIOMA (PT / EN / ES)
+    // =========================================================================
+    const I18N = {
+      pt: {
+        brand: 'POSTO 3D',
+        panelTitle: 'Operação de Abastecimento',
+        panelSub: 'Siga as etapas ou use os botões',
+        fuelSelect: 'Combustível',
+        target: 'Meta / Corte Automático',
+        pumpBtn: '▶ Abastecer',
+        detach: 'Retirar Bico',
+        oil: '🛢️ Conferir Óleo',
+        tires: '⚙️ Calibrar Pneus',
+        safety: 'Segurança & Normas',
+        ground: '⚡ Aterramento',
+        epi: '🦺 EPI / Luvas',
+        spill: '⚠️ Simular Risco',
+        ext: '🧯 Usar Extintor / Contenção',
+        pay: 'Pagamento & Cupom Fiscal',
+        history: 'Histórico',
+        historyEmpty: 'Nenhum abastecimento concluído ainda.',
+        stages: ['1. Estacionar', '2. Desligar Motor', '3. Abrir Tampa', '4. Encaixar Bico', '5. Abastecer', '6. Pagar / Cupom'],
+        camModes: ['📷 3ª Pessoa', '🌐 Órbita', '👁️ 1ª Pessoa'],
+        phoneOff: '📱 Celular: OFF',
+        phoneOn: '📱 Celular: ON',
+        estopActive: 'BLOQUEIO DE EMERGÊNCIA ATIVO! Libere para continuar.',
+        estopCleared: 'Bloqueio de emergência liberado.',
+        needEngineOff: 'Desligue o motor antes de abrir a tampa ou abastecer!',
+        needCapOpen: 'Abra a tampa do tanque primeiro.',
+        needGround: 'Conecte o aterramento/estática para segurança máxima.',
+        phoneRisk: 'ALERTA: Celular na pista de abastecimento é proibido!',
+        autoCut: 'Corte automático atingido! Retire o bico e finalize o pagamento.',
+        paidOk: 'Pagamento aprovado e cupom fiscal emitido!'
+      },
+      en: {
+        brand: 'STATION 3D',
+        panelTitle: 'Refueling Operations',
+        panelSub: 'Follow steps or use quick buttons',
+        fuelSelect: 'Fuel Type',
+        target: 'Target / Auto Shut-off',
+        pumpBtn: '▶ Refuel',
+        detach: 'Remove Nozzle',
+        oil: '🛢️ Check Oil',
+        tires: '⚙️ Tire Pressure',
+        safety: 'Safety & Rules',
+        ground: '⚡ Grounding',
+        epi: '🦺 PPE / Gloves',
+        spill: '⚠️ Simulate Hazard',
+        ext: '🧯 Extinguisher / Spill Kit',
+        pay: 'Payment & Receipt',
+        history: 'History',
+        historyEmpty: 'No completed refueling yet.',
+        stages: ['1. Park', '2. Engine Off', '3. Open Cap', '4. Insert Nozzle', '5. Refuel', '6. Pay / Receipt'],
+        camModes: ['📷 3rd Person', '🌐 Orbit', '👁️ 1st Person'],
+        phoneOff: '📱 Phone: OFF',
+        phoneOn: '📱 Phone: ON',
+        estopActive: 'EMERGENCY STOP ACTIVE! Release to resume.',
+        estopCleared: 'Emergency stop released.',
+        needEngineOff: 'Turn off the engine before opening cap or refueling!',
+        needCapOpen: 'Open the fuel door first.',
+        needGround: 'Connect grounding strap for maximum safety.',
+        phoneRisk: 'ALERT: Phones are prohibited on the forecourt!',
+        autoCut: 'Auto shut-off reached! Remove nozzle and pay.',
+        paidOk: 'Payment approved and receipt printed!'
+      },
+      es: {
+        brand: 'GASOLINERA 3D',
+        panelTitle: 'Operación de Carga',
+        panelSub: 'Sigue los pasos o usa los botones',
+        fuelSelect: 'Combustible',
+        target: 'Meta / Corte Automático',
+        pumpBtn: '▶ Cargar',
+        detach: 'Retirar Boquilla',
+        oil: '🛢️ Revisar Aceite',
+        tires: '⚙️ Calibrar Neumáticos',
+        safety: 'Seguridad y Normas',
+        ground: '⚡ Tierra Estática',
+        epi: '🦺 EPP / Guantes',
+        spill: '⚠️ Simular Riesgo',
+        ext: '🧯 Extintor / Contención',
+        pay: 'Pago y Ticket Fiscal',
+        history: 'Historial',
+        historyEmpty: 'Sin cargas completadas aún.',
+        stages: ['1. Estacionar', '2. Apagar Motor', '3. Abrir Tapa', '4. Encajar Pico', '5. Cargar', '6. Pagar / Ticket'],
+        camModes: ['📷 3ª Persona', '🌐 Órbita', '👁️ 1ª Persona'],
+        phoneOff: '📱 Celular: OFF',
+        phoneOn: '📱 Celular: ON',
+        estopActive: '¡PARADA DE EMERGENCIA ACTIVA! Libera para continuar.',
+        estopCleared: 'Parada de emergencia liberada.',
+        needEngineOff: '¡Apaga el motor antes de abrir la tapa o cargar!',
+        needCapOpen: 'Abre primero la tapa del tanque.',
+        needGround: 'Conecta la tierra estática para mayor seguridad.',
+        phoneRisk: '¡ALERTA: Prohibido usar celular en la pista!',
+        autoCut: '¡Corte automático! Retira la boquilla y paga.',
+        paidOk: '¡Pago aprobado y ticket emitido!'
+      }
+    };
+
+    const FUELS = [
+      { id: 'gc', name: 'Gas. Comum', price: 6.19, color: 0xef4444, eff: 12.2 },
+      { id: 'ga', name: 'Aditivada', price: 6.49, color: 0xf97316, eff: 13.1 },
+      { id: 'et', name: 'Etanol', price: 4.29, color: 0x22c55e, eff: 9.1 },
+      { id: 'ds', name: 'Diesel S10', price: 6.09, color: 0x3b82f6, eff: 15.4 }
+    ];
+
+    // =========================================================================
+    // 2. ÁUDIO PROCEDURAL (WEB AUDIO API)
+    // =========================================================================
+    class StationAudio {
+      constructor() {
+        this.ctx = null;
+        this.enabled = true;
+        this.pumpTimer = 0;
+        this.alarmTimer = 0;
+      }
+      ensure() {
+        if (!this.enabled) return null;
+        if (!this.ctx) {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          if (AC) this.ctx = new AC();
+        }
+        if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
+        return this.ctx;
+      }
+      tone(freq, dur, type = 'sine', vol = 0.06, delay = 0) {
+        const ctx = this.ensure();
+        if (!ctx) return;
+        const t = ctx.currentTime + delay;
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, t);
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.exponentialRampToValueAtTime(vol, t + 0.015);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+        osc.connect(g); g.connect(ctx.destination);
+        osc.start(t); osc.stop(t + dur + 0.02);
+      }
+      door() { this.tone(150, 0.14, 'triangle', 0.08); this.tone(95, 0.1, 'sine', 0.06, 0.08); }
+      click() { this.tone(760, 0.04, 'square', 0.035); }
+      nozzleClick() { this.tone(1150, 0.05, 'triangle', 0.07); this.tone(520, 0.06, 'square', 0.05, 0.05); }
+      engineOff() { this.tone(140, 0.22, 'sawtooth', 0.05); this.tone(70, 0.35, 'sawtooth', 0.04, 0.12); }
+      pumpTick() {
+        const now = performance.now();
+        if (now - this.pumpTimer < 140) return;
+        this.pumpTimer = now;
+        this.tone(190 + Math.random() * 35, 0.11, 'sawtooth', 0.025);
+      }
+      printer() {
+        for (let i = 0; i < 6; i++) this.tone(1600 + (i % 2) * 280, 0.045, 'square', 0.03, i * 0.065);
+      }
+      alarm() {
+        const now = performance.now();
+        if (now - this.alarmTimer < 650) return;
+        this.alarmTimer = now;
+        this.tone(880, 0.22, 'sawtooth', 0.07);
+        this.tone(620, 0.22, 'sawtooth', 0.07, 0.24);
+      }
+    }
+    const sfx = new StationAudio();
+
+    // =========================================================================
+    // 3. ESTADO DA SIMULAÇÃO
+    // =========================================================================
+    const state = {
+      lang: 'pt',
+      camMode: 0, // 0: 3ª pessoa, 1: órbita, 2: 1ª pessoa
+      orbitYaw: 0.65,
+      orbitPitch: 0.36,
+      orbitDist: 14.5,
+      dragging: false,
+      lastPointer: { x: 0, y: 0 },
+      // Etapas
+      parked: true,
+      engineOn: true,
+      capOpen: false,
+      nozzleAttached: false,
+      pumping: false,
+      paid: false,
+      receiptIssued: false,
+      // Combustível & Tanque
+      fuelId: 'gc',
+      tankPercent: 24,
+      targetLiters: 25,
+      liters: 0,
+      pressureBar: 2.2,
+      oilChecked: false,
+      tiresCalibrated: false,
+      // Segurança
+      grounded: false,
+      phoneOn: false,
+      epiEquipped: false,
+      emergencyStop: false,
+      hazardActive: false,
+      // Entradas
+      keys: {},
+      joy: { x: 0, y: 0 },
+      history: []
+    };
+
+    function t(key) {
+      return (I18N[state.lang] && I18N[state.lang][key]) || I18N.pt[key];
+    }
+
+    function currentFuel() {
+      return FUELS.find(f => f.id === state.fuelId) || FUELS[0];
+    }
+
+    function currentStageIndex() {
+      if (!state.parked) return 0;
+      if (state.engineOn) return 1;
+      if (!state.capOpen) return 2;
+      if (!state.nozzleAttached) return 3;
+      if (!state.paid || state.liters < 1) return 4;
+      return 5;
+    }
+
+    // =========================================================================
+    // 4. CENA 3D (THREE.JS) — POSTO, TOTEM, BOMBAS, LOJA, CARRO, PESSOA
+    // =========================================================================
+    if (typeof THREE === 'undefined') {
+      document.getElementById('cdn-fallback').classList.remove('hidden');
+      throw new Error('Three.js não carregado.');
+    }
+
+    const container = document.getElementById('canvas-container');
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0b1324);
+    scene.fog = new THREE.FogExp2(0x0b1324, 0.015);
+
+    const camera = new THREE.PerspectiveCamera(52, window.innerWidth / window.innerHeight, 0.1, 200);
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    container.appendChild(renderer.domElement);
+
+    // Iluminação
+    scene.add(new THREE.HemisphereLight(0xc7ddff, 0x1e293b, 0.9));
+    const dirLight = new THREE.DirectionalLight(0xfff2d6, 1.15);
+    dirLight.position.set(18, 28, 16);
+    dirLight.castShadow = true;
+    dirLight.shadow.mapSize.set(1024, 1024);
+    scene.add(dirLight);
+
+    // Piso molhado / reflexos
+    const floorMat = new THREE.MeshStandardMaterial({
+      color: 0x1c2536,
+      roughness: 0.22,
+      metalness: 0.58
+    });
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(110, 110), floorMat);
+    floor.rotation.x = -Math.PI / 2;
+    floor.receiveShadow = true;
+    scene.add(floor);
+
+    // Faixa de segurança amarela ao redor da ilha de abastecimento
+    const safetyStrip = new THREE.Mesh(
+      new THREE.RingGeometry(4.6, 5.05, 4),
+      new THREE.MeshBasicMaterial({ color: 0xfacc15, side: THREE.DoubleSide })
+    );
+    safetyStrip.rotation.x = -Math.PI / 2;
+    safetyStrip.rotation.z = Math.PI / 4;
+    safetyStrip.position.set(0, 0.02, 0);
+    scene.add(safetyStrip);
+
+    // Ilha + Bomba de combustível
+    const island = new THREE.Mesh(
+      new THREE.BoxGeometry(2.6, 0.26, 7.6),
+      new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.7 })
+    );
+    island.position.set(0, 0.13, 0);
+    island.receiveShadow = true;
+    scene.add(island);
+
+    const pumpGroup = new THREE.Group();
+    const pumpBody = new THREE.Mesh(
+      new THREE.BoxGeometry(1.15, 2.25, 1.35),
+      new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.35, metalness: 0.2 })
+    );
+    pumpBody.position.set(0, 1.38, 0);
+    pumpBody.castShadow = true;
+    pumpGroup.add(pumpBody);
+
+    const pumpStripe = new THREE.Mesh(
+      new THREE.BoxGeometry(1.2, 0.35, 1.39),
+      new THREE.MeshBasicMaterial({ color: 0x0ea5e9 })
+    );
+    pumpStripe.position.set(0, 1.85, 0);
+    pumpGroup.add(pumpStripe);
+
+    // Mangueira e bico (dinâmicos)
+    const hoseMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.7 });
+    const nozzleMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(0.18, 0.24, 0.42),
+      new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.4 })
+    );
+    nozzleMesh.position.set(0.65, 1.35, 0);
+    pumpGroup.add(nozzleMesh);
+
+    const hoseCurvePts = [
+      new THREE.Vector3(0.58, 1.35, 0),
+      new THREE.Vector3(1.4, 0.6, 0.8),
+      new THREE.Vector3(2.3, 0.9, 1.55)
+    ];
+    const hoseGeo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(hoseCurvePts), 18, 0.055, 8, false);
+    const hoseMesh = new THREE.Mesh(hoseGeo, hoseMat);
+    scene.add(hoseMesh);
+    scene.add(pumpGroup);
+
+    // Cobertura / Canopy iluminada
+    const canopy = new THREE.Mesh(
+      new THREE.BoxGeometry(16.5, 0.9, 13.5),
+      new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.4, metalness: 0.3 })
+    );
+    canopy.position.set(0, 5.6, 0);
+    canopy.castShadow = true;
+    canopy.receiveShadow = true;
+    scene.add(canopy);
+
+    const canopyTrim = new THREE.Mesh(
+      new THREE.BoxGeometry(16.7, 0.26, 13.7),
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8 })
+    );
+    canopyTrim.position.set(0, 5.25, 0);
+    scene.add(canopyTrim);
+
+    const canopyLight = new THREE.PointLight(0xe0f2fe, 2.2, 26);
+    canopyLight.position.set(0, 4.9, 0);
+    scene.add(canopyLight);
+
+    // Colunas do canopy
+    [[-7.2, -5.8], [7.2, -5.8], [-7.2, 5.8], [7.2, 5.8]].forEach(([x, z]) => {
+      const col = new THREE.Mesh(
+        new THREE.BoxGeometry(0.75, 5.3, 0.75),
+        new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.5, roughness: 0.4 })
+      );
+      col.position.set(x, 2.65, z);
+      col.castShadow = true;
+      scene.add(col);
+    });
+
+    // Totem de preços com CanvasTexture
+    const totemCanvas = document.createElement('canvas');
+    totemCanvas.width = 512;
+    totemCanvas.height = 640;
+    const tCtx = totemCanvas.getContext('2d');
+    const totemTex = new THREE.CanvasTexture(totemCanvas);
+
+    function redrawTotem() {
+      tCtx.fillStyle = '#090f1c';
+      tCtx.fillRect(0, 0, 512, 640);
+      tCtx.strokeStyle = '#38bdf8';
+      tCtx.lineWidth = 10;
+      tCtx.strokeRect(12, 12, 488, 616);
+      tCtx.fillStyle = '#f8fafc';
+      tCtx.font = 'bold 42px Inter, sans-serif';
+      tCtx.textAlign = 'center';
+      tCtx.fillText('PREÇOS / L', 256, 78);
+
+      FUELS.forEach((f, idx) => {
+        const y = 135 + idx * 115;
+        tCtx.fillStyle = idx === FUELS.findIndex(x => x.id === state.fuelId) ? '#1e3a5f' : '#111c33';
+        tCtx.fillRect(32, y, 448, 92);
+        tCtx.fillStyle = '#e2e8f0';
+        tCtx.font = 'bold 30px Inter, sans-serif';
+        tCtx.textAlign = 'left';
+        tCtx.fillText(f.name, 52, y + 57);
+        tCtx.fillStyle = '#34d399';
+        tCtx.font = '800 36px Inter, sans-serif';
+        tCtx.textAlign = 'right';
+        tCtx.fillText(`R$ ${f.price.toFixed(2)}`, 460, y + 59);
+      });
+      totemTex.needsUpdate = true;
+    }
+    redrawTotem();
+
+    const totemPost = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.24, 0.3, 7.2, 10),
+      new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.6 })
+    );
+    totemPost.position.set(-12.5, 3.6, -7.5);
+    scene.add(totemPost);
+
+    const totemBoard = new THREE.Mesh(
+      new THREE.BoxGeometry(3.4, 4.4, 0.35),
+      new THREE.MeshBasicMaterial({ map: totemTex })
+    );
+    totemBoard.position.set(-12.5, 5.2, -7.5);
+    scene.add(totemBoard);
+
+    // Loja de conveniência
+    const storeGroup = new THREE.Group();
+    const storeWalls = new THREE.Mesh(
+      new THREE.BoxGeometry(15, 4.4, 7.5),
+      new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.7 })
+    );
+    storeWalls.position.set(0, 2.2, 0);
+    storeWalls.castShadow = true;
+    storeGroup.add(storeWalls);
+
+    const storeGlass = new THREE.Mesh(
+      new THREE.BoxGeometry(11.5, 2.3, 0.16),
+      new THREE.MeshPhysicalMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.35, roughness: 0.1 })
+    );
+    storeGlass.position.set(0, 2.0, 3.8);
+    storeGroup.add(storeGlass);
+
+    storeGroup.position.set(0, 0, -17.5);
+    scene.add(storeGroup);
+
+    // Extintores de incêndio
+    [-3.2, 3.2].forEach(x => {
+      const ext = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.18, 0.18, 0.75, 10),
+        new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.35 })
+      );
+      ext.position.set(x, 0.55, 1.35);
+      ext.castShadow = true;
+      scene.add(ext);
+    });
+
+    // Poça de derramamento (simulação de risco)
+    const spillMesh = new THREE.Mesh(
+      new THREE.CircleGeometry(1.55, 24),
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.55 })
+    );
+    spillMesh.rotation.x = -Math.PI / 2;
+    spillMesh.position.set(2.8, 0.03, 1.5);
+    spillMesh.visible = false;
+    scene.add(spillMesh);
+
+    // =========================================================================
+    // 5. CARRO 3D (PORTAS, TAMPA DO TANQUE, FARÓIS, FREIO, SETAS, FUMAÇA)
+    // =========================================================================
+    const carGroup = new THREE.Group();
+    carGroup.position.set(3.35, 0, 0.4);
+
+    const carBody = new THREE.Mesh(
+      new THREE.BoxGeometry(2.05, 0.88, 4.45),
+      new THREE.MeshStandardMaterial({ color: 0x2563eb, roughness: 0.28, metalness: 0.45 })
+    );
+    carBody.position.y = 0.78;
+    carBody.castShadow = true;
+    carGroup.add(carBody);
+
+    const carCabin = new THREE.Mesh(
+      new THREE.BoxGeometry(1.74, 0.68, 2.35),
+      new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.12, metalness: 0.85 })
+    );
+    carCabin.position.set(0, 1.52, -0.15);
+    carCabin.castShadow = true;
+    carGroup.add(carCabin);
+
+    // Rodas
+    const wheelGeo = new THREE.CylinderGeometry(0.42, 0.42, 0.32, 14);
+    wheelGeo.rotateZ(Math.PI / 2);
+    const wheelMat = new THREE.MeshStandardMaterial({ color: 0x090d16, roughness: 0.85 });
+    [[-1.06, 0.42, 1.4], [1.06, 0.42, 1.4], [-1.06, 0.42, -1.4], [1.06, 0.42, -1.4]].forEach(([x, y, z]) => {
+      const w = new THREE.Mesh(wheelGeo, wheelMat);
+      w.position.set(x, y, z);
+      carGroup.add(w);
+    });
+
+    // Porta do motorista animada
+    const doorPivot = new THREE.Group();
+    doorPivot.position.set(-1.03, 0.82, 0.62);
+    const doorMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(0.1, 0.72, 1.25),
+      new THREE.MeshStandardMaterial({ color: 0x1d4ed8, roughness: 0.3 })
+    );
+    doorMesh.position.set(0, 0, -0.62);
+    doorPivot.add(doorMesh);
+    carGroup.add(doorPivot);
+
+    // Tampa do tanque animada (lado esquerdo do carro, voltada para a bomba)
+    const capPivot = new THREE.Group();
+    capPivot.position.set(-1.04, 0.96, -1.55);
+    const capMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(0.08, 0.28, 0.32),
+      new THREE.MeshStandardMaterial({ color: 0x60a5fa, roughness: 0.25 })
+    );
+    capMesh.position.set(0, 0, -0.16);
+    capPivot.add(capMesh);
+    carGroup.add(capPivot);
+
+    // Faróis, luzes de freio e setas
+    const headLightMat = new THREE.MeshBasicMaterial({ color: 0xfef9c3 });
+    const brakeLightMat = new THREE.MeshBasicMaterial({ color: 0x5c0b0b });
+    const turnMat = new THREE.MeshBasicMaterial({ color: 0x78350f });
+    [-0.72, 0.72].forEach(x => {
+      const hl = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.18, 0.08), headLightMat);
+      hl.position.set(x, 0.82, 2.24);
+      carGroup.add(hl);
+
+      const bl = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.18, 0.08), brakeLightMat);
+      bl.position.set(x, 0.82, -2.24);
+      carGroup.add(bl);
+    });
+    const turnLamp = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.16, 0.08), turnMat);
+    turnLamp.position.set(-0.92, 0.82, 2.24);
+    carGroup.add(turnLamp);
+
+    // Fumaça de escapamento quando motor ligado
+    const smokeGroup = new THREE.Group();
+    const smokeParticles = [];
+    for (let i = 0; i < 8; i++) {
+      const sp = new THREE.Mesh(
+        new THREE.SphereGeometry(0.18, 8, 8),
+        new THREE.MeshBasicMaterial({ color: 0x94a3b8, transparent: true, opacity: 0.35 })
+      );
+      sp.position.set(0.55, 0.4, -2.4 - i * 0.35);
+      smokeGroup.add(sp);
+      smokeParticles.push(sp);
+    }
+    carGroup.add(smokeGroup);
+    scene.add(carGroup);
+
+    // =========================================================================
+    // 6. PESSOA 3D (MOTORISTA / FRENTISTA)
+    // =========================================================================
+    const person = new THREE.Group();
+    person.position.set(2.1, 0, 1.35);
+
+    const pTorso = new THREE.Mesh(
+      new THREE.BoxGeometry(0.58, 0.82, 0.34),
+      new THREE.MeshStandardMaterial({ color: 0x10b981, roughness: 0.6 })
+    );
+    pTorso.position.y = 1.12;
+    pTorso.castShadow = true;
+    person.add(pTorso);
+
+    const pHead = new THREE.Mesh(
+      new THREE.BoxGeometry(0.42, 0.42, 0.42),
+      new THREE.MeshStandardMaterial({ color: 0xfde68a, roughness: 0.7 })
+    );
+    pHead.position.y = 1.76;
+    pHead.castShadow = true;
+    person.add(pHead);
+
+    // Colete EPI (visível quando EPI ativo)
+    const vest = new THREE.Mesh(
+      new THREE.BoxGeometry(0.64, 0.78, 0.4),
+      new THREE.MeshBasicMaterial({ color: 0xfacc15 })
+    );
+    vest.position.y = 1.14;
+    vest.visible = false;
+    person.add(vest);
+
+    scene.add(person);
+
+    // =========================================================================
+    // 7. UI, FEEDBACK E LÓGICA DO FLUXO
+    // =========================================================================
+    let toastTimer = null;
+    function notify(msg, tone = 'info') {
+      const wrap = document.getElementById('toast-wrap');
+      const box = document.getElementById('toast-box');
+      box.textContent = msg;
+      box.className = 'glass-strong rounded-2xl px-4 py-2 text-center text-xs sm:text-sm font-semibold border ';
+      if (tone === 'good') box.className += 'border-emerald-400/60 text-emerald-200';
+      else if (tone === 'warn') box.className += 'border-amber-400/60 text-amber-200';
+      else if (tone === 'bad') box.className += 'border-rose-500/70 text-rose-200';
+      else box.className += 'border-sky-400/50 text-white';
+
+      wrap.classList.remove('opacity-0', '-translate-y-2');
+      wrap.classList.add('opacity-100', 'translate-y-0');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        wrap.classList.remove('opacity-100', 'translate-y-0');
+        wrap.classList.add('opacity-0', '-translate-y-2');
+      }, 3400);
+    }
+
+    function renderFuelButtons() {
+      const host = document.getElementById('fuel-buttons');
+      host.innerHTML = '';
+      FUELS.forEach(f => {
+        const active = f.id === state.fuelId;
+        const btn = document.createElement('button');
+        btn.className = `btn-action rounded-xl px-2.5 py-1.5 text-left text-xs border ${
+          active ? 'bg-sky-500/30 border-sky-400 text-white font-extrabold' : 'bg-white/5 border-white/10 text-slate-300'
+        }`;
+        btn.innerHTML = `<div>${f.name}</div><div class="text-[10px] text-emerald-300">R$ ${f.price.toFixed(2)}/L</div>`;
+        btn.addEventListener('click', () => {
+          if (state.nozzleAttached) { notify('Retire o bico antes de trocar o combustível.', 'warn'); return; }
+          state.fuelId = f.id;
+          sfx.click();
+          redrawTotem();
+          renderFuelButtons();
+          updateHud();
+        });
+        host.appendChild(btn);
+      });
+    }
+
+    function updateHud() {
+      const fuel = currentFuel();
+      const total = state.liters * fuel.price;
+      const stageIdx = currentStageIndex();
+
+      document.getElementById('lbl-brand').textContent = t('brand');
+      document.getElementById('panel-title').textContent = t('panelTitle');
+      document.getElementById('panel-sub').textContent = t('panelSub');
+      document.getElementById('lbl-fuel-select').textContent = t('fuelSelect');
+      document.getElementById('lbl-target').textContent = t('target');
+      document.getElementById('act-pump').textContent = state.pumping ? '⏸ Pausar' : t('pumpBtn');
+      document.getElementById('act-detach').textContent = t('detach');
+      document.getElementById('act-oil').textContent = t('oil');
+      document.getElementById('act-tires').textContent = t('tires');
+      document.getElementById('lbl-safety').textContent = t('safety');
+      document.getElementById('act-ground').textContent = state.grounded ? '⚡ Terra: OK' : t('ground');
+      document.getElementById('act-phone').textContent = state.phoneOn ? t('phoneOn') : t('phoneOff');
+      document.getElementById('act-epi').textContent = state.epiEquipped ? '🦺 EPI: OK' : t('epi');
+      document.getElementById('act-spill').textContent = t('spill');
+      document.getElementById('act-extinguisher').textContent = t('ext');
+      document.getElementById('lbl-pay').textContent = t('pay');
+      document.getElementById('lbl-history').textContent = t('history');
+      document.getElementById('btn-cam').textContent = t('camModes')[state.camMode];
+
+      document.getElementById('hud-stage').textContent = t('stages')[stageIdx];
+      document.getElementById('hud-liters').textContent = state.liters.toFixed(2);
+      document.getElementById('hud-total').textContent = total.toFixed(2);
+      document.getElementById('hud-tank').textContent = `${Math.round(state.tankPercent)}%`;
+      document.getElementById('hud-eff').textContent = fuel.eff.toFixed(1);
+      document.getElementById('lbl-pressure').textContent = `Pressão: ${state.pressureBar.toFixed(1)} bar`;
+
+      document.getElementById('act-engine').textContent = state.engineOn ? '2. Desligar Motor' : '2. Motor Desligado ✓';
+      document.getElementById('act-cap').textContent = state.capOpen ? '3. Tampa Aberta ✓' : '3. Abrir Tampa';
+      document.getElementById('act-nozzle').textContent = state.nozzleAttached ? '4. Bico Encaixado ✓' : '4. Encaixar Bico';
+
+      const safetyEl = document.getElementById('safety-status');
+      if (state.emergencyStop || state.hazardActive) {
+        safetyEl.textContent = 'RISCO';
+        safetyEl.className = 'text-rose-400 font-extrabold';
+      } else if (state.phoneOn || state.engineOn) {
+        safetyEl.textContent = 'ATENÇÃO';
+        safetyEl.className = 'text-amber-300 font-extrabold';
+      } else {
+        safetyEl.textContent = 'OK';
+        safetyEl.className = 'text-emerald-300 font-extrabold';
+      }
+
+      document.getElementById('status-dot').className =
+        'w-2.5 h-2.5 rounded-full ' + (state.emergencyStop || state.hazardActive ? 'bg-rose-500 animate-ping' : 'bg-emerald-400');
+
+      document.getElementById('act-extinguisher').classList.toggle('hidden', !state.hazardActive);
+      spillMesh.visible = state.hazardActive;
+      vest.visible = state.epiEquipped;
+
+      document.getElementById('act-pump').disabled = state.emergencyStop || !state.nozzleAttached || state.liters >= state.targetLiters;
+      document.getElementById('quick-pump').disabled = document.getElementById('act-pump').disabled;
+    }
+
+    function toggleEngine() {
+      if (state.nozzleAttached) { notify('Retire o bico antes de ligar o motor.', 'warn'); return; }
+      state.engineOn = !state.engineOn;
+      sfx.engineOff();
+      notify(state.engineOn ? 'Motor ligado.' : 'Motor desligado com segurança.', state.engineOn ? 'warn' : 'good');
+      updateHud();
+    }
+
+    function toggleCap() {
+      if (state.engineOn && !state.capOpen) { notify(t('needEngineOff'), 'bad'); return; }
+      if (state.nozzleAttached) { notify('Retire o bico antes de fechar a tampa.', 'warn'); return; }
+      state.capOpen = !state.capOpen;
+      sfx.door();
+      notify(state.capOpen ? 'Tampa do tanque aberta.' : 'Tampa do tanque fechada.', 'info');
+      updateHud();
+    }
+
+    function attachNozzle() {
+      if (state.emergencyStop) { notify(t('estopActive'), 'bad'); return; }
+      if (state.engineOn) { notify(t('needEngineOff'), 'bad'); return; }
+      if (!state.capOpen) { notify(t('needCapOpen'), 'warn'); return; }
+      if (!state.grounded) notify(t('needGround'), 'warn');
+      state.nozzleAttached = true;
+      state.paid = false;
+      state.receiptIssued = false;
+      sfx.nozzleClick();
+      notify('Bico encaixado no bocal do tanque.', 'good');
+      updateHud();
+    }
+
+    function detachNozzle() {
+      state.pumping = false;
+      state.nozzleAttached = false;
+      sfx.nozzleClick();
+      notify('Bico retirado e recolocado na bomba.', 'info');
+      updateHud();
+    }
+
+    function togglePump() {
+      if (state.emergencyStop) { notify(t('estopActive'), 'bad'); return; }
+      if (!state.nozzleAttached) { notify('Encaixe o bico antes de abastecer.', 'warn'); return; }
+      if (state.liters >= state.targetLiters) { notify(t('autoCut'), 'good'); return; }
+      state.pumping = !state.pumping;
+      sfx.click();
+      updateHud();
+    }
+
+    function payOrder(method) {
+      if (state.liters <= 0.05) { notify('Abasteça antes de realizar o pagamento.', 'warn'); return; }
+      if (state.nozzleAttached) { notify('Retire o bico antes de finalizar o pagamento.', 'warn'); return; }
+      const fuel = currentFuel();
+      const total = state.liters * fuel.price;
+      state.paid = true;
+      state.receiptIssued = true;
+      sfx.printer();
+
+      const receipt = [
+        '=== CUPOM FISCAL ELETRÔNICO ===',
+        `COMBUSTÍVEL: ${fuel.name}`,
+        `LITROS: ${state.liters.toFixed(2)} L`,
+        `PREÇO/L: R$ ${fuel.price.toFixed(2)}`,
+        `TOTAL: R$ ${total.toFixed(2)}`,
+        `PAGAMENTO: ${method}`,
+        `EFICIÊNCIA: ${fuel.eff.toFixed(1)} km/L`,
+        '=============================='
+      ].join('\n');
+
+      const box = document.getElementById('receipt-box');
+      box.textContent = receipt;
+      box.classList.remove('hidden');
+
+      state.history.unshift(`${fuel.name} • ${state.liters.toFixed(1)}L • R$${total.toFixed(2)} (${method})`);
+      state.history = state.history.slice(0, 5);
+      const histEl = document.getElementById('history-list');
+      histEl.innerHTML = state.history.map(h => `<div class="px-2 py-1 rounded bg-white/5 border border-white/10">${h}</div>`).join('');
+
+      notify(t('paidOk'), 'good');
+      updateHud();
+    }
+
+    // Bindings UI
+    document.getElementById('lang-select').addEventListener('change', (e) => { state.lang = e.target.value; updateHud(); });
+    document.getElementById('btn-cam').addEventListener('click', () => { state.camMode = (state.camMode + 1) % 3; sfx.click(); updateHud(); });
+    document.getElementById('btn-audio').addEventListener('click', (e) => {
+      state.enabled = !state.enabled;
+      sfx.enabled = !sfx.enabled;
+      e.currentTarget.textContent = sfx.enabled ? '🔊 ON' : '🔇 OFF';
+    });
+    document.getElementById('btn-estop').addEventListener('click', () => {
+      state.emergencyStop = !state.emergencyStop;
+      if (state.emergencyStop) state.pumping = false;
+      sfx.alarm();
+      notify(state.emergencyStop ? t('estopActive') : t('estopCleared'), state.emergencyStop ? 'bad' : 'good');
+      updateHud();
+    });
+
+    const sidePanel = document.getElementById('side-panel');
+    document.getElementById('btn-panel').addEventListener('click', () => { sfx.click(); sidePanel.classList.toggle('hidden'); });
+    document.getElementById('btn-close-panel').addEventListener('click', () => { sfx.click(); sidePanel.classList.add('hidden'); });
+
+    document.getElementById('target-slider').addEventListener('input', (e) => {
+      state.targetLiters = Number(e.target.value);
+      document.getElementById('target-liters-val').textContent = state.targetLiters;
+    });
+
+    document.getElementById('act-park').addEventListener('click', () => {
+      person.position.set(2.1, 0, 1.35);
+      state.parked = true;
+      sfx.click();
+      notify('Veículo estacionado na faixa de abastecimento.', 'good');
+      updateHud();
+    });
+    document.getElementById('act-engine').addEventListener('click', toggleEngine);
+    document.getElementById('act-cap').addEventListener('click', toggleCap);
+    document.getElementById('act-nozzle').addEventListener('click', attachNozzle);
+    document.getElementById('act-detach').addEventListener('click', detachNozzle);
+    document.getElementById('act-pump').addEventListener('click', togglePump);
+    document.getElementById('quick-pump').addEventListener('click', togglePump);
+
+    document.getElementById('act-oil').addEventListener('click', () => {
+      state.oilChecked = true;
+      sfx.click();
+      notify('Nível e viscosidade do óleo verificados: OK.', 'good');
+    });
+    document.getElementById('act-tires').addEventListener('click', () => {
+      state.tiresCalibrated = true;
+      state.pressureBar = 2.4;
+      sfx.click();
+      notify('Pneus calibrados para 2.4 bar (35 PSI).', 'good');
+      updateHud();
+    });
+
+    document.getElementById('act-ground').addEventListener('click', () => {
+      state.grounded = !state.grounded;
+      sfx.click();
+      notify(state.grounded ? 'Aterramento conectado (descarga estática neutralizada).' : 'Aterramento desconectado.', 'info');
+      updateHud();
+    });
+    document.getElementById('act-phone').addEventListener('click', () => {
+      state.phoneOn = !state.phoneOn;
+      if (state.phoneOn) sfx.alarm();
+      notify(state.phoneOn ? t('phoneRisk') : 'Celular guardado com segurança.', state.phoneOn ? 'bad' : 'good');
+      updateHud();
+    });
+    document.getElementById('act-epi').addEventListener('click', () => {
+      state.epiEquipped = !state.epiEquipped;
+      sfx.click();
+      notify(state.epiEquipped ? 'Colete e luvas EPI equipados.' : 'EPI removido.', 'info');
+      updateHud();
+    });
+    document.getElementById('act-spill').addEventListener('click', () => {
+      state.hazardActive = true;
+      state.pumping = false;
+      sfx.alarm();
+      notify('Risco simulado: vazamento/vapor na pista! Acione o extintor/contenção.', 'bad');
+      updateHud();
+    });
+    document.getElementById('act-extinguisher').addEventListener('click', () => {
+      state.hazardActive = false;
+      sfx.click();
+      notify('Área contida e segura com extintor/absorvente!', 'good');
+      updateHud();
+    });
+
+    document.querySelectorAll('.pay-btn').forEach(btn => {
+      btn.addEventListener('click', () => payOrder(btn.dataset.pay));
+    });
+
+    document.getElementById('quick-interact').addEventListener('click', () => {
+      const idx = currentStageIndex();
+      if (idx === 1) toggleEngine();
+      else if (idx === 2) toggleCap();
+      else if (idx === 3) attachNozzle();
+      else if (idx === 4) {
+        if (state.liters >= state.targetLiters && state.nozzleAttached) detachNozzle();
+        else togglePump();
+      } else {
+        payOrder('PIX');
+      }
+    });
+
+    document.getElementById('quick-newcar').addEventListener('click', () => {
+      state.pumping = false;
+      state.nozzleAttached = false;
+      state.capOpen = false;
+      state.engineOn = true;
+      state.paid = false;
+      state.receiptIssued = false;
+      state.liters = 0;
+      state.hazardActive = false;
+      state.emergencyStop = false;
+      document.getElementById('receipt-box').classList.add('hidden');
+      sfx.door();
+      notify('Novo ciclo iniciado: veículo pronto na pista.', 'info');
+      updateHud();
+    });
+
+    // Teclado & Órbita
+    window.addEventListener('keydown', (e) => {
+      const k = e.key.toLowerCase();
+      state.keys[k] = true;
+      if (e.code === 'Space') { e.preventDefault(); togglePump(); }
+    });
+    window.addEventListener('keyup', (e) => { state.keys[e.key.toLowerCase()] = false; });
+
+    renderer.domElement.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      state.dragging = true;
+      state.lastPointer = { x: e.clientX, y: e.clientY };
+    });
+    window.addEventListener('pointerup', () => { state.dragging = false; });
+    window.addEventListener('pointermove', (e) => {
+      if (!state.dragging || state.camMode !== 1) return;
+      const dx = e.clientX - state.lastPointer.x;
+      const dy = e.clientY - state.lastPointer.y;
+      state.lastPointer = { x: e.clientX, y: e.clientY };
+      state.orbitYaw -= dx * 0.008;
+      state.orbitPitch = THREE.MathUtils.clamp(state.orbitPitch + dy * 0.007, 0.12, 1.15);
+    });
+
+    // Joystick virtual
+    const joyBase = document.getElementById('joystick-base');
+    const joyKnob = document.getElementById('joystick-knob');
+    let joyActive = false;
+    function updateJoy(clientX, clientY) {
+      const r = joyBase.getBoundingClientRect();
+      const maxR = r.width * 0.36;
+      let dx = clientX - (r.left + r.width / 2);
+      let dy = clientY - (r.top + r.height / 2);
+      const dist = Math.hypot(dx, dy);
+      if (dist > maxR) { dx = (dx / dist) * maxR; dy = (dy / dist) * maxR; }
+      joyKnob.style.transform = `translate(${dx}px, ${dy}px)`;
+      state.joy.x = dx / maxR;
+      state.joy.y = dy / maxR;
+    }
+    joyBase.addEventListener('pointerdown', (e) => { e.preventDefault(); joyActive = true; sfx.ensure(); updateJoy(e.clientX, e.clientY); });
+    window.addEventListener('pointermove', (e) => { if (joyActive) updateJoy(e.clientX, e.clientY); });
+    window.addEventListener('pointerup', () => {
+      if (!joyActive) return;
+      joyActive = false;
+      joyKnob.style.transform = 'translate(0px, 0px)';
+      state.joy = { x: 0, y: 0 };
+    });
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    // =========================================================================
+    // 8. LOOP DE ANIMAÇÃO
+    // =========================================================================
+    let lastTime = performance.now();
+
+    function animate(now) {
+      requestAnimationFrame(animate);
+      const dt = Math.min(0.05, (now - lastTime) / 1000);
+      lastTime = now;
+
+      // Movimento da pessoa
+      let mx = state.joy.x;
+      let mz = state.joy.y;
+      if (state.keys['a'] || state.keys['arrowleft']) mx -= 1;
+      if (state.keys['d'] || state.keys['arrowright']) mx += 1;
+      if (state.keys['w'] || state.keys['arrowup']) mz -= 1;
+      if (state.keys['s'] || state.keys['arrowdown']) mz += 1;
+      const mLen = Math.hypot(mx, mz);
+      if (mLen > 0.08) {
+        const nx = mx / Math.max(1, mLen);
+        const nz = mz / Math.max(1, mLen);
+        person.position.x = THREE.MathUtils.clamp(person.position.x + nx * 4.5 * dt, -14, 14);
+        person.position.z = THREE.MathUtils.clamp(person.position.z + nz * 4.5 * dt, -12, 12);
+        person.rotation.y = Math.atan2(-nx, -nz);
+      }
+
+      // Animação de porta e tampa do tanque
+      const targetDoor = state.engineOn ? 0 : 0.45;
+      doorPivot.rotation.y = THREE.MathUtils.lerp(doorPivot.rotation.y, targetDoor, dt * 6);
+      const targetCap = state.capOpen ? -1.45 : 0;
+      capPivot.rotation.z = THREE.MathUtils.lerp(capPivot.rotation.z, targetCap, dt * 7);
+
+      // Bico encaixado vs na bomba
+      const nozzleTarget = state.nozzleAttached
+        ? new THREE.Vector3(2.28, 1.02, -1.25)
+        : new THREE.Vector3(0.65, 1.35, 0);
+      nozzleMesh.position.lerp(nozzleTarget, dt * 8);
+
+      // Fumaça do motor
+      smokeGroup.visible = state.engineOn;
+      if (state.engineOn) {
+        smokeParticles.forEach((sp, i) => {
+          sp.position.y = 0.42 + ((now * 0.001 + i * 0.25) % 1.1);
+          sp.position.z = -2.4 - ((now * 0.0015 + i * 0.35) % 1.6);
+        });
+      }
+
+      // Luz de freio & seta
+      brakeLightMat.color.setHex(!state.engineOn ? 0xff2424 : 0x5c0b0b);
+      turnMat.color.setHex(state.engineOn && Math.floor(now / 380) % 2 === 0 ? 0xf59e0b : 0x78350f);
+
+      // Abastecimento em tempo real
+      if (state.pumping && !state.emergencyStop && state.nozzleAttached) {
+        const flow = 4.2 * dt;
+        const remain = state.targetLiters - state.liters;
+        const add = Math.min(flow, remain);
+        state.liters += add;
+        state.tankPercent = Math.min(100, state.tankPercent + add * 1.45);
+        sfx.pumpTick();
+
+        if (state.liters >= state.targetLiters) {
+          state.pumping = false;
+          sfx.nozzleClick();
+          notify(t('autoCut'), 'good');
+        }
+      }
+
+      if (state.emergencyStop || state.hazardActive) sfx.alarm();
+
+      // Câmeras
+      if (state.camMode === 0) {
+        const desired = new THREE.Vector3(person.position.x - 4.8, 5.4, person.position.z + 9.2);
+        camera.position.lerp(desired, dt * 5);
+        camera.lookAt(1.6, 1.2, -0.3);
+      } else if (state.camMode === 1) {
+        const cx = Math.sin(state.orbitYaw) * Math.cos(state.orbitPitch) * state.orbitDist;
+        const cy = Math.max(1.4, Math.sin(state.orbitPitch) * state.orbitDist);
+        const cz = Math.cos(state.orbitYaw) * Math.cos(state.orbitPitch) * state.orbitDist;
+        camera.position.lerp(new THREE.Vector3(1.5 + cx, cy, cz), dt * 7);
+        camera.lookAt(1.5, 1.3, 0);
+      } else {
+        const desired = new THREE.Vector3(person.position.x, 1.72, person.position.z);
+        camera.position.lerp(desired, dt * 10);
+        camera.lookAt(2.3, 1.05, -1.2);
+      }
+
+      updateHud();
+      renderer.render(scene, camera);
+    }
+
+    renderFuelButtons();
+    updateHud();
+    requestAnimationFrame(animate);
+  </script>
+</body>
+</html>

@@ -1,0 +1,443 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Simulação de Planta de Processadores (Fab 3D) — Física &amp; Química</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #050a14;
+      color: #e2e8f0;
+      font-family: "Inter", system-ui, -apple-system, sans-serif;
+    }
+    #fabCanvas {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+    .glass {
+      background: rgba(9, 16, 30, 0.86);
+      backdrop-filter: blur(12px);
+      border: 1px solid rgba(148, 163, 184, 0.18);
+    }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.35); border-radius: 999px; }
+  </style>
+</head>
+<body>
+  <canvas id="fabCanvas"></canvas>
+
+  <!-- Barra Superior -->
+  <header class="fixed top-3 left-3 right-3 z-30 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+    <div class="glass pointer-events-auto rounded-2xl px-3.5 py-2 flex items-center gap-3 shadow-xl">
+      <div class="w-9 h-9 rounded-xl bg-sky-500/20 border border-sky-400/40 flex items-center justify-center text-sky-300 font-black text-sm">
+        FAB
+      </div>
+      <div>
+        <div class="text-sm font-bold text-white leading-tight" id="uiTitle">Planta de Processadores 3D (Estilo Intel Fab)</div>
+        <div class="text-[11px] text-slate-400" id="uiSubtitle">Czochralski • EUV 13,5 nm • ALD HfO₂ • Dopagem • CMP • BEOL Cu/Ru • Foveros</div>
+      </div>
+    </div>
+
+    <div class="glass pointer-events-auto rounded-2xl px-3 py-2 flex flex-wrap items-center gap-2 text-xs shadow-xl">
+      <button id="btnPlayPause" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold">Pausar</button>
+      <select id="simSpeed" class="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-slate-100 font-mono">
+        <option value="0.5">0.5×</option>
+        <option value="1" selected>1.0×</option>
+        <option value="2.5">2.5×</option>
+        <option value="6">6.0×</option>
+      </select>
+      <select id="langToggle" class="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-slate-100 font-semibold">
+        <option value="pt">PT-BR</option>
+        <option value="en">EN</option>
+      </select>
+      <button id="btnResetView" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 font-semibold">Câmera</button>
+      <button id="btnTogglePanels" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 font-semibold">HUD</button>
+    </div>
+  </header>
+
+  <!-- Painel Esquerdo: Estações & Parâmetros Físico-Químicos -->
+  <aside id="leftPanel" class="glass fixed top-20 left-3 bottom-3 w-80 z-20 rounded-2xl p-3.5 flex flex-col gap-3 overflow-y-auto shadow-2xl text-xs">
+    <div class="flex items-center justify-between border-b border-slate-800 pb-2">
+      <span class="font-bold uppercase tracking-wider text-[11px] text-sky-300" id="lblStations">Estações da Planta (FOUP Flow)</span>
+      <span class="font-mono text-[11px] text-emerald-300" id="kpiThroughput">0 wph</span>
+    </div>
+    <div id="stationList" class="space-y-1.5"></div>
+
+    <div class="border-t border-slate-800 pt-3 space-y-2.5">
+      <div class="font-bold uppercase tracking-wider text-[11px] text-amber-300" id="lblParams">Parâmetros Físico-Químicos</div>
+
+      <label class="block">
+        <div class="flex justify-between text-slate-300"><span>Temperatura Forno / Difusão (K)</span><span id="vTemp" class="font-mono text-amber-300">1273</span></div>
+        <input id="pTemp" type="range" min="900" max="1450" step="5" value="1273" class="w-full accent-amber-400" />
+      </label>
+
+      <label class="block">
+        <div class="flex justify-between text-slate-300"><span>Dose EUV (mJ/cm²)</span><span id="vDose" class="font-mono text-cyan-300">42</span></div>
+        <input id="pDose" type="range" min="15" max="90" step="1" value="42" class="w-full accent-cyan-400" />
+      </label>
+
+      <label class="block">
+        <div class="flex justify-between text-slate-300"><span>Defeitos de Partícula (cm⁻²)</span><span id="vDefect" class="font-mono text-rose-300">0.08</span></div>
+        <input id="pDefect" type="range" min="0.01" max="0.60" step="0.01" value="0.08" class="w-full accent-rose-400" />
+      </label>
+
+      <label class="block">
+        <div class="flex justify-between text-slate-300"><span>Pressão CMP (kPa)</span><span id="vCmp" class="font-mono text-emerald-300">24</span></div>
+        <input id="pCmp" type="range" min="8" max="60" step="1" value="24" class="w-full accent-emerald-400" />
+      </label>
+    </div>
+
+    <div class="border-t border-slate-800 pt-2.5 mt-auto grid grid-cols-2 gap-2 text-[11px]">
+      <div class="bg-slate-900/90 border border-slate-800 rounded-xl p-2">
+        <div class="text-slate-400">Yield (Murphy)</div>
+        <div id="kpiYield" class="text-sm font-mono font-bold text-emerald-300">0.0%</div>
+      </div>
+      <div class="bg-slate-900/90 border border-slate-800 rounded-xl p-2">
+        <div class="text-slate-400">Dies / Wafer (300mm)</div>
+        <div id="kpiDies" class="text-sm font-mono font-bold text-sky-300">512</div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Painel Direito: Inspetor de Estação, Química Pauling & Gráficos -->
+  <aside id="rightPanel" class="glass fixed top-20 right-3 bottom-3 w-80 z-20 rounded-2xl p-3.5 flex flex-col gap-3 overflow-y-auto shadow-2xl text-xs">
+    <div class="border-b border-slate-800 pb-2">
+      <div class="text-[10px] font-mono text-sky-400" id="stCode">ST-01 • CZOCHRALSKI</div>
+      <h2 class="text-base font-bold text-white" id="stName">Crescimento de Lingote Si</h2>
+      <div class="text-[11px] text-slate-400" id="stChem">Si (χ=1,90) • O₂ traço • 1688 K</div>
+    </div>
+
+    <p class="text-slate-300 leading-relaxed bg-slate-900/75 border border-slate-800 rounded-xl p-2.5" id="stDesc"></p>
+
+    <div class="bg-slate-900/85 border border-slate-800 rounded-xl p-2.5 space-y-1">
+      <div class="text-[10px] uppercase tracking-wider text-amber-300 font-bold">Modelo Físico-Químico Ativo</div>
+      <div class="font-mono text-[11px] text-cyan-200" id="stEq"></div>
+      <div class="font-mono text-[11px] text-emerald-300 pt-1" id="stLive"></div>
+    </div>
+
+    <div class="bg-slate-900/85 border border-slate-800 rounded-xl p-2.5 space-y-1.5">
+      <div class="flex items-center justify-between">
+        <span class="text-[10px] uppercase tracking-wider text-slate-400 font-bold">Telemetria da Linha (Yield %)</span>
+        <span class="text-[10px] font-mono text-slate-400" id="lotCounter">Lotes: 0</span>
+      </div>
+      <canvas id="chartCanvas" width="280" height="90" class="w-full h-24 rounded bg-slate-950 border border-slate-800"></canvas>
+    </div>
+
+    <div class="bg-slate-900/85 border border-slate-800 rounded-xl p-2.5 space-y-1 text-[11px]">
+      <div class="font-bold text-sky-300">Referência Pauling (Δχ &amp; Processos)</div>
+      <div class="text-slate-300">• <strong>HfO₂</strong>: χ(O)=3,44 − χ(Hf)=1,30 = <strong>2,14</strong> (alta estabilidade dielétrica).</div>
+      <div class="text-slate-300">• <strong>SiO₂</strong>: χ(O)=3,44 − χ(Si)=1,90 = <strong>1,54</strong> (óxido nativo).</div>
+      <div class="text-slate-300">• <strong>Cu / Ru</strong>: BEOL baixa resistividade; barreira TaN/Ru evita difusão.</div>
+    </div>
+  </aside>
+
+  <script>
+    const STATIONS = [
+      { id:0, code:"ST-01", pt:"Crescimento Czochralski", en:"Czochralski Ingot Growth", x:-26, color:0x38bdf8, chem:"Si (χ=1,90) • 1688 K",
+        descPt:"Puxamento de monocristal de silício 300 mm a partir de cadinho de quartzo (SiO₂) fundido com semente <100>.",
+        descEn:"Pulling 300 mm monocrystalline Si ingots from molten quartz (SiO₂) crucible with <100> seed.",
+        eq:"v_pull ∝ (k_s·G_s - k_l·G_l) / (ρ·L_f)" },
+      { id:1, code:"ST-02", pt:"Oxidação & Deal-Grove", en:"Oxidation & Deal-Grove", x:-18.5, color:0x60a5fa, chem:"Si + O₂ → SiO₂ (Δχ=1,54)",
+        descPt:"Formação de camada base de óxido e preparação de superfície hidrofóbica antes da deposição High-κ.",
+        descEn:"Base oxide growth and hydrophobic surface prep prior to High-κ deposition.",
+        eq:"x² + A·x = B·(t + τ)  [Arrhenius B(T)]" },
+      { id:2, code:"ST-03", pt:"Litografia EUV 13,5 nm", en:"EUV 13.5 nm Lithography", x:-11, color:0xc084fc, chem:"Plasma Sn • Espelhos Mo/Si",
+        descPt:"Fonte EUV por gotículas de estanho (Sn) vaporizadas a laser; espelhos multicamadas Mo/Si projetam máscaras sub-3 nm.",
+        descEn:"Laser-produced Sn plasma EUV source; Mo/Si Bragg mirrors pattern sub-3 nm features.",
+        eq:"I(z) = I₀·exp(-α·z)  |  CD = k₁·λ / NA" },
+      { id:3, code:"ST-04", pt:"ALD Gate High-κ (HfO₂)", en:"ALD High-κ Gate (HfO₂)", x:-3.5, color:0x34d399, chem:"HfCl₄ + H₂O → HfO₂ (κ≈25)",
+        descPt:"Deposição atômica autocontrolada de HfO₂ e metais de trabalho (TiN/TaN) para transistores RibbonFET/GAA.",
+        descEn:"Self-limiting atomic layer deposition of HfO₂ and work-function metals (TiN/TaN) for GAA gates.",
+        eq:"θ(t) = 1 - exp(-k·P·t)  (ciclo saturado)" },
+      { id:4, code:"ST-05", pt:"Implantação Iônica & Dopagem", en:"Ion Implantation & Doping", x:4, color:0xf59e0b, chem:"B (p) • P / As (n)",
+        descPt:"Feixe acelerado de B, P ou As ajusta limiar Vth; recozimento térmico ativa portadores e cura danos.",
+        descEn:"Accelerated B, P, or As ion beams tune Vth; thermal anneal activates dopants and heals lattice.",
+        eq:"D(T) = D₀·exp(-E_a / (k_B·T))" },
+      { id:5, code:"ST-06", pt:"CMP Planarização Química", en:"CMP Planarization", x:11.5, color:0x22d3ee, chem:"Slurry SiO₂/NH₄OH • Disco",
+        descPt:"Polimento químico-mecânico remove excesso de cobre/óxidos mantendo topografia plana para camadas superiores.",
+        descEn:"Chemical-mechanical planarization removes excess Cu/oxides for ultra-flat interconnect tiers.",
+        eq:"MRR = k_p · P · v  (Lei de Preston)" },
+      { id:6, code:"ST-07", pt:"BEOL Cu/Ru & PowerVia", en:"BEOL Cu/Ru & PowerVia", x:19, color:0xf97316, chem:"Cu, Ru, Co, TaN • TSV",
+        descPt:"Metalização multinível em cobre/rutênio com alimentação traseira (BSPDN) reduzindo queda IR.",
+        descEn:"Multi-tier Cu/Ru interconnects with backside power delivery (BSPDN) cutting IR drop.",
+        eq:"R = ρ·L / A  |  J_em ∝ j²·exp(-Q/kT)" },
+      { id: 7, code:"ST-08", pt:"Foveros 3D & Teste HBM", en:"Foveros 3D & HBM Test", x:26.5, color:0xa855f7, chem:"Microbumps Sn-Ag • ATE",
+        descPt:"Empilhamento 3D de tiles lógicos e HBM, inspeção óptica, burn-in térmico e classificação de binning.",
+        descEn:"3D stacking of compute tiles & HBM, optical metrology, thermal burn-in, and speed binning.",
+        eq:"Y = (1 + A·D_0 / α)^(-α)  (Murphy)" }
+    ];
+
+    const state = {
+      playing: true,
+      speed: 1.0,
+      lang: "pt",
+      selectedStation: 2,
+      tempK: 1273,
+      dose: 42,
+      defect: 0.08,
+      cmpKpa: 24,
+      lotsCompleted: 0,
+      yieldHistory: Array.from({length: 36}, () => 88),
+      simTime: 0
+    };
+
+    // Three.js Setup
+    const canvas = document.getElementById("fabCanvas");
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.shadowMap.enabled = true;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x050a14);
+    scene.fog = new THREE.FogExp2(0x050a14, 0.011);
+
+    const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 220);
+    camera.position.set(0, 24, 42);
+
+    const controls = new THREE.OrbitControls(camera, canvas);
+    controls.enableDamping = true;
+    controls.target.set(0, 1.2, 0);
+
+    scene.add(new THREE.HemisphereLight(0xbae6fd, 0x0f172a, 0.95));
+    const dirLight = new THREE.DirectionalLight(0xffffff, 1.35);
+    dirLight.position.set(18, 34, 22);
+    dirLight.castShadow = true;
+    scene.add(dirLight);
+
+    // Piso de Cleanroom
+    const floor = new THREE.Mesh(
+      new THREE.PlaneGeometry(110, 60),
+      new THREE.MeshStandardMaterial({ color: 0x0c1628, roughness: 0.65, metalness: 0.25 })
+    );
+    floor.rotation.x = -Math.PI / 2;
+    floor.receiveShadow = true;
+    scene.add(floor);
+
+    const grid = new THREE.GridHelper(78, 39, 0x1e3a5f, 0x111d30);
+    grid.position.y = 0.03;
+    scene.add(grid);
+
+    // Esteira FOUP central
+    const conveyor = new THREE.Mesh(
+      new THREE.BoxGeometry(62, 0.35, 3.2),
+      new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.5, roughness: 0.4 })
+    );
+    conveyor.position.set(0, 0.2, 0);
+    scene.add(conveyor);
+
+    // Estações 3D
+    const stationMeshes = [];
+    let euvBeam = null;
+    STATIONS.forEach((st) => {
+      const grp = new THREE.Group();
+      grp.position.set(st.x, 0, -4.8);
+
+      const body = new THREE.Mesh(
+        new THREE.BoxGeometry(5.2, 5.2, 4.6),
+        new THREE.MeshStandardMaterial({ color: 0x111c30, metalness: 0.45, roughness: 0.38 })
+      );
+      body.position.y = 2.6;
+      body.castShadow = true;
+      grp.add(body);
+
+      const strip = new THREE.Mesh(
+        new THREE.BoxGeometry(5.35, 0.35, 4.75),
+        new THREE.MeshBasicMaterial({ color: st.color })
+      );
+      strip.position.y = 5.1;
+      grp.add(strip);
+
+      if (st.id === 2) {
+        // Feixe EUV 13.5 nm
+        euvBeam = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.18, 0.55, 4.8, 16),
+          new THREE.MeshBasicMaterial({ color: 0xd946ef, transparent: true, opacity: 0.72 })
+        );
+        euvBeam.position.set(0, 2.7, 4.8);
+        scene.add(euvBeam);
+      }
+
+      scene.add(grp);
+      stationMeshes.push(grp);
+    });
+
+    // Wafers / FOUPs em trânsito
+    const wafers = [];
+    const waferGeom = new THREE.CylinderGeometry(1.15, 1.15, 0.16, 28);
+    for (let i = 0; i < 10; i++) {
+      const mat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, metalness: 0.8, roughness: 0.2 });
+      const w = new THREE.Mesh(waferGeom, mat);
+      w.position.set(-28 + i * 6.2, 0.5, 0);
+      w.castShadow = true;
+      scene.add(w);
+      wafers.push({ mesh: w, progress: i * 0.1 });
+    }
+
+    // Raycaster para clique nas estações
+    const raycaster = new THREE.Raycaster();
+    const pointer = new THREE.Vector2();
+    canvas.addEventListener("click", (e) => {
+      const rect = canvas.getBoundingClientRect();
+      pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+      raycaster.setFromCamera(pointer, camera);
+      const hits = raycaster.intersectObjects(stationMeshes, true);
+      if (hits.length) {
+        const idx = stationMeshes.findIndex(g => g === hits[0].object || g.children.includes(hits[0].object));
+        if (idx >= 0) selectStation(idx);
+      }
+    });
+
+    function computeYield() {
+      const areaCm2 = 1.65; // Die área típica de tile
+      const alpha = 3.0;
+      const d0 = state.defect * (1 + Math.abs(state.dose - 42) * 0.015) * (1 + Math.abs(state.cmpKpa - 24) * 0.008);
+      return Math.max(5, Math.min(99.4, Math.pow(1 + (areaCm2 * d0) / alpha, -alpha) * 100));
+    }
+
+    function selectStation(idx) {
+      state.selectedStation = idx;
+      const st = STATIONS[idx];
+      const isEn = state.lang === "en";
+      document.getElementById("stCode").textContent = `${st.code} • ${isEn ? st.en.toUpperCase() : st.pt.toUpperCase()}`;
+      document.getElementById("stName").textContent = isEn ? st.en : st.pt;
+      document.getElementById("stChem").textContent = st.chem;
+      document.getElementById("stDesc").textContent = isEn ? st.descEn : st.descPt;
+      document.getElementById("stEq").textContent = st.eq;
+
+      const diff = (1e-14 * Math.exp(-(1.2e4) * (1 / state.tempK - 1 / 1273))).toExponential(2);
+      const mrr = (0.042 * state.cmpKpa * 1.4).toFixed(1);
+      document.getElementById("stLive").textContent = `D(T)=${diff} cm²/s | CMP MRR=${mrr} nm/min | Dose=${state.dose} mJ/cm²`;
+
+      document.querySelectorAll(".st-btn").forEach((b, i) => {
+        b.className = i === idx
+          ? "st-btn w-full text-left px-2.5 py-1.5 rounded-lg bg-sky-600/30 border border-sky-400 text-white font-semibold flex justify-between"
+          : "st-btn w-full text-left px-2.5 py-1.5 rounded-lg bg-slate-900/70 border border-slate-800 text-slate-300 hover:border-slate-600 flex justify-between";
+      });
+    }
+
+    function renderStationList() {
+      const box = document.getElementById("stationList");
+      box.innerHTML = STATIONS.map((s, i) => `
+        <button type="button" class="st-btn w-full text-left px-2.5 py-1.5 rounded-lg bg-slate-900/70 border border-slate-800 text-slate-300 flex justify-between" data-idx="${i}">
+          <span><strong class="font-mono text-sky-300">${s.code}</strong> ${state.lang === "en" ? s.en : s.pt}</span>
+          <span class="w-2.5 h-2.5 rounded-full self-center" style="background:#${s.color.toString(16).padStart(6,"0")}"></span>
+        </button>
+      `).join("");
+      box.querySelectorAll(".st-btn").forEach(btn => btn.addEventListener("click", () => selectStation(Number(btn.dataset.idx))));
+      selectStation(state.selectedStation);
+    }
+
+    function drawChart() {
+      const c = document.getElementById("chartCanvas");
+      const ctx = c.getContext("2d");
+      ctx.clearRect(0, 0, c.width, c.height);
+      ctx.strokeStyle = "#34d399";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      state.yieldHistory.forEach((val, i) => {
+        const x = (i / (state.yieldHistory.length - 1)) * (c.width - 8) + 4;
+        const y = c.height - ((val - 20) / 80) * (c.height - 12) - 6;
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+    }
+
+    // UI Bindings
+    document.getElementById("btnPlayPause").addEventListener("click", (e) => {
+      state.playing = !state.playing;
+      e.target.textContent = state.playing ? "Pausar" : "Retomar";
+    });
+    document.getElementById("simSpeed").addEventListener("change", (e) => { state.speed = Number(e.target.value); });
+    document.getElementById("langToggle").addEventListener("change", (e) => {
+      state.lang = e.target.value;
+      document.getElementById("uiTitle").textContent = state.lang === "en" ? "3D Processor Fab Plant (Intel-Style)" : "Planta de Processadores 3D (Estilo Intel Fab)";
+      renderStationList();
+    });
+    document.getElementById("btnResetView").addEventListener("click", () => { camera.position.set(0, 24, 42); controls.target.set(0, 1.2, 0); });
+    document.getElementById("btnTogglePanels").addEventListener("click", () => {
+      document.getElementById("leftPanel").classList.toggle("hidden");
+      document.getElementById("rightPanel").classList.toggle("hidden");
+    });
+
+    const bindSlider = (id, valId, key) => {
+      document.getElementById(id).addEventListener("input", (e) => {
+        state[key] = Number(e.target.value);
+        document.getElementById(valId).textContent = e.target.value;
+        selectStation(state.selectedStation);
+      });
+    };
+    bindSlider("pTemp", "vTemp", "tempK");
+    bindSlider("pDose", "vDose", "dose");
+    bindSlider("pDefect", "vDefect", "defect");
+    bindSlider("pCmp", "vCmp", "cmpKpa");
+
+    window.addEventListener("resize", () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    renderStationList();
+    let last = performance.now();
+    let chartTimer = 0;
+
+    function loop(now) {
+      requestAnimationFrame(loop);
+      const dt = Math.min(0.05, (now - last) / 1000);
+      last = now;
+
+      if (state.playing) {
+        const step = dt * state.speed;
+        state.simTime += step;
+
+        wafers.forEach((w) => {
+          w.progress += step * 0.045;
+          if (w.progress > 1) {
+            w.progress -= 1;
+            state.lotsCompleted++;
+            const yld = computeYield();
+            state.yieldHistory.push(yld);
+            state.yieldHistory.shift();
+          }
+          const x = -30 + w.progress * 60;
+          w.mesh.position.x = x;
+          w.mesh.rotation.y += step * 1.4;
+          const stage = Math.min(7, Math.floor(w.progress * 8));
+          w.mesh.material.color.setHex(STATIONS[stage].color);
+        });
+
+        if (euvBeam) {
+          euvBeam.material.opacity = 0.45 + 0.35 * Math.sin(state.simTime * 16);
+        }
+
+        chartTimer += dt;
+        if (chartTimer > 0.35) {
+          chartTimer = 0;
+          const yld = computeYield();
+          document.getElementById("kpiYield").textContent = `${yld.toFixed(1)}%`;
+          document.getElementById("kpiThroughput").textContent = `${Math.round(38 * state.speed)} wph`;
+          document.getElementById("lotCounter").textContent = `Lotes: ${state.lotsCompleted}`;
+          drawChart();
+        }
+      }
+
+      controls.update();
+      renderer.render(scene, camera);
+    }
+    loop(last);
+  </script>
+</body>
+</html>

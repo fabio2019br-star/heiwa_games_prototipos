@@ -1,0 +1,1258 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Editor de Cenário Físico 3D — Regata de Barcos a Vela</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #0b1018;
+      color: #e6edf3;
+      font-family: "Inter", system-ui, -apple-system, sans-serif;
+    }
+    #viewport {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+    /* Scrollbars discretas para painéis */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: rgba(15, 23, 42, 0.4); }
+    ::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.35); border-radius: 999px; }
+    .glass {
+      background: rgba(13, 19, 30, 0.84);
+      backdrop-filter: blur(10px);
+      border: 1px solid rgba(148, 163, 184, 0.18);
+    }
+    .panel-collapsed { display: none !important; }
+  </style>
+</head>
+<body>
+  <!-- Canvas 3D -->
+  <canvas id="viewport"></canvas>
+
+  <!-- Barra Superior -->
+  <header class="fixed top-3 left-3 right-3 z-30 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+    <div class="glass pointer-events-auto rounded-xl px-3 py-2 flex items-center gap-3 shadow-lg">
+      <div class="w-8 h-8 rounded-lg bg-sky-500/20 border border-sky-400/40 flex items-center justify-center text-sky-300 font-bold">⛵</div>
+      <div>
+        <div class="text-sm font-bold leading-tight">Editor de Cenário Físico 3D — Regata de Barcos a Vela</div>
+        <div class="text-[11px] text-slate-400">Física I–IV • Regata, Editor &amp; Jogo</div>
+      </div>
+      <div class="h-6 w-px bg-slate-700 mx-1"></div>
+      <button id="btnModeEditor" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-sky-600 text-white hover:bg-sky-500 transition">Editor</button>
+      <button id="btnModePlay" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 text-slate-200 border border-slate-600 hover:bg-slate-700 transition">Play (Espaço)</button>
+      <button id="btnResetScene" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 text-slate-200 border border-slate-600 hover:bg-slate-700 transition" title="Reiniciar (R)">Reset (R)</button>
+    </div>
+
+    <div class="glass pointer-events-auto rounded-xl px-3 py-2 flex flex-wrap items-center gap-2 shadow-lg text-xs">
+      <select id="presetSelect" class="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-slate-100">
+        <option value="classic">Preset: Regata Clássica</option>
+        <option value="gusts">Preset: Canal com Rajadas</option>
+        <option value="storm">Preset: Tempestade &amp; Ondas</option>
+        <option value="slalom">Preset: Ilhas &amp; Slalom</option>
+      </select>
+      <button id="btnHorn" class="px-2.5 py-1.5 rounded-lg bg-amber-600/80 hover:bg-amber-500 text-white font-semibold" title="Buzina Doppler">Buzina</button>
+      <button id="btnExportJson" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 font-semibold">JSON</button>
+      <label class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 font-semibold cursor-pointer">
+        Importar
+        <input id="importJsonInput" type="file" accept=".json" class="hidden" />
+      </label>
+      <button id="btnExportGame" class="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold">Exportar Jogo .HTML</button>
+      <button id="btnHelp" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 font-semibold">Ajuda</button>
+      <button id="btnToggleHud" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 font-semibold">HUD</button>
+    </div>
+  </header>
+
+  <!-- HUD de Regata (topo centro) -->
+  <div id="raceHud" class="glass fixed top-20 left-1/2 -translate-x-1/2 z-20 rounded-xl px-4 py-2 flex flex-wrap items-center gap-4 text-xs shadow-lg pointer-events-none">
+    <div><span class="text-slate-400">Volta:</span> <strong id="hudLap" class="font-mono text-sky-300">1/2</strong></div>
+    <div><span class="text-slate-400">Boias:</span> <strong id="hudMarks" class="font-mono text-emerald-300">0/3</strong></div>
+    <div><span class="text-slate-400">Tempo:</span> <strong id="hudTime" class="font-mono text-amber-300">00.0s</strong></div>
+    <div><span class="text-slate-400">Vento Ap.:</span> <strong id="hudWindApp" class="font-mono text-cyan-300">0.0 m/s</strong></div>
+    <div><span class="text-slate-400">Vela:</span> <strong id="hudTrim" class="font-mono text-purple-300">45°</strong></div>
+    <div id="hudStatus" class="px-2 py-0.5 rounded bg-slate-800 text-slate-200 font-semibold">Aguardando Largada</div>
+  </div>
+
+  <!-- Painel Esquerdo: Ferramentas, Objetos e Leis Físicas -->
+  <aside id="leftPanel" class="glass fixed top-32 left-3 bottom-3 w-72 z-20 rounded-xl p-3 flex flex-col gap-3 overflow-y-auto shadow-xl text-xs">
+        <button data-tool="delete" class="tool-btn py-1.5 rounded-lg bg-slate-800 border border-slate-700 font-semibold">Apagar</button>
+      </div>
+    </div>
+
+    <div>
+      <div class="font-bold text-slate-200 uppercase tracking-wider text-[11px] mb-1.5">Objetos para Inserir</div>
+      <div id="objectCatalog" class="grid grid-cols-2 gap-1.5"></div>
+    </div>
+
+    <div class="border-t border-slate-700/70 pt-2.5 space-y-2">
+      <div class="font-bold text-slate-200 uppercase tracking-wider text-[11px]">Leis e Campos (Física I–IV)</div>
+      <label class="block">
+        <div class="flex justify-between text-slate-300"><span>Vento Real (m/s)</span><span id="valWindSpeed">8.5</span></div>
+        <input id="cfgWindSpeed" type="range" min="0" max="22" step="0.5" value="8.5" class="w-full accent-sky-500" />
+      </label>
+      <label class="block">
+        <div class="flex justify-between text-slate-300"><span>Direção Vento (°)</span><span id="valWindDir">180</span></div>
+        <input id="cfgWindDir" type="range" min="0" max="360" step="5" value="180" class="w-full accent-cyan-400" />
+      </label>
+      <label class="block">
+        <div class="flex justify-between text-slate-300"><span>Altura Ondas Gerstner</span><span id="valWaveAmp">0.45</span></div>
+        <input id="cfgWaveAmp" type="range" min="0" max="1.8" step="0.05" value="0.45" class="w-full accent-blue-400" />
+      </label>
+      <label class="block">
+        <div class="flex justify-between text-slate-300"><span>Declinação Magnética (°)</span><span id="valDeclination">12</span></div>
+        <input id="cfgDeclination" type="range" min="-45" max="45" step="1" value="12" class="w-full accent-purple-400" />
+      </label>
+      <label class="block">
+        <div class="flex justify-between text-slate-300"><span>Ciclo Dia/Noite</span><span id="valDayNight">0.25</span></div>
+        <input id="cfgDayNight" type="range" min="0" max="1" step="0.05" value="0.25" class="w-full accent-amber-400" />
+      </label>
+      <div class="grid grid-cols-2 gap-1.5 pt-1">
+        <label class="flex items-center gap-1.5 text-slate-300 cursor-pointer">
+          <input id="cfgPhys1" type="checkbox" checked class="accent-sky-500" /> I: Hidrodinâmica/Velas
+        </label>
+        <label class="flex items-center gap-1.5 text-slate-300 cursor-pointer">
+          <input id="cfgPhys2" type="checkbox" checked class="accent-blue-400" /> II: Ondas/Térmico
+        </label>
+        <label class="flex items-center gap-1.5 text-slate-300 cursor-pointer">
+          <input id="cfgPhys3" type="checkbox" checked class="accent-purple-400" /> III: Radar/Bússola
+        </label>
+        <label class="flex items-center gap-1.5 text-slate-300 cursor-pointer">
+          <input id="cfgPhys4" type="checkbox" checked class="accent-emerald-400" /> IV: Ruído/Doppler
+        </label>
+        <label class="flex items-center gap-1.5 text-slate-300 cursor-pointer">
+          <input id="cfgVectors" type="checkbox" checked class="accent-sky-500" /> Vetores Vento/RF
+        </label>
+        <label class="flex items-center gap-1.5 text-slate-300 cursor-pointer">
+          <input id="cfgGridScale" type="checkbox" class="accent-sky-500" /> Grid 2x
+        </label>
+      </div>
+    </div>
+
+    <div class="border-t border-slate-700/70 pt-2.5 mt-auto">
+      <div class="font-bold text-slate-200 uppercase tracking-wider text-[11px] mb-1">Telemetria &amp; Física IV</div>
+      <div id="telemetryBox" class="grid grid-cols-2 gap-1.5 text-[11px] bg-slate-900/80 p-2 rounded-lg border border-slate-800">
+        <div>FPS: <span id="telFps" class="font-mono text-emerald-400">60</span></div>
+        <div>Nós (kn): <span id="telKnots" class="font-mono text-sky-300">0.0</span></div>
+        <div>Adorno: <span id="telRoll" class="font-mono text-amber-300">0.0°</span></div>
+        <div>Rumo/Mag: <span id="telHeading" class="font-mono text-purple-300">000°</span></div>
+        <div class="col-span-2">Pressão/IMU: <span id="telImu" class="font-mono text-cyan-300">101.3 kPa</span></div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Painel Direito: Propriedades do Objeto Selecionado -->
+  <aside id="rightPanel" class="glass fixed top-32 right-3 bottom-3 w-72 z-20 rounded-xl p-3 flex flex-col gap-2.5 overflow-y-auto shadow-xl text-xs">
+    <div class="flex items-center justify-between border-b border-slate-700/70 pb-2">
+      <div class="font-bold text-slate-200 uppercase tracking-wider text-[11px]">Inspetor</div>
+      <div class="flex items-center gap-1.5">
+        <label class="flex items-center gap-1 text-slate-300 cursor-pointer" title="Ajustar à grade">
+          <input id="snapToggle" type="checkbox" checked class="accent-sky-500" /> Snap
+        </label>
+        <button id="btnClone" type="button" class="px-2 py-0.5 rounded bg-slate-800 border border-slate-700 hover:bg-slate-700 font-semibold">Clonar</button>
+        <button id="btnDelete" type="button" class="px-2 py-0.5 rounded bg-rose-900/70 border border-rose-700 hover:bg-rose-800 font-semibold">Excluir</button>
+      </div>
+    </div>
+    <div id="propEmpty" class="text-slate-400 py-4 text-center">Selecione um objeto na cena para editar.</div>
+
+    <div id="propForm" class="space-y-2 hidden">
+      <label class="block">
+        <span class="text-slate-400">Nome</span>
+        <input id="pName" type="text" class="mt-0.5 w-full bg-slate-900 border border-slate-700 rounded px-2 py-1" />
+      </label>
+
+      <div class="grid grid-cols-3 gap-1.5">
+        <label class="block"><span class="text-slate-400">X</span><input id="pX" type="number" step="0.5" class="w-full bg-slate-900 border border-slate-700 rounded px-1.5 py-1 font-mono" /></label>
+        <label class="block"><span class="text-slate-400">Y</span><input id="pY" type="number" step="0.5" class="w-full bg-slate-900 border border-slate-700 rounded px-1.5 py-1 font-mono" /></label>
+        <label class="block"><span class="text-slate-400">Z</span><input id="pZ" type="number" step="0.5" class="w-full bg-slate-900 border border-slate-700 rounded px-1.5 py-1 font-mono" /></label>
+      </div>
+
+      <div class="grid grid-cols-3 gap-1.5">
+        <label class="block"><span class="text-slate-400">Rot X°</span><input id="pRx" type="number" step="15" class="w-full bg-slate-900 border border-slate-700 rounded px-1.5 py-1 font-mono" /></label>
+        <label class="block"><span class="text-slate-400">Rot Y°</span><input id="pRy" type="number" step="15" class="w-full bg-slate-900 border border-slate-700 rounded px-1.5 py-1 font-mono" /></label>
+        <label class="block"><span class="text-slate-400">Escala</span><input id="pScale" type="number" min="0.3" max="4" step="0.1" class="w-full bg-slate-900 border border-slate-700 rounded px-1.5 py-1 font-mono" /></label>
+      </div>
+
+      <div class="grid grid-cols-2 gap-1.5">
+        <label class="block"><span class="text-slate-400">Massa (kg)</span><input id="pMass" type="number" min="0.1" max="100" step="0.5" class="w-full bg-slate-900 border border-slate-700 rounded px-1.5 py-1 font-mono" /></label>
+        <label class="block"><span class="text-slate-400">Restituição</span><input id="pRest" type="number" min="0" max="1.2" step="0.05" class="w-full bg-slate-900 border border-slate-700 rounded px-1.5 py-1 font-mono" /></label>
+        <label class="block"><span class="text-slate-400">Atrito</span><input id="pFriction" type="number" min="0" max="1" step="0.05" class="w-full bg-slate-900 border border-slate-700 rounded px-1.5 py-1 font-mono" /></label>
+        <label class="block"><span class="text-slate-400">Densidade</span><input id="pDensity" type="number" min="0.1" max="10" step="0.1" class="w-full bg-slate-900 border border-slate-700 rounded px-1.5 py-1 font-mono" /></label>
+        <label class="block"><span class="text-slate-400">Carga (µC)</span><input id="pCharge" type="number" min="-20" max="20" step="0.5" class="w-full bg-slate-900 border border-slate-700 rounded px-1.5 py-1 font-mono" /></label>
+        <label class="block"><span class="text-slate-400">Mom. Mag.</span><input id="pMag" type="number" min="-15" max="15" step="0.5" class="w-full bg-slate-900 border border-slate-700 rounded px-1.5 py-1 font-mono" /></label>
+        <label class="block"><span class="text-slate-400">Temp. (K)</span><input id="pTemp" type="number" min="100" max="1200" step="10" class="w-full bg-slate-900 border border-slate-700 rounded px-1.5 py-1 font-mono" /></label>
+        <label class="block"><span class="text-slate-400">Meia-vida (s)</span><input id="pHalfLife" type="number" min="0" max="120" step="2" class="w-full bg-slate-900 border border-slate-700 rounded px-1.5 py-1 font-mono" /></label>
+      </div>
+
+      <div class="grid grid-cols-3 gap-1.5">
+        <label class="block"><span class="text-slate-400">Vx</span><input id="pVx" type="number" step="0.5" class="w-full bg-slate-900 border border-slate-700 rounded px-1.5 py-1 font-mono" /></label>
+        <label class="block"><span class="text-slate-400">Vy</span><input id="pVy" type="number" step="0.5" class="w-full bg-slate-900 border border-slate-700 rounded px-1.5 py-1 font-mono" /></label>
+        <label class="block"><span class="text-slate-400">Vz</span><input id="pVz" type="number" step="0.5" class="w-full bg-slate-900 border border-slate-700 rounded px-1.5 py-1 font-mono" /></label>
+      </div>
+
+      <label class="block">
+        <span class="text-slate-400">Tag de Jogo</span>
+        <select id="pTag" class="mt-0.5 w-full bg-slate-900 border border-slate-700 rounded px-2 py-1">
+          <option value="obstaculo">Obstáculo</option>
+          <option value="coletavel">Coletável</option>
+          <option value="gatilho">Gatilho</option>
+          <option value="vitoria">Vitória</option>
+        </select>
+      </label>
+
+      <label class="flex items-center gap-2 text-slate-300 cursor-pointer pt-1">
+        <input id="pStatic" type="checkbox" class="accent-sky-500" /> Objeto Estático (âncora)
+      </label>
+    </div>
+  </aside>
+
+  <!-- Modal de Ajuda Rápida -->
+  <div id="helpModal" class="fixed inset-0 z-50 bg-black/70 hidden items-center justify-center p-4">
+    <div class="glass rounded-2xl max-w-lg w-full p-5 space-y-3 text-sm">
+      <div class="flex items-center justify-between border-b border-slate-700 pb-2">
+        <h2 class="font-bold text-base">Guia Rápido — Editor de Cenário Físico 3D</h2>
+        <button id="btnCloseHelp" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700">✕</button>
+      </div>
+      <ul class="space-y-1.5 text-slate-300 text-xs">
+        <li><strong>Controles da Regata (Play):</strong> <kbd class="px-1 bg-slate-800 rounded">W/S</kbd> ou <kbd class="px-1 bg-slate-800 rounded">A/D</kbd> Leme, <kbd class="px-1 bg-slate-800 rounded">Q/E</kbd> Caçar/Folgar vela, <kbd class="px-1 bg-slate-800 rounded">Espaço</kbd> Cambada/Jibe, <kbd class="px-1 bg-slate-800 rounded">R</kbd> Reset.</li>
+        <li><strong>Física I–IV:</strong> Empuxo hidrostático e rolagem/arfagem, polares aerodinâmicas (estol/flamejamento), vento aparente, convecção térmica, faróis/radar e Doppler.</li>
+        <li><strong>Editor:</strong> Clique no painel esquerdo para inserir boias, portais, zonas térmicas, ilhas, cais, IAs e barco jogador; exporte jogo `.html` autocontido.</li>
+      </ul>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div id="toast" class="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 glass px-4 py-2 rounded-full text-xs font-semibold opacity-0 pointer-events-none transition"></div>
+
+  <script>
+    // ==================== CATÁLOGO DE TIPOS (REGATA + FÍSICA) ====================
+    const OBJECT_TYPES = [
+      { type: "player_boat", label: "Barco Jogador", color: "#38bdf8", tag: "jogador", static: false, mass: 120 },
+      { type: "ai_boat", label: "Barco IA", color: "#f97316", tag: "obstaculo", static: false, mass: 120 },
+      { type: "buoy_port", label: "Boia Bombordo (VM)", color: "#ef4444", tag: "gatilho", static: false, mass: 15 },
+      { type: "buoy_starboard", label: "Boia Boreste (VD)", color: "#22c55e", tag: "gatilho", static: false, mass: 15 },
+      { type: "gate_start", label: "Portal Largada", color: "#eab308", tag: "gatilho", static: true },
+      { type: "gate_finish", label: "Portal Chegada", color: "#a855f7", tag: "vitoria", static: true },
+      { type: "wind_zone", label: "Zona Vento/Rajada", color: "#22d3ee", tag: "gatilho", static: true, gust: 5.5 },
+      { type: "thermal_vent", label: "Corrente Térmica", color: "#fb923c", tag: "gatilho", static: true, temp: 318 },
+      { type: "island", label: "Ilha / Rocha", color: "#64748b", tag: "obstaculo", static: true },
+      { type: "dock", label: "Cais / Pier", color: "#a16207", tag: "obstaculo", static: true },
+      { type: "beacon", label: "Farol / Radar", color: "#facc15", tag: "gatilho", static: true },
+      { type: "collectible", label: "Boia Bônus", color: "#10b981", tag: "coletavel", static: false, mass: 8 }
+    ];
+
+    // ==================== ESTADO GLOBAL ====================
+    const state = {
+      mode: "editor", // 'editor' | 'play'
+      tool: "select", // 'select' | 'place' | 'impulse' | 'delete'
+      placeType: "buoy_port",
+      snap: true,
+      selectedId: null,
+      objects: [],
+      initialSnapshot: null,
+      race: {
+        lap: 1,
+        maxLaps: 2,
+        marksHit: new Set(),
+        totalMarks: 3,
+        elapsed: 0,
+        finished: false,
+        sailTrimDeg: 45,
+        tackSign: 1
+      },
+      config: {
+        windSpeed: 8.5,
+        windDirDeg: 180,
+        waveAmp: 0.45,
+        declinationDeg: 12,
+        dayNight: 0.25,
+        phys1: true,
+        phys2: true,
+        phys3: true,
+        phys4: true,
+        vectors: true,
+        gridScale2x: false
+      }
+    };
+
+    function showToast(msg) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.style.opacity = "1";
+      clearTimeout(showToast._t);
+      showToast._t = setTimeout(() => { el.style.opacity = "0"; }, 2100);
+    }
+
+    function snapVal(v) {
+      return state.snap ? Math.round(v * 2) / 2 : v;
+    }
+
+    // ==================== ÁUDIO DOPPLER (WEBAUDIO) ====================
+    let audioCtx = null;
+    function playDopplerHorn(relSpeed = 0) {
+      try {
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        const baseFreq = 195;
+        const factor = Math.max(0.75, Math.min(1.35, 1 + relSpeed / 45));
+        osc.type = "sawtooth";
+        osc.frequency.setValueAtTime(baseFreq * factor, audioCtx.currentTime);
+        gain.gain.setValueAtTime(0.001, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.06, audioCtx.currentTime + 0.08);
+        gain.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + 0.65);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start();
+        osc.stop(audioCtx.currentTime + 0.7);
+      } catch (_) {}
+    }
+
+    // ==================== THREE.JS SETUP ====================
+    const canvas = document.getElementById("viewport");
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0b1624);
+    scene.fog = new THREE.FogExp2(0x0b1624, 0.011);
+
+    const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.1, 280);
+    camera.position.set(18, 15, 22);
+
+    const controls = new THREE.OrbitControls(camera, canvas);
+    controls.enableDamping = true;
+    controls.target.set(0, 1.0, 0);
+
+    const hemiLight = new THREE.HemisphereLight(0xbae6fd, 0x0f172a, 0.85);
+    scene.add(hemiLight);
+
+    const dirLight = new THREE.DirectionalLight(0xfffbeb, 1.25);
+    dirLight.position.set(18, 28, 14);
+    dirLight.castShadow = true;
+    dirLight.shadow.mapSize.set(2048, 2048);
+    scene.add(dirLight);
+
+    // Superfície de Água Gerstner (Física II)
+    const waterGeom = new THREE.PlaneGeometry(110, 110, 72, 72);
+    waterGeom.rotateX(-Math.PI / 2);
+    const waterBasePos = waterGeom.attributes.position.array.slice();
+    const waterMat = new THREE.MeshStandardMaterial({
+      color: 0x0c4a6e,
+      roughness: 0.22,
+      metalness: 0.55,
+      transparent: true,
+      opacity: 0.88
+    });
+    const floorMesh = new THREE.Mesh(waterGeom, waterMat);
+    floorMesh.receiveShadow = true;
+    scene.add(floorMesh);
+
+    // Grid 3D e Eixos
+    let gridHelper = new THREE.GridHelper(48, 48, 0x38bdf8, 0x1e3a5f);
+    gridHelper.position.y = 0.06;
+    scene.add(gridHelper);
+    const axesHelper = new THREE.AxesHelper(6);
+    scene.add(axesHelper);
+
+    const overlayGroup = new THREE.Group();
+    scene.add(overlayGroup);
+
+    const selectionBox = new THREE.BoxHelper(new THREE.Object3D(), 0x38bdf8);
+    selectionBox.visible = false;
+    scene.add(selectionBox);
+
+    function sampleWaveHeight(x, z, t) {
+      if (!state.config.phys2) return 0;
+      const amp = state.config.waveAmp;
+      const w1 = Math.sin(x * 0.22 + z * 0.14 + t * 1.7) * 0.55;
+      const w2 = Math.cos(x * 0.12 - z * 0.26 + t * 1.25) * 0.35;
+      const w3 = Math.sin((x + z) * 0.08 - t * 0.9) * 0.2;
+      return amp * (w1 + w2 + w3);
+    }
+
+    function updateWaterMesh(t) {
+      const pos = waterGeom.attributes.position;
+      for (let i = 0; i < pos.count; i++) {
+        const bx = waterBasePos[i * 3];
+        const bz = waterBasePos[i * 3 + 2];
+        pos.array[i * 3 + 1] = sampleWaveHeight(bx, bz, t);
+      }
+      pos.needsUpdate = true;
+      waterGeom.computeVertexNormals();
+    }
+
+    // ==================== CRIAÇÃO DE OBJETOS (BARCOS, BOIAS, PORTAIS) ====================
+    let nextId = 1;
+
+    function buildSailboatMesh(color, isPlayer) {
+      const g = new THREE.Group();
+      const hull = new THREE.Mesh(
+        new THREE.BoxGeometry(1.15, 0.55, 3.4),
+        new THREE.MeshStandardMaterial({ color, roughness: 0.35, metalness: 0.2 })
+      );
+      hull.position.y = 0.25;
+      hull.castShadow = true;
+      g.add(hull);
+
+      // Quilha (Física I - sustentação lateral)
+      const keel = new THREE.Mesh(
+        new THREE.BoxGeometry(0.14, 1.1, 0.9),
+        new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.7, roughness: 0.3 })
+      );
+      keel.position.y = -0.55;
+      g.add(keel);
+
+      // Mastro
+      const mast = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.06, 0.08, 3.6, 8),
+        new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.5 })
+      );
+      mast.position.set(0, 2.0, 0.2);
+      g.add(mast);
+
+      // Retranca + Vela principal animada
+      const boomGroup = new THREE.Group();
+      boomGroup.position.set(0, 1.1, 0.2);
+      const sail = new THREE.Mesh(
+        new THREE.PlaneGeometry(2.3, 2.6, 4, 4),
+        new THREE.MeshStandardMaterial({
+          color: isPlayer ? 0xf8fafc : 0xfef08a,
+          side: THREE.DoubleSide,
+          roughness: 0.65
+        })
+      );
+      sail.position.set(0, 1.25, -1.15);
+      sail.rotation.y = Math.PI / 2;
+      sail.castShadow = true;
+      boomGroup.add(sail);
+      g.add(boomGroup);
+      g.userData.boomGroup = boomGroup;
+      g.userData.sail = sail;
+      return g;
+    }
+
+    function createMeshForType(type, color, scale = 1) {
+      if (type === "player_boat" || type === "ai_boat") {
+        const mesh = buildSailboatMesh(color, type === "player_boat");
+        mesh.scale.setScalar(scale);
+        return mesh;
+      }
+      let geom, mat;
+      switch (type) {
+        case "buoy_port":
+        case "buoy_starboard":
+          geom = new THREE.CylinderGeometry(0.45, 0.65, 1.6, 14);
+          mat = new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.25, roughness: 0.35 });
+          break;
+        case "gate_start":
+        case "gate_finish":
+          geom = new THREE.BoxGeometry(7.5, 0.45, 0.8);
+          mat = new THREE.MeshStandardMaterial({ color, transparent: true, opacity: 0.55, emissive: color, emissiveIntensity: 0.3 });
+          break;
+        case "wind_zone":
+          geom = new THREE.BoxGeometry(6.5, 2.6, 6.5);
+          mat = new THREE.MeshStandardMaterial({ color, transparent: true, opacity: 0.16, wireframe: false });
+          break;
+        case "thermal_vent":
+          geom = new THREE.CylinderGeometry(2.6, 3.2, 1.2, 20);
+          mat = new THREE.MeshStandardMaterial({ color, transparent: true, opacity: 0.25, emissive: 0x9a3412, emissiveIntensity: 0.3 });
+          break;
+        case "island":
+          geom = new THREE.DodecahedronGeometry(2.4, 1);
+          mat = new THREE.MeshStandardMaterial({ color, roughness: 0.88 });
+          break;
+        case "dock":
+          geom = new THREE.BoxGeometry(5.5, 0.7, 1.8);
+          mat = new THREE.MeshStandardMaterial({ color, roughness: 0.75 });
+          break;
+        case "beacon":
+          geom = new THREE.CylinderGeometry(0.35, 0.7, 4.8, 12);
+          mat = new THREE.MeshStandardMaterial({ color, emissive: 0x713f12, roughness: 0.3 });
+          break;
+        default:
+          geom = new THREE.SphereGeometry(0.65, 16, 16);
+          mat = new THREE.MeshStandardMaterial({ color, emissive: 0x064e3b, roughness: 0.3 });
+      }
+      const mesh = new THREE.Mesh(geom, mat);
+      mesh.scale.setScalar(scale);
+      mesh.castShadow = type !== "wind_zone";
+      mesh.receiveShadow = true;
+      return mesh;
+    }
+
+    function addObject(opts) {
+      const def = OBJECT_TYPES.find(o => o.type === opts.type) || OBJECT_TYPES[0];
+      const obj = {
+        id: opts.id || nextId++,
+        name: opts.name || `${def.label} ${nextId - 1}`,
+        type: opts.type,
+        color: opts.color || def.color,
+        pos: { x: opts.x ?? 0, y: opts.y ?? 0.3, z: opts.z ?? 0 },
+        rot: { x: opts.rx ?? 0, y: opts.ry ?? 0 },
+        scale: opts.scale ?? 1,
+        vel: { x: opts.vx ?? 0, y: opts.vy ?? 0, z: opts.vz ?? 0 },
+        heading: opts.heading ?? 0,
+        yawRate: 0,
+        roll: 0,
+        pitch: 0,
+        mass: opts.mass ?? def.mass ?? 50,
+        restitution: opts.restitution ?? 0.55,
+        friction: opts.friction ?? 0.12,
+        density: opts.density ?? 1.0,
+        charge: opts.charge ?? 0,
+        mag: opts.mag ?? 0,
+        temp: opts.temp ?? 295,
+        gust: opts.gust ?? def.gust ?? 0,
+        tag: opts.tag || def.tag,
+        static: opts.static ?? !!def.static,
+        markIndex: opts.markIndex ?? null,
+        mesh: null
+      };
+
+      const mesh = createMeshForType(obj.type, obj.color, obj.scale);
+      mesh.position.set(obj.pos.x, obj.pos.y, obj.pos.z);
+      mesh.rotation.set(THREE.MathUtils.degToRad(obj.rot.x), obj.heading, 0);
+      mesh.userData.objId = obj.id;
+      scene.add(mesh);
+      obj.mesh = mesh;
+      state.objects.push(obj);
+      return obj;
+    }
+
+    function clearSceneObjects() {
+      state.objects.forEach(o => scene.remove(o.mesh));
+      state.objects = [];
+      state.selectedId = null;
+      selectionBox.visible = false;
+      syncInspector();
+    }
+
+    function syncInspector() {
+      const emptyEl = document.getElementById("propEmpty");
+      const formEl = document.getElementById("propForm");
+      const obj = state.objects.find(o => o.id === state.selectedId);
+
+      if (!obj) {
+        if (emptyEl) emptyEl.classList.remove("hidden");
+        if (formEl) formEl.classList.add("hidden");
+        selectionBox.visible = false;
+        return;
+      }
+
+      if (emptyEl) emptyEl.classList.add("hidden");
+      if (formEl) formEl.classList.remove("hidden");
+
+      const setVal = (id, v) => {
+        const el = document.getElementById(id);
+        if (el) el.value = v;
+      };
+      setVal("pName", obj.name);
+      setVal("pX", obj.pos.x);
+      setVal("pY", obj.pos.y);
+      setVal("pZ", obj.pos.z);
+      setVal("pRx", obj.rot.x);
+      setVal("pRy", Math.round(THREE.MathUtils.radToDeg(obj.heading)));
+      setVal("pScale", obj.scale);
+      setVal("pMass", obj.mass);
+      setVal("pRest", obj.restitution);
+      setVal("pFriction", obj.friction);
+      setVal("pDensity", obj.density);
+      setVal("pCharge", obj.charge);
+      setVal("pMag", obj.mag);
+      setVal("pTemp", obj.temp);
+      setVal("pHalfLife", obj.halfLife ?? 0);
+      setVal("pVx", obj.vel.x);
+      setVal("pVy", obj.vel.y);
+      setVal("pVz", obj.vel.z);
+      setVal("pTag", obj.tag);
+
+      const staticEl = document.getElementById("pStatic");
+      if (staticEl) staticEl.checked = !!obj.static;
+
+      selectionBox.setFromObject(obj.mesh);
+      selectionBox.visible = true;
+    }
+
+    function selectObject(id) {
+      state.selectedId = id;
+      syncInspector();
+    }
+
+    function deleteSelected() {
+      if (state.selectedId == null) return;
+      const idx = state.objects.findIndex(o => o.id === state.selectedId);
+      if (idx === -1) return;
+      const [removed] = state.objects.splice(idx, 1);
+      if (removed?.mesh) scene.remove(removed.mesh);
+      state.selectedId = state.objects[0]?.id ?? null;
+      syncInspector();
+      showToast("Objeto removido.");
+    }
+
+    function serializeScene() {
+      return {
+        version: 2,
+        config: { ...state.config },
+        objects: state.objects.map(o => ({
+          name: o.name, type: o.type, color: o.color,
+          x: o.pos.x, y: o.pos.y, z: o.pos.z,
+          rx: o.rot.x, ry: o.rot.y, scale: o.scale,
+          vx: o.vel.x, vy: o.vel.y, vz: o.vel.z,
+          heading: o.heading, mass: o.mass, restitution: o.restitution,
+          friction: o.friction, density: o.density, temp: o.temp, gust: o.gust,
+          markIndex: o.markIndex, tag: o.tag, static: o.static
+        }))
+      };
+    }
+
+    function loadPreset(name) {
+      clearSceneObjects();
+      state.race.lap = 1;
+      state.race.marksHit.clear();
+      state.race.elapsed = 0;
+      state.race.finished = false;
+
+      if (name === "gusts") {
+        state.config.windSpeed = 12.5;
+        state.config.windDirDeg = 160;
+        addObject({ type: "player_boat", name: "Veleiro Jogador", x: -12, z: 14, heading: -Math.PI * 0.65 });
+        addObject({ type: "ai_boat", name: "IA Alfa", x: -9, z: 14, heading: -Math.PI * 0.65 });
+        addObject({ type: "wind_zone", name: "Rajada Norte", x: -4, z: 2, gust: 7.5 });
+        addObject({ type: "thermal_vent", name: "Térmica Sul", x: 6, z: 6, temp: 325 });
+        addObject({ type: "buoy_port", name: "Boia 1 (VM)", x: -10, z: -10, markIndex: 1 });
+        addObject({ type: "buoy_starboard", name: "Boia 2 (VD)", x: 12, z: -8, markIndex: 2 });
+        addObject({ type: "buoy_port", name: "Boia 3 (VM)", x: 8, z: 12, markIndex: 3 });
+        addObject({ type: "gate_start", name: "Largada", x: -10.5, z: 16 });
+        addObject({ type: "gate_finish", name: "Chegada", x: 0, z: 16 });
+        addObject({ type: "beacon", name: "Farol Radar", x: 0, z: -16 });
+      } else if (name === "storm") {
+        state.config.windSpeed = 16.0;
+        state.config.waveAmp = 1.25;
+        state.config.dayNight = 0.72;
+        addObject({ type: "player_boat", name: "Veleiro Jogador", x: -10, z: 12, heading: -Math.PI * 0.5 });
+        addObject({ type: "ai_boat", name: "IA Tempestade", x: -5, z: 12, heading: -Math.PI * 0.5 });
+        addObject({ type: "island", name: "Recife Central", x: 0, z: 0, scale: 1.3 });
+        addObject({ type: "buoy_port", name: "Boia 1 (VM)", x: -12, z: -12, markIndex: 1 });
+        addObject({ type: "buoy_starboard", name: "Boia 2 (VD)", x: 12, z: -12, markIndex: 2 });
+        addObject({ type: "buoy_port", name: "Boia 3 (VM)", x: 12, z: 12, markIndex: 3 });
+        addObject({ type: "gate_start", name: "Largada", x: -7.5, z: 15 });
+        addObject({ type: "gate_finish", name: "Chegada", x: 2, z: 15 });
+        addObject({ type: "beacon", name: "Farol Norte", x: 0, z: -18 });
+      } else if (name === "slalom") {
+        state.config.windSpeed = 9.5;
+        state.config.waveAmp = 0.35;
+        addObject({ type: "player_boat", name: "Veleiro Jogador", x: -14, z: 12, heading: -Math.PI * 0.5 });
+        addObject({ type: "ai_boat", name: "IA Slalom", x: -11, z: 12, heading: -Math.PI * 0.5 });
+        addObject({ type: "island", name: "Ilha Oeste", x: -6, z: 3, scale: 0.9 });
+        addObject({ type: "island", name: "Ilha Leste", x: 6, z: -5, scale: 0.95 });
+        addObject({ type: "buoy_port", name: "Boia 1 (VM)", x: -10, z: -8, markIndex: 1 });
+        addObject({ type: "buoy_starboard", name: "Boia 2 (VD)", x: 2, z: 2, markIndex: 2 });
+        addObject({ type: "buoy_port", name: "Boia 3 (VM)", x: 12, z: -10, markIndex: 3 });
+        addObject({ type: "gate_start", name: "Largada", x: -12.5, z: 15 });
+        addObject({ type: "gate_finish", name: "Chegada", x: 10, z: 15 });
+        addObject({ type: "dock", name: "Pier Marina", x: -18, z: 15 });
+      } else {
+        // classic
+        state.config.windSpeed = 8.5;
+        state.config.waveAmp = 0.45;
+        state.config.dayNight = 0.25;
+        addObject({ type: "player_boat", name: "Veleiro Jogador", x: -10, z: 12, heading: -Math.PI * 0.5 });
+        addObject({ type: "ai_boat", name: "IA Bravo", x: -6, z: 12, heading: -Math.PI * 0.5 });
+        addObject({ type: "ai_boat", name: "IA Charlie", x: -2, z: 12, heading: -Math.PI * 0.5 });
+        addObject({ type: "buoy_port", name: "Boia 1 (VM)", x: -11, z: -10, markIndex: 1 });
+        addObject({ type: "buoy_starboard", name: "Boia 2 (VD)", x: 11, z: -10, markIndex: 2 });
+        addObject({ type: "buoy_port", name: "Boia 3 (VM)", x: 11, z: 10, markIndex: 3 });
+        addObject({ type: "gate_start", name: "Largada", x: -8, z: 15 });
+        addObject({ type: "gate_finish", name: "Chegada", x: 2, z: 15 });
+        addObject({ type: "dock", name: "Cais Clube", x: -18, z: 12 });
+        addObject({ type: "beacon", name: "Farol", x: 0, z: -16 });
+        addObject({ type: "collectible", name: "Bônus 1", x: 0, z: -10 });
+      }
+
+      syncConfigUI();
+      state.initialSnapshot = serializeScene();
+      if (state.objects[0]) selectObject(state.objects[0].id);
+      showToast(`Preset "${name}" carregado.`);
+    }
+
+    function restoreSnapshot() {
+      if (!state.initialSnapshot) return;
+      const snap = state.initialSnapshot;
+      clearSceneObjects();
+      Object.assign(state.config, snap.config);
+      snap.objects.forEach(o => addObject(o));
+      state.race.lap = 1;
+      state.race.marksHit.clear();
+      state.race.elapsed = 0;
+      state.race.finished = false;
+      syncConfigUI();
+    }
+
+    // ==================== CONTROLES DE VELA / LEME ====================
+    const keys = {};
+    window.addEventListener("keydown", e => {
+      keys[e.code] = true;
+      if (["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement.tagName)) return;
+      if (state.mode === "play") {
+        if (e.code === "KeyQ") { state.race.sailTrimDeg = Math.max(10, state.race.sailTrimDeg - 5); }
+        if (e.code === "KeyE") { state.race.sailTrimDeg = Math.min(85, state.race.sailTrimDeg + 5); }
+        if (e.code === "Space") { e.preventDefault(); state.race.tackSign *= -1; showToast("Cambada / Jibe!"); }
+      } else if (e.code === "Space") {
+        e.preventDefault();
+        setMode("play");
+      }
+      if (e.code === "Digit1") setTool("select");
+      if (e.code === "Digit2") setTool("place");
+      if (e.code === "Digit3") setTool("impulse");
+      if (e.code === "Digit4") setTool("delete");
+      if (e.code === "KeyR") { restoreSnapshot(); showToast("Regata reiniciada."); }
+      if (e.code === "Delete" || e.code === "Backspace") deleteSelected();
+    });
+    window.addEventListener("keyup", e => { keys[e.code] = false; });
+
+    // ==================== MOTOR FÍSICO DA REGATA (FÍSICA I–IV) ====================
+    function stepRegattaPhysics(dt, t) {
+      const cfg = state.config;
+      const windRad = THREE.MathUtils.degToRad(cfg.windDirDeg);
+      const windVec = { x: Math.sin(windRad) * cfg.windSpeed, z: Math.cos(windRad) * cfg.windSpeed };
+
+      const windZones = state.objects.filter(o => o.type === "wind_zone");
+      const thermals = state.objects.filter(o => o.type === "thermal_vent");
+      const marks = state.objects.filter(o => o.markIndex != null);
+      const finishGate = state.objects.find(o => o.type === "gate_finish");
+
+      if (!state.race.finished) state.race.elapsed += dt;
+
+      let playerBoat = null;
+      let apparentSpeed = cfg.windSpeed;
+
+      for (const o of state.objects) {
+        const h = sampleWaveHeight(o.pos.x, o.pos.z, t);
+        const hx = sampleWaveHeight(o.pos.x + 0.6, o.pos.z, t);
+        const hz = sampleWaveHeight(o.pos.x, o.pos.z + 0.6, t);
+
+        if (o.type === "buoy_port" || o.type === "buoy_starboard" || o.type === "collectible") {
+          o.pos.y = h + 0.45;
+          o.mesh.position.set(o.pos.x, o.pos.y, o.pos.z);
+          o.mesh.rotation.z = (hx - h) * 0.4;
+          o.mesh.rotation.x = -(hz - h) * 0.4;
+          continue;
+        }
+
+        if (o.type !== "player_boat" && o.type !== "ai_boat") continue;
+
+        // Vento local (base + zonas de rajada + convecção térmica)
+        let lwX = windVec.x;
+        let lwZ = windVec.z;
+        if (cfg.phys2) {
+          for (const wz of windZones) {
+            if (Math.hypot(o.pos.x - wz.pos.x, o.pos.z - wz.pos.z) < 4.5 * wz.scale) {
+              lwX += Math.sin(windRad) * (wz.gust || 4);
+              lwZ += Math.cos(windRad) * (wz.gust || 4);
+            }
+          }
+          for (const th of thermals) {
+            const d = Math.hypot(o.pos.x - th.pos.x, o.pos.z - th.pos.z);
+            if (d < 4.2 * th.scale) {
+              lwX += Math.cos(t * 1.4) * 3.2;
+              lwZ += Math.sin(t * 1.4) * 3.2;
+            }
+          }
+        }
+
+        // Controle Jogador ou IA
+        if (o.type === "player_boat") {
+          playerBoat = o;
+          let rudder = 0;
+          if (keys["KeyA"] || keys["ArrowLeft"]) rudder += 1;
+          if (keys["KeyD"] || keys["ArrowRight"]) rudder -= 1;
+          if (keys["KeyW"] || keys["ArrowUp"]) state.race.sailTrimDeg = Math.max(15, state.race.sailTrimDeg - 18 * dt);
+          if (keys["KeyS"] || keys["ArrowDown"]) state.race.sailTrimDeg = Math.min(80, state.race.sailTrimDeg + 18 * dt);
+          o.yawRate += rudder * 2.2 * dt;
+        } else {
+          // IA segue próxima boia
+          const nextMark = marks.find(m => !state.race.marksHit.has(m.markIndex)) || finishGate;
+          if (nextMark) {
+            const desired = Math.atan2(nextMark.pos.x - o.pos.x, nextMark.pos.z - o.pos.z);
+            let diff = desired - o.heading;
+            while (diff > Math.PI) diff -= Math.PI * 2;
+            while (diff < -Math.PI) diff += Math.PI * 2;
+            o.yawRate += THREE.MathUtils.clamp(diff, -1.2, 1.2) * 1.3 * dt;
+          }
+        }
+
+        o.yawRate *= 0.92;
+        o.heading += o.yawRate * dt;
+
+        // Vento aparente (Física I)
+        const appX = lwX - o.vel.x;
+        const appZ = lwZ - o.vel.z;
+        const appMag = Math.hypot(appX, appZ);
+        if (o.type === "player_boat") apparentSpeed = appMag;
+
+        const fwdX = Math.sin(o.heading);
+        const fwdZ = Math.cos(o.heading);
+        const rightX = fwdZ;
+        const rightZ = -fwdX;
+
+        let thrust = 0;
+        if (cfg.phys1) {
+          const dotW = (appX * fwdX + appZ * fwdZ) / Math.max(0.01, appMag);
+          const aoa = Math.acos(THREE.MathUtils.clamp(Math.abs(dotW), 0, 1));
+          const trimRad = THREE.MathUtils.degToRad(state.race.sailTrimDeg);
+          const eff = Math.max(0.15, 1 - Math.abs(aoa - trimRad * 0.6) * 0.7);
+          thrust = appMag * 1.15 * eff;
+        }
+
+        // Arrasto hidrodinâmico + sustentação lateral da quilha
+        const vFwd = o.vel.x * fwdX + o.vel.z * fwdZ;
+        const vLat = o.vel.x * rightX + o.vel.z * rightZ;
+        const dragFwd = -vFwd * 0.35;
+        const keelLift = -vLat * 2.4;
+
+        o.vel.x += (fwdX * (thrust + dragFwd) + rightX * keelLift) * dt;
+        o.vel.z += (fwdZ * (thrust + dragFwd) + rightZ * keelLift) * dt;
+
+        o.pos.x += o.vel.x * dt;
+        o.pos.z += o.vel.z * dt;
+        o.pos.y = h + 0.12;
+
+        // Adorno (roll) e arfagem (pitch)
+        o.roll = THREE.MathUtils.lerp(o.roll, THREE.MathUtils.clamp(-vLat * 0.08 - o.yawRate * 0.15, -0.35, 0.35), 0.12);
+        o.pitch = THREE.MathUtils.lerp(o.pitch, (hx - h) * 0.25, 0.12);
+
+        o.mesh.position.set(o.pos.x, o.pos.y, o.pos.z);
+        o.mesh.rotation.set(o.pitch, o.heading, o.roll);
+
+        // Animação da retranca / vela
+        if (o.mesh.userData.boomGroup) {
+          const trimAngle = THREE.MathUtils.degToRad(state.race.sailTrimDeg) * state.race.tackSign;
+          o.mesh.userData.boomGroup.rotation.y = trimAngle;
+        }
+
+        // Checkpoints & Chegada (Jogador)
+        if (o.type === "player_boat") {
+          for (const m of marks) {
+            if (Math.hypot(o.pos.x - m.pos.x, o.pos.z - m.pos.z) < 3.4) {
+              if (!state.race.marksHit.has(m.markIndex)) {
+                state.race.marksHit.add(m.markIndex);
+                playDopplerHorn(appMag * 0.3);
+                showToast(`Boia ${m.markIndex} contornada!`);
+              }
+            }
+          }
+          if (finishGate && state.race.marksHit.size >= state.race.totalMarks) {
+            if (Math.hypot(o.pos.x - finishGate.pos.x, o.pos.z - finishGate.pos.z) < 4.5) {
+              state.race.marksHit.clear();
+              if (state.race.lap >= state.race.maxLaps) {
+                state.race.finished = true;
+                playDopplerHorn(1.2);
+                showToast(`Vitória! Tempo: ${state.race.elapsed.toFixed(1)}s`);
+              } else {
+                state.race.lap++;
+                showToast(`Volta ${state.race.lap}/${state.race.maxLaps}!`);
+              }
+            }
+          }
+        }
+      }
+
+      // Colisões rígidas simples entre barcos e ilhas
+      for (let i = 0; i < state.objects.length; i++) {
+        const a = state.objects[i];
+        if (a.type !== "player_boat" && a.type !== "ai_boat") continue;
+        for (let j = 0; j < state.objects.length; j++) {
+          if (i === j) continue;
+          const b = state.objects[j];
+          if (b.type !== "island" && b.type !== "dock" && b.type !== "ai_boat" && b.type !== "player_boat") continue;
+          const dx = b.pos.x - a.pos.x, dz = b.pos.z - a.pos.z;
+          const d = Math.hypot(dx, dz);
+          const minD = (b.type === "island" ? 2.8 * b.scale : 2.1);
+          if (d > 0.01 && d < minD) {
+            const nx = dx / d, nz = dz / d;
+            a.pos.x -= nx * (minD - d);
+            a.pos.z -= nz * (minD - d);
+            a.vel.x *= -0.4;
+            a.vel.z *= -0.4;
+          }
+        }
+      }
+
+      // Atualiza HUD de Regata & Telemetria
+      document.getElementById("hudLap").textContent = `${state.race.lap}/${state.race.maxLaps}`;
+      document.getElementById("hudMarks").textContent = `${state.race.marksHit.size}/${state.race.totalMarks}`;
+      document.getElementById("hudTime").textContent = `${state.race.elapsed.toFixed(1)}s`;
+      document.getElementById("hudWindApp").textContent = `${apparentSpeed.toFixed(1)} m/s`;
+      document.getElementById("hudTrim").textContent = `${state.race.sailTrimDeg}°`;
+      document.getElementById("hudStatus").textContent = state.race.finished ? "Chegada Concluída!" : (state.mode === "play" ? "Em Regata" : "Modo Editor");
+
+      if (playerBoat) {
+        const spd = Math.hypot(playerBoat.vel.x, playerBoat.vel.z);
+        const knots = spd * 1.94384;
+        const deg = ((THREE.MathUtils.radToDeg(playerBoat.heading) + state.config.declinationDeg) % 360 + 360) % 360;
+        const noise = state.config.phys4 ? (Math.random() - 0.5) * 0.4 : 0;
+        document.getElementById("telKnots").textContent = knots.toFixed(1);
+        document.getElementById("telRoll").textContent = `${THREE.MathUtils.radToDeg(playerBoat.roll).toFixed(1)}°`;
+        document.getElementById("telHeading").textContent = `${String(Math.round(deg)).padStart(3, "0")}°`;
+        document.getElementById("telImu").textContent = `${(101.3 + noise).toFixed(1)} kPa`;
+      }
+    }
+
+    // ==================== VETORES, FARÓIS E CICLO DIA/NOITE ====================
+    function updateOverlays() {
+      overlayGroup.clear();
+      const cfg = state.config;
+      const dn = cfg.dayNight;
+      const skyCol = new THREE.Color().lerpColors(new THREE.Color(0x0ea5e9), new THREE.Color(0x050814), dn);
+      scene.background = skyCol;
+      scene.fog.color.copy(skyCol);
+      dirLight.intensity = THREE.MathUtils.lerp(1.4, 0.22, dn);
+
+      if (cfg.vectors) {
+        const windRad = THREE.MathUtils.degToRad(cfg.windDirDeg);
+        const wDir = new THREE.Vector3(Math.sin(windRad), 0, Math.cos(windRad)).normalize();
+        const arrow = new THREE.ArrowHelper(wDir, new THREE.Vector3(0, 4.2, 0), 5.5, 0x22d3ee);
+        overlayGroup.add(arrow);
+      }
+
+      if (cfg.phys3) {
+        state.objects.filter(o => o.type === "beacon").forEach(b => {
+          const ring = new THREE.Mesh(
+            new THREE.RingGeometry(5.5, 5.75, 36),
+            new THREE.MeshBasicMaterial({ color: 0xfacc15, side: THREE.DoubleSide, transparent: true, opacity: 0.45 })
+          );
+          ring.rotation.x = -Math.PI / 2;
+          ring.position.set(b.pos.x, 0.2, b.pos.z);
+          overlayGroup.add(ring);
+        });
+      }
+    }
+
+    // ==================== LOOP PRINCIPAL ====================
+    let lastTime = performance.now();
+    let fpsAccum = 0, fpsFrames = 0;
+
+    function animate(now) {
+      requestAnimationFrame(animate);
+      const dt = Math.min(0.033, (now - lastTime) / 1000);
+      lastTime = now;
+      const t = now * 0.001;
+
+      fpsAccum += dt;
+      fpsFrames++;
+      if (fpsAccum >= 0.5) {
+        document.getElementById("telFps").textContent = Math.round(fpsFrames / fpsAccum);
+        fpsAccum = 0;
+        fpsFrames = 0;
+      }
+
+      updateWaterMesh(t);
+      if (state.mode === "play") {
+        stepRegattaPhysics(dt, t);
+      }
+
+      updateOverlays();
+      if (state.selectedId) {
+        const sel = state.objects.find(o => o.id === state.selectedId);
+        if (sel) selectionBox.setFromObject(sel.mesh);
+      }
+
+      controls.update();
+      renderer.render(scene, camera);
+    }
+
+    // ==================== EXPORTAR JOGO .HTML ====================
+    function exportStandaloneGame() {
+      const bundleData = JSON.stringify(serializeScene());
+      const gameHtml = `<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <title>Regata 3D — Jogo Exportado</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"><\/script>
+  <style>body{margin:0;overflow:hidden;background:#0b1624;color:#fff;font-family:Inter,sans-serif}#hud{position:fixed;top:12px;left:12px;background:rgba(15,23,42,.88);padding:10px 14px;border-radius:10px;font-size:13px}</style>
+</head>
+<body>
+  <div id="hud">A/D: Leme • Q/E: Vela • Espaço: Cambada • Status: <span id="st">Regata</span></div>
+  <script>
+    const SCENE = ${bundleData};
+    const scene = new THREE.Scene(); scene.background = new THREE.Color(0x0b1624);
+    const camera = new THREE.PerspectiveCamera(58, innerWidth/innerHeight, 0.1, 260);
+    const renderer = new THREE.WebGLRenderer({antialias:true}); renderer.setSize(innerWidth, innerHeight);
+    document.body.appendChild(renderer.domElement);
+    scene.add(new THREE.HemisphereLight(0xbae6fd,0x0f172a,0.9));
+    const dir = new THREE.DirectionalLight(0xfffbeb,1.2); dir.position.set(15,25,12); scene.add(dir);
+    const water = new THREE.Mesh(new THREE.PlaneGeometry(110,110), new THREE.MeshStandardMaterial({color:0x0c4a6e,roughness:0.25}));
+    water.rotation.x = -Math.PI/2; scene.add(water);
+    const playerData = SCENE.objects.find(o=>o.type==="player_boat") || {x:0,z:10,heading:0};
+    const boat = new THREE.Mesh(new THREE.BoxGeometry(1.2,0.6,3.4), new THREE.MeshStandardMaterial({color:0x38bdf8}));
+    boat.position.set(playerData.x,0.3,playerData.z); boat.rotation.y = playerData.heading||0; scene.add(boat);
+    SCENE.objects.filter(o=>o.type!=="player_boat").forEach(o=>{
+      const m = new THREE.Mesh(new THREE.BoxGeometry(1.2,1.2,1.2), new THREE.MeshStandardMaterial({color:o.color||"#f97316"}));
+      m.position.set(o.x,0.6,o.z); scene.add(m);
+    });
+    const keys={}; addEventListener("keydown",e=>keys[e.code]=true); addEventListener("keyup",e=>keys[e.code]=false);
+    let heading = playerData.heading||0, speed = 4, trim = 45, last = performance.now();
+    function loop(now){
+      requestAnimationFrame(loop); const dt = Math.min(0.033,(now-last)/1000); last=now;
+      if(keys["KeyA"]||keys["ArrowLeft"]) heading += 1.4*dt;
+      if(keys["KeyD"]||keys["ArrowRight"]) heading -= 1.4*dt;
+      if(keys["KeyQ"]) trim = Math.max(15,trim-30*dt);
+      if(keys["KeyE"]) trim = Math.min(80,trim+30*dt);
+      const wRad = ((SCENE.config.windDirDeg||180)*Math.PI)/180;
+      const align = Math.cos(heading - wRad);
+      speed = THREE.MathUtils.lerp(speed, Math.max(1.5, (SCENE.config.windSpeed||8)*0.65*(0.5+0.5*Math.abs(align))), 0.05);
+      boat.rotation.y = heading;
+      boat.position.x += Math.sin(heading)*speed*dt;
+      boat.position.z += Math.cos(heading)*speed*dt;
+      document.getElementById("st").textContent = speed.toFixed(1)+" m/s | Vela "+Math.round(trim)+"°";
+      camera.position.lerp(new THREE.Vector3(boat.position.x - Math.sin(heading)*12, 8, boat.position.z - Math.cos(heading)*12), 0.08);
+      camera.lookAt(boat.position);
+      renderer.render(scene,camera);
+    }
+    loop(last);
+  <\/script>
+</body>
+</html>`;
+      const blob = new Blob([gameHtml], { type: "text/html;charset=utf-8" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "regata-fisica-3d.html";
+      a.click();
+      showToast("Jogo de Regata .HTML exportado!");
+    }
+
+    // ==================== BINDINGS EXTRAS ====================
+    function bindRegattaUI() {
+      document.getElementById("btnHorn").addEventListener("click", () => {
+        playDopplerHorn(0.6);
+        showToast("Sinal sonoro (Doppler) emitido.");
+      });
+      const bindS = (id, key, lbl) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.addEventListener("input", () => {
+          state.config[key] = parseFloat(el.value);
+          document.getElementById(lbl).textContent = el.value;
+        });
+      };
+      bindS("cfgWindSpeed", "windSpeed", "valWindSpeed");
+      bindS("cfgWindDir", "windDirDeg", "valWindDir");
+      bindS("cfgWaveAmp", "waveAmp", "valWaveAmp");
+      bindS("cfgDeclination", "declinationDeg", "valDeclination");
+      bindS("cfgDayNight", "dayNight", "valDayNight");
+
+      ["phys1", "phys2", "phys3", "phys4", "vectors"].forEach(k => {
+        const el = document.getElementById("cfg" + k[0].toUpperCase() + k.slice(1));
+        if (el) el.addEventListener("change", e => { state.config[k] = e.target.checked; });
+      });
+    }
+
+    function syncConfigUI() {
+      const setV = (id, lbl, v) => {
+        const el = document.getElementById(id);
+        if (el) el.value = v;
+        const l = document.getElementById(lbl);
+        if (l) l.textContent = Number(v).toFixed(id === "cfgWaveAmp" || id === "cfgDayNight" ? 2 : 0);
+      };
+      setV("cfgWindSpeed", "valWindSpeed", state.config.windSpeed);
+      setV("cfgWindDir", "valWindDir", state.config.windDirDeg);
+      setV("cfgWaveAmp", "valWaveAmp", state.config.waveAmp);
+      setV("cfgDeclination", "valDeclination", state.config.declinationDeg);
+      setV("cfgDayNight", "valDayNight", state.config.dayNight);
+    }
+
+    function bindInspectorEvents() {
+      const bindInput = (id, fn) => {
+        const el = document.getElementById(id);
+        if (el) el.addEventListener("input", fn);
+      };
+      bindInput("pName", (e) => {
+        const obj = state.objects.find((o) => o.id === state.selectedId);
+        if (obj) obj.name = e.target.value;
+      });
+      bindInput("pX", (e) => {
+        const obj = state.objects.find((o) => o.id === state.selectedId);
+        if (obj) { obj.pos.x = parseFloat(e.target.value) || 0; obj.mesh.position.x = obj.pos.x; }
+      });
+      bindInput("pY", (e) => {
+        const obj = state.objects.find((o) => o.id === state.selectedId);
+        if (obj) { obj.pos.y = parseFloat(e.target.value) || 0; obj.mesh.position.y = obj.pos.y; }
+      });
+      bindInput("pZ", (e) => {
+        const obj = state.objects.find((o) => o.id === state.selectedId);
+        if (obj) { obj.pos.z = parseFloat(e.target.value) || 0; obj.mesh.position.z = obj.pos.z; }
+      });
+    }
+
+    // ==================== UI & ATALHOS ====================
+    function initUI() {
+      const bindEvent = (id, eventName, handler) => {
+        const el = document.getElementById(id);
+        if (!el) return null;
+        el.addEventListener(eventName, handler);
+        return el;
+      };
+
+      const cat = document.getElementById("objectCatalog");
+      if (cat) {
+        OBJECT_TYPES.forEach(item => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-700 hover:border-sky-400 flex items-center gap-1.5 text-left";
+          btn.innerHTML = `<span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${item.color}"></span><span class="truncate">${item.label}</span>`;
+          btn.addEventListener("click", () => {
+            state.placeType = item.type;
+            setTool("place");
+            showToast(`Selecionado: ${item.label}`);
+          });
+          cat.appendChild(btn);
+        });
+      }
+
+      document.querySelectorAll(".tool-btn").forEach(btn => {
+        btn.addEventListener("click", () => setTool(btn.dataset.tool));
+      });
+
+      bindEvent("btnModeEditor", "click", () => setMode("editor"));
+      bindEvent("btnModePlay", "click", () => setMode("play"));
+      bindEvent("btnResetScene", "click", () => { restoreSnapshot(); showToast("Cena reiniciada."); });
+      bindEvent("btnClone", "click", () => {
+        const obj = state.objects.find(o => o.id === state.selectedId);
+        if (!obj) return;
+        const copy = addObject({ ...obj, name: obj.name + " (Cópia)", x: obj.pos.x + 1.2, z: obj.pos.z + 1.2 });
+        selectObject(copy.id);
+        showToast("Objeto clonado.");
+      });
+      bindEvent("btnDelete", "click", () => deleteSelected());
+
+      bindEvent("snapToggle", "change", e => { state.snap = e.target.checked; });
+      bindEvent("presetSelect", "change", e => loadPreset(e.target.value));
+
+      bindEvent("btnExportJson", "click", () => {
+        const blob = new Blob([JSON.stringify(serializeScene(), null, 2)], { type: "application/json" });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = "cenario-fisica-3d.json";
+        a.click();
+        showToast("JSON exportado.");
+      });
+
+      bindEvent("importJsonInput", "change", e => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        file.text().then(txt => {
+          const data = JSON.parse(txt);
+          clearSceneObjects();
+          Object.assign(state.config, data.config || {});
+          (data.objects || []).forEach(o => addObject(o));
+          state.initialSnapshot = serializeScene();
+          syncConfigUI();
+          showToast("Cena JSON importada.");
+        });
+      });
+
+      bindEvent("btnExportGame", "click", exportStandaloneGame);
+
+      const helpModal = document.getElementById("helpModal");
+      bindEvent("btnHelp", "click", () => helpModal?.classList.remove("hidden"));
+      bindEvent("btnCloseHelp", "click", () => helpModal?.classList.add("hidden"));
+
+      bindEvent("btnToggleHud", "click", () => {
+        document.getElementById("leftPanel")?.classList.toggle("panel-collapsed");
+        document.getElementById("rightPanel")?.classList.toggle("panel-collapsed");
+      });
+
+      // Config sliders (com guarda caso algum controle não exista no DOM)
+      const bindSlider = (id, key, labelId) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.addEventListener("input", () => {
+          state.config[key] = parseFloat(el.value);
+          const lbl = document.getElementById(labelId);
+          if (lbl) lbl.textContent = Number(el.value).toFixed(1);
+        });
+      };
+      bindSlider("cfgGravity", "gravity", "valGravity");
+      bindSlider("cfgWind", "wind", "valWind");
+      bindSlider("cfgEField", "eField", "valEField");
+      bindSlider("cfgBField", "bField", "valBField");
+
+      bindEvent("cfgVectors", "change", e => state.config.vectors = e.target.checked);
+      bindEvent("cfgOptics", "change", e => state.config.optics = e.target.checked);
+      bindEvent("cfgThermal", "change", e => state.config.thermal = e.target.checked);
+      bindEvent("cfgGridScale", "change", e => {
+        state.config.gridScale2x = e.target.checked;
+        scene.remove(gridHelper);
+        gridHelper = state.config.gridScale2x
+          ? new THREE.GridHelper(64, 32, 0x38bdf8, 0x1e293b)
+          : new THREE.GridHelper(32, 32, 0x38bdf8, 0x1e293b);
+        scene.add(gridHelper);
+      });
+
+      bindInspectorEvents();
+      bindRegattaUI();
+    }
+
+    function setTool(tool) {
+      state.tool = tool;
+      document.querySelectorAll(".tool-btn").forEach(b => {
+        const active = b.dataset.tool === tool;
+        b.className = active
+          ? "tool-btn py-1.5 rounded-lg bg-sky-600 text-white font-semibold"
+          : "tool-btn py-1.5 rounded-lg bg-slate-800 border border-slate-700 font-semibold";
+      });
+    }
+
+    function setMode(mode) {
+      state.mode = mode;
+      const ed = document.getElementById("btnModeEditor");
+      const pl = document.getElementById("btnModePlay");
+      if (mode === "play") {
+        pl.className = "px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 text-white hover:bg-emerald-500 transition";
+        ed.className = "px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 text-slate-200 border border-slate-600 hover:bg-slate-700 transition";
+        showToast("Simulação / Play ativo (clique nos objetos para aplicar impulso).");
+      } else {
+        ed.className = "px-3 py-1.5 rounded-lg text-xs font-semibold bg-sky-600 text-white hover:bg-sky-500 transition";
+        pl.className = "px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 text-slate-200 border border-slate-600 hover:bg-slate-700 transition";
+        showToast("Modo Editor ativo.");
+      }
+    }
+
+    window.addEventListener("keydown", e => {
+      if (["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement.tagName)) return;
+      if (e.code === "Digit1") setTool("select");
+      if (e.code === "Digit2") setTool("place");
+      if (e.code === "Digit3") setTool("impulse");
+      if (e.code === "Digit4") setTool("delete");
+      if (e.code === "Space") { e.preventDefault(); setMode(state.mode === "play" ? "editor" : "play"); }
+      if (e.code === "KeyR") { restoreSnapshot(); showToast("Cena reiniciada."); }
+      if (e.code === "Delete" || e.code === "Backspace") deleteSelected();
+    });
+
+    window.addEventListener("resize", () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    initUI();
+    loadPreset("classic");
+    requestAnimationFrame(animate);
+  </script>
+</body>
+</html>

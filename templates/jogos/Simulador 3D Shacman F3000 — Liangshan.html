@@ -1,0 +1,857 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Simulador 3D Shacman F3000 — Liangshan</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      background-color: #0b1120;
+      color: #f8fafc;
+    }
+    #canvas-wrap {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+    .glass {
+      background: rgba(15, 23, 42, 0.78);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid rgba(148, 163, 184, 0.22);
+    }
+    .hotspot-dot {
+      position: absolute;
+      transform: translate(-50%, -50%);
+      width: 28px;
+      height: 28px;
+      border-radius: 9999px;
+      background: rgba(245, 158, 11, 0.92);
+      color: #0f172a;
+      font-weight: 700;
+      font-size: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border: 2px solid #ffffff;
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+      cursor: pointer;
+      transition: transform 0.15s ease, background-color 0.15s ease;
+      z-index: 20;
+    }
+    .hotspot-dot:hover, .hotspot-dot.active {
+      transform: translate(-50%, -50%) scale(1.16);
+      background: #fbbf24;
+    }
+    input[type="range"] {
+      accent-color: #f59e0b;
+    }
+  </style>
+</head>
+<body>
+  <div id="canvas-wrap">
+    <!-- Container do Three.js -->
+    <div id="scene-container" class="w-full h-full"></div>
+
+    <!-- Camada de marcadores de inspeção 3D projetados -->
+    <div id="hotspots-layer" class="pointer-events-none absolute inset-0 overflow-hidden"></div>
+
+    <!-- Cabeçalho superior compacto -->
+    <header class="pointer-events-none absolute top-3 left-3 right-3 flex items-start justify-between gap-2 z-30">
+      <div class="pointer-events-auto glass rounded-xl px-3.5 py-2.5 shadow-xl max-w-md">
+        <div class="flex items-center gap-2">
+          <span class="inline-block w-2.5 h-2.5 rounded-full bg-amber-400"></span>
+          <h1 class="text-sm sm:text-base font-bold tracking-tight text-white">Shacman F3000 3D</h1>
+          <span class="text-[11px] font-medium px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-400/30">
+            Liangshan
+          </span>
+        </div>
+        <p class="text-[11px] sm:text-xs text-slate-300 mt-0.5">
+          Arraste para orbitar • Roda/pinça para zoom • Clique nos pontos de inspeção
+        </p>
+      </div>
+
+      <button
+        id="toggle-hud-btn"
+        type="button"
+        class="pointer-events-auto glass hover:bg-slate-800/90 text-slate-100 text-xs sm:text-sm font-semibold px-3.5 py-2.5 rounded-xl shadow-xl transition cursor-pointer"
+        aria-expanded="true"
+      >
+        Ocultar HUD
+      </button>
+    </header>
+
+    <!-- Cartão de nota do marcador selecionado -->
+    <aside
+      id="hotspot-card"
+      class="hidden glass rounded-xl p-3.5 shadow-2xl max-w-xs z-30 fixed bottom-3 left-3 sm:bottom-auto sm:top-20 sm:left-3"
+    >
+      <div class="flex items-center justify-between gap-2 mb-1">
+        <h2 id="hotspot-title" class="text-sm font-bold text-amber-300"></h2>
+        <button id="close-hotspot-btn" type="button" class="text-slate-400 hover:text-white text-xs px-1.5 py-0.5 rounded cursor-pointer">
+          ✕
+        </button>
+      </div>
+      <p id="hotspot-body" class="text-xs text-slate-200 leading-relaxed"></p>
+    </aside>
+
+    <!-- Painel HUD colapsável -->
+    <section
+      id="hud-panel"
+      class="glass rounded-2xl p-3.5 sm:p-4 shadow-2xl z-30 fixed bottom-3 left-3 right-3 sm:left-auto sm:right-3 sm:top-20 sm:bottom-auto sm:w-80 max-h-[68vh] sm:max-h-[calc(100vh-6rem)] overflow-y-auto space-y-3.5"
+    >
+      <!-- 1) Câmaras -->
+      <div>
+        <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
+          Câmaras
+        </div>
+        <div class="grid grid-cols-3 gap-1.5" id="camera-buttons">
+          <button data-cam="overview" class="cam-btn px-2 py-1.5 rounded-lg text-xs font-medium bg-amber-500 text-slate-950 transition cursor-pointer">Visão 3D</button>
+          <button data-cam="cab" class="cam-btn px-2 py-1.5 rounded-lg text-xs font-medium bg-slate-800/90 hover:bg-slate-700 text-slate-200 transition cursor-pointer">Cabine</button>
+          <button data-cam="bed" class="cam-btn px-2 py-1.5 rounded-lg text-xs font-medium bg-slate-800/90 hover:bg-slate-700 text-slate-200 transition cursor-pointer">Caçamba</button>
+          <button data-cam="wheels" class="cam-btn px-2 py-1.5 rounded-lg text-xs font-medium bg-slate-800/90 hover:bg-slate-700 text-slate-200 transition cursor-pointer">Rodas</button>
+          <button data-cam="yard" class="cam-btn px-2 py-1.5 rounded-lg text-xs font-medium bg-slate-800/90 hover:bg-slate-700 text-slate-200 transition cursor-pointer col-span-2">Pátio</button>
+        </div>
+      </div>
+
+      <!-- 2) Hidráulica da caçamba -->
+      <div class="border-t border-slate-700/70 pt-3">
+        <div class="flex items-center justify-between mb-1.5">
+          <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+            Caçamba Hidráulica
+          </span>
+          <button
+            id="dump-toggle-btn"
+            type="button"
+            class="px-2.5 py-1 rounded-lg text-xs font-semibold bg-amber-500 hover:bg-amber-400 text-slate-950 transition cursor-pointer"
+          >
+            Bascular
+          </button>
+        </div>
+        <div class="flex items-center justify-between text-xs text-slate-300 mb-1">
+          <span>Inclinação</span>
+          <span id="tilt-label" class="font-mono text-amber-300">0°</span>
+        </div>
+        <input id="tilt-slider" type="range" min="0" max="46" value="0" step="1" class="w-full cursor-pointer" />
+      </div>
+
+      <!-- 3) Pintura / Condição -->
+      <div class="border-t border-slate-700/70 pt-3">
+        <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
+          Estado / Pintura
+        </div>
+        <div class="grid grid-cols-1 gap-1.5" id="condition-buttons">
+          <button data-cond="video" class="cond-btn flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-medium bg-amber-500/20 border border-amber-400/60 text-amber-200 transition cursor-pointer">
+            <span>Laranja Vídeo $10k</span>
+            <span class="font-mono">$10k FOB</span>
+          </button>
+          <button data-cond="used" class="cond-btn flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-800/90 border border-slate-700 text-slate-200 hover:bg-slate-700 transition cursor-pointer">
+            <span>Usado Pátio</span>
+            <span class="font-mono">$24k FOB</span>
+          </button>
+          <button data-cond="refurb" class="cond-btn flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-800/90 border border-slate-700 text-slate-200 hover:bg-slate-700 transition cursor-pointer">
+            <span>Recondicionado</span>
+            <span class="font-mono">$39k FOB</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- 4) Marcadores de inspeção -->
+      <div class="border-t border-slate-700/70 pt-3">
+        <div class="flex items-center justify-between mb-1.5">
+          <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+            Pontos de Inspeção
+          </span>
+          <button id="toggle-markers-btn" type="button" class="text-[11px] text-amber-300 hover:underline cursor-pointer">
+            Esconder
+          </button>
+        </div>
+        <div class="flex flex-wrap gap-1.5" id="hotspot-chips"></div>
+      </div>
+
+      <!-- 5) Calculadora compacta de custo desembarcado -->
+      <div class="border-t border-slate-700/70 pt-3">
+        <button
+          id="calc-drawer-btn"
+          type="button"
+          class="w-full flex items-center justify-between text-left text-[11px] font-semibold uppercase tracking-wider text-amber-300 py-1 cursor-pointer"
+          aria-expanded="true"
+        >
+          <span>Custo Desembarcado (Landed)</span>
+          <span id="calc-chevron">▾</span>
+        </button>
+        <div id="calc-body" class="mt-2 space-y-2 text-xs">
+          <div class="grid grid-cols-2 gap-2">
+            <div>
+              <label class="text-[11px] text-slate-400 block mb-0.5">FOB (USD)</label>
+              <input id="calc-fob" type="number" step="500" value="10000" class="w-full rounded-lg bg-slate-900/90 border border-slate-700 px-2 py-1 text-xs font-mono text-white" />
+            </div>
+            <div>
+              <label class="text-[11px] text-slate-400 block mb-0.5">Frete (USD)</label>
+              <input id="calc-freight" type="number" step="250" value="6500" class="w-full rounded-lg bg-slate-900/90 border border-slate-700 px-2 py-1 text-xs font-mono text-white" />
+            </div>
+            <div>
+              <label class="text-[11px] text-slate-400 block mb-0.5">Impostos (%)</label>
+              <input id="calc-tax" type="number" step="1" value="35" class="w-full rounded-lg bg-slate-900/90 border border-slate-700 px-2 py-1 text-xs font-mono text-white" />
+            </div>
+            <div>
+              <label class="text-[11px] text-slate-400 block mb-0.5">Câmbio (EUR/USD)</label>
+              <input id="calc-fx" type="number" step="0.01" value="0.92" class="w-full rounded-lg bg-slate-900/90 border border-slate-700 px-2 py-1 text-xs font-mono text-white" />
+            </div>
+          </div>
+          <div class="rounded-xl bg-slate-900/90 border border-amber-500/30 p-2.5 flex items-center justify-between">
+            <div>
+              <div class="text-[10px] uppercase tracking-wider text-slate-400">Custo Total Estimado</div>
+              <div id="calc-total-eur" class="text-sm font-bold text-amber-300 font-mono">€ 20.562</div>
+            </div>
+            <div class="text-right">
+              <div class="text-[10px] uppercase tracking-wider text-slate-400">Em USD</div>
+              <div id="calc-total-usd" class="text-xs font-semibold text-slate-200 font-mono">$ 22.275</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Fallback WebGL -->
+    <div id="webgl-fallback" class="hidden fixed inset-0 z-50 flex items-center justify-center p-6 bg-slate-950/95">
+      <div class="glass rounded-2xl p-6 max-w-md text-center space-y-3">
+        <h2 class="text-lg font-bold text-amber-400">WebGL indisponível</h2>
+        <p class="text-sm text-slate-300">
+          O seu navegador ou dispositivo não conseguiu inicializar um contexto WebGL 3D. Ative a aceleração gráfica ou experimente outro navegador.
+        </p>
+      </div>
+    </div>
+  </div>
+
+  <!-- Three.js + OrbitControls via CDN -->
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+    // --- Configuração de dados e presets ---
+    const CONDITIONS = {
+      video: {
+        label: 'Laranja Vídeo $10k',
+        paintHex: 0xf5820d,
+        roughness: 0.34,
+        metalness: 0.25,
+        dustOpacity: 0.14,
+        fob: 10000,
+        freight: 6500,
+        tax: 35
+      },
+      used: {
+        label: 'Usado Pátio',
+        paintHex: 0xd96b08,
+        roughness: 0.62,
+        metalness: 0.18,
+        dustOpacity: 0.42,
+        fob: 24000,
+        freight: 7200,
+        tax: 35
+      },
+      refurb: {
+        label: 'Recondicionado',
+        paintHex: 0xff941a,
+        roughness: 0.2,
+        metalness: 0.38,
+        dustOpacity: 0.0,
+        fob: 39000,
+        freight: 7800,
+        tax: 35
+      }
+    };
+
+    const CAMERAS = {
+      overview: { pos: [9.5, 4.4, 10.2], target: [0.3, 1.8, 0] },
+      cab:      { pos: [4.2, 2.5, 5.4],  target: [3.2, 1.8, 0] },
+      bed:      { pos: [-7.8, 4.6, 5.8], target: [-1.4, 2.3, 0] },
+      wheels:   { pos: [4.6, 1.15, 3.3], target: [1.8, 0.65, 1.1] },
+      yard:     { pos: [14.5, 7.2, 14.0],target: [0, 1.4, -1.2] }
+    };
+
+    const HOTSPOTS = [
+      {
+        id: 'cab',
+        num: '1',
+        title: 'Cabine F3000',
+        localPos: [3.45, 2.45, 0],
+        text: 'Cabine basculante de aço com para-brisas amplo e espelhos. Em exportações usadas, exija fotos de corrosão nos pilares e vedantes.'
+      },
+      {
+        id: 'chassis',
+        num: '2',
+        title: 'Motor / Chassi',
+        localPos: [1.4, 1.05, 1.05],
+        text: 'Longarinas reforçadas e escape vertical. Confirme número de chassi (VIN), histórico de manutenção e fugas antes do embarque.'
+      },
+      {
+        id: 'bed',
+        num: '3',
+        title: 'Caçamba Hidráulica',
+        localPos: [-2.4, 2.65, 0],
+        text: 'Caixa basculante com cilindro telescópico frontal. Avalie empenos no piso, soldaduras e folgas no eixo traseiro de articulação.'
+      },
+      {
+        id: 'wheels',
+        num: '4',
+        title: 'Eixos / Pneus',
+        localPos: [-2.9, 0.62, 1.25],
+        text: 'Configuração de tração pesada com pneus radiais. Peças de desgaste e pneus carecas alteram rapidamente o orçamento pós-chegada.'
+      }
+    ];
+
+    // --- Inicialização segura de WebGL ---
+    const container = document.getElementById('scene-container');
+    const fallbackEl = document.getElementById('webgl-fallback');
+
+    let renderer;
+    try {
+      renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    } catch (err) {
+      fallbackEl.classList.remove('hidden');
+      throw err;
+    }
+
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(container.clientWidth, container.clientHeight);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.08;
+    container.appendChild(renderer.domElement);
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0xc9d8e8);
+    scene.fog = new THREE.FogExp2(0xc9d8e8, 0.014);
+
+    const camera = new THREE.PerspectiveCamera(42, container.clientWidth / container.clientHeight, 0.1, 140);
+    camera.position.set(...CAMERAS.overview.pos);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.06;
+    controls.maxPolarAngle = Math.PI * 0.49;
+    controls.minDistance = 2.6;
+    controls.maxDistance = 36;
+    controls.target.set(...CAMERAS.overview.target);
+
+    // --- Iluminação exterior / estúdio ---
+    const hemiLight = new THREE.HemisphereLight(0xf1f5f9, 0x475569, 0.95);
+    scene.add(hemiLight);
+
+    const sunLight = new THREE.DirectionalLight(0xfff4e0, 2.35);
+    sunLight.position.set(14, 20, 12);
+    sunLight.castShadow = true;
+    sunLight.shadow.mapSize.set(2048, 2048);
+    sunLight.shadow.camera.near = 2;
+    sunLight.shadow.camera.far = 55;
+    const d = 16;
+    sunLight.shadow.camera.left = -d;
+    sunLight.shadow.camera.right = d;
+    sunLight.shadow.camera.top = d;
+    sunLight.shadow.camera.bottom = -d;
+    sunLight.shadow.bias = -0.0005;
+    scene.add(sunLight);
+
+    const rimLight = new THREE.DirectionalLight(0x93c5fd, 0.65);
+    rimLight.position.set(-12, 8, -10);
+    scene.add(rimLight);
+
+    // --- Pátio de Liangshan (chão + marcas + camiões secundários de fundo) ---
+    const groundGeo = new THREE.PlaneGeometry(120, 120);
+    const groundMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.92, metalness: 0.04 });
+    const ground = new THREE.Mesh(groundGeo, groundMat);
+    ground.rotation.x = -Math.PI / 2;
+    ground.receiveShadow = true;
+    scene.add(ground);
+
+    const stripeMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.85 });
+    for (let i = -3; i <= 3; i++) {
+      const stripe = new THREE.Mesh(new THREE.PlaneGeometry(0.28, 36), stripeMat);
+      stripe.rotation.x = -Math.PI / 2;
+      stripe.position.set(0, 0.01, i * 4.5);
+      stripe.receiveShadow = true;
+      scene.add(stripe);
+    }
+
+    // --- Materiais reutilizáveis do camião ---
+    const paintMat = new THREE.MeshStandardMaterial({
+      color: CONDITIONS.video.paintHex,
+      roughness: CONDITIONS.video.roughness,
+      metalness: CONDITIONS.video.metalness
+    });
+    const darkMetalMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.55, metalness: 0.65 });
+    const chromeMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.2, metalness: 0.9 });
+    const glassMat = new THREE.MeshStandardMaterial({ color: 0x1e3a5f, roughness: 0.12, metalness: 0.4, transparent: true, opacity: 0.78 });
+    const tireMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.9, metalness: 0.08 });
+    const rimMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.35, metalness: 0.75 });
+    const lampMat = new THREE.MeshStandardMaterial({ color: 0xfef9c3, emissive: 0xfde68a, emissiveIntensity: 0.45, roughness: 0.25 });
+    const dustMat = new THREE.MeshStandardMaterial({
+      color: 0xb4976d,
+      roughness: 0.95,
+      transparent: true,
+      opacity: CONDITIONS.video.dustOpacity
+    });
+
+    // --- Construção procedural do Shacman F3000 ---
+    const truck = new THREE.Group();
+    scene.add(truck);
+
+    // Longarinas do chassi
+    const chassisGroup = new THREE.Group();
+    truck.add(chassisGroup);
+    [-0.46, 0.46].forEach((zOff) => {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(8.4, 0.32, 0.14), darkMetalMat);
+      rail.position.set(0.2, 0.88, zOff);
+      rail.castShadow = true;
+      rail.receiveShadow = true;
+      chassisGroup.add(rail);
+    });
+    for (let x = -3.4; x <= 3.8; x += 1.2) {
+      const cross = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.24, 1.05), darkMetalMat);
+      cross.position.set(x, 0.88, 0);
+      cross.castShadow = true;
+      chassisGroup.add(cross);
+    }
+
+    // Tanque de combustível e caixa de bateria
+    const tank = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 1.25, 20), chromeMat);
+    tank.rotation.x = Math.PI / 2;
+    tank.position.set(0.85, 0.82, 1.12);
+    tank.castShadow = true;
+    chassisGroup.add(tank);
+
+    // Escape vertical atrás da cabine
+    const exhaustPipe = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 2.75, 14), chromeMat);
+    exhaustPipe.position.set(1.75, 2.15, -1.16);
+    exhaustPipe.castShadow = true;
+    truck.add(exhaustPipe);
+
+    const exhaustGuard = new THREE.Mesh(new THREE.BoxGeometry(0.34, 1.45, 0.12), darkMetalMat);
+    exhaustGuard.position.set(1.75, 2.25, -1.1);
+    exhaustGuard.castShadow = true;
+    truck.add(exhaustGuard);
+
+    // Cabine
+    const cabGroup = new THREE.Group();
+    cabGroup.position.set(2.95, 1.04, 0);
+    truck.add(cabGroup);
+
+    const cabBody = new THREE.Mesh(new THREE.BoxGeometry(2.15, 2.05, 2.38), paintMat);
+    cabBody.position.set(0, 1.08, 0);
+    cabBody.castShadow = true;
+    cabBody.receiveShadow = true;
+    cabGroup.add(cabBody);
+
+    // Véu de poeira opcional sobre a cabine
+    const cabDust = new THREE.Mesh(new THREE.BoxGeometry(2.17, 0.45, 2.39), dustMat);
+    cabDust.position.set(0, 0.32, 0);
+    cabGroup.add(cabDust);
+
+    // Pala superior da cabine
+    const visor = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.16, 2.44), paintMat);
+    visor.position.set(1.06, 2.04, 0);
+    visor.castShadow = true;
+    cabGroup.add(visor);
+
+    // Para-brisas
+    const windshield = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.88, 2.14), glassMat);
+    windshield.position.set(1.08, 1.54, 0);
+    cabGroup.add(windshield);
+
+    // Grelha frontal
+    const grille = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.72, 1.65), darkMetalMat);
+    grille.position.set(1.08, 0.68, 0);
+    cabGroup.add(grille);
+
+    // Para-choques dianteiro em aço
+    const bumper = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.44, 2.48), darkMetalMat);
+    bumper.position.set(1.2, 0.12, 0);
+    bumper.castShadow = true;
+    cabGroup.add(bumper);
+
+    // Faróis
+    [-0.92, 0.92].forEach((zOff) => {
+      const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.22, 0.36), lampMat);
+      lamp.position.set(1.13, 0.24, zOff);
+      cabGroup.add(lamp);
+    });
+
+    // Espelhos retrovisores
+    [-1.34, 1.34].forEach((zOff) => {
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.08, 0.34), darkMetalMat);
+      arm.position.set(0.85, 1.68, zOff * 0.92);
+      cabGroup.add(arm);
+      const mirror = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.62, 0.14), darkMetalMat);
+      mirror.position.set(0.88, 1.48, zOff);
+      mirror.castShadow = true;
+      cabGroup.add(mirror);
+    });
+
+    // Rodas (dianteira + 2 eixos traseiros duplos)
+    function createWheel(radius, width, isDual) {
+      const wg = new THREE.Group();
+      const offsets = isDual ? [-0.22, 0.22] : [0];
+      offsets.forEach((zOff) => {
+        const tire = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, width, 28), tireMat);
+        tire.rotation.x = Math.PI / 2;
+        tire.position.z = zOff;
+        tire.castShadow = true;
+        tire.receiveShadow = true;
+        wg.add(tire);
+
+        const rim = new THREE.Mesh(new THREE.CylinderGeometry(radius * 0.56, radius * 0.56, width + 0.03, 18), rimMat);
+        rim.rotation.x = Math.PI / 2;
+        rim.position.z = zOff;
+        wg.add(rim);
+      });
+      const hub = new THREE.Mesh(new THREE.CylinderGeometry(radius * 0.24, radius * 0.24, (isDual ? 0.82 : width + 0.12), 14), chromeMat);
+      hub.rotation.x = Math.PI / 2;
+      wg.add(hub);
+      return wg;
+    }
+
+    const wheelSpecs = [
+      { x: 3.35, z: 1.24, r: 0.62, w: 0.34, dual: false },
+      { x: 3.35, z: -1.24, r: 0.62, w: 0.34, dual: false },
+      { x: -1.85, z: 1.18, r: 0.64, w: 0.32, dual: true },
+      { x: -1.85, z: -1.18, r: 0.64, w: 0.32, dual: true },
+      { x: -3.25, z: 1.18, r: 0.64, w: 0.32, dual: true },
+      { x: -3.25, z: -1.18, r: 0.64, w: 0.32, dual: true }
+    ];
+    wheelSpecs.forEach((spec) => {
+      const w = createWheel(spec.r, spec.w, spec.dual);
+      w.position.set(spec.x, spec.r, spec.z);
+      truck.add(w);
+    });
+
+    // Caçamba hidráulica articulada no eixo traseiro
+    const bedPivot = new THREE.Group();
+    bedPivot.position.set(-3.85, 1.18, 0);
+    truck.add(bedPivot);
+
+    const bedFloor = new THREE.Mesh(new THREE.BoxGeometry(5.55, 0.18, 2.38), paintMat);
+    bedFloor.position.set(2.78, 0.09, 0);
+    bedFloor.castShadow = true;
+    bedFloor.receiveShadow = true;
+    bedPivot.add(bedFloor);
+
+    [-1.12, 1.12].forEach((zOff) => {
+      const side = new THREE.Mesh(new THREE.BoxGeometry(5.55, 1.38, 0.14), paintMat);
+      side.position.set(2.78, 0.86, zOff);
+      side.castShadow = true;
+      side.receiveShadow = true;
+      bedPivot.add(side);
+
+      // Reforços verticais exteriores
+      for (let rx = 0.6; rx <= 5.2; rx += 1.1) {
+        const rib = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.32, 0.08), darkMetalMat);
+        rib.position.set(rx, 0.86, zOff + (zOff > 0 ? 0.09 : -0.09));
+        bedPivot.add(rib);
+      }
+    });
+
+    const frontWall = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.42, 2.38), paintMat);
+    frontWall.position.set(5.48, 0.88, 0);
+    frontWall.castShadow = true;
+    bedPivot.add(frontWall);
+
+    const tailgate = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.38, 2.32), paintMat);
+    tailgate.position.set(0.06, 0.86, 0);
+    tailgate.castShadow = true;
+    bedPivot.add(tailgate);
+
+    // Cilindro hidráulico telescópico sob a frente da caçamba
+    const ramPivot = new THREE.Group();
+    ramPivot.position.set(1.55, 0.92, 0);
+    truck.add(ramPivot);
+    const ramCylinder = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 1.35, 16), chromeMat);
+    ramCylinder.position.set(0, 0.62, 0);
+    ramCylinder.castShadow = true;
+    ramPivot.add(ramCylinder);
+
+    // Camiões de fundo do pátio (referência visual de Liangshan)
+    function createBgTruck(x, z, colorHex) {
+      const g = new THREE.Group();
+      const m = new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.55, metalness: 0.25 });
+      const body = new THREE.Mesh(new THREE.BoxGeometry(7.2, 2.3, 2.3), m);
+      body.position.y = 1.65;
+      body.castShadow = true;
+      g.add(body);
+      g.position.set(x, 0, z);
+      scene.add(g);
+    }
+    createBgTruck(-2.2, -6.5, 0xe07a12);
+    createBgTruck(6.5, -7.2, 0xc96a0d);
+
+    // --- UI e Interações ---
+    const hudPanel = document.getElementById('hud-panel');
+    const toggleHudBtn = document.getElementById('toggle-hud-btn');
+    let hudVisible = true;
+    toggleHudBtn.addEventListener('click', () => {
+      hudVisible = !hudVisible;
+      hudPanel.classList.toggle('hidden', !hudVisible);
+      toggleHudBtn.textContent = hudVisible ? 'Ocultar HUD' : 'Mostrar HUD';
+      toggleHudBtn.setAttribute('aria-expanded', String(hudVisible));
+    });
+
+    // Câmaras com transição suave
+    let camAnim = null;
+    function setCameraPreset(key) {
+      const preset = CAMERAS[key];
+      if (!preset) return;
+      camAnim = {
+        startPos: camera.position.clone(),
+        endPos: new THREE.Vector3(...preset.pos),
+        startTarget: controls.target.clone(),
+        endTarget: new THREE.Vector3(...preset.target),
+        t: 0
+      };
+      document.querySelectorAll('.cam-btn').forEach((btn) => {
+        const active = btn.dataset.cam === key;
+        btn.className = active
+          ? 'cam-btn px-2 py-1.5 rounded-lg text-xs font-medium bg-amber-500 text-slate-950 transition cursor-pointer' + (key === 'yard' ? ' col-span-2' : '')
+          : 'cam-btn px-2 py-1.5 rounded-lg text-xs font-medium bg-slate-800/90 hover:bg-slate-700 text-slate-200 transition cursor-pointer' + (key === 'yard' ? ' col-span-2' : '');
+      });
+    }
+    document.querySelectorAll('.cam-btn').forEach((btn) => {
+      btn.addEventListener('click', () => setCameraPreset(btn.dataset.cam));
+    });
+
+    // Hidráulica
+    const tiltSlider = document.getElementById('tilt-slider');
+    const tiltLabel = document.getElementById('tilt-label');
+    const dumpToggleBtn = document.getElementById('dump-toggle-btn');
+    let targetTiltDeg = 0;
+    let currentTiltDeg = 0;
+
+    function applyTiltUi(deg) {
+      tiltLabel.textContent = `${Math.round(deg)}°`;
+      dumpToggleBtn.textContent = deg > 15 ? 'Baixar' : 'Bascular';
+    }
+
+    tiltSlider.addEventListener('input', () => {
+      targetTiltDeg = Number(tiltSlider.value);
+      applyTiltUi(targetTiltDeg);
+    });
+
+    dumpToggleBtn.addEventListener('click', () => {
+      targetTiltDeg = targetTiltDeg > 15 ? 0 : 42;
+      tiltSlider.value = String(targetTiltDeg);
+      applyTiltUi(targetTiltDeg);
+    });
+
+    // Calculadora de custo desembarcado
+    const fobInput = document.getElementById('calc-fob');
+    const freightInput = document.getElementById('calc-freight');
+    const taxInput = document.getElementById('calc-tax');
+    const fxInput = document.getElementById('calc-fx');
+    const totalEurEl = document.getElementById('calc-total-eur');
+    const totalUsdEl = document.getElementById('calc-total-usd');
+
+    function recalculateLanded() {
+      const fob = Math.max(0, Number(fobInput.value) || 0);
+      const freight = Math.max(0, Number(freightInput.value) || 0);
+      const taxPct = Math.max(0, Number(taxInput.value) || 0) / 100;
+      const fx = Math.max(0.01, Number(fxInput.value) || 0.92);
+
+      const cif = fob + freight;
+      const totalUsd = cif * (1 + taxPct);
+      const totalEur = totalUsd * fx;
+
+      totalUsdEl.textContent = '$ ' + Math.round(totalUsd).toLocaleString('pt-PT');
+      totalEurEl.textContent = '€ ' + Math.round(totalEur).toLocaleString('pt-PT');
+    }
+
+    [fobInput, freightInput, taxInput, fxInput].forEach((inp) => {
+      inp.addEventListener('input', recalculateLanded);
+    });
+
+    // Gaveta da calculadora
+    const calcDrawerBtn = document.getElementById('calc-drawer-btn');
+    const calcBody = document.getElementById('calc-body');
+    const calcChevron = document.getElementById('calc-chevron');
+    let calcOpen = true;
+    calcDrawerBtn.addEventListener('click', () => {
+      calcOpen = !calcOpen;
+      calcBody.classList.toggle('hidden', !calcOpen);
+      calcChevron.textContent = calcOpen ? '▾' : '▸';
+      calcDrawerBtn.setAttribute('aria-expanded', String(calcOpen));
+    });
+
+    // Condição / Pintura sincronizada com calculadora
+    function setCondition(key) {
+      const c = CONDITIONS[key];
+      if (!c) return;
+      paintMat.color.setHex(c.paintHex);
+      paintMat.roughness = c.roughness;
+      paintMat.metalness = c.metalness;
+      dustMat.opacity = c.dustOpacity;
+
+      fobInput.value = String(c.fob);
+      freightInput.value = String(c.freight);
+      taxInput.value = String(c.tax);
+      recalculateLanded();
+
+      document.querySelectorAll('.cond-btn').forEach((btn) => {
+        const active = btn.dataset.cond === key;
+        btn.className = active
+          ? 'cond-btn flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-medium bg-amber-500/20 border border-amber-400/60 text-amber-200 transition cursor-pointer'
+          : 'cond-btn flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-800/90 border border-slate-700 text-slate-200 hover:bg-slate-700 transition cursor-pointer';
+      });
+    }
+
+    document.querySelectorAll('.cond-btn').forEach((btn) => {
+      btn.addEventListener('click', () => setCondition(btn.dataset.cond));
+    });
+
+    // Marcadores de inspeção
+    const hotspotsLayer = document.getElementById('hotspots-layer');
+    const hotspotChips = document.getElementById('hotspot-chips');
+    const hotspotCard = document.getElementById('hotspot-card');
+    const hotspotTitle = document.getElementById('hotspot-title');
+    const hotspotBody = document.getElementById('hotspot-body');
+    const closeHotspotBtn = document.getElementById('close-hotspot-btn');
+    const toggleMarkersBtn = document.getElementById('toggle-markers-btn');
+
+    let markersVisible = true;
+    let activeHotspotId = null;
+    const hotspotElements = [];
+
+    function selectHotspot(hs) {
+      activeHotspotId = hs.id;
+      hotspotTitle.textContent = `${hs.num}. ${hs.title}`;
+      hotspotBody.textContent = hs.text;
+      hotspotCard.classList.remove('hidden');
+      hotspotElements.forEach(({ data, el }) => {
+        el.classList.toggle('active', data.id === hs.id);
+      });
+    }
+
+    HOTSPOTS.forEach((hs) => {
+      const dot = document.createElement('button');
+      dot.type = 'button';
+      dot.className = 'hotspot-dot pointer-events-auto';
+      dot.textContent = hs.num;
+      dot.title = hs.title;
+      dot.addEventListener('click', (e) => {
+        e.stopPropagation();
+        selectHotspot(hs);
+      });
+      hotspotsLayer.appendChild(dot);
+      hotspotElements.push({ data: hs, el: dot });
+
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'px-2 py-1 rounded-md text-[11px] bg-slate-800/90 hover:bg-slate-700 text-slate-200 border border-slate-700 cursor-pointer';
+      chip.textContent = `${hs.num}. ${hs.title}`;
+      chip.addEventListener('click', () => selectHotspot(hs));
+      hotspotChips.appendChild(chip);
+    });
+
+    closeHotspotBtn.addEventListener('click', () => {
+      activeHotspotId = null;
+      hotspotCard.classList.add('hidden');
+      hotspotElements.forEach(({ el }) => el.classList.remove('active'));
+    });
+
+    toggleMarkersBtn.addEventListener('click', () => {
+      markersVisible = !markersVisible;
+      hotspotsLayer.classList.toggle('hidden', !markersVisible);
+      toggleMarkersBtn.textContent = markersVisible ? 'Esconder' : 'Mostrar';
+    });
+
+    // --- Redimensionamento responsivo ---
+    window.addEventListener('resize', () => {
+      const w = container.clientWidth;
+      const h = container.clientHeight;
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      renderer.setSize(w, h);
+    });
+
+    // --- Loop de animação ---
+    const tempVec = new THREE.Vector3();
+
+    function updateHotspotsProjection() {
+      if (!markersVisible) return;
+      const w = container.clientWidth;
+      const h = container.clientHeight;
+      const rad = THREE.MathUtils.degToRad(currentTiltDeg);
+
+      hotspotElements.forEach(({ data, el }) => {
+        tempVec.set(...data.localPos);
+        if (data.id === 'bed') {
+          // Acompanha elevação aproximada da caçamba
+          tempVec.y += Math.sin(rad) * 1.9;
+          tempVec.x -= (1 - Math.cos(rad)) * 1.2;
+        }
+        tempVec.project(camera);
+
+        const visible = tempVec.z < 1;
+        el.style.display = visible ? 'flex' : 'none';
+        if (visible) {
+          const x = (tempVec.x * 0.5 + 0.5) * w;
+          const y = (-tempVec.y * 0.5 + 0.5) * h;
+          el.style.left = `${x}px`;
+          el.style.top = `${y}px`;
+        }
+      });
+    }
+
+    function animate() {
+      requestAnimationFrame(animate);
+
+      // Suavização da inclinação hidráulica
+      currentTiltDeg += (targetTiltDeg - currentTiltDeg) * 0.08;
+      const tiltRad = THREE.MathUtils.degToRad(currentTiltDeg);
+      bedPivot.rotation.z = tiltRad;
+      ramPivot.rotation.z = tiltRad * 0.55;
+      ramCylinder.scale.y = 1 + (currentTiltDeg / 46) * 0.95;
+
+      // Transição suave de câmara
+      if (camAnim) {
+        camAnim.t = Math.min(1, camAnim.t + 0.055);
+        const ease = 1 - Math.pow(1 - camAnim.t, 3);
+        camera.position.lerpVectors(camAnim.startPos, camAnim.endPos, ease);
+        controls.target.lerpVectors(camAnim.startTarget, camAnim.endTarget, ease);
+        if (camAnim.t >= 1) camAnim = null;
+      }
+
+      controls.update();
+      updateHotspotsProjection();
+      renderer.render(scene, camera);
+    }
+
+    recalculateLanded();
+    animate();
+  </script>
+</body>
+</html>

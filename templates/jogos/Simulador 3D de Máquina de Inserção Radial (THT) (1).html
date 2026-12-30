@@ -1,0 +1,924 @@
+<!DOCTYPE html>
+<html lang="pt-PT" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Simulador 3D — Máquina de Inserção Radial (THT)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          },
+        },
+      },
+    };
+  </script>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background-color: #070b12;
+      color: #e2e8f0;
+      overflow: hidden;
+      font-family: 'Inter', system-ui, sans-serif;
+    }
+    #canvas-wrap {
+      position: relative;
+      width: 100%;
+      height: 100%;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+    }
+    .hud-panel {
+      background: rgba(11, 18, 32, 0.78);
+      backdrop-filter: blur(10px);
+      border: 1px solid rgba(148, 163, 184, 0.18);
+    }
+    ::-webkit-scrollbar {
+      width: 5px;
+      height: 5px;
+    }
+    ::-webkit-scrollbar-track {
+      background: rgba(15, 23, 42, 0.6);
+    }
+    ::-webkit-scrollbar-thumb {
+      background: rgba(100, 116, 139, 0.6);
+      border-radius: 9999px;
+    }
+  </style>
+  <!-- Three.js r128 + OrbitControls via CDN -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+</head>
+<body class="select-none">
+  <div id="canvas-wrap">
+    <canvas id="sceneCanvas"></canvas>
+
+    <!-- Fallback caso WebGL ou Three.js falhem -->
+    <div id="webglFallback" class="hidden absolute inset-0 z-50 flex items-center justify-center bg-slate-950/95 p-6 text-center">
+      <div class="max-w-md rounded-2xl border border-rose-500/40 bg-slate-900 p-6 shadow-2xl">
+        <div class="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-rose-500/15 text-rose-400 font-mono font-bold">3D</div>
+        <h2 class="text-lg font-semibold text-white">WebGL / Three.js Indisponível</h2>
+        <p class="mt-2 text-sm text-slate-300">
+          Não foi possível inicializar o contexto 3D neste navegador. Verifique se a aceleração gráfica está ativa ou recarregue a página.
+        </p>
+      </div>
+    </div>
+
+    <!-- Cabeçalho Superior Translúcido -->
+    <header class="pointer-events-none absolute top-3 left-3 right-3 z-20 flex flex-wrap items-center justify-between gap-2">
+      <div class="pointer-events-auto hud-panel rounded-xl px-3.5 py-2 flex items-center gap-3 shadow-lg">
+        <div class="flex h-8 w-8 items-center justify-center rounded-lg bg-sky-500/20 border border-sky-400/40 font-mono text-xs font-bold text-sky-300">
+          3D
+        </div>
+        <div>
+          <h1 class="text-sm sm:text-base font-semibold text-white leading-tight">
+            Inserção Radial Automática (THT)
+          </h1>
+          <p class="text-[11px] text-slate-400 hidden sm:block">
+            Arraste para orbitar · Roda para zoom · Clique direito para deslocar
+          </p>
+        </div>
+      </div>
+
+      <div class="pointer-events-auto flex items-center gap-2">
+        <div id="statusPill" class="hud-panel rounded-full px-3 py-1.5 flex items-center gap-2 text-xs font-mono font-semibold text-amber-300 border-amber-400/40">
+          <span id="statusDot" class="h-2 w-2 rounded-full bg-amber-400"></span>
+          <span id="statusLabel">EM ESPERA</span>
+        </div>
+        <button id="estopBtn" type="button" class="rounded-xl bg-rose-600 hover:bg-rose-500 active:scale-95 px-3.5 py-2 text-xs font-mono font-bold text-white shadow-lg shadow-rose-950/60 border border-rose-400/40 transition">
+          E-STOP
+        </button>
+      </div>
+    </header>
+
+    <!-- Painel Esquerdo: Telemetria & Progresso -->
+    <aside class="hud-panel rounded-xl p-3 w-[250px] sm:w-[270px] absolute top-20 left-3 z-20 flex flex-col gap-2.5 shadow-xl max-h-[calc(100vh-195px)] overflow-y-auto">
+      <div class="flex items-center justify-between border-b border-slate-700/60 pb-1.5">
+        <span class="text-[11px] font-mono uppercase tracking-wider text-sky-300 font-semibold">Telemetria PLC</span>
+        <span id="targetLabel" class="text-[11px] font-mono text-slate-300">Alvo #1/24</span>
+      </div>
+
+      <div class="grid grid-cols-2 gap-2">
+        <div class="rounded-lg bg-slate-950/75 border border-slate-800 p-2">
+          <div class="text-[10px] text-slate-400">Estado atual</div>
+          <div id="kpiState" class="text-xs font-mono font-bold text-sky-300 mt-0.5 truncate">INDEX_PCB</div>
+        </div>
+        <div class="rounded-lg bg-slate-950/75 border border-slate-800 p-2">
+          <div class="text-[10px] text-slate-400">CPH real</div>
+          <div id="kpiCph" class="text-xs font-mono font-bold text-emerald-300 mt-0.5">0</div>
+        </div>
+        <div class="rounded-lg bg-slate-950/75 border border-slate-800 p-2">
+          <div class="text-[10px] text-slate-400">Peças inseridas</div>
+          <div id="kpiInserted" class="text-xs font-mono font-bold text-white mt-0.5">0 / 24</div>
+        </div>
+        <div class="rounded-lg bg-slate-950/75 border border-slate-800 p-2">
+          <div class="text-[10px] text-slate-400">Taxa de defeitos</div>
+          <div id="kpiDefect" class="text-xs font-mono font-bold text-amber-300 mt-0.5">0.0%</div>
+        </div>
+      </div>
+
+      <div>
+        <div class="flex justify-between text-[10px] font-mono text-slate-400 mb-1">
+          <span>Progresso do painel (6×4)</span>
+          <span id="progressText" class="text-slate-200">0%</span>
+        </div>
+        <div class="h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
+          <div id="progressBar" class="h-full bg-sky-400 transition-all duration-200" style="width: 0%"></div>
+        </div>
+      </div>
+
+      <!-- Presets de Câmara -->
+      <div class="pt-1 border-t border-slate-700/60">
+        <div class="text-[10px] font-mono uppercase tracking-wider text-slate-400 mb-1.5">Câmara 3D</div>
+        <div class="grid grid-cols-2 gap-1.5">
+          <button data-cam="overview" type="button" class="cam-btn rounded-lg bg-sky-600 text-white text-[11px] font-medium py-1.5 px-2 transition">Vista Geral</button>
+          <button data-cam="head" type="button" class="cam-btn rounded-lg bg-slate-800/90 hover:bg-slate-700 text-slate-200 text-[11px] font-medium py-1.5 px-2 transition">Zoom Cabeça</button>
+          <button data-cam="table" type="button" class="cam-btn rounded-lg bg-slate-800/90 hover:bg-slate-700 text-slate-200 text-[11px] font-medium py-1.5 px-2 transition">Vista Mesa X/Y</button>
+          <button data-cam="clinch" type="button" class="cam-btn rounded-lg bg-slate-800/90 hover:bg-slate-700 text-slate-200 text-[11px] font-medium py-1.5 px-2 transition">Vista Inferior (Clinch)</button>
+        </div>
+      </div>
+
+      <!-- Log de Eventos -->
+      <div class="pt-1 border-t border-slate-700/60 flex-1 min-h-[115px] flex flex-col">
+        <div class="flex items-center justify-between mb-1">
+          <span class="text-[10px] font-mono uppercase tracking-wider text-slate-400">Log de eventos</span>
+          <button id="clearLogBtn" type="button" class="text-[10px] text-slate-400 hover:text-white">Limpar</button>
+        </div>
+        <div id="eventLog" class="space-y-1 overflow-y-auto max-h-[135px] font-mono text-[10px] pr-0.5"></div>
+      </div>
+    </aside>
+
+    <!-- Alerta de Falha / Interlock -->
+    <div id="faultToast" class="hidden absolute top-20 right-3 z-30 max-w-xs hud-panel rounded-xl border-rose-500/70 bg-rose-950/85 p-3 text-rose-100 shadow-2xl">
+      <div class="flex items-center justify-between gap-2">
+        <span class="text-[11px] font-mono font-bold text-rose-300 uppercase">Interlock de Segurança</span>
+        <button id="ackFaultBtn" type="button" class="rounded bg-rose-500/30 hover:bg-rose-500/50 px-2 py-0.5 text-[10px] font-mono text-white">Reconhecer</button>
+      </div>
+      <p id="faultMessage" class="mt-1 text-xs text-rose-100 leading-snug"></p>
+    </div>
+
+    <!-- Barra Inferior: Controlos & Injeção de Falhas -->
+    <footer class="hud-panel rounded-xl p-2.5 sm:p-3 absolute bottom-3 left-3 right-3 z-20 flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3 shadow-2xl">
+      <!-- Botões de Execução -->
+      <div class="flex flex-wrap items-center gap-1.5 sm:gap-2">
+        <button id="playBtn" type="button" class="rounded-lg bg-emerald-600 hover:bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-white transition">
+          Iniciar
+        </button>
+        <button id="stepBtn" type="button" class="rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 px-3 py-2 text-xs font-medium text-slate-100 transition">
+          Passo
+        </button>
+        <button id="resetBtn" type="button" class="rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 px-3 py-2 text-xs font-medium text-slate-100 transition">
+          Reiniciar
+        </button>
+      </div>
+
+      <!-- Parâmetros -->
+      <div class="grid grid-cols-2 gap-3 flex-1 max-w-md">
+        <div class="rounded-lg bg-slate-950/70 border border-slate-800/80 px-2.5 py-1.5">
+          <div class="flex justify-between text-[10px] font-mono mb-0.5">
+            <span class="text-slate-400">Velocidade</span>
+            <span id="cphReadout" class="text-sky-300">3600 CPH</span>
+          </div>
+          <input id="cphRange" type="range" min="900" max="9000" step="300" value="3600" class="w-full accent-sky-400 cursor-pointer" />
+        </div>
+        <div class="rounded-lg bg-slate-950/70 border border-slate-800/80 px-2.5 py-1.5">
+          <div class="flex justify-between text-[10px] font-mono mb-0.5">
+            <span class="text-slate-400">Tolerância</span>
+            <span id="tolReadout" class="text-emerald-300">±0.35 mm</span>
+          </div>
+          <input id="tolRange" type="range" min="0.05" max="1.00" step="0.05" value="0.35" class="w-full accent-emerald-400 cursor-pointer" />
+        </div>
+      </div>
+
+      <!-- Injeção de Falhas -->
+      <div class="flex flex-wrap items-center gap-1.5">
+        <button data-fault="misaligned" type="button" class="fault-btn rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/40 px-2.5 py-1.5 text-[11px] font-medium text-amber-200 transition">
+          Desalinhamento
+        </button>
+        <button data-fault="missing_inverted" type="button" class="fault-btn rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/40 px-2.5 py-1.5 text-[11px] font-medium text-amber-200 transition">
+          Invertido / Falta
+        </button>
+        <button data-fault="clinch_jam" type="button" class="fault-btn rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/40 px-2.5 py-1.5 text-[11px] font-medium text-amber-200 transition">
+          Colisão Clinch
+        </button>
+      </div>
+    </footer>
+  </div>
+
+  <script>
+    (() => {
+      const fallbackEl = document.getElementById('webglFallback');
+      if (typeof THREE === 'undefined' || typeof THREE.OrbitControls === 'undefined') {
+        fallbackEl.classList.remove('hidden');
+        return;
+      }
+
+      const canvas = document.getElementById('sceneCanvas');
+      let renderer;
+      try {
+        renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+      } catch (err) {
+        fallbackEl.classList.remove('hidden');
+        return;
+      }
+
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.12;
+
+      // Cena e estúdio industrial escuro
+      const scene = new THREE.Scene();
+      scene.background = new THREE.Color(0x070b12);
+      scene.fog = new THREE.FogExp2(0x070b12, 0.022);
+
+      // Câmara e OrbitControls
+      const camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.1, 120);
+      camera.position.set(9.5, 7.2, 11.5);
+
+      const controls = new THREE.OrbitControls(camera, canvas);
+      controls.enableDamping = true;
+      controls.dampingFactor = 0.07;
+      controls.target.set(0, 1.35, 0);
+      controls.minDistance = 2.6;
+      controls.maxDistance = 28;
+      controls.maxPolarAngle = Math.PI * 0.88;
+
+      // Presets de câmara
+      const CAM_PRESETS = {
+        overview: { pos: [9.5, 7.2, 11.5], target: [0, 1.35, 0] },
+        head:     { pos: [2.8, 4.1, 3.6],  target: [0, 2.35, 0] },
+        table:    { pos: [0.0, 9.8, 4.6],  target: [0, 1.15, 0] },
+        clinch:   { pos: [4.6, -2.2, 5.2], target: [0, 0.55, 0] },
+      };
+      let camLerp = { active: false, pos: new THREE.Vector3(), target: new THREE.Vector3() };
+
+      function setCameraPreset(key) {
+        const p = CAM_PRESETS[key];
+        if (!p) return;
+        camLerp.pos.set(...p.pos);
+        camLerp.target.set(...p.target);
+        camLerp.active = true;
+        document.querySelectorAll('.cam-btn').forEach((btn) => {
+          const active = btn.dataset.cam === key;
+          btn.className = active
+            ? 'cam-btn rounded-lg bg-sky-600 text-white text-[11px] font-medium py-1.5 px-2 transition'
+            : 'cam-btn rounded-lg bg-slate-800/90 hover:bg-slate-700 text-slate-200 text-[11px] font-medium py-1.5 px-2 transition';
+        });
+      }
+
+      controls.addEventListener('start', () => {
+        camLerp.active = false;
+      });
+
+      // Iluminação de estúdio (hemisfério + direcional com sombras + rim light)
+      const hemiLight = new THREE.HemisphereLight(0x93c5fd, 0x0f172a, 0.75);
+      scene.add(hemiLight);
+
+      const keyLight = new THREE.DirectionalLight(0xffffff, 1.45);
+      keyLight.position.set(8, 14, 9);
+      keyLight.castShadow = true;
+      keyLight.shadow.mapSize.set(2048, 2048);
+      keyLight.shadow.camera.near = 2;
+      keyLight.shadow.camera.far = 35;
+      const d = 10;
+      keyLight.shadow.camera.left = -d;
+      keyLight.shadow.camera.right = d;
+      keyLight.shadow.camera.top = d;
+      keyLight.shadow.camera.bottom = -d;
+      keyLight.shadow.bias = -0.0005;
+      scene.add(keyLight);
+
+      const rimLight = new THREE.DirectionalLight(0x38bdf8, 0.85);
+      rimLight.position.set(-10, 6, -9);
+      scene.add(rimLight);
+
+      // Piso com grelha subtil
+      const grid = new THREE.GridHelper(36, 36, 0x1e3a5f, 0x111c2e);
+      grid.position.y = -2.2;
+      scene.add(grid);
+
+      // Materiais reutilizáveis
+      const matFrame = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.55, roughness: 0.45 });
+      const matSteel = new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.85, roughness: 0.25 });
+      const matDarkSteel = new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.75, roughness: 0.35 });
+      const matAccent = new THREE.MeshStandardMaterial({ color: 0x0284c7, metalness: 0.35, roughness: 0.4 });
+      const matPcb = new THREE.MeshStandardMaterial({ color: 0x0b4f9c, metalness: 0.15, roughness: 0.45 });
+      const matPad = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.9, roughness: 0.2 });
+      const matBrass = new THREE.MeshStandardMaterial({ color: 0xf59e0b, metalness: 0.75, roughness: 0.3 });
+
+      // Estrutura pesada da máquina + pórtico
+      const machineGroup = new THREE.Group();
+      scene.add(machineGroup);
+
+      // Base inferior
+      const baseMesh = new THREE.Mesh(new THREE.BoxGeometry(10.5, 0.45, 7.2), matFrame);
+      baseMesh.position.set(0, -1.95, 0);
+      baseMesh.receiveShadow = true;
+      machineGroup.add(baseMesh);
+
+      // Colunas laterais do pórtico
+      [-4.6, 4.6].forEach((xPos) => {
+        const col = new THREE.Mesh(new THREE.BoxGeometry(0.65, 6.2, 0.9), matFrame);
+        col.position.set(xPos, 1.35, -2.5);
+        col.castShadow = true;
+        col.receiveShadow = true;
+        machineGroup.add(col);
+      });
+
+      // Travessa superior do pórtico
+      const gantryBeam = new THREE.Mesh(new THREE.BoxGeometry(10.2, 0.7, 1.1), matFrame);
+      gantryBeam.position.set(0, 4.35, -2.5);
+      gantryBeam.castShadow = true;
+      machineGroup.add(gantryBeam);
+
+      // Trilhos lineares X/Y na base
+      [-1.8, 1.8].forEach((zPos) => {
+        const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 8.8, 16), matSteel);
+        rail.rotation.z = Math.PI * 0.5;
+        rail.position.set(0, -0.55, zPos);
+        machineGroup.add(rail);
+      });
+
+      // Fusos de esferas visíveis (X e Y)
+      const leadScrewX = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 8.6, 16), matSteel);
+      leadScrewX.rotation.z = Math.PI * 0.5;
+      leadScrewX.position.set(0, -0.78, 0);
+      machineGroup.add(leadScrewX);
+
+      const leadScrewY = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 5.2, 16), matSteel);
+      leadScrewY.rotation.x = Math.PI * 0.5;
+      leadScrewY.position.set(0, -0.78, 0);
+      machineGroup.add(leadScrewY);
+
+      // Mesa móvel X/Y + PCB multipainel (6x4 = 24 posições)
+      const COLS = 6;
+      const ROWS = 4;
+      const TOTAL = COLS * ROWS;
+      const PCB_W = 5.4;
+      const PCB_D = 3.2;
+
+      const xyCarriage = new THREE.Group();
+      xyCarriage.position.set(0, 0.35, 0);
+      machineGroup.add(xyCarriage);
+
+      const carriagePlate = new THREE.Mesh(new THREE.BoxGeometry(PCB_W + 0.8, 0.22, PCB_D + 0.7), matDarkSteel);
+      carriagePlate.position.y = -0.22;
+      carriagePlate.castShadow = true;
+      carriagePlate.receiveShadow = true;
+      xyCarriage.add(carriagePlate);
+
+      const pcbMesh = new THREE.Mesh(new THREE.BoxGeometry(PCB_W, 0.12, PCB_D), matPcb);
+      pcbMesh.castShadow = true;
+      pcbMesh.receiveShadow = true;
+      xyCarriage.add(pcbMesh);
+
+      // Alvos da PCB e malhas de capacitores inseridos
+      const targetMeshes = [];
+      const targetData = [];
+
+      function getTargetLocalPos(col, row) {
+        const x = -PCB_W * 0.5 + (col + 0.5) * (PCB_W / COLS);
+        const z = -PCB_D * 0.5 + (row + 0.5) * (PCB_D / ROWS);
+        return { x, z };
+      }
+
+      for (let r = 0; r < ROWS; r++) {
+        for (let c = 0; c < COLS; c++) {
+          const { x, z } = getTargetLocalPos(c, r);
+
+          // Pads de cobre / furos
+          [-0.14, 0.14].forEach((dx) => {
+            const pad = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, 0.14, 12), matPad);
+            pad.position.set(x + dx, 0.01, z);
+            xyCarriage.add(pad);
+          });
+
+          // Corpo do capacitor radial (oculto até inserção)
+          const capGroup = new THREE.Group();
+          capGroup.position.set(x, 0.06, z);
+          capGroup.visible = false;
+
+          const capColor = (c + r) % 3 === 0 ? 0x2563eb : 0x0f766e;
+          const capMat = new THREE.MeshStandardMaterial({ color: capColor, metalness: 0.25, roughness: 0.35 });
+          const body = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.58, 18), capMat);
+          body.position.y = 0.29;
+          body.castShadow = true;
+          capGroup.add(body);
+
+          const top = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.19, 0.04, 18), matSteel);
+          top.position.y = 0.59;
+          capGroup.add(top);
+
+          // Terminais duplos (leads)
+          [-0.14, 0.14].forEach((dx) => {
+            const lead = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.26, 8), matPad);
+            lead.position.set(dx, -0.08, 0);
+            capGroup.add(lead);
+          });
+
+          xyCarriage.add(capGroup);
+          targetMeshes.push({ group: capGroup, bodyMat: capMat, defaultColor: capColor });
+          targetData.push({ status: 'pending', faultType: null });
+        }
+      }
+
+      // Marcador de alvo ativo na PCB
+      const activeRing = new THREE.Mesh(
+        new THREE.RingGeometry(0.28, 0.36, 28),
+        new THREE.MeshBasicMaterial({ color: 0xfde047, side: THREE.DoubleSide })
+      );
+      activeRing.rotation.x = -Math.PI * 0.5;
+      activeRing.position.y = 0.08;
+      xyCarriage.add(activeRing);
+
+      // Conjunto inferior de Clinch & Corte (sob a PCB)
+      const clinchGroup = new THREE.Group();
+      clinchGroup.position.set(0, -0.45, 0);
+      machineGroup.add(clinchGroup);
+
+      const anvilBase = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.35, 1.1), matDarkSteel);
+      clinchGroup.add(anvilBase);
+
+      const jawLeft = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.14, 0.32), matBrass);
+      jawLeft.position.set(-0.34, 0.22, 0);
+      clinchGroup.add(jawLeft);
+
+      const jawRight = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.14, 0.32), matBrass);
+      jawRight.position.set(0.34, 0.22, 0);
+      clinchGroup.add(jawRight);
+
+      // Cabeça vertical de inserção (Eixo Z) com molas, guias e pinça articulada
+      const headRoot = new THREE.Group();
+      headRoot.position.set(0, 4.35, 0);
+      machineGroup.add(headRoot);
+
+      const actuatorHousing = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.54, 1.35, 24), matAccent);
+      actuatorHousing.position.y = -0.55;
+      actuatorHousing.castShadow = true;
+      headRoot.add(actuatorHousing);
+
+      const zCarrier = new THREE.Group();
+      headRoot.add(zCarrier);
+
+      // Guias verticais
+      [-0.42, 0.42].forEach((gx) => {
+        const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 2.3, 12), matSteel);
+        rod.position.set(gx, -1.65, 0);
+        zCarrier.add(rod);
+      });
+
+      // Mola helicoidal visual (tubo ao longo de Y)
+      const springPoints = [];
+      const turns = 7;
+      for (let i = 0; i <= 60; i++) {
+        const t = i / 60;
+        const angle = t * turns * Math.PI * 2;
+        springPoints.push(new THREE.Vector3(Math.cos(angle) * 0.24, -0.9 - t * 1.15, Math.sin(angle) * 0.24));
+      }
+      const springCurve = new THREE.CatmullRomCurve3(springPoints);
+      const springMesh = new THREE.Mesh(new THREE.TubeGeometry(springCurve, 64, 0.035, 8, false), matSteel);
+      zCarrier.add(springMesh);
+
+      // Bloco da pinça
+      const jawBlock = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.48, 0.72), matDarkSteel);
+      jawBlock.position.y = -2.15;
+      jawBlock.castShadow = true;
+      zCarrier.add(jawBlock);
+
+      // Garras articuladas
+      const gripperLeft = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.75, 0.24), matSteel);
+      gripperLeft.position.set(-0.28, -2.68, 0);
+      zCarrier.add(gripperLeft);
+
+      const gripperRight = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.75, 0.24), matSteel);
+      gripperRight.position.set(0.28, -2.68, 0);
+      zCarrier.add(gripperRight);
+
+      // Capacitor seguro durante PICK_ALIGN / INSERT_DOWN
+      const heldCapMat = new THREE.MeshStandardMaterial({ color: 0x3b82f6, metalness: 0.25, roughness: 0.35 });
+      const heldCap = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.21, 0.56, 18), heldCapMat);
+      heldCap.position.set(0, -2.62, 0);
+      heldCap.visible = false;
+      zCarrier.add(heldCap);
+
+      // Sinalizador luminoso de falha (beacon pulsante)
+      const faultBeaconMat = new THREE.MeshBasicMaterial({ color: 0xf43f5e, transparent: true, opacity: 0 });
+      const faultBeacon = new THREE.Mesh(new THREE.SphereGeometry(0.45, 20, 20), faultBeaconMat);
+      faultBeacon.position.set(0, -2.4, 0);
+      zCarrier.add(faultBeacon);
+
+      // Máquina de estados cinemáticos
+      const STATES = ['INDEX_PCB', 'PICK_ALIGN', 'INSERT_DOWN', 'CLINCH_CUT', 'RETRACT'];
+
+      const sim = {
+        running: false,
+        faulted: false,
+        estop: false,
+        pendingFault: null,
+        cph: 3600,
+        toleranceMm: 0.35,
+        stateIndex: 0,
+        stateProgress: 0,
+        currentTarget: 0,
+        insertedCount: 0,
+        defectCount: 0,
+        cycleStart: performance.now(),
+        estimatedCph: 0,
+        targetTableX: 0,
+        targetTableZ: 0,
+        zDepth: 0,
+        clinchAct: 0,
+        faultPulse: 0,
+      };
+
+      // Elementos HUD
+      const ui = {
+        statusPill: document.getElementById('statusPill'),
+        statusDot: document.getElementById('statusDot'),
+        statusLabel: document.getElementById('statusLabel'),
+        targetLabel: document.getElementById('targetLabel'),
+        kpiState: document.getElementById('kpiState'),
+        kpiCph: document.getElementById('kpiCph'),
+        kpiInserted: document.getElementById('kpiInserted'),
+        kpiDefect: document.getElementById('kpiDefect'),
+        progressText: document.getElementById('progressText'),
+        progressBar: document.getElementById('progressBar'),
+        eventLog: document.getElementById('eventLog'),
+        faultToast: document.getElementById('faultToast'),
+        faultMessage: document.getElementById('faultMessage'),
+        playBtn: document.getElementById('playBtn'),
+        stepBtn: document.getElementById('stepBtn'),
+        resetBtn: document.getElementById('resetBtn'),
+        estopBtn: document.getElementById('estopBtn'),
+        ackFaultBtn: document.getElementById('ackFaultBtn'),
+        clearLogBtn: document.getElementById('clearLogBtn'),
+        cphRange: document.getElementById('cphRange'),
+        cphReadout: document.getElementById('cphReadout'),
+        tolRange: document.getElementById('tolRange'),
+        tolReadout: document.getElementById('tolReadout'),
+      };
+
+      function logEvent(level, msg) {
+        const now = new Date().toTimeString().split(' ')[0];
+        const row = document.createElement('div');
+        const cls = level === 'error'
+          ? 'text-rose-300 border-rose-500/40 bg-rose-950/40'
+          : level === 'warn'
+            ? 'text-amber-300 border-amber-500/40 bg-amber-950/30'
+            : 'text-emerald-300 border-emerald-500/30 bg-emerald-950/20';
+        row.className = `rounded border px-2 py-1 ${cls}`;
+        row.innerHTML = `<span class="text-slate-500">[${now}]</span> ${msg}`;
+        ui.eventLog.prepend(row);
+        while (ui.eventLog.children.length > 40) {
+          ui.eventLog.removeChild(ui.eventLog.lastChild);
+        }
+      }
+
+      function updateTableTarget() {
+        const idx = Math.min(sim.currentTarget, TOTAL - 1);
+        const r = Math.floor(idx / COLS);
+        const c = idx % COLS;
+        const pos = getTargetLocalPos(c, r);
+        sim.targetTableX = -pos.x;
+        sim.targetTableZ = -pos.z;
+        activeRing.position.set(pos.x, 0.08, pos.z);
+        clinchGroup.position.x = THREE.MathUtils.clamp(pos.x * 0.35, -0.9, 0.9);
+      }
+
+      function syncHUD() {
+        const state = sim.estop ? 'E-STOP' : sim.faulted ? 'FAULT' : STATES[sim.stateIndex];
+        ui.kpiState.textContent = state;
+        ui.targetLabel.textContent = `Alvo #${Math.min(sim.currentTarget + 1, TOTAL)}/${TOTAL}`;
+        ui.kpiInserted.textContent = `${sim.insertedCount} / ${TOTAL}`;
+        const defectPct = sim.insertedCount > 0 ? ((sim.defectCount / sim.insertedCount) * 100).toFixed(1) : '0.0';
+        ui.kpiDefect.textContent = `${defectPct}%`;
+        ui.kpiCph.textContent = sim.running && !sim.faulted && !sim.estop ? `${Math.round(sim.estimatedCph || sim.cph)}` : '0';
+
+        const pct = Math.round((sim.insertedCount / TOTAL) * 100);
+        ui.progressText.textContent = `${pct}%`;
+        ui.progressBar.style.width = `${pct}%`;
+
+        if (sim.estop || sim.faulted) {
+          ui.statusPill.className = 'hud-panel rounded-full px-3 py-1.5 flex items-center gap-2 text-xs font-mono font-semibold text-rose-300 border-rose-500/70';
+          ui.statusDot.className = 'h-2 w-2 rounded-full bg-rose-400 animate-ping';
+          ui.statusLabel.textContent = sim.estop ? 'PARAGEM EMERGÊNCIA' : 'FALHA / INTERLOCK';
+        } else if (sim.running) {
+          ui.statusPill.className = 'hud-panel rounded-full px-3 py-1.5 flex items-center gap-2 text-xs font-mono font-semibold text-emerald-300 border-emerald-500/60';
+          ui.statusDot.className = 'h-2 w-2 rounded-full bg-emerald-400 animate-pulse';
+          ui.statusLabel.textContent = 'EM OPERAÇÃO';
+        } else {
+          ui.statusPill.className = 'hud-panel rounded-full px-3 py-1.5 flex items-center gap-2 text-xs font-mono font-semibold text-amber-300 border-amber-400/50';
+          ui.statusDot.className = 'h-2 w-2 rounded-full bg-amber-400';
+          ui.statusLabel.textContent = 'EM ESPERA';
+        }
+      }
+
+      function triggerFault(msg) {
+        sim.running = false;
+        sim.faulted = true;
+        sim.pendingFault = null;
+        sim.faultPulse = 1;
+        ui.playBtn.textContent = 'Retomar';
+        ui.faultMessage.textContent = msg;
+        ui.faultToast.classList.remove('hidden');
+        logEvent('error', msg);
+        syncHUD();
+      }
+
+      function enterState(idx) {
+        sim.stateIndex = idx % STATES.length;
+        sim.stateProgress = 0;
+        const st = STATES[sim.stateIndex];
+
+        if (st === 'INDEX_PCB') {
+          sim.cycleStart = performance.now();
+          updateTableTarget();
+        } else if (st === 'PICK_ALIGN') {
+          heldCap.visible = true;
+          heldCapMat.color.setHex(sim.pendingFault === 'missing_inverted' ? 0xf43f5e : 0x3b82f6);
+          if (sim.pendingFault === 'misaligned') {
+            const errMm = sim.toleranceMm + 0.45;
+            triggerFault(`Desalinhamento (${errMm.toFixed(2)} mm > ±${sim.toleranceMm.toFixed(2)} mm) no alvo #${sim.currentTarget + 1}.`);
+            return;
+          }
+        } else if (st === 'INSERT_DOWN') {
+          if (sim.pendingFault === 'missing_inverted') {
+            const item = targetMeshes[sim.currentTarget];
+            item.group.visible = true;
+            item.group.rotation.z = Math.PI;
+            item.bodyMat.color.setHex(0xe11d48);
+            targetData[sim.currentTarget].status = 'defect';
+            sim.insertedCount++;
+            sim.defectCount++;
+            heldCap.visible = false;
+            triggerFault(`Capacitor invertido/faltante detetado por visão no alvo #${sim.currentTarget + 1}.`);
+            return;
+          }
+        } else if (st === 'CLINCH_CUT') {
+          heldCap.visible = false;
+          const item = targetMeshes[sim.currentTarget];
+          if (sim.pendingFault === 'clinch_jam') {
+            item.group.visible = true;
+            item.bodyMat.color.setHex(0xe11d48);
+            targetData[sim.currentTarget].status = 'defect';
+            sim.insertedCount++;
+            sim.defectCount++;
+            triggerFault(`Colisão / atraso no clinch inferior no alvo #${sim.currentTarget + 1}. Interlock ativo.`);
+            return;
+          }
+          item.group.visible = true;
+          item.group.rotation.z = 0;
+          item.bodyMat.color.setHex(item.defaultColor);
+          targetData[sim.currentTarget].status = 'ok';
+          sim.insertedCount++;
+        } else if (st === 'RETRACT') {
+          const dtMs = performance.now() - sim.cycleStart;
+          if (dtMs > 50 && dtMs < 15000) {
+            sim.estimatedCph = Math.min(sim.cph, Math.round(3600000 / dtMs));
+          }
+        }
+        syncHUD();
+      }
+
+      function stepCycle() {
+        if (sim.estop) {
+          logEvent('warn', 'E-STOP ativo. Reconheça a falha ou reinicie.');
+          return;
+        }
+        if (sim.faulted) {
+          logEvent('warn', 'Falha pendente. Clique em Reconhecer para continuar.');
+          return;
+        }
+        if (sim.currentTarget >= TOTAL) {
+          sim.running = false;
+          ui.playBtn.textContent = 'Iniciar';
+          logEvent('ok', 'Painel completo (24/24).');
+          syncHUD();
+          return;
+        }
+        const next = sim.stateIndex + 1;
+        if (next >= STATES.length) {
+          sim.currentTarget++;
+          if (sim.currentTarget >= TOTAL) {
+            sim.running = false;
+            ui.playBtn.textContent = 'Iniciar';
+            logEvent('ok', 'Inserção do painel multipainel concluída.');
+            syncHUD();
+            return;
+          }
+          enterState(0);
+        } else {
+          enterState(next);
+        }
+      }
+
+      function resetPanel() {
+        sim.running = false;
+        sim.faulted = false;
+        sim.estop = false;
+        sim.pendingFault = null;
+        sim.stateIndex = 0;
+        sim.stateProgress = 0;
+        sim.currentTarget = 0;
+        sim.insertedCount = 0;
+        sim.defectCount = 0;
+        sim.faultPulse = 0;
+        heldCap.visible = false;
+        ui.playBtn.textContent = 'Iniciar';
+        ui.faultToast.classList.add('hidden');
+        targetMeshes.forEach((m, i) => {
+          m.group.visible = false;
+          m.group.rotation.z = 0;
+          m.bodyMat.color.setHex(m.defaultColor);
+          targetData[i].status = 'pending';
+        });
+        updateTableTarget();
+        syncHUD();
+        logEvent('ok', 'Painel 3D reiniciado (0/24).');
+      }
+
+      // Eventos de UI
+      ui.playBtn.addEventListener('click', () => {
+        if (sim.estop) {
+          logEvent('warn', 'Desarme o E-STOP clicando em Reconhecer ou Reiniciar.');
+          return;
+        }
+        if (sim.faulted) {
+          sim.faulted = false;
+          ui.faultToast.classList.add('hidden');
+          logEvent('warn', 'Falha reconhecida. A retomar ciclo.');
+        }
+        if (sim.currentTarget >= TOTAL) resetPanel();
+        sim.running = !sim.running;
+        sim.cycleStart = performance.now();
+        ui.playBtn.textContent = sim.running ? 'Pausar' : 'Iniciar';
+        syncHUD();
+      });
+
+      ui.stepBtn.addEventListener('click', () => {
+        sim.running = false;
+        ui.playBtn.textContent = 'Iniciar';
+        stepCycle();
+      });
+
+      ui.resetBtn.addEventListener('click', resetPanel);
+
+      ui.estopBtn.addEventListener('click', () => {
+        sim.estop = !sim.estop;
+        sim.running = false;
+        ui.playBtn.textContent = 'Iniciar';
+        if (sim.estop) {
+          sim.faultPulse = 1;
+          ui.faultMessage.textContent = 'Botão de Emergência (E-STOP) acionado pelo operador.';
+          ui.faultToast.classList.remove('hidden');
+          logEvent('error', 'E-STOP ativado — eixos bloqueados.');
+        } else {
+          ui.faultToast.classList.add('hidden');
+          logEvent('warn', 'E-STOP libertado.');
+        }
+        syncHUD();
+      });
+
+      ui.ackFaultBtn.addEventListener('click', () => {
+        sim.faulted = false;
+        sim.estop = false;
+        sim.faultPulse = 0;
+        ui.faultToast.classList.add('hidden');
+        logEvent('warn', 'Interlock reconhecido.');
+        syncHUD();
+      });
+
+      ui.clearLogBtn.addEventListener('click', () => {
+        ui.eventLog.innerHTML = '';
+      });
+
+      document.querySelectorAll('.cam-btn').forEach((btn) => {
+        btn.addEventListener('click', () => setCameraPreset(btn.dataset.cam));
+      });
+
+      document.querySelectorAll('.fault-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          sim.pendingFault = btn.dataset.fault;
+          const names = {
+            misaligned: 'Desalinhamento (> tolerância)',
+            missing_inverted: 'Componente em Falta/Invertido',
+            clinch_jam: 'Colisão/Atraso no Clinch',
+          };
+          logEvent('warn', `Falha armada para o próximo ciclo: ${names[sim.pendingFault]}.`);
+        });
+      });
+
+      ui.cphRange.addEventListener('input', (e) => {
+        sim.cph = Number(e.target.value);
+        ui.cphReadout.textContent = `${sim.cph} CPH`;
+        syncHUD();
+      });
+
+      ui.tolRange.addEventListener('input', (e) => {
+        sim.toleranceMm = Number(e.target.value);
+        ui.tolReadout.textContent = `±${sim.toleranceMm.toFixed(2)} mm`;
+      });
+
+      window.addEventListener('resize', () => {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+      });
+
+      // Loop principal 3D
+      let prevTime = performance.now();
+      function animate(now) {
+        const dt = Math.min((now - prevTime) / 1000, 0.05);
+        prevTime = now;
+
+        if (sim.running && !sim.faulted && !sim.estop) {
+          const cycleSec = 3600 / sim.cph;
+          const stepDur = Math.max(0.08, cycleSec / STATES.length);
+          sim.stateProgress += dt / stepDur;
+          if (sim.stateProgress >= 1) stepCycle();
+        }
+
+        // Interpolação da mesa X/Y e fusos
+        xyCarriage.position.x += (sim.targetTableX - xyCarriage.position.x) * Math.min(1, dt * 12);
+        xyCarriage.position.z += (sim.targetTableZ - xyCarriage.position.z) * Math.min(1, dt * 12);
+        leadScrewX.rotation.x = xyCarriage.position.x * 2.5;
+        leadScrewY.rotation.z = xyCarriage.position.z * 2.5;
+
+        // Cinemática do eixo Z, garras e clinch
+        const st = STATES[sim.stateIndex];
+        let targetZ = 0;
+        let targetJaw = 0.24;
+        let targetClinch = 0;
+        if (st === 'PICK_ALIGN') {
+          targetZ = 0.25;
+          targetJaw = 0.19;
+        } else if (st === 'INSERT_DOWN') {
+          targetZ = 0.92;
+          targetJaw = 0.19;
+          targetClinch = 0.35;
+        } else if (st === 'CLINCH_CUT') {
+          targetZ = 0.92;
+          targetJaw = 0.28;
+          targetClinch = 1.0;
+        } else if (st === 'RETRACT') {
+          targetZ = 0.05;
+          targetJaw = 0.30;
+        }
+
+        sim.zDepth += (targetZ - sim.zDepth) * Math.min(1, dt * 14);
+        sim.clinchAct += (targetClinch - sim.clinchAct) * Math.min(1, dt * 16);
+
+        zCarrier.position.y = -sim.zDepth * 0.95;
+        gripperLeft.position.x += (-targetJaw - gripperLeft.position.x) * Math.min(1, dt * 18);
+        gripperRight.position.x += (targetJaw - gripperRight.position.x) * Math.min(1, dt * 18);
+
+        jawLeft.position.x = -0.34 + sim.clinchAct * 0.14;
+        jawRight.position.x = 0.34 - sim.clinchAct * 0.14;
+
+        // Sinalizador pulsante de falha / E-STOP
+        if (sim.faulted || sim.estop) {
+          const pulse = 0.45 + 0.45 * Math.sin(now * 0.012);
+          faultBeaconMat.opacity = pulse;
+          faultBeacon.scale.setScalar(1 + 0.25 * Math.sin(now * 0.012));
+        } else {
+          faultBeaconMat.opacity *= 0.85;
+        }
+
+        // Transição suave de câmara
+        if (camLerp.active) {
+          camera.position.lerp(camLerp.pos, Math.min(1, dt * 5));
+          controls.target.lerp(camLerp.target, Math.min(1, dt * 5));
+          if (camera.position.distanceTo(camLerp.pos) < 0.04) camLerp.active = false;
+        }
+
+        controls.update();
+        renderer.render(scene, camera);
+        requestAnimationFrame(animate);
+      }
+
+      updateTableTarget();
+      syncHUD();
+      logEvent('ok', 'Simulador 3D pronto. Use OrbitControls ou os presets de câmara.');
+      requestAnimationFrame(animate);
+    })();
+  </script>
+</body>
+</html>

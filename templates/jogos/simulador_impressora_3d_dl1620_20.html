@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Simulador 3D — Impressora 3D Grande Formato (DL1620-20)</title>
+  <style>
+    :root {
+      --bg: #0c1017;
+      --panel: #141b26;
+      --panel-2: #1b2433;
+      --text: #e8eef7;
+      --muted: #9fb0c7;
+      --accent: #38bdf8;
+      --accent-2: #f59e0b;
+      --ok: #22c55e;
+      --warn: #ef4444;
+      --border: #283548;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      display: grid;
+      grid-template-columns: 330px 1fr;
+      height: 100vh;
+      overflow: hidden;
+    }
+    aside {
+      background: var(--panel);
+      border-right: 1px solid var(--border);
+      padding: 16px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    h1 { font-size: 15px; font-weight: 700; line-height: 1.3; }
+    .sub { font-size: 12px; color: var(--muted); }
+    .group {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .group label {
+      font-size: 12px;
+      color: var(--muted);
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    select, input[type="range"], button {
+      width: 100%;
+    }
+    select, button {
+      background: #0f1520;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    button.primary {
+      background: var(--accent);
+      color: #06131c;
+      font-weight: 700;
+      border: none;
+    }
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .kpis {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+    .kpi {
+      background: #0f1520;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px;
+    }
+    .kpi .v { font-size: 14px; font-weight: 700; color: var(--accent); }
+    .kpi .k { font-size: 10px; color: var(--muted); margin-top: 2px; }
+    main {
+      position: relative;
+      width: 100%;
+      height: 100%;
+    }
+    #viewport { width: 100%; height: 100%; display: block; }
+    .hud {
+      position: absolute;
+      top: 14px;
+      left: 14px;
+      background: rgba(12, 16, 23, 0.82);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-size: 12px;
+      backdrop-filter: blur(6px);
+      max-width: 360px;
+    }
+    .fallback {
+      display: none;
+      position: absolute;
+      inset: 0;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 24px;
+      color: var(--muted);
+      background: var(--bg);
+    }
+  </style>
+</head>
+<body>
+  <aside>
+    <div>
+      <h1>Simulador 3D — Grande Formato</h1>
+      <div class="sub">Volume 1600 × 2000 × 2000 mm (6,4 m³)</div>
+    </div>
+
+    <div class="group">
+      <label>Peça / Geometria
+        <select id="pieceSelect">
+          <option value="sculpture">Escultura 2,0 m (peça única)</option>
+          <option value="chair">Cadeira / Suportes orgânicos</option>
+          <option value="mold">Molde / Carcaça cilíndrica</option>
+        </select>
+      </label>
+
+      <label>Cenário operacional
+        <select id="scenarioSelect">
+          <option value="A">Cenário A: Direto (como no vídeo)</option>
+          <option value="B">Cenário B: Controlado (UPS + QC)</option>
+        </select>
+      </label>
+
+      <label>Vazão de extrusão <span id="flowVal">1,0 kg/h</span>
+        <input id="flowRange" type="range" min="0.4" max="1.2" step="0.1" value="1.0" />
+      </label>
+
+      <label>Preenchimento (infill) <span id="infillVal">18%</span>
+        <input id="infillRange" type="range" min="10" max="50" step="2" value="18" />
+      </label>
+
+      <label>Progresso de impressão <span id="progVal">65%</span>
+        <input id="progRange" type="range" min="5" max="100" step="1" value="65" />
+      </label>
+
+      <div class="row">
+        <button id="playBtn" class="primary">Pausar / Retomar</button>
+        <button id="resetCamBtn">Repor câmara</button>
+      </div>
+    </div>
+
+    <div class="kpis">
+      <div class="kpi"><div class="v" id="kpiMass">—</div><div class="k">Massa estimada</div></div>
+      <div class="kpi"><div class="v" id="kpiTime">—</div><div class="k">Tempo máquina</div></div>
+      <div class="kpi"><div class="v" id="kpiRisk">—</div><div class="k">Risco térmico/falha</div></div>
+      <div class="kpi"><div class="v" id="kpiPost">—</div><div class="k">Pós-processamento</div></div>
+    </div>
+
+    <div class="group">
+      <div class="sub" id="recText"></div>
+    </div>
+  </aside>
+
+  <main>
+    <canvas id="viewport"></canvas>
+    <div class="hud">
+      <strong>Arraste</strong> para orbitar · <strong>Scroll</strong> para zoom · <strong>Botão direito</strong> para mover.<br />
+      <span class="sub">Escala visual normalizada (1 unidade = 1 m).</span>
+    </div>
+    <div class="fallback" id="fallback">
+      <div>
+        <h2>WebGL indisponível neste navegador</h2>
+        <p style="margin-top:8px;">Abra o ficheiro num navegador com aceleração gráfica ativa para visualizar a cena 3D.</p>
+      </div>
+    </div>
+  </main>
+
+  <script type="module">
+    import * as THREE from 'https://unpkg.com/three@0.165.0/build/three.module.js';
+    import { OrbitControls } from 'https://unpkg.com/three@0.165.0/examples/jsm/controls/OrbitControls.js';
+
+    const canvas = document.getElementById('viewport');
+    const fallback = document.getElementById('fallback');
+
+    let renderer;
+    try {
+      renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+    } catch {
+      fallback.style.display = 'flex';
+      throw new Error('WebGL unavailable');
+    }
+
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(canvas.clientWidth, canvas.clientHeight, false);
+    renderer.shadowMap.enabled = true;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0c1017);
+
+    const camera = new THREE.PerspectiveCamera(45, canvas.clientWidth / canvas.clientHeight, 0.1, 100);
+    const defaultPos = new THREE.Vector3(3.8, 2.7, 4.4);
+    camera.position.copy(defaultPos);
+
+    const controls = new OrbitControls(camera, canvas);
+    controls.target.set(0, 1.0, 0);
+    controls.enableDamping = true;
+
+    scene.add(new THREE.AmbientLight(0xdbeafe, 0.75));
+    const dir = new THREE.DirectionalLight(0xffffff, 1.4);
+    dir.position.set(4, 7, 5);
+    dir.castShadow = true;
+    scene.add(dir);
+
+    const grid = new THREE.GridHelper(10, 20, 0x334155, 0x1e293b);
+    scene.add(grid);
+
+    // Volume útil: 1.6m (X) x 2.0m (Z) x 2.0m (Y)
+    const W = 1.6, H = 2.0, D = 2.0;
+    const frameGeo = new THREE.BoxGeometry(W, H, D);
+    const edges = new THREE.EdgesGeometry(frameGeo);
+    const enclosure = new THREE.LineSegments(edges, new THREE.LineBasicMaterial({ color: 0x38bdf8 }));
+    enclosure.position.set(0, H / 2, 0);
+    scene.add(enclosure);
+
+    const bed = new THREE.Mesh(
+      new THREE.BoxGeometry(W, 0.05, D),
+      new THREE.MeshStandardMaterial({ color: 0x7c2d12, roughness: 0.65 })
+    );
+    bed.position.set(0, 0.025, 0);
+    bed.receiveShadow = true;
+    scene.add(bed);
+
+    // Cabeça de extrusão
+    const nozzleGroup = new THREE.Group();
+    const headMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(0.24, 0.18, 0.24),
+      new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.6, roughness: 0.3 })
+    );
+    const tipMesh = new THREE.Mesh(
+      new THREE.ConeGeometry(0.04, 0.1, 16),
+      new THREE.MeshStandardMaterial({ color: 0xf59e0b, emissive: 0x78350f })
+    );
+    tipMesh.rotation.x = Math.PI;
+    tipMesh.position.y = -0.14;
+    nozzleGroup.add(headMesh, tipMesh);
+    scene.add(nozzleGroup);
+
+    // Peça de exemplo
+    const pieceGroup = new THREE.Group();
+    scene.add(pieceGroup);
+
+    function buildPiece(type) {
+      pieceGroup.clear();
+      const mat = new THREE.MeshStandardMaterial({
+        color: type === 'chair' ? 0xf97316 : 0xf1f5f9,
+        roughness: 0.5,
+        metalness: 0.05
+      });
+
+      if (type === 'sculpture') {
+        const base = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.44, 0.14, 28), mat);
+        base.position.y = 0.07;
+        const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.28, 0.85, 8, 16), mat);
+        torso.position.y = 0.82;
+        const head = new THREE.Mesh(new THREE.SphereGeometry(0.2, 24, 24), mat);
+        head.position.y = 1.56;
+        pieceGroup.add(base, torso, head);
+      } else if (type === 'chair') {
+        const seat = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.08, 0.58), mat);
+        seat.position.y = 0.52;
+        const back = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.68, 0.09), mat);
+        back.position.set(0, 0.9, -0.24);
+        pieceGroup.add(seat, back);
+        for (const [x, z] of [[-0.25, -0.22], [0.25, -0.22], [-0.25, 0.22], [0.25, 0.22]]) {
+          const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.025, 0.52, 12), mat);
+          leg.position.set(x, 0.26, z);
+          pieceGroup.add(leg);
+        }
+      } else {
+        const outer = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, 0.72, 32, 1, true), mat);
+        outer.material = mat.clone();
+        outer.material.side = THREE.DoubleSide;
+        outer.position.y = 0.36;
+        const flange = new THREE.Mesh(new THREE.TorusGeometry(0.55, 0.06, 12, 32), mat);
+        flange.rotation.x = Math.PI / 2;
+        flange.position.y = 0.72;
+        pieceGroup.add(outer, flange);
+      }
+    }
+
+    const pieceSelect = document.getElementById('pieceSelect');
+    const scenarioSelect = document.getElementById('scenarioSelect');
+    const flowRange = document.getElementById('flowRange');
+    const infillRange = document.getElementById('infillRange');
+    const progRange = document.getElementById('progRange');
+    const playBtn = document.getElementById('playBtn');
+    const resetCamBtn = document.getElementById('resetCamBtn');
+
+    let playing = true;
+    let t = 0;
+
+    function updateMetrics() {
+      const piece = pieceSelect.value;
+      const scenario = scenarioSelect.value;
+      const flow = parseFloat(flowRange.value);
+      const infill = parseInt(infillRange.value, 10);
+      const prog = parseInt(progRange.value, 10);
+
+      document.getElementById('flowVal').textContent = `${flow.toFixed(1).replace('.', ',')} kg/h`;
+      document.getElementById('infillVal').textContent = `${infill}%`;
+      document.getElementById('progVal').textContent = `${prog}%`;
+
+      const baseMass = piece === 'sculpture' ? 14.5 : piece === 'chair' ? 8.2 : 11.0;
+      const mass = baseMass * (0.65 + infill / 55);
+      const hours = (mass / flow) * (scenario === 'A' ? 1.18 : 1.06);
+      const risk = scenario === 'A'
+        ? (infill > 30 ? 'Alto' : 'Médio-alto')
+        : (infill > 35 ? 'Médio' : 'Baixo-médio');
+      const post = piece === 'sculpture' ? (scenario === 'A' ? '26 h' : '17 h') : (scenario === 'A' ? '14 h' : '9 h');
+
+      document.getElementById('kpiMass').textContent = `${mass.toFixed(1)} kg`;
+      document.getElementById('kpiTime').textContent = `${hours.toFixed(0)} h`;
+      document.getElementById('kpiRisk').textContent = risk;
+      document.getElementById('kpiPost').textContent = post;
+
+      const clipHeight = (prog / 100) * (piece === 'sculpture' ? 1.82 : piece === 'chair' ? 1.3 : 0.85);
+      pieceGroup.scale.set(1, Math.max(0.05, prog / 100), 1);
+      nozzleGroup.position.y = Math.max(0.35, clipHeight + 0.18);
+
+      document.getElementById('recText').textContent = scenario === 'A'
+        ? 'Cenário A: evite preenchimento elevado em peças de ~2 m; valide aderência da primeira camada e preveja margem para retrabalho.'
+        : 'Cenário B: UPS online, perfil térmico estável e orientação otimizada reduzem perdas em ciclos acima de 48 horas.';
+    }
+
+    buildPiece(pieceSelect.value);
+    updateMetrics();
+
+    pieceSelect.addEventListener('change', () => { buildPiece(pieceSelect.value); updateMetrics(); });
+    scenarioSelect.addEventListener('change', updateMetrics);
+    flowRange.addEventListener('input', updateMetrics);
+    infillRange.addEventListener('input', updateMetrics);
+    progRange.addEventListener('input', updateMetrics);
+    playBtn.addEventListener('click', () => { playing = !playing; });
+    resetCamBtn.addEventListener('click', () => {
+      camera.position.copy(defaultPos);
+      controls.target.set(0, 1.0, 0);
+    });
+
+    window.addEventListener('resize', () => {
+      const w = canvas.clientWidth;
+      const h = canvas.clientHeight;
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      renderer.setSize(w, h, false);
+    });
+
+    function animate() {
+      requestAnimationFrame(animate);
+      if (playing) {
+        t += 0.03;
+        nozzleGroup.position.x = Math.cos(t * 1.4) * 0.45;
+        nozzleGroup.position.z = Math.sin(t * 1.1) * 0.45;
+      }
+      controls.update();
+      renderer.render(scene, camera);
+    }
+    animate();
+  </script>
+</body>
+</html>

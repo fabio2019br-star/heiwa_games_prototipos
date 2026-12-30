@@ -1,0 +1,1184 @@
+<!DOCTYPE html>
+<html lang="pt-PT" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Simulador 3D de Soldadura a Laser Manual</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+          },
+          colors: {
+            industrial: {
+              bg: '#090c12',
+              panel: '#111622',
+              card: '#161c2b',
+              border: '#263046',
+              accent: '#f97316',
+            },
+          },
+        },
+      },
+    };
+  </script>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      background-color: #090c12;
+      color: #f1f5f9;
+      overflow-x: hidden;
+    }
+    .canvas-wrap {
+      position: relative;
+      width: 100%;
+      height: 58vh;
+      min-height: 410px;
+      max-height: 680px;
+    }
+    @media (min-width: 1024px) {
+      .canvas-wrap {
+        height: calc(100vh - 82px);
+        max-height: none;
+      }
+    }
+    canvas.webgl-canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col bg-industrial-bg text-slate-100 antialiased">
+  <!-- Cabeçalho -->
+  <header class="border-b border-industrial-border bg-industrial-panel/95 backdrop-blur z-30">
+    <div class="max-w-[1600px] mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="w-9 h-9 rounded-xl bg-orange-500/15 border border-orange-500/40 flex items-center justify-center text-orange-400">
+          <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M13 2L3 14h7l-1 8 10-12h-7l1-8z" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </div>
+        <div>
+          <h1 class="text-base sm:text-lg font-bold tracking-tight text-white">
+            Simulador 3D de Soldadura a Laser Manual
+          </h1>
+          <p class="text-xs text-slate-400 hidden sm:block">
+            Unidade portátil de fibra, geometria 3D por material, física térmica e análise de segurança
+          </p>
+        </div>
+      </div>
+
+      <!-- Presets de câmara -->
+      <div class="flex flex-wrap items-center gap-1.5">
+        <button type="button" data-cam="overview" class="cam-btn px-3 py-1.5 rounded-lg text-xs font-semibold border transition cursor-pointer">
+          Geral
+        </button>
+        <button type="button" data-cam="joint" class="cam-btn px-3 py-1.5 rounded-lg text-xs font-semibold border transition cursor-pointer">
+          Tocha/Junta
+        </button>
+        <button type="button" data-cam="safety" class="cam-btn px-3 py-1.5 rounded-lg text-xs font-semibold border transition cursor-pointer">
+          Segurança
+        </button>
+        <button id="btn-cam-reset" type="button" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-industrial-card hover:bg-slate-800 border border-industrial-border text-slate-200 transition cursor-pointer">
+          Reset câmara
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Banner de aviso / feedback (sem alert/confirm) -->
+  <div id="banner" class="hidden bg-orange-500/15 border-b border-orange-500/40 px-4 py-2 text-xs text-orange-200 flex items-center justify-between gap-3 z-30">
+    <span id="banner-text"></span>
+    <button id="btn-banner-close" type="button" class="underline hover:text-white cursor-pointer">Fechar</button>
+  </div>
+
+  <!-- Layout principal -->
+  <div class="flex-1 max-w-[1600px] w-full mx-auto grid grid-cols-1 lg:grid-cols-12">
+    <!-- Cena 3D -->
+    <section class="lg:col-span-8 xl:col-span-9 canvas-wrap bg-[#090c12] border-b lg:border-b-0 lg:border-r border-industrial-border overflow-hidden">
+      <div id="three-container" class="w-full h-full"></div>
+
+      <!-- Fallback elegante caso WebGL falhe -->
+      <div id="webgl-fallback" class="hidden absolute inset-0 p-6 flex flex-col items-center justify-center text-center bg-industrial-panel/95">
+        <div class="max-w-md space-y-3">
+          <div class="w-12 h-12 mx-auto rounded-2xl bg-orange-500/15 border border-orange-500/40 flex items-center justify-center text-orange-400 font-bold">
+            3D
+          </div>
+          <h2 class="text-lg font-semibold text-white">WebGL indisponível neste dispositivo</h2>
+          <p class="text-sm text-slate-300">
+            Não foi possível inicializar o contexto WebGL 3D. Os cálculos de engenharia, indicadores de risco e o gráfico comparativo Cenário A vs. B continuam ativos no painel lateral.
+          </p>
+        </div>
+      </div>
+
+      <!-- Etiqueta flutuante de estado da cena -->
+      <div class="pointer-events-none absolute top-3 left-3 flex flex-wrap items-center gap-2">
+        <span id="hud-scenario" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-slate-950/80 border border-slate-700/80 text-orange-300 backdrop-blur">
+          Cenário A · Manual aberto
+        </span>
+        <span id="hud-weld-progress" class="px-2.5 py-1 rounded-lg text-[11px] font-medium bg-slate-950/80 border border-slate-700/80 text-slate-200 backdrop-blur">
+          Cordão: 0%
+        </span>
+      </div>
+
+      <div class="pointer-events-none absolute bottom-3 left-3 right-3 flex items-center justify-between text-[11px] text-slate-400">
+        <span class="bg-slate-950/75 px-2.5 py-1 rounded-lg border border-slate-800/80 backdrop-blur">
+          Arrastar: rodar · Scroll: zoom · Duplo clique: reset
+        </span>
+        <span id="hud-material" class="hidden sm:inline bg-slate-950/75 px-2.5 py-1 rounded-lg border border-slate-800/80 backdrop-blur">
+          Alumínio · 1070 nm
+        </span>
+      </div>
+    </section>
+
+    <!-- Painel lateral de controlos e indicadores -->
+    <aside class="lg:col-span-4 xl:col-span-3 bg-industrial-panel p-4 space-y-4 overflow-y-auto lg:h-[calc(100vh-82px)]">
+      <!-- Ações principais -->
+      <div class="grid grid-cols-2 gap-2">
+        <button
+          id="btn-toggle-weld"
+          type="button"
+          class="py-2.5 px-3 rounded-xl text-sm font-semibold bg-orange-500 hover:bg-orange-400 text-slate-950 transition cursor-pointer shadow-md shadow-orange-500/20"
+        >
+          Iniciar solda
+        </button>
+        <button
+          id="btn-clear-seam"
+          type="button"
+          class="py-2.5 px-3 rounded-xl text-sm font-semibold bg-industrial-card hover:bg-slate-800 border border-industrial-border text-slate-200 transition cursor-pointer"
+        >
+          Limpar cordão
+        </button>
+      </div>
+
+      <!-- Cenário de segurança -->
+      <div>
+        <label class="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1.5">Cenário / Segurança</label>
+        <div class="grid grid-cols-2 gap-2">
+          <button type="button" data-mode="A" class="mode-btn p-2.5 rounded-xl border text-left transition cursor-pointer">
+            <div class="text-xs font-bold text-white">Cenário A</div>
+            <div class="text-[11px] text-slate-400">Manual aberto</div>
+          </button>
+          <button type="button" data-mode="B" class="mode-btn p-2.5 rounded-xl border text-left transition cursor-pointer">
+            <div class="text-xs font-bold text-white">Cenário B</div>
+            <div class="text-[11px] text-slate-400">Célula assistida</div>
+          </button>
+        </div>
+      </div>
+
+      <!-- Parâmetros técnicos -->
+      <div class="bg-industrial-card border border-industrial-border rounded-xl p-3.5 space-y-3.5">
+        <div>
+          <div class="flex justify-between text-xs mb-1">
+            <label for="power-range" class="text-slate-300 font-medium">Potência do laser</label>
+            <span id="power-val" class="font-semibold text-orange-400">2.0 kW</span>
+          </div>
+          <input id="power-range" type="range" min="1.0" max="3.5" step="0.1" value="2.0" class="w-full accent-orange-500 cursor-pointer" />
+        </div>
+
+        <div>
+          <label for="material-select" class="block text-xs text-slate-300 font-medium mb-1">Material</label>
+          <select id="material-select" class="w-full rounded-lg bg-industrial-panel border border-industrial-border px-2.5 py-2 text-xs text-white focus:outline-none focus:ring-2 focus:ring-orange-500">
+            <option value="aluminum">Alumínio (perfis + reflexão alta)</option>
+            <option value="stainless">Aço Inox (curvas/tubos + brilho)</option>
+            <option value="carbon">Aço Carbono (bloco/chapa estrutural)</option>
+          </select>
+        </div>
+
+        <div>
+          <div class="flex justify-between text-xs mb-1">
+            <label for="thickness-range" class="text-slate-300 font-medium">Espessura</label>
+            <span id="thickness-val" class="font-semibold text-orange-400">3.0 mm</span>
+          </div>
+          <input id="thickness-range" type="range" min="1" max="8" step="0.5" value="3.0" class="w-full accent-orange-500 cursor-pointer" />
+        </div>
+
+        <div>
+          <div class="flex justify-between text-xs mb-1">
+            <label for="batch-range" class="text-slate-300 font-medium">Quantidade do lote</label>
+            <span id="batch-val" class="font-semibold text-orange-400">100 un.</span>
+          </div>
+          <input id="batch-range" type="range" min="10" max="500" step="10" value="100" class="w-full accent-orange-500 cursor-pointer" />
+        </div>
+
+        <div>
+          <div class="flex justify-between text-xs mb-1">
+            <label for="speed-range" class="text-slate-300 font-medium">Velocidade de avanço</label>
+            <span id="speed-val" class="font-semibold text-orange-400">18 mm/s</span>
+          </div>
+          <input id="speed-range" type="range" min="6" max="40" step="1" value="18" class="w-full accent-orange-500 cursor-pointer" />
+        </div>
+      </div>
+
+      <!-- Indicadores em tempo real -->
+      <div class="grid grid-cols-2 gap-2.5">
+        <div class="bg-industrial-card border border-industrial-border rounded-xl p-3">
+          <div class="text-[11px] text-slate-400">Tempo de ciclo</div>
+          <div id="kpi-cycle" class="text-base font-bold text-white mt-0.5">-- s</div>
+          <div id="kpi-batch-hours" class="text-[10px] text-slate-500">-- h lote</div>
+        </div>
+        <div class="bg-industrial-card border border-industrial-border rounded-xl p-3">
+          <div class="text-[11px] text-slate-400">Custo do lote</div>
+          <div id="kpi-cost" class="text-base font-bold text-orange-400 mt-0.5">€ --</div>
+          <div id="kpi-scrap" class="text-[10px] text-slate-500">Retrabalho: --%</div>
+        </div>
+        <div class="bg-industrial-card border border-industrial-border rounded-xl p-3">
+          <div class="text-[11px] text-slate-400">Risco térmico/reflexão</div>
+          <div id="kpi-risk" class="text-base font-bold text-amber-300 mt-0.5">--%</div>
+          <div id="kpi-glare" class="text-[10px] text-slate-500">Cone 3D ativo</div>
+        </div>
+        <div class="bg-industrial-card border border-industrial-border rounded-xl p-3">
+          <div class="text-[11px] text-slate-400">Qualidade prevista</div>
+          <div id="kpi-quality" class="text-base font-bold text-emerald-400 mt-0.5">--%</div>
+          <div id="kpi-quality-tag" class="text-[10px] text-slate-500">--</div>
+        </div>
+      </div>
+
+      <!-- Gráfico comparativo Cenário A vs B -->
+      <div class="bg-industrial-card border border-industrial-border rounded-xl p-3">
+        <div class="flex items-center justify-between mb-2">
+          <span class="text-xs font-semibold text-white">Comparativo Cenário A vs. B</span>
+          <div class="flex items-center gap-2.5 text-[10px]">
+            <span class="flex items-center gap-1 text-slate-300"><i class="w-2 h-2 rounded-xs bg-slate-500 inline-block"></i>A</span>
+            <span class="flex items-center gap-1 text-orange-300"><i class="w-2 h-2 rounded-xs bg-orange-500 inline-block"></i>B</span>
+          </div>
+        </div>
+        <div class="h-36 w-full">
+          <canvas id="compare-chart" class="w-full h-full block"></canvas>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- Three.js + OrbitControls via CDN com fallback -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+
+  <script>
+    /**
+     * Simulador 3D de Soldadura a Laser Manual (PT-PT)
+     * Integra Three.js (com fallback WebGL), física simplificada de processo e gráfico Canvas.
+     */
+    const MATERIALS_CFG = {
+      aluminum: {
+        name: 'Alumínio',
+        code: 'Alumínio · 1070 nm',
+        color: 0xcbd5e1,
+        metalness: 0.92,
+        roughness: 0.24,
+        reflectivity: 0.92,
+        expansion: 0.78,
+        weldMult: 1.15,
+        scrapBase: 0.14,
+      },
+      stainless: {
+        name: 'Aço Inox',
+        code: 'Aço Inox · 1070 nm',
+        color: 0x94a3b8,
+        metalness: 0.88,
+        roughness: 0.28,
+        reflectivity: 0.64,
+        expansion: 0.72,
+        weldMult: 1.05,
+        scrapBase: 0.09,
+      },
+      carbon: {
+        name: 'Aço Carbono',
+        code: 'Aço Carbono · 1070 nm',
+        color: 0x475569,
+        metalness: 0.78,
+        roughness: 0.52,
+        reflectivity: 0.42,
+        expansion: 0.48,
+        weldMult: 0.95,
+        scrapBase: 0.07,
+      },
+    };
+
+    const CAMERA_PRESETS = {
+      overview: { pos: [7.8, 5.4, 8.2], target: [0.4, 1.3, 0.0] },
+      joint: { pos: [2.4, 2.7, 2.5], target: [0.8, 1.55, 0.0] },
+      safety: { pos: [9.5, 6.2, 9.8], target: [0.6, 1.6, 0.0] },
+    };
+
+    const state = {
+      powerKw: 2.0,
+      material: 'aluminum',
+      thicknessMm: 3.0,
+      batchSize: 100,
+      speedMmS: 18,
+      mode: 'A', // 'A' = Manual aberto, 'B' = Célula assistida
+      welding: false,
+      weldProgress: 0, // 0..1
+      cameraPreset: 'overview',
+      laborRateEurH: 36,
+    };
+
+    const dom = {
+      threeContainer: document.getElementById('three-container'),
+      fallback: document.getElementById('webgl-fallback'),
+      banner: document.getElementById('banner'),
+      bannerText: document.getElementById('banner-text'),
+      btnBannerClose: document.getElementById('btn-banner-close'),
+      hudScenario: document.getElementById('hud-scenario'),
+      hudProgress: document.getElementById('hud-weld-progress'),
+      hudMaterial: document.getElementById('hud-material'),
+      btnToggleWeld: document.getElementById('btn-toggle-weld'),
+      btnClearSeam: document.getElementById('btn-clear-seam'),
+      btnCamReset: document.getElementById('btn-cam-reset'),
+      powerRange: document.getElementById('power-range'),
+      powerVal: document.getElementById('power-val'),
+      materialSelect: document.getElementById('material-select'),
+      thicknessRange: document.getElementById('thickness-range'),
+      thicknessVal: document.getElementById('thickness-val'),
+      batchRange: document.getElementById('batch-range'),
+      batchVal: document.getElementById('batch-val'),
+      speedRange: document.getElementById('speed-range'),
+      speedVal: document.getElementById('speed-val'),
+      kpiCycle: document.getElementById('kpi-cycle'),
+      kpiBatchHours: document.getElementById('kpi-batch-hours'),
+      kpiCost: document.getElementById('kpi-cost'),
+      kpiScrap: document.getElementById('kpi-scrap'),
+      kpiRisk: document.getElementById('kpi-risk'),
+      kpiGlare: document.getElementById('kpi-glare'),
+      kpiQuality: document.getElementById('kpi-quality'),
+      kpiQualityTag: document.getElementById('kpi-quality-tag'),
+      compareChart: document.getElementById('compare-chart'),
+    };
+
+    function showBanner(msg) {
+      dom.bannerText.textContent = msg;
+      dom.banner.classList.remove('hidden');
+    }
+
+    function clamp(v, min, max) {
+      return Math.max(min, Math.min(max, v));
+    }
+
+    /**
+     * Calcula indicadores técnicos e económicos para um modo ('A' ou 'B').
+     */
+    function computeMetrics(mode) {
+      const mat = MATERIALS_CFG[state.material] || MATERIALS_CFG.aluminum;
+      const isB = mode === 'B';
+
+      const powerEff = state.powerKw / 2.2;
+      const weldSeconds = clamp((state.thicknessMm * 140) / (state.speedMmS * powerEff) * mat.weldMult, 6, 95);
+      const setupSeconds = isB ? 24 : 38;
+      const cycleSeconds = setupSeconds + weldSeconds;
+
+      const reflectionRisk = clamp(
+        Math.round(mat.reflectivity * 66 - (state.powerKw - 1.5) * 6 + (isB ? -14 : 12)),
+        10,
+        96
+      );
+      const thermalRisk = clamp(
+        Math.round(mat.expansion * 44 + state.thicknessMm * 4.2 - state.speedMmS * 0.45 + (isB ? -12 : 10)),
+        12,
+        95
+      );
+      const combinedRisk = Math.round(reflectionRisk * 0.55 + thermalRisk * 0.45);
+
+      const scrapPct = clamp(
+        Number(((mat.scrapBase * (isB ? 0.5 : 1.05) + (combinedRisk > 72 ? 0.06 : 0)) * 100).toFixed(1)),
+        1.5,
+        45
+      );
+
+      const totalHours = (cycleSeconds * state.batchSize) / 3600;
+      const costEur = totalHours * state.laborRateEurH * (1 + scrapPct / 200);
+
+      const qualityPct = clamp(
+        Math.round(97 - combinedRisk * 0.42 - scrapPct * 0.55 + (isB ? 8 : -4)),
+        35,
+        99
+      );
+
+      return {
+        cycleSeconds,
+        weldSeconds,
+        totalHours,
+        costEur,
+        combinedRisk,
+        reflectionRisk,
+        scrapPct,
+        qualityPct,
+      };
+    }
+
+    function drawComparisonChart(mA, mB) {
+      const canvas = dom.compareChart;
+      const rect = canvas.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+      const w = Math.max(220, Math.floor(rect.width));
+      const h = Math.max(110, Math.floor(rect.height));
+
+      if (canvas.width !== w * dpr || canvas.height !== h * dpr) {
+        canvas.width = w * dpr;
+        canvas.height = h * dpr;
+      }
+
+      const ctx = canvas.getContext('2d');
+      ctx.save();
+      ctx.scale(dpr, dpr);
+      ctx.clearRect(0, 0, w, h);
+
+      const items = [
+        { label: 'Horas', a: mA.totalHours, b: mB.totalHours, unit: 'h' },
+        { label: 'Custo', a: mA.costEur, b: mB.costEur, unit: '€' },
+        { label: 'Risco', a: mA.combinedRisk, b: mB.combinedRisk, unit: '%' },
+        { label: 'Qualid.', a: mA.qualityPct, b: mB.qualityPct, unit: '%' },
+      ];
+
+      const pad = { top: 16, bottom: 26, left: 8, right: 8 };
+      const plotH = h - pad.top - pad.bottom;
+      const slot = (w - pad.left - pad.right) / items.length;
+      const barW = Math.min(20, slot * 0.28);
+
+      items.forEach((it, i) => {
+        const maxV = Math.max(it.a, it.b, 1);
+        const cx = pad.left + slot * i + slot / 2;
+        const hA = (it.a / maxV) * (plotH - 12);
+        const hB = (it.b / maxV) * (plotH - 12);
+
+        ctx.fillStyle = '#64748b';
+        ctx.beginPath();
+        ctx.roundRect(cx - barW - 2, pad.top + plotH - hA, barW, hA, 3);
+        ctx.fill();
+
+        ctx.fillStyle = '#f97316';
+        ctx.beginPath();
+        ctx.roundRect(cx + 2, pad.top + plotH - hB, barW, hB, 3);
+        ctx.fill();
+
+        ctx.font = '600 9px Inter, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#cbd5e1';
+        ctx.fillText(`${it.a.toFixed(0)}${it.unit}`, cx - barW / 2 - 2, Math.max(10, pad.top + plotH - hA - 3));
+        ctx.fillStyle = '#fdba74';
+        ctx.fillText(`${it.b.toFixed(0)}${it.unit}`, cx + barW / 2 + 2, Math.max(10, pad.top + plotH - hB - 3));
+
+        ctx.fillStyle = '#94a3b8';
+        ctx.font = '500 10px Inter, sans-serif';
+        ctx.fillText(it.label, cx, h - 8);
+      });
+
+      ctx.restore();
+    }
+
+    // =========================
+    // Secção Three.js 3D
+    // =========================
+    const sceneCtx = {
+      ready: false,
+      scene: null,
+      camera: null,
+      renderer: null,
+      controls: null,
+      targetCamPos: null,
+      targetLookAt: null,
+      workpieceGroup: null,
+      workpieceMaterials: [],
+      gunGroup: null,
+      laserBeam: null,
+      meltCore: null,
+      meltPool: null,
+      meltLight: null,
+      reflectionCone: null,
+      seamSegments: [],
+      heatMapMeshes: [],
+      safetyGroup: null,
+      fumePoints: null,
+      fumeVelocities: null,
+      sparkPoints: null,
+      sparkVelocities: null,
+      cableLine: null,
+      unitGroup: null,
+    };
+
+    function initThree() {
+      if (!window.THREE || typeof THREE.WebGLRenderer !== 'function') {
+        dom.fallback.classList.remove('hidden');
+        return;
+      }
+
+      try {
+        const w = dom.threeContainer.clientWidth || 800;
+        const h = dom.threeContainer.clientHeight || 500;
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        renderer.setSize(w, h);
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        renderer.toneMappingExposure = 1.1;
+
+        dom.threeContainer.innerHTML = '';
+        dom.threeContainer.appendChild(renderer.domElement);
+
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x090c12);
+        scene.fog = new THREE.FogExp2(0x090c12, 0.032);
+
+        const camera = new THREE.PerspectiveCamera(44, w / h, 0.1, 100);
+        const preset = CAMERA_PRESETS.overview;
+        camera.position.set(...preset.pos);
+
+        const controls = new THREE.OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true;
+        controls.dampingFactor = 0.07;
+        controls.target.set(...preset.target);
+        controls.maxPolarAngle = Math.PI * 0.49;
+        controls.minDistance = 2.0;
+        controls.maxDistance = 24.0;
+        controls.addEventListener('start', () => {
+          sceneCtx.targetCamPos = null;
+          sceneCtx.targetLookAt = null;
+        });
+
+        // Iluminação industrial
+        const hemi = new THREE.HemisphereLight(0xcbd5e1, 0x1e293b, 0.85);
+        scene.add(hemi);
+
+        const dirLight = new THREE.DirectionalLight(0xffffff, 1.35);
+        dirLight.position.set(8, 12, 7);
+        dirLight.castShadow = true;
+        dirLight.shadow.mapSize.set(1024, 1024);
+        scene.add(dirLight);
+
+        const rimLight = new THREE.PointLight(0xf97316, 1.4, 18);
+        rimLight.position.set(-5, 4, -4);
+        scene.add(rimLight);
+
+        // Chão de oficina + grelha
+        const floor = new THREE.Mesh(
+          new THREE.PlaneGeometry(40, 40),
+          new THREE.MeshStandardMaterial({ color: 0x0d121b, roughness: 0.85, metalness: 0.15 })
+        );
+        floor.rotation.x = -Math.PI / 2;
+        floor.receiveShadow = true;
+        scene.add(floor);
+
+        const grid = new THREE.GridHelper(28, 28, 0x263046, 0x151c2a);
+        grid.position.y = 0.01;
+        scene.add(grid);
+
+        // Bancada de trabalho
+        const benchGroup = new THREE.Group();
+        const benchTop = new THREE.Mesh(
+          new THREE.BoxGeometry(5.6, 0.24, 3.4),
+          new THREE.MeshStandardMaterial({ color: 0x1f2937, roughness: 0.65, metalness: 0.55 })
+        );
+        benchTop.position.set(0.7, 1.0, 0);
+        benchTop.castShadow = true;
+        benchTop.receiveShadow = true;
+        benchGroup.add(benchTop);
+
+        const legGeo = new THREE.BoxGeometry(0.16, 1.0, 0.16);
+        const legMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.7, metalness: 0.4 });
+        [[-1.8, -1.45], [3.2, -1.45], [-1.8, 1.45], [3.2, 1.45]].forEach(([x, z]) => {
+          const leg = new THREE.Mesh(legGeo, legMat);
+          leg.position.set(x, 0.5, z);
+          benchGroup.add(leg);
+        });
+        scene.add(benchGroup);
+
+        // Unidade portátil de soldadura a laser (chassis laranja + rodas + bobina)
+        const unitGroup = new THREE.Group();
+        unitGroup.position.set(-3.3, 0, 1.1);
+        unitGroup.rotation.y = 0.42;
+
+        const bodyMat = new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.38, metalness: 0.25 });
+        const darkMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.6, metalness: 0.4 });
+
+        const chassis = new THREE.Mesh(new THREE.BoxGeometry(1.45, 1.25, 1.9), bodyMat);
+        chassis.position.set(0, 0.85, 0);
+        chassis.castShadow = true;
+        unitGroup.add(chassis);
+
+        const spool = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, 0.22, 24), darkMat);
+        spool.rotation.z = Math.PI / 2;
+        spool.position.set(0.82, 0.92, 0);
+        unitGroup.add(spool);
+
+        const wheelGeo = new THREE.CylinderGeometry(0.18, 0.18, 0.14, 16);
+        wheelGeo.rotateZ(Math.PI / 2);
+        [[-0.68, -0.7], [0.68, -0.7], [-0.68, 0.7], [0.68, 0.7]].forEach(([x, z]) => {
+          const wMesh = new THREE.Mesh(wheelGeo, darkMat);
+          wMesh.position.set(x, 0.18, z);
+          unitGroup.add(wMesh);
+        });
+        scene.add(unitGroup);
+        sceneCtx.unitGroup = unitGroup;
+
+        // Pistola manual de laser
+        const gunGroup = new THREE.Group();
+        const gunBody = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.26, 0.95), darkMat);
+        gunBody.castShadow = true;
+        gunGroup.add(gunBody);
+
+        const nozzle = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.055, 0.085, 0.45, 16),
+          new THREE.MeshStandardMaterial({ color: 0xd97706, metalness: 0.85, roughness: 0.25 })
+        );
+        nozzle.rotation.x = Math.PI / 2;
+        nozzle.position.set(0, -0.02, 0.65);
+        gunGroup.add(nozzle);
+
+        const handle = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.55, 0.22), bodyMat);
+        handle.position.set(0, -0.34, -0.15);
+        handle.rotation.x = -0.25;
+        gunGroup.add(handle);
+        scene.add(gunGroup);
+        sceneCtx.gunGroup = gunGroup;
+
+        // Cabo flexível da unidade até à pistola
+        const cableCurve = new THREE.CatmullRomCurve3([
+          new THREE.Vector3(-2.6, 0.95, 1.1),
+          new THREE.Vector3(-1.8, 0.4, 1.4),
+          new THREE.Vector3(-0.6, 1.35, 1.1),
+          new THREE.Vector3(0.2, 2.2, 0.9),
+        ]);
+        const cableLine = new THREE.Mesh(
+          new THREE.TubeGeometry(cableCurve, 32, 0.055, 10, false),
+          new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.7 })
+        );
+        scene.add(cableLine);
+        sceneCtx.cableLine = cableLine;
+
+        // Grupo de peças metálicas
+        const workpieceGroup = new THREE.Group();
+        scene.add(workpieceGroup);
+        sceneCtx.workpieceGroup = workpieceGroup;
+
+        // Feixe laser direcional
+        const laserBeam = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.022, 0.022, 1, 10),
+          new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.9 })
+        );
+        scene.add(laserBeam);
+        sceneCtx.laserBeam = laserBeam;
+
+        // Ponto de fusão incandescente e poça térmica
+        const meltCore = new THREE.Mesh(
+          new THREE.SphereGeometry(0.11, 16, 16),
+          new THREE.MeshBasicMaterial({ color: 0xfff7ed })
+        );
+        scene.add(meltCore);
+        sceneCtx.meltCore = meltCore;
+
+        const meltPool = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.18, 0.22, 0.04, 16),
+          new THREE.MeshBasicMaterial({ color: 0xf97316, transparent: true, opacity: 0.85 })
+        );
+        scene.add(meltPool);
+        sceneCtx.meltLight = new THREE.PointLight(0xff6b00, 3.2, 4.5);
+        scene.add(sceneCtx.meltLight);
+        sceneCtx.meltPool = meltPool;
+
+        // Cone de reflexão especular
+        const reflectionCone = new THREE.Mesh(
+          new THREE.ConeGeometry(0.55, 1.45, 20, 1, true),
+          new THREE.MeshBasicMaterial({
+            color: 0x34d399,
+            transparent: true,
+            opacity: 0.28,
+            side: THREE.DoubleSide,
+            depthWrite: false,
+          })
+        );
+        scene.add(reflectionCone);
+        sceneCtx.reflectionCone = reflectionCone;
+
+        // Faíscas 3D (partículas)
+        const sparkCount = 120;
+        const sparkPos = new Float32Array(sparkCount * 3);
+        const sparkVel = new Float32Array(sparkCount * 3);
+        for (let i = 0; i < sparkCount; i++) {
+          sparkPos[i * 3] = 0;
+          sparkPos[i * 3 + 1] = -20;
+          sparkPos[i * 3 + 2] = 0;
+          sparkVel[i * 3] = (Math.random() - 0.5) * 4;
+          sparkVel[i * 3 + 1] = Math.random() * 4 + 1;
+          sparkVel[i * 3 + 2] = (Math.random() - 0.5) * 4;
+        }
+        const sparkGeo = new THREE.BufferGeometry();
+        sparkGeo.setAttribute('position', new THREE.BufferAttribute(sparkPos, 3));
+        const sparkPoints = new THREE.Points(
+          sparkGeo,
+          new THREE.PointsMaterial({ color: 0xfdba74, size: 0.08, transparent: true, opacity: 0.95 })
+        );
+        scene.add(sparkPoints);
+        sceneCtx.sparkPoints = sparkPoints;
+        sceneCtx.sparkVelocities = sparkVel;
+
+        // Fluxo de fumo (Cenário A vs B)
+        const fumeCount = 90;
+        const fumePos = new Float32Array(fumeCount * 3);
+        const fumeVel = new Float32Array(fumeCount * 3);
+        for (let i = 0; i < fumeCount; i++) {
+          fumePos[i * 3] = 0.8 + (Math.random() - 0.5) * 1.4;
+          fumePos[i * 3 + 1] = 1.6 + Math.random() * 2.5;
+          fumePos[i * 3 + 2] = (Math.random() - 0.5) * 1.2;
+          fumeVel[i * 3] = (Math.random() - 0.5) * 0.4;
+          fumeVel[i * 3 + 1] = 0.5 + Math.random() * 0.8;
+          fumeVel[i * 3 + 2] = (Math.random() - 0.5) * 0.4;
+        }
+        const fumeGeo = new THREE.BufferGeometry();
+        fumeGeo.setAttribute('position', new THREE.BufferAttribute(fumePos, 3));
+        const fumePoints = new THREE.Points(
+          fumeGeo,
+          new THREE.PointsMaterial({ color: 0x94a3b8, size: 0.22, transparent: true, opacity: 0.35 })
+        );
+        scene.add(fumePoints);
+        sceneCtx.fumePoints = fumePoints;
+        sceneCtx.fumeVelocities = fumeVel;
+
+        // Enclausuramento e exaustão (Cenário B)
+        const safetyGroup = new THREE.Group();
+        const curtainMat = new THREE.MeshPhysicalMaterial({
+          color: 0x0f766e,
+          transparent: true,
+          opacity: 0.22,
+          roughness: 0.3,
+          side: THREE.DoubleSide,
+        });
+        const backCurtain = new THREE.Mesh(new THREE.BoxGeometry(6.2, 3.2, 0.08), curtainMat);
+        backCurtain.position.set(0.7, 1.6, -2.0);
+        safetyGroup.add(backCurtain);
+
+        const sideCurtainL = new THREE.Mesh(new THREE.BoxGeometry(0.08, 3.2, 4.0), curtainMat);
+        sideCurtainL.position.set(-2.4, 1.6, 0);
+        safetyGroup.add(sideCurtainL);
+
+        const sideCurtainR = new THREE.Mesh(new THREE.BoxGeometry(0.08, 3.2, 4.0), curtainMat);
+        sideCurtainR.position.set(3.8, 1.6, 0);
+        safetyGroup.add(sideCurtainR);
+
+        // Coifa de exaustão localizada
+        const hood = new THREE.Mesh(
+          new THREE.ConeGeometry(0.85, 0.75, 16, 1, true),
+          new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.7, roughness: 0.4, side: THREE.DoubleSide })
+        );
+        hood.position.set(0.75, 3.25, 0);
+        safetyGroup.add(hood);
+
+        const duct = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.24, 0.24, 2.2, 16),
+          new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.65, roughness: 0.45 })
+        );
+        duct.position.set(0.75, 4.6, 0);
+        safetyGroup.add(duct);
+
+        safetyGroup.visible = false;
+        scene.add(safetyGroup);
+        sceneCtx.safetyGroup = safetyGroup;
+
+        sceneCtx.scene = scene;
+        sceneCtx.camera = camera;
+        sceneCtx.renderer = renderer;
+        sceneCtx.controls = controls;
+        sceneCtx.ready = true;
+
+        rebuildWorkpieceGeometry();
+        buildHeatMapAlongSeam();
+
+        window.addEventListener('resize', handleResize);
+        dom.threeContainer.addEventListener('dblclick', () => setCameraPreset('overview'));
+
+        requestAnimationFrame(animateThree);
+      } catch (err) {
+        dom.fallback.classList.remove('hidden');
+        showBanner('Erro ao iniciar WebGL 3D. A usar modo analítico.');
+      }
+    }
+
+    function rebuildWorkpieceGeometry() {
+      if (!sceneCtx.ready) return;
+      const group = sceneCtx.workpieceGroup;
+      while (group.children.length > 0) {
+        group.remove(group.children[0]);
+      }
+
+      const cfg = MATERIALS_CFG[state.material] || MATERIALS_CFG.aluminum;
+      const mat = new THREE.MeshStandardMaterial({
+        color: cfg.color,
+        metalness: cfg.metalness,
+        roughness: cfg.roughness,
+      });
+
+      const thickScale = 0.75 + (state.thicknessMm / 8) * 0.55;
+
+      if (state.material === 'aluminum') {
+        // Perfis retangulares montados em T (como no vídeo)
+        const baseBar = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.34 * thickScale, 0.68), mat);
+        baseBar.position.set(0.7, 1.12 + 0.17 * thickScale, 0);
+        baseBar.castShadow = true;
+        group.add(baseBar);
+
+        const vertBar = new THREE.Mesh(new THREE.BoxGeometry(0.62, 1.05, 0.62), mat);
+        vertBar.position.set(0.7, 1.12 + 0.34 * thickScale + 0.5, 0);
+        vertBar.castShadow = true;
+        group.add(vertBar);
+      } else if (state.material === 'stainless') {
+        // Tubo/perfil curvo sobre base
+        const base = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.32 * thickScale, 0.75), mat);
+        base.position.set(0.7, 1.12 + 0.16 * thickScale, 0);
+        base.castShadow = true;
+        group.add(base);
+
+        const arch = new THREE.Mesh(new THREE.TorusGeometry(0.62, 0.22 * thickScale, 16, 36, Math.PI), mat);
+        arch.position.set(0.7, 1.12 + 0.32 * thickScale, 0);
+        arch.castShadow = true;
+        group.add(arch);
+      } else {
+        // Bloco/chapa estrutural com reforço
+        const slab = new THREE.Mesh(new THREE.BoxGeometry(2.9, 0.36 * thickScale, 1.15), mat);
+        slab.position.set(0.7, 1.12 + 0.18 * thickScale, 0);
+        slab.castShadow = true;
+        group.add(slab);
+
+        const rib = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.75, 0.28 * thickScale), mat);
+        rib.position.set(0.7, 1.12 + 0.36 * thickScale + 0.35, 0);
+        rib.castShadow = true;
+        group.add(rib);
+      }
+
+      // Grampos de fixação (visíveis em destaque no Cenário B)
+      const clampMat = new THREE.MeshStandardMaterial({ color: 0x0ea5e9, metalness: 0.5, roughness: 0.4 });
+      [-0.35, 1.75].forEach((x) => {
+        const gClamp = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.55, 0.92), clampMat);
+        gClamp.position.set(x, 1.35, 0);
+        gClamp.visible = state.mode === 'B';
+        group.add(gClamp);
+      });
+    }
+
+    function buildHeatMapAlongSeam() {
+      if (!sceneCtx.ready) return;
+      sceneCtx.heatMapMeshes.forEach((m) => sceneCtx.scene.remove(m));
+      sceneCtx.heatMapMeshes = [];
+      sceneCtx.seamSegments = [];
+
+      const count = 24;
+      for (let i = 0; i < count; i++) {
+        const t = i / (count - 1);
+        const x = -0.35 + t * 2.1;
+        const y = 1.56;
+        const z = 0.34;
+
+        const bead = new THREE.Mesh(
+          new THREE.SphereGeometry(0.055, 10, 10),
+          new THREE.MeshBasicMaterial({ color: 0xf97316, transparent: true, opacity: 0 })
+        );
+        bead.position.set(x, y, z);
+        bead.scale.set(1.8, 0.65, 0.85);
+        sceneCtx.scene.add(bead);
+        sceneCtx.seamSegments.push(bead);
+
+        const heat = new THREE.Mesh(
+          new THREE.PlaneGeometry(0.19, 0.24),
+          new THREE.MeshBasicMaterial({
+            color: 0xef4444,
+            transparent: true,
+            opacity: 0,
+            side: THREE.DoubleSide,
+            depthWrite: false,
+          })
+        );
+        heat.rotation.x = -Math.PI / 2;
+        heat.position.set(x, y - 0.01, z + 0.06);
+        sceneCtx.scene.add(heat);
+        sceneCtx.heatMapMeshes.push(heat);
+      }
+    }
+
+    function setCameraPreset(name) {
+      const p = CAMERA_PRESETS[name] || CAMERA_PRESETS.overview;
+      state.cameraPreset = name;
+      syncCameraButtons();
+      if (!sceneCtx.ready) return;
+      sceneCtx.targetCamPos = new THREE.Vector3(...p.pos);
+      sceneCtx.targetLookAt = new THREE.Vector3(...p.target);
+    }
+
+    function handleResize() {
+      if (!sceneCtx.ready) return;
+      const w = dom.threeContainer.clientWidth || 800;
+      const h = dom.threeContainer.clientHeight || 500;
+      sceneCtx.camera.aspect = w / h;
+      sceneCtx.camera.updateProjectionMatrix();
+      sceneCtx.renderer.setSize(w, h);
+      updateUI();
+    }
+
+    let lastTime = performance.now();
+    function animateThree(now) {
+      requestAnimationFrame(animateThree);
+      if (!sceneCtx.ready) return;
+
+      const dt = Math.min((now - lastTime) / 1000, 0.05);
+      lastTime = now;
+
+      // Transição suave de câmara
+      if (sceneCtx.targetCamPos && sceneCtx.targetLookAt) {
+        sceneCtx.camera.position.lerp(sceneCtx.targetCamPos, 0.08);
+        sceneCtx.controls.target.lerp(sceneCtx.targetLookAt, 0.08);
+        if (sceneCtx.camera.position.distanceTo(sceneCtx.targetCamPos) < 0.04) {
+          sceneCtx.targetCamPos = null;
+          sceneCtx.targetLookAt = null;
+        }
+      }
+      sceneCtx.controls.update();
+
+      // Avanço da soldadura
+      if (state.welding) {
+        const rate = (state.speedMmS / 18) * (state.powerKw / 2.2) * 0.09;
+        state.weldProgress += dt * rate;
+        if (state.weldProgress >= 1) {
+          state.weldProgress = 1;
+          state.welding = false;
+          dom.btnToggleWeld.textContent = 'Repetir solda';
+          showBanner('Cordão concluído. Pode limpar ou ajustar parâmetros.');
+        }
+        dom.hudProgress.textContent = `Cordão: ${Math.round(state.weldProgress * 100)}%`;
+      }
+
+      // Posição da tocha ao longo da junta
+      const seamX = -0.35 + state.weldProgress * 2.1;
+      const seamY = 1.56;
+      const seamZ = 0.34;
+
+      const gunPos = new THREE.Vector3(seamX - 0.32, seamY + 0.58, seamZ + 0.62);
+      sceneCtx.gunGroup.position.copy(gunPos);
+      sceneCtx.gunGroup.lookAt(seamX, seamY, seamZ);
+
+      // Feixe laser direcional
+      const nozzleTip = new THREE.Vector3(seamX - 0.14, seamY + 0.28, seamZ + 0.31);
+      const targetPt = new THREE.Vector3(seamX, seamY, seamZ);
+      const beamDist = nozzleTip.distanceTo(targetPt);
+      sceneCtx.laserBeam.position.copy(nozzleTip).lerp(targetPt, 0.5);
+      sceneCtx.laserBeam.scale.set(1 + state.powerKw * 0.25, beamDist, 1 + state.powerKw * 0.25);
+      sceneCtx.laserBeam.quaternion.setFromUnitVectors(
+        new THREE.Vector3(0, 1, 0),
+        targetPt.clone().sub(nozzleTip).normalize()
+      );
+
+      const activeBeam = state.welding || state.weldProgress > 0;
+      sceneCtx.laserBeam.visible = state.welding;
+      sceneCtx.meltCore.visible = state.welding;
+      sceneCtx.meltPool.visible = activeBeam;
+      sceneCtx.meltLight.intensity = state.welding ? 2.4 + Math.sin(now * 0.04) * 0.9 : 0;
+
+      sceneCtx.meltCore.position.copy(targetPt);
+      sceneCtx.meltPool.position.set(seamX, seamY - 0.01, seamZ);
+
+      // Cone de reflexão especular (mais intenso no alumínio e no Cenário A)
+      const matCfg = MATERIALS_CFG[state.material] || MATERIALS_CFG.aluminum;
+      const glareFactor = matCfg.reflectivity * (state.mode === 'A' ? 1.25 : 0.65) * (state.welding ? 1 : 0.25);
+      sceneCtx.reflectionCone.visible = glareFactor > 0.12;
+      sceneCtx.reflectionCone.position.set(seamX + 0.28, seamY + 0.55, seamZ + 0.45);
+      sceneCtx.reflectionCone.rotation.set(0.55, 0, -0.45);
+      sceneCtx.reflectionCone.scale.set(0.6 + glareFactor, 0.7 + glareFactor * 0.8, 0.6 + glareFactor);
+      sceneCtx.reflectionCone.material.opacity = clamp(glareFactor * 0.36, 0.05, 0.52);
+
+      // Cordão e mapa de calor 3D
+      const activeIdx = Math.floor(state.weldProgress * (sceneCtx.seamSegments.length - 1));
+      sceneCtx.seamSegments.forEach((bead, idx) => {
+        const welded = idx <= activeIdx && state.weldProgress > 0.01;
+        bead.material.opacity = welded ? 0.92 : 0;
+        if (welded) {
+          const dist = Math.abs(activeIdx - idx);
+          bead.material.color.setHex(state.welding && dist < 2 ? 0xffedd5 : 0xd97706);
+        }
+      });
+
+      const thermalIntensity = clamp((state.powerKw / 3.5) * (26 / Math.max(8, state.speedMmS)), 0.2, 1.0);
+      sceneCtx.heatMapMeshes.forEach((heat, idx) => {
+        const welded = idx <= activeIdx && state.weldProgress > 0.01;
+        heat.material.opacity = welded ? 0.42 * thermalIntensity : 0;
+      });
+
+      // Faíscas 3D
+      const sAttr = sceneCtx.sparkPoints.geometry.getAttribute('position');
+      for (let i = 0; i < sAttr.count; i++) {
+        if (state.welding && Math.random() < 0.14) {
+          sAttr.setXYZ(i, seamX, seamY, seamZ);
+          sceneCtx.sparkVelocities[i * 3] = (Math.random() - 0.5) * 3.8;
+          sceneCtx.sparkVelocities[i * 3 + 1] = Math.random() * 3.5 + 0.8;
+          sceneCtx.sparkVelocities[i * 3 + 2] = (Math.random() - 0.5) * 3.8 + 1.1;
+        } else {
+          const x = sAttr.getX(i) + sceneCtx.sparkVelocities[i * 3] * dt;
+          const y = sAttr.getY(i) + sceneCtx.sparkVelocities[i * 3 + 1] * dt;
+          const z = sAttr.getZ(i) + sceneCtx.sparkVelocities[i * 3 + 2] * dt;
+          sceneCtx.sparkVelocities[i * 3 + 1] -= 9.8 * dt;
+          sAttr.setXYZ(i, x, y < 1.0 ? -20 : y, z);
+        }
+      }
+      sAttr.needsUpdate = true;
+
+      // Fluxo de fumo (capturado pela coifa no Cenário B)
+      const fAttr = sceneCtx.fumePoints.geometry.getAttribute('position');
+      const isB = state.mode === 'B';
+      sceneCtx.fumePoints.material.opacity = state.welding ? (isB ? 0.22 : 0.42) : 0.06;
+      for (let i = 0; i < fAttr.count; i++) {
+        let x = fAttr.getX(i);
+        let y = fAttr.getY(i);
+        let z = fAttr.getZ(i);
+
+        if (isB) {
+          x += (0.75 - x) * dt * 1.4;
+          y += dt * 1.35;
+          z += (0 - z) * dt * 1.4;
+        } else {
+          x += sceneCtx.fumeVelocities[i * 3] * dt;
+          y += sceneCtx.fumeVelocities[i * 3 + 1] * dt;
+          z += sceneCtx.fumeVelocities[i * 3 + 2] * dt;
+        }
+
+        if (y > 3.9) {
+          x = seamX + (Math.random() - 0.5) * 0.6;
+          y = seamY + 0.2;
+          z = seamZ + (Math.random() - 0.5) * 0.5;
+        }
+        fAttr.setXYZ(i, x, y, z);
+      }
+      fAttr.needsUpdate = true;
+
+      // Enclausuramento de segurança
+      sceneCtx.safetyGroup.visible = isB;
+
+      sceneCtx.renderer.render(sceneCtx.scene, sceneCtx.camera);
+    }
+
+    // =========================
+    // Sincronização UI
+    // =========================
+    function syncCameraButtons() {
+      document.querySelectorAll('.cam-btn').forEach((btn) => {
+        const active = btn.dataset.cam === state.cameraPreset;
+        btn.className = active
+          ? 'cam-btn px-3 py-1.5 rounded-lg text-xs font-semibold border transition cursor-pointer bg-orange-500 text-slate-950 border-orange-400'
+          : 'cam-btn px-3 py-1.5 rounded-lg text-xs font-semibold border transition cursor-pointer bg-industrial-card text-slate-300 border-industrial-border hover:border-orange-500/50';
+      });
+    }
+
+    function syncModeButtons() {
+      document.querySelectorAll('.mode-btn').forEach((btn) => {
+        const active = btn.dataset.mode === state.mode;
+        btn.className = active
+          ? 'mode-btn p-2.5 rounded-xl border text-left transition cursor-pointer bg-orange-500/15 border-orange-500'
+          : 'mode-btn p-2.5 rounded-xl border text-left transition cursor-pointer bg-industrial-panel border-industrial-border hover:border-slate-500';
+      });
+    }
+
+    function updateUI() {
+      syncCameraButtons();
+      syncModeButtons();
+
+      const matCfg = MATERIALS_CFG[state.material] || MATERIALS_CFG.aluminum;
+      const mA = computeMetrics('A');
+      const mB = computeMetrics('B');
+      const active = state.mode === 'B' ? mB : mA;
+
+      dom.powerVal.textContent = `${state.powerKw.toFixed(1)} kW`;
+      dom.thicknessVal.textContent = `${state.thicknessMm.toFixed(1)} mm`;
+      dom.batchVal.textContent = `${state.batchSize} un.`;
+      dom.speedVal.textContent = `${state.speedMmS} mm/s`;
+
+      dom.hudScenario.textContent =
+        state.mode === 'B' ? 'Cenário B · Célula assistida' : 'Cenário A · Manual aberto';
+      dom.hudMaterial.textContent = matCfg.code;
+      dom.hudProgress.textContent = `Cordão: ${Math.round(state.weldProgress * 100)}%`;
+
+      dom.kpiCycle.textContent = `${active.cycleSeconds.toFixed(0)} s`;
+      dom.kpiBatchHours.textContent = `${active.totalHours.toFixed(1)} h lote`;
+      dom.kpiCost.textContent = active.costEur.toLocaleString('pt-PT', {
+        style: 'currency',
+        currency: 'EUR',
+        maximumFractionDigits: 0,
+      });
+      dom.kpiScrap.textContent = `Retrabalho: ${active.scrapPct}%`;
+      dom.kpiRisk.textContent = `${active.combinedRisk}%`;
+      dom.kpiGlare.textContent = `Reflexão: ${active.reflectionRisk}%`;
+      dom.kpiQuality.textContent = `${active.qualityPct}%`;
+      dom.kpiQualityTag.textContent =
+        active.qualityPct >= 82 ? 'Elevada' : active.qualityPct >= 65 ? 'Moderada' : 'Crítica';
+
+      drawComparisonChart(mA, mB);
+    }
+
+    // Event listeners
+    document.querySelectorAll('.cam-btn').forEach((btn) => {
+      btn.addEventListener('click', () => setCameraPreset(btn.dataset.cam));
+    });
+    dom.btnCamReset.addEventListener('click', () => setCameraPreset('overview'));
+
+    document.querySelectorAll('.mode-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.mode = btn.dataset.mode;
+        rebuildWorkpieceGeometry();
+        updateUI();
+      });
+    });
+
+    dom.btnToggleWeld.addEventListener('click', () => {
+      if (state.weldProgress >= 1) state.weldProgress = 0;
+      state.welding = !state.welding;
+      dom.btnToggleWeld.textContent = state.welding ? 'Pausar solda' : 'Iniciar solda';
+    });
+
+    dom.btnClearSeam.addEventListener('click', () => {
+      state.welding = false;
+      state.weldProgress = 0;
+      dom.btnToggleWeld.textContent = 'Iniciar solda';
+      updateUI();
+    });
+
+    dom.powerRange.addEventListener('input', (e) => {
+      state.powerKw = parseFloat(e.target.value);
+      updateUI();
+    });
+
+    dom.materialSelect.addEventListener('change', (e) => {
+      state.material = e.target.value;
+      rebuildWorkpieceGeometry();
+      updateUI();
+    });
+
+    dom.thicknessRange.addEventListener('input', (e) => {
+      state.thicknessMm = parseFloat(e.target.value);
+      rebuildWorkpieceGeometry();
+      updateUI();
+    });
+
+    dom.batchRange.addEventListener('input', (e) => {
+      state.batchSize = parseInt(e.target.value, 10);
+      updateUI();
+    });
+
+    dom.speedRange.addEventListener('input', (e) => {
+      state.speedMmS = parseInt(e.target.value, 10);
+      updateUI();
+    });
+
+    dom.btnBannerClose.addEventListener('click', () => dom.banner.classList.add('hidden'));
+
+    window.addEventListener('load', () => {
+      updateUI();
+      initThree();
+    });
+  </script>
+</body>
+</html>

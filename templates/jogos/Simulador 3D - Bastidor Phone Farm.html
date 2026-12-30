@@ -1,0 +1,854 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Simulador 3D - Bastidor Phone Farm</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts: Inter -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet" />
+    <!-- Three.js & OrbitControls -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+    <style>
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            font-family: 'Inter', sans-serif;
+            background-color: #060911;
+            color: #e2e8f0;
+            user-select: none;
+        }
+        .font-mono-tech {
+            font-family: 'JetBrains Mono', monospace;
+        }
+        #canvas-container {
+            position: fixed;
+            inset: 0;
+            width: 100vw;
+            height: 100vh;
+            z-index: 1;
+        }
+        .glass-hud {
+            background: rgba(10, 15, 28, 0.72);
+            backdrop-filter: blur(14px);
+            -webkit-backdrop-filter: blur(14px);
+            border: 1px solid rgba(148, 163, 184, 0.16);
+            box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+        }
+        .hud-btn {
+            transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+        .hud-btn:active {
+            transform: scale(0.96);
+        }
+        .led-glow-green { box-shadow: 0 0 8px #22c55e; }
+        .led-glow-amber { box-shadow: 0 0 8px #f59e0b; }
+        .led-glow-blue  { box-shadow: 0 0 8px #3b82f6; }
+        .led-glow-red   { box-shadow: 0 0 8px #ef4444; }
+    </style>
+</head>
+<body>
+    <!-- Contentor WebGL -->
+    <div id="canvas-container"></div>
+
+    <!-- Mensagem de Fallback caso o WebGL falhe -->
+    <div id="webgl-fallback" class="hidden fixed inset-0 z-50 flex items-center justify-center p-6 bg-slate-950">
+        <div class="glass-hud max-w-md w-full rounded-2xl p-6 text-center space-y-3 border border-red-500/30">
+            <div class="w-12 h-12 rounded-xl bg-red-500/15 border border-red-400/30 text-red-400 mx-auto flex items-center justify-center text-xl font-bold">
+                !
+            </div>
+            <h2 class="text-lg font-semibold text-white">WebGL Indisponível</h2>
+            <p class="text-sm text-slate-300">
+                Não foi possível inicializar o motor 3D neste navegador ou dispositivo. Certifique-se de que a aceleração de hardware está ativa.
+            </p>
+        </div>
+    </div>
+
+    <!-- Cabeçalho Superior & Presets de Câmara -->
+    <header class="fixed top-3 left-3 right-3 z-20 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+        <div class="glass-hud rounded-2xl px-4 py-2.5 pointer-events-auto flex items-center gap-3">
+            <div class="w-9 h-9 rounded-xl bg-blue-500/20 border border-blue-400/40 flex items-center justify-center text-blue-400">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 12h14M5 12a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v4a2 2 0 01-2 2M5 12a2 2 0 00-2 2v4a2 2 0 002 2h14a2 2 0 002-2v-4a2 2 0 00-2-2m-2-4h.01M17 16h.01" />
+                </svg>
+            </div>
+            <div>
+                <h1 class="text-sm sm:text-base font-semibold tracking-tight text-white leading-tight">Phone Farm Rack 3D</h1>
+                <p class="text-[11px] text-slate-400">Clique num módulo para inspecionar ou extrair</p>
+            </div>
+        </div>
+
+        <!-- Botões de Câmara -->
+        <nav class="glass-hud rounded-2xl p-1.5 pointer-events-auto flex flex-wrap items-center gap-1">
+            <button class="cam-btn hud-btn px-3 py-1.5 rounded-xl text-xs font-medium bg-blue-500 text-white" data-cam="overview">Vista Geral</button>
+            <button class="cam-btn hud-btn px-3 py-1.5 rounded-xl text-xs font-medium text-slate-300 hover:bg-white/10" data-cam="rack">Bastidor</button>
+            <button class="cam-btn hud-btn px-3 py-1.5 rounded-xl text-xs font-medium text-slate-300 hover:bg-white/10" data-cam="monitor">Monitor</button>
+            <button class="cam-btn hud-btn px-3 py-1.5 rounded-xl text-xs font-medium text-slate-300 hover:bg-white/10" data-cam="closeup">Módulo de Perto</button>
+        </nav>
+    </header>
+
+    <!-- Painel Lateral de Estatísticas Rápidas (Esquerda) -->
+    <aside class="fixed left-3 bottom-24 sm:bottom-20 z-20 glass-hud rounded-2xl p-3.5 w-52 pointer-events-auto hidden md:block">
+        <div class="text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-2">Estado do Bastidor</div>
+        <div class="space-y-1.5 text-xs">
+            <div class="flex items-center justify-between">
+                <span class="flex items-center gap-2 text-slate-300"><span class="w-2 h-2 rounded-full bg-emerald-500 led-glow-green"></span>Ativos / Sync</span>
+                <span id="stat-green" class="font-mono-tech font-semibold text-white">0</span>
+            </div>
+            <div class="flex items-center justify-between">
+                <span class="flex items-center gap-2 text-slate-300"><span class="w-2 h-2 rounded-full bg-blue-500 led-glow-blue"></span>A Executar Script</span>
+                <span id="stat-blue" class="font-mono-tech font-semibold text-white">0</span>
+            </div>
+            <div class="flex items-center justify-between">
+                <span class="flex items-center gap-2 text-slate-300"><span class="w-2 h-2 rounded-full bg-amber-500 led-glow-amber"></span>A Mudar IP</span>
+                <span id="stat-amber" class="font-mono-tech font-semibold text-white">0</span>
+            </div>
+            <div class="flex items-center justify-between">
+                <span class="flex items-center gap-2 text-slate-300"><span class="w-2 h-2 rounded-full bg-red-500 led-glow-red"></span>Offline / Removido</span>
+                <span id="stat-red" class="font-mono-tech font-semibold text-white">0</span>
+            </div>
+        </div>
+    </aside>
+
+    <!-- Painel de Inspeção do Módulo Selecionado (Direita) -->
+    <aside id="inspector-panel" class="fixed right-3 top-20 z-20 w-72 sm:w-80 glass-hud rounded-2xl p-4 transition-all duration-300 transform translate-x-[120%] opacity-0">
+        <div class="flex items-start justify-between gap-2 mb-3">
+            <div>
+                <div class="flex items-center gap-2 mb-1">
+                    <span id="insp-led-dot" class="w-2.5 h-2.5 rounded-full bg-emerald-500 led-glow-green"></span>
+                    <span id="insp-state-label" class="text-[10px] font-semibold uppercase tracking-wider text-emerald-400">Ativo / Sincronizado</span>
+                </div>
+                <h2 id="insp-id" class="text-base font-bold font-mono-tech text-white">MOD-R1-S01</h2>
+            </div>
+            <button id="btn-close-insp" class="p-1.5 rounded-lg hover:bg-white/10 text-slate-400 hover:text-white transition" aria-label="Fechar painel">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+                </svg>
+            </button>
+        </div>
+
+        <div class="space-y-2 text-xs border-t border-white/10 pt-3">
+            <div class="flex justify-between py-1">
+                <span class="text-slate-400">Endereço IP</span>
+                <span id="insp-ip" class="font-mono-tech text-sky-300 font-medium">192.168.100.12</span>
+            </div>
+            <div class="flex justify-between py-1">
+                <span class="text-slate-400">Estado ADB</span>
+                <span id="insp-adb" class="font-mono-tech text-slate-100">device (USB3)</span>
+            </div>
+            <div class="flex justify-between py-1">
+                <span class="text-slate-400">Script Ativo</span>
+                <span id="insp-script" class="font-mono-tech text-amber-300">auto_feed_v4.js</span>
+            </div>
+            <div class="flex justify-between py-1">
+                <span class="text-slate-400">Encaixe Físico</span>
+                <span id="insp-slot" class="text-slate-100 font-medium">Inserido</span>
+            </div>
+        </div>
+
+        <div class="mt-4 grid grid-cols-2 gap-2">
+            <button id="btn-toggle-power" class="hud-btn py-2 px-3 rounded-xl bg-blue-500/20 hover:bg-blue-500/30 border border-blue-400/40 text-blue-200 font-semibold text-xs">
+                Ligar / Desligar
+            </button>
+            <button id="btn-toggle-eject" class="hud-btn py-2 px-3 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-200 font-semibold text-xs">
+                Extrair / Inserir
+            </button>
+        </div>
+        <button id="btn-insp-ip" class="mt-2 w-full hud-btn py-2 px-3 rounded-xl bg-white/5 hover:bg-white/15 border border-white/10 text-slate-200 font-medium text-xs">
+            Mudar IP deste Módulo
+        </button>
+    </aside>
+
+    <!-- Notificação Toast (Sem alert()) -->
+    <div id="toast" class="fixed top-20 left-1/2 -translate-x-1/2 z-30 glass-hud rounded-xl px-4 py-2 text-xs font-medium text-blue-200 border border-blue-400/30 opacity-0 pointer-events-none transition-opacity duration-300">
+        Ação executada
+    </div>
+
+    <!-- Barra de Controlo Global Inferior -->
+    <footer class="fixed bottom-3 left-3 right-3 z-20 flex justify-center pointer-events-none">
+        <div class="glass-hud rounded-2xl p-2 pointer-events-auto flex flex-wrap items-center justify-center gap-2 max-w-4xl">
+            <button id="btn-sync" class="hud-btn px-3.5 py-2 rounded-xl text-xs font-semibold bg-emerald-500/20 hover:bg-emerald-500/35 text-emerald-300 border border-emerald-400/30 flex items-center gap-1.5">
+                <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+                Sincronizar Ações
+            </button>
+            <button id="btn-change-ip" class="hud-btn px-3.5 py-2 rounded-xl text-xs font-semibold bg-amber-500/20 hover:bg-amber-500/35 text-amber-300 border border-amber-400/30 flex items-center gap-1.5">
+                <span class="w-2 h-2 rounded-full bg-amber-400"></span>
+                Mudar IP por Dispositivo
+            </button>
+            <button id="btn-autofarm" class="hud-btn px-3.5 py-2 rounded-xl text-xs font-semibold bg-blue-500 text-white hover:bg-blue-400 flex items-center gap-1.5">
+                <span id="autofarm-dot" class="w-2 h-2 rounded-full bg-white animate-pulse"></span>
+                <span id="autofarm-label">Auto Farm 24/7: Ativo</span>
+            </button>
+            <button id="btn-power-all" class="hud-btn px-3.5 py-2 rounded-xl text-xs font-semibold bg-white/10 hover:bg-white/20 text-slate-100 border border-white/15">
+                Ligar/Desligar Todos
+            </button>
+        </div>
+    </footer>
+
+    <script>
+        // ============================================================
+        // CONSTANTES E ESTADO GLOBAL
+        // ============================================================
+        const LED_COLORS = {
+            green: 0x22c55e, // Ativo / Sincronizado
+            amber: 0xf59e0b, // A mudar IP
+            blue:  0x3b82f6, // A executar script
+            red:   0xef4444  // Offline / Idle / Removido
+        };
+
+        const STATE_LABELS = {
+            green: { text: 'Ativo / Sincronizado', cls: 'text-emerald-400', dot: 'bg-emerald-500 led-glow-green' },
+            amber: { text: 'A Mudar IP...',        cls: 'text-amber-400',   dot: 'bg-amber-500 led-glow-amber' },
+            blue:  { text: 'A Executar Script',    cls: 'text-blue-400',    dot: 'bg-blue-500 led-glow-blue' },
+            red:   { text: 'Offline / Inativo',    cls: 'text-red-400',     dot: 'bg-red-500 led-glow-red' }
+        };
+
+        const SCRIPTS_POOL = [
+            'auto_feed_v4.js',
+            'cloud_sync_adb.sh',
+            'otp_listener.py',
+            'farm_scroll_24h.js',
+            'session_keeper.py',
+            'idle_standby'
+        ];
+
+        let scene, camera, renderer, controls;
+        let modules = [];
+        let hoveredModule = null;
+        let selectedModule = null;
+        let autoFarmRunning = true;
+        let globalPowerOn = true;
+
+        // Monitor de parede dinâmico
+        let monitorCanvas, monitorCtx, monitorTexture;
+        let lastMonitorUpdate = 0;
+
+        // Raycasting e câmara
+        const raycaster = new THREE.Raycaster();
+        const pointer = new THREE.Vector2();
+        const clock = new THREE.Clock();
+        let targetCamPos = new THREE.Vector3(4.2, 2.8, 6.2);
+        let targetLookAt = new THREE.Vector3(-0.2, 1.4, -0.5);
+        let isCamTransitioning = false;
+
+        // ============================================================
+        // FUNÇÕES UTILITÁRIAS
+        // ============================================================
+        function randomIP() {
+            const oct3 = 10 + Math.floor(Math.random() * 200);
+            const oct4 = 2 + Math.floor(Math.random() * 250);
+            return `10.42.${oct3}.${oct4}`;
+        }
+
+        function showToast(message) {
+            const toast = document.getElementById('toast');
+            toast.textContent = message;
+            toast.classList.remove('opacity-0');
+            clearTimeout(showToast._timer);
+            showToast._timer = setTimeout(() => {
+                toast.classList.add('opacity-0');
+            }, 2400);
+        }
+
+        // ============================================================
+        // INICIALIZAÇÃO DA CENA THREE.JS
+        // ============================================================
+        function init() {
+            const container = document.getElementById('canvas-container');
+            try {
+                scene = new THREE.Scene();
+                scene.background = new THREE.Color(0x060911);
+                scene.fog = new THREE.FogExp2(0x060911, 0.055);
+
+                camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 60);
+                camera.position.copy(targetCamPos);
+
+                renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+                renderer.setSize(window.innerWidth, window.innerHeight);
+                renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+                renderer.shadowMap.enabled = true;
+                renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+                container.appendChild(renderer.domElement);
+
+                controls = new THREE.OrbitControls(camera, renderer.domElement);
+                controls.target.copy(targetLookAt);
+                controls.enableDamping = true;
+                controls.dampingFactor = 0.06;
+                controls.maxPolarAngle = Math.PI / 2 - 0.04;
+                controls.minDistance = 1.4;
+                controls.maxDistance = 14;
+                controls.addEventListener('start', () => {
+                    isCamTransitioning = false;
+                });
+
+                buildRoom();
+                buildLights();
+                buildRack();
+                buildWallMonitor();
+                bindEvents();
+                updateStatsUI();
+                return true;
+            } catch (err) {
+                console.error('Erro WebGL:', err);
+                document.getElementById('webgl-fallback').classList.remove('hidden');
+                return false;
+            }
+        }
+
+        // ============================================================
+        // SALA DE SERVIDORES ESCURA COM GRELHA NO CHÃO
+        // ============================================================
+        function buildRoom() {
+            // Chão escuro refletivo subtil
+            const floor = new THREE.Mesh(
+                new THREE.PlaneGeometry(36, 36),
+                new THREE.MeshStandardMaterial({ color: 0x0b1120, roughness: 0.72, metalness: 0.25 })
+            );
+            floor.rotation.x = -Math.PI / 2;
+            floor.receiveShadow = true;
+            scene.add(floor);
+
+            // Grelha técnica no chão
+            const grid = new THREE.GridHelper(28, 28, 0x1d4ed8, 0x1e293b);
+            grid.position.y = 0.005;
+            scene.add(grid);
+
+            // Parede traseira escura
+            const wallMat = new THREE.MeshStandardMaterial({ color: 0x090d16, roughness: 0.85, metalness: 0.2 });
+            const backWall = new THREE.Mesh(new THREE.BoxGeometry(24, 9, 0.3), wallMat);
+            backWall.position.set(0, 4.5, -3.8);
+            backWall.receiveShadow = true;
+            scene.add(backWall);
+
+            // Friso luminoso LED no rodapé da parede traseira
+            const ledStrip = new THREE.Mesh(
+                new THREE.BoxGeometry(16, 0.04, 0.05),
+                new THREE.MeshBasicMaterial({ color: 0x3b82f6 })
+            );
+            ledStrip.position.set(0, 0.08, -3.62);
+            scene.add(ledStrip);
+        }
+
+        // ============================================================
+        // ILUMINAÇÃO AMBIENTE E PONTUAL
+        // ============================================================
+        function buildLights() {
+            const ambient = new THREE.AmbientLight(0x94a3b8, 0.45);
+            scene.add(ambient);
+
+            const dirLight = new THREE.DirectionalLight(0xe2e8f0, 0.95);
+            dirLight.position.set(5, 9, 6);
+            dirLight.castShadow = true;
+            dirLight.shadow.mapSize.set(1024, 1024);
+            scene.add(dirLight);
+
+            // Luz azul fria vinda do monitor
+            const monitorGlow = new THREE.PointLight(0x3b82f6, 1.4, 10);
+            monitorGlow.position.set(-1.6, 2.2, -2.2);
+            scene.add(monitorGlow);
+
+            // Luz de destaque lateral quente/âmbar muito subtil
+            const rackRim = new THREE.PointLight(0x6366f1, 0.9, 8);
+            rackRim.position.set(3.2, 2.6, 2.2);
+            scene.add(rackRim);
+        }
+
+        // ============================================================
+        // BASTIDOR 3D E MÓDULOS HOT-SWAPPABLE
+        // ============================================================
+        function buildRack() {
+            const rackGroup = new THREE.Group();
+            rackGroup.position.set(1.35, 0, -0.3);
+            scene.add(rackGroup);
+
+            const frameMat = new THREE.MeshStandardMaterial({
+                color: 0x1e293b,
+                metalness: 0.78,
+                roughness: 0.35
+            });
+            const innerMat = new THREE.MeshStandardMaterial({
+                color: 0x0f172a,
+                metalness: 0.65,
+                roughness: 0.55
+            });
+
+            // Base, topo e laterais do bastidor
+            const rackW = 2.45;
+            const rackH = 2.75;
+            const rackD = 1.05;
+
+            const base = new THREE.Mesh(new THREE.BoxGeometry(rackW + 0.14, 0.14, rackD + 0.14), frameMat);
+            base.position.y = 0.07;
+            base.castShadow = true;
+            base.receiveShadow = true;
+            rackGroup.add(base);
+
+            const top = new THREE.Mesh(new THREE.BoxGeometry(rackW + 0.1, 0.12, rackD + 0.1), frameMat);
+            top.position.y = rackH;
+            top.castShadow = true;
+            rackGroup.add(top);
+
+            const sideL = new THREE.Mesh(new THREE.BoxGeometry(0.1, rackH, rackD), frameMat);
+            sideL.position.set(-rackW / 2, rackH / 2, 0);
+            sideL.castShadow = true;
+            const sideR = sideL.clone();
+            sideR.position.x = rackW / 2;
+            rackGroup.add(sideL, sideR);
+
+            const backPlate = new THREE.Mesh(new THREE.BoxGeometry(rackW, rackH, 0.08), innerMat);
+            backPlate.position.set(0, rackH / 2, -rackD / 2 + 0.04);
+            rackGroup.add(backPlate);
+
+            // 4 linhas (shelves) x 10 módulos verticais hot-swappable = 40 módulos
+            const rows = 4;
+            const cols = 10;
+            const startY = 0.45;
+            const rowSpacing = 0.62;
+            const colSpacing = 0.215;
+
+            const pcbMat = new THREE.MeshStandardMaterial({ color: 0x1e3a2f, metalness: 0.35, roughness: 0.5 });
+            const metalPlateMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.82, roughness: 0.28 });
+            const handleMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.6, roughness: 0.4 });
+
+            for (let r = 0; r < rows; r++) {
+                // Prateleira divisória metálica
+                const shelf = new THREE.Mesh(new THREE.BoxGeometry(rackW - 0.12, 0.04, rackD - 0.12), frameMat);
+                shelf.position.set(0, startY + r * rowSpacing - 0.25, 0);
+                rackGroup.add(shelf);
+
+                for (let c = 0; c < cols; c++) {
+                    const modGroup = new THREE.Group();
+                    const x = -((cols - 1) * colSpacing) / 2 + c * colSpacing;
+                    const y = startY + r * rowSpacing;
+                    modGroup.position.set(x, y, 0.04);
+
+                    // Chapa metálica frontal / dissipador do módulo
+                    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.46, 0.82), metalPlateMat);
+                    blade.castShadow = true;
+                    blade.receiveShadow = true;
+                    modGroup.add(blade);
+
+                    // Placa PCB lateral visível ao extrair
+                    const pcb = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.4, 0.72), pcbMat);
+                    pcb.position.set(-0.085, 0, -0.02);
+                    modGroup.add(pcb);
+
+                    // Puxador frontal
+                    const handle = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.04, 0.05), handleMat);
+                    handle.position.set(0, -0.17, 0.43);
+                    modGroup.add(handle);
+
+                    // Estado inicial variado
+                    const initialStates = ['green', 'blue', 'green', 'green', 'blue', 'amber', 'green'];
+                    const state = initialStates[(r * cols + c) % initialStates.length];
+
+                    // LED de estado frontal brilhante
+                    const ledMat = new THREE.MeshBasicMaterial({ color: LED_COLORS[state] });
+                    const led = new THREE.Mesh(new THREE.SphereGeometry(0.022, 10, 10), ledMat);
+                    led.position.set(0, 0.14, 0.425);
+                    modGroup.add(led);
+
+                    // Segunda pequena barra luminosa
+                    const barMat = new THREE.MeshBasicMaterial({ color: LED_COLORS[state] });
+                    const ledBar = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.018, 0.02), barMat);
+                    ledBar.position.set(0, 0.07, 0.42);
+                    modGroup.add(ledBar);
+
+                    const id = `MOD-R${r + 1}-S${String(c + 1).padStart(2, '0')}`;
+                    modGroup.userData = {
+                        id,
+                        row: r + 1,
+                        slot: c + 1,
+                        state,
+                        ip: randomIP(),
+                        adb: state === 'red' ? 'offline' : 'device (USB3)',
+                        script: SCRIPTS_POOL[(r * cols + c) % SCRIPTS_POOL.length],
+                        isInserted: true,
+                        baseZ: 0.04,
+                        targetZ: 0.04,
+                        ledMat,
+                        barMat,
+                        bladeMat: blade.material
+                    };
+
+                    // Guardar referência do grupo principal nas malhas para o Raycaster
+                    modGroup.traverse(obj => {
+                        if (obj.isMesh) obj.userData.parentModule = modGroup;
+                    });
+
+                    rackGroup.add(modGroup);
+                    modules.push(modGroup);
+                }
+            }
+        }
+
+        // ============================================================
+        // MONITOR DE PAREDE DINÂMICO (CANVAS TEXTURE)
+        // ============================================================
+        function buildWallMonitor() {
+            monitorCanvas = document.createElement('canvas');
+            monitorCanvas.width = 1024;
+            monitorCanvas.height = 512;
+            monitorCtx = monitorCanvas.getContext('2d');
+
+            monitorTexture = new THREE.CanvasTexture(monitorCanvas);
+            monitorTexture.minFilter = THREE.LinearFilter;
+
+            const screenGroup = new THREE.Group();
+            screenGroup.position.set(-1.95, 2.15, -2.55);
+            screenGroup.rotation.y = 0.22;
+
+            // Moldura do monitor
+            const bezel = new THREE.Mesh(
+                new THREE.BoxGeometry(4.45, 2.35, 0.12),
+                new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.7, roughness: 0.3 })
+            );
+            screenGroup.add(bezel);
+
+            // Ecrã luminoso com textura dinâmica
+            const screenMesh = new THREE.Mesh(
+                new THREE.PlaneGeometry(4.25, 2.15),
+                new THREE.MeshBasicMaterial({ map: monitorTexture })
+            );
+            screenMesh.position.z = 0.068;
+            screenGroup.add(screenMesh);
+
+            scene.add(screenGroup);
+            drawMonitorFrame(0);
+        }
+
+        function drawMonitorFrame(timeSec) {
+            const ctx = monitorCtx;
+            const w = monitorCanvas.width;
+            const h = monitorCanvas.height;
+
+            // Fundo escuro do painel
+            ctx.fillStyle = '#070b14';
+            ctx.fillRect(0, 0, w, h);
+
+            // Barra superior do monitor
+            ctx.fillStyle = '#0f172a';
+            ctx.fillRect(0, 0, w, 46);
+            ctx.fillStyle = '#38bdf8';
+            ctx.font = 'bold 20px Inter, sans-serif';
+            ctx.fillText('CENTRAL DE CONTROLO • PHONE FARM OS', 20, 30);
+
+            const statusText = autoFarmRunning ? '● AUTO FARM 24/7 ATIVO' : '● PAUSADO';
+            ctx.fillStyle = autoFarmRunning ? '#22c55e' : '#f59e0b';
+            ctx.font = 'bold 16px JetBrains Mono, monospace';
+            ctx.fillText(statusText, w - 260, 29);
+
+            // Grelha 10x4 de ecrãs simulados correspondente aos 40 módulos do bastidor
+            const cols = 10;
+            const rows = 4;
+            const padX = 16;
+            const padY = 62;
+            const gap = 8;
+            const cellW = (w - padX * 2 - gap * (cols - 1)) / cols;
+            const cellH = (h - padY - 18 - gap * (rows - 1)) / rows;
+
+            modules.forEach((mod, i) => {
+                const col = i % cols;
+                const row = Math.floor(i / cols);
+                const x = padX + col * (cellW + gap);
+                const y = padY + row * (cellH + gap);
+                const d = mod.userData;
+
+                // Fundo do mini-ecrã
+                ctx.fillStyle = d.state === 'red' ? '#1c1917' : '#0f172a';
+                ctx.fillRect(x, y, cellW, cellH);
+
+                // Borda colorida conforme LED
+                const hex = '#' + LED_COLORS[d.state].toString(16).padStart(6, '0');
+                ctx.strokeStyle = mod === selectedModule ? '#ffffff' : hex;
+                ctx.lineWidth = mod === selectedModule ? 3 : 1.5;
+                ctx.strokeRect(x, y, cellW, cellH);
+
+                // Barra de topo do dispositivo
+                ctx.fillStyle = hex;
+                ctx.fillRect(x, y, cellW, 6);
+
+                // Simulação de conteúdo em movimento (scroll de ecrã)
+                if (d.state !== 'red' && d.isInserted) {
+                    const wave = (Math.sin(timeSec * 2.5 + i * 0.7) * 0.5 + 0.5);
+                    ctx.fillStyle = 'rgba(148,163,184,0.22)';
+                    ctx.fillRect(x + 8, y + 18 + wave * 12, cellW - 16, 10);
+                    ctx.fillRect(x + 8, y + 36 + wave * 8, cellW - 28, 7);
+                    ctx.fillRect(x + 8, y + 52, cellW - 16, 22);
+                }
+
+                // ID do módulo
+                ctx.fillStyle = '#e2e8f0';
+                ctx.font = 'bold 11px JetBrains Mono, monospace';
+                ctx.fillText(`S${String(d.slot).padStart(2, '0')}`, x + 6, y + cellH - 18);
+
+                // IP resumido
+                ctx.fillStyle = '#94a3b8';
+                ctx.font = '9px JetBrains Mono, monospace';
+                ctx.fillText(d.isInserted ? d.ip.split('.').slice(2).join('.') : 'EJETADO', x + 6, y + cellH - 6);
+            });
+
+            monitorTexture.needsUpdate = true;
+        }
+
+        // ============================================================
+        // GESTÃO DE ESTADOS DOS MÓDULOS
+        // ============================================================
+        function setModuleState(mod, newState) {
+            const d = mod.userData;
+            d.state = newState;
+            d.ledMat.color.setHex(LED_COLORS[newState]);
+            d.barMat.color.setHex(LED_COLORS[newState]);
+            d.adb = newState === 'red' ? 'offline' : 'device (USB3)';
+            updateStatsUI();
+            if (selectedModule === mod) refreshInspector();
+        }
+
+        function updateStatsUI() {
+            const counts = { green: 0, blue: 0, amber: 0, red: 0 };
+            modules.forEach(m => { counts[m.userData.state]++; });
+            document.getElementById('stat-green').textContent = counts.green;
+            document.getElementById('stat-blue').textContent = counts.blue;
+            document.getElementById('stat-amber').textContent = counts.amber;
+            document.getElementById('stat-red').textContent = counts.red;
+        }
+
+        function refreshInspector() {
+            if (!selectedModule) return;
+            const d = selectedModule.userData;
+            const info = STATE_LABELS[d.state];
+
+            document.getElementById('insp-id').textContent = d.id;
+            document.getElementById('insp-ip').textContent = d.ip;
+            document.getElementById('insp-adb').textContent = d.adb;
+            document.getElementById('insp-script').textContent = d.script;
+            document.getElementById('insp-slot').textContent = d.isInserted ? 'Inserido' : 'Extraído';
+
+            const dot = document.getElementById('insp-led-dot');
+            dot.className = `w-2.5 h-2.5 rounded-full ${info.dot}`;
+            const label = document.getElementById('insp-state-label');
+            label.textContent = info.text;
+            label.className = `text-[10px] font-semibold uppercase tracking-wider ${info.cls}`;
+        }
+
+        function openInspector(mod) {
+            selectedModule = mod;
+            refreshInspector();
+            document.getElementById('inspector-panel').classList.remove('translate-x-[120%]', 'opacity-0');
+            drawMonitorFrame(clock.getElapsedTime());
+        }
+
+        function closeInspector() {
+            selectedModule = null;
+            document.getElementById('inspector-panel').classList.add('translate-x-[120%]', 'opacity-0');
+            drawMonitorFrame(clock.getElapsedTime());
+        }
+
+        function setCameraPreset(preset) {
+            isCamTransitioning = true;
+            if (preset === 'overview') {
+                targetCamPos.set(4.2, 2.8, 6.2);
+                targetLookAt.set(-0.2, 1.4, -0.5);
+            } else if (preset === 'rack') {
+                targetCamPos.set(1.5, 1.75, 3.6);
+                targetLookAt.set(1.35, 1.35, -0.2);
+            } else if (preset === 'monitor') {
+                targetCamPos.set(-1.3, 2.2, 1.8);
+                targetLookAt.set(-1.95, 2.15, -2.55);
+            } else if (preset === 'closeup') {
+                const mod = selectedModule || modules[14];
+                const worldPos = new THREE.Vector3();
+                mod.getWorldPosition(worldPos);
+                targetCamPos.set(worldPos.x + 0.65, worldPos.y + 0.25, worldPos.z + 1.35);
+                targetLookAt.copy(worldPos);
+                if (!selectedModule) openInspector(mod);
+            }
+        }
+
+        // ============================================================
+        // EVENTOS DE INTERFACE E INTERAÇÃO
+        // ============================================================
+        function bindEvents() {
+            window.addEventListener('resize', () => {
+                camera.aspect = window.innerWidth / window.innerHeight;
+                camera.updateProjectionMatrix();
+                renderer.setSize(window.innerWidth, window.innerHeight);
+            });
+
+            // Presets de câmara
+            document.querySelectorAll('.cam-btn').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    document.querySelectorAll('.cam-btn').forEach(b => {
+                        b.className = 'cam-btn hud-btn px-3 py-1.5 rounded-xl text-xs font-medium text-slate-300 hover:bg-white/10';
+                    });
+                    btn.className = 'cam-btn hud-btn px-3 py-1.5 rounded-xl text-xs font-medium bg-blue-500 text-white';
+                    setCameraPreset(btn.dataset.cam);
+                });
+            });
+
+            // Ações Globais
+            document.getElementById('btn-sync').addEventListener('click', () => {
+                modules.forEach(m => {
+                    if (m.userData.isInserted) setModuleState(m, 'green');
+                });
+                showToast('Todas as ações sincronizadas nos módulos inseridos.');
+            });
+
+            document.getElementById('btn-change-ip').addEventListener('click', () => {
+                modules.forEach((m, i) => {
+                    if (m.userData.isInserted) {
+                        setModuleState(m, 'amber');
+                        setTimeout(() => {
+                            m.userData.ip = randomIP();
+                            if (m.userData.isInserted) {
+                                setModuleState(m, i % 2 === 0 ? 'green' : 'blue');
+                            }
+                        }, 600 + Math.random() * 1400);
+                    }
+                });
+                showToast('A renovar endereços IP por dispositivo...');
+            });
+
+            document.getElementById('btn-autofarm').addEventListener('click', () => {
+                autoFarmRunning = !autoFarmRunning;
+                const label = document.getElementById('autofarm-label');
+                const dot = document.getElementById('autofarm-dot');
+                const btn = document.getElementById('btn-autofarm');
+                if (autoFarmRunning) {
+                    label.textContent = 'Auto Farm 24/7: Ativo';
+                    dot.classList.add('animate-pulse');
+                    btn.classList.add('bg-blue-500');
+                    btn.classList.remove('bg-slate-700');
+                    showToast('Auto Farm 24/7 retomado.');
+                } else {
+                    label.textContent = 'Auto Farm 24/7: Pausado';
+                    dot.classList.remove('animate-pulse');
+                    btn.classList.remove('bg-blue-500');
+                    btn.classList.add('bg-slate-700');
+                    showToast('Auto Farm 24/7 em pausa.');
+                }
+                drawMonitorFrame(clock.getElapsedTime());
+            });
+
+            document.getElementById('btn-power-all').addEventListener('click', () => {
+                globalPowerOn = !globalPowerOn;
+                modules.forEach((m, i) => {
+                    if (m.userData.isInserted) {
+                        setModuleState(m, globalPowerOn ? (i % 3 === 0 ? 'blue' : 'green') : 'red');
+                    }
+                });
+                showToast(globalPowerOn ? 'Todos os módulos ligados.' : 'Todos os módulos colocados em modo offline.');
+            });
+
+            // Painel de Inspeção
+            document.getElementById('btn-close-insp').addEventListener('click', closeInspector);
+
+            document.getElementById('btn-toggle-power').addEventListener('click', () => {
+                if (!selectedModule) return;
+                const d = selectedModule.userData;
+                if (!d.isInserted) {
+                    showToast('Insira o módulo antes de o ligar.');
+                    return;
+                }
+                const next = d.state === 'red' ? 'green' : 'red';
+                setModuleState(selectedModule, next);
+            });
+
+            document.getElementById('btn-toggle-eject').addEventListener('click', () => {
+                if (!selectedModule) return;
+                const d = selectedModule.userData;
+                d.isInserted = !d.isInserted;
+                d.targetZ = d.isInserted ? d.baseZ : d.baseZ + 0.58;
+                setModuleState(selectedModule, d.isInserted ? 'green' : 'red');
+                refreshInspector();
+                showToast(d.isInserted ? `${d.id} inserido no bastidor.` : `${d.id} extraído para manutenção.`);
+            });
+
+            document.getElementById('btn-insp-ip').addEventListener('click', () => {
+                if (!selectedModule || !selectedModule.userData.isInserted) return;
+                const mod = selectedModule;
+                setModuleState(mod, 'amber');
+                setTimeout(() => {
+                    mod.userData.ip = randomIP();
+                    if (mod.userData.isInserted) setModuleState(mod, 'blue');
+                }, 900);
+            });
+
+            // Interação rato/toque no 3D
+            renderer.domElement.addEventListener('pointermove', e => {
+                const rect = renderer.domElement.getBoundingClientRect();
+                pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+                pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+                raycaster.setFromCamera(pointer, camera);
+                const hits = raycaster.intersectObjects(modules, true);
+                hoveredModule = hits.length ? hits[0].object.userData.parentModule : null;
+                renderer.domElement.style.cursor = hoveredModule ? 'pointer' : 'grab';
+            });
+
+            renderer.domElement.addEventListener('click', () => {
+                if (hoveredModule) openInspector(hoveredModule);
+            });
+        }
+
+        // ============================================================
+        // CICLO DE ANIMAÇÃO PRINCIPAL
+        // ============================================================
+        function animate() {
+            requestAnimationFrame(animate);
+            const dt = clock.getDelta();
+            const elapsed = clock.getElapsedTime();
+
+            // Animação suave de inserção/extração dos módulos
+            modules.forEach(mod => {
+                const d = mod.userData;
+                mod.position.z += (d.targetZ - mod.position.z) * Math.min(1, dt * 8);
+            });
+
+            // Atividade dinâmica do Auto Farm 24/7
+            if (autoFarmRunning && Math.random() < 0.03) {
+                const randMod = modules[Math.floor(Math.random() * modules.length)];
+                if (randMod.userData.isInserted && randMod.userData.state !== 'red') {
+                    const cycle = ['green', 'blue', 'green', 'blue', 'amber'];
+                    const next = cycle[Math.floor(Math.random() * cycle.length)];
+                    setModuleState(randMod, next);
+                    if (next === 'amber') {
+                        setTimeout(() => {
+                            randMod.userData.ip = randomIP();
+                            if (randMod.userData.isInserted) setModuleState(randMod, 'green');
+                        }, 1000);
+                    }
+                }
+            }
+
+            // Atualizar textura do monitor a ~8 FPS para excelente fluidez
+            if (elapsed - lastMonitorUpdate > 0.125) {
+                drawMonitorFrame(elapsed);
+                lastMonitorUpdate = elapsed;
+            }
+
+            // Transição suave de câmara
+            if (isCamTransitioning) {
+                camera.position.lerp(targetCamPos, 0.06);
+                controls.target.lerp(targetLookAt, 0.06);
+                if (camera.position.distanceTo(targetCamPos) < 0.04) {
+                    isCamTransitioning = false;
+                }
+            }
+
+            controls.update();
+            renderer.render(scene, camera);
+        }
+
+        window.onload = function () {
+            if (init()) animate();
+        };
+    </script>
+</body>
+</html>

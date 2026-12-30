@@ -1,0 +1,636 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Simulador 3D — Bateria LiFePO4 16 kWh (51,2 V · 314 Ah)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      color-scheme: dark;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #070b12;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    }
+    .glass-panel {
+      background: rgba(13, 19, 32, 0.82);
+      backdrop-filter: blur(14px);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      border-radius: 18px;
+    }
+    #scene-canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+    /* Customização subtil do slider */
+    input[type="range"] {
+      accent-color: #38bdf8;
+    }
+  </style>
+</head>
+<body class="bg-slate-950 text-slate-100 overflow-hidden">
+  <div class="w-full h-full flex flex-col lg:flex-row gap-3 p-2.5 sm:p-4 overflow-hidden">
+    <!-- Viewport 3D principal -->
+    <section class="relative flex-1 min-h-0 rounded-2xl overflow-hidden border border-white/10 shadow-2xl bg-slate-900" aria-label="Simulador 3D da bateria LiFePO4">
+      <canvas id="scene-canvas"></canvas>
+
+      <!-- Cabeçalho sobreposto no topo -->
+      <header class="absolute top-3 left-3 right-3 z-20 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+        <div class="glass-panel px-3.5 py-2 pointer-events-auto flex items-center gap-2.5">
+          <span class="inline-flex h-2.5 w-2.5 rounded-full bg-emerald-400"></span>
+          <div>
+            <h1 class="text-xs sm:text-sm font-extrabold tracking-wide text-white">
+              LiFePO4 16,07 kWh · 51,2 V · 314 Ah
+            </h1>
+            <p class="text-[11px] text-slate-300">
+              Arraste para orbitar · Roda para zoom · Referência promocional: <strong class="text-amber-300">934 $</strong>
+            </p>
+          </div>
+        </div>
+
+        <!-- Estado da célula prismática -->
+        <div id="cell-status-badge" class="glass-panel px-3 py-2 text-xs font-semibold text-sky-300 pointer-events-auto">
+          Célula: Pronta para inserir
+        </div>
+      </header>
+
+      <!-- Presets de câmara na base da cena -->
+      <div class="absolute bottom-3 left-3 right-3 z-20 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+        <div class="glass-panel p-1.5 flex flex-wrap gap-1 pointer-events-auto" role="group" aria-label="Presets de câmara">
+          <button data-cam="overview" class="cam-btn px-3 py-1.5 rounded-xl text-xs font-semibold bg-sky-500 text-slate-950 transition">
+            Visão Geral
+          </button>
+          <button data-cam="lcd" class="cam-btn px-3 py-1.5 rounded-xl text-xs font-semibold text-slate-200 hover:bg-white/10 transition">
+            Painel LCD
+          </button>
+          <button data-cam="bay" class="cam-btn px-3 py-1.5 rounded-xl text-xs font-semibold text-slate-200 hover:bg-white/10 transition">
+            Baía de Células
+          </button>
+          <button data-cam="exploded" class="cam-btn px-3 py-1.5 rounded-xl text-xs font-semibold text-slate-200 hover:bg-white/10 transition">
+            Explodida
+          </button>
+        </div>
+
+        <button id="toggle-drawer-btn" class="lg:hidden glass-panel px-3.5 py-2 text-xs font-semibold text-sky-300 pointer-events-auto">
+          Painel
+        </button>
+      </div>
+    </section>
+
+    <!-- Painel de controlo e calculadora elétrica -->
+    <aside id="control-panel" class="w-full lg:w-[390px] xl:w-[420px] glass-panel p-4 overflow-y-auto shrink-0 space-y-4 max-h-[46vh] lg:max-h-full">
+      <!-- Ações 3D -->
+      <div class="space-y-2">
+        <div class="flex items-center justify-between">
+          <h2 class="text-xs font-bold uppercase tracking-wider text-slate-300">Controlos 3D</h2>
+          <span id="verify-status" class="text-[11px] px-2 py-0.5 rounded-full bg-white/10 text-slate-300">
+            Verificação pendente
+          </span>
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <button id="insert-cell-btn" class="py-2.5 px-3 rounded-xl text-xs font-bold bg-sky-500 text-slate-950 hover:bg-sky-400 transition">
+            Inserir célula
+          </button>
+          <button id="explode-btn" class="py-2.5 px-3 rounded-xl text-xs font-bold bg-white/10 border border-white/15 text-white hover:bg-white/20 transition">
+            Vista explodida
+          </button>
+        </div>
+        <div class="space-y-1 pt-1">
+          <div class="flex justify-between text-[11px] text-slate-300">
+            <span>Deslizamento manual da célula</span>
+            <span id="cell-slider-val" class="font-semibold text-sky-300">0%</span>
+          </div>
+          <input id="cell-slider" type="range" min="0" max="100" value="0" class="w-full" />
+        </div>
+      </div>
+
+      <!-- Especificações nominais -->
+      <div class="border-t border-white/10 pt-3 grid grid-cols-3 gap-2 text-center">
+        <div class="bg-white/5 rounded-xl p-2 border border-white/10">
+          <div class="text-[10px] uppercase text-slate-400">Tensão</div>
+          <div class="text-sm font-extrabold text-white">51,2 V</div>
+        </div>
+        <div class="bg-white/5 rounded-xl p-2 border border-white/10">
+          <div class="text-[10px] uppercase text-slate-400">Capacidade</div>
+          <div class="text-sm font-extrabold text-white">314 Ah</div>
+        </div>
+        <div class="bg-white/5 rounded-xl p-2 border border-white/10">
+          <div class="text-[10px] uppercase text-slate-400">Energia</div>
+          <div class="text-sm font-extrabold text-emerald-300">16,07 kWh</div>
+        </div>
+      </div>
+
+      <!-- Simulador / Calculadora elétrica -->
+      <div class="border-t border-white/10 pt-3 space-y-3">
+        <h2 class="text-xs font-bold uppercase tracking-wider text-slate-300">Calculadora Elétrica em Tempo Real</h2>
+
+        <div class="space-y-1">
+          <div class="flex justify-between text-xs text-slate-300">
+            <span>Profundidade de descarga (DoD)</span>
+            <span id="dod-val" class="font-bold text-sky-300">90%</span>
+          </div>
+          <input id="dod-slider" type="range" min="80" max="100" step="1" value="90" class="w-full" />
+        </div>
+
+        <div class="space-y-1">
+          <div class="flex justify-between text-xs text-slate-300">
+            <span>Potência de carga / descarga</span>
+            <span id="power-val" class="font-bold text-amber-300">5,0 kW</span>
+          </div>
+          <input id="power-slider" type="range" min="1" max="12" step="0.5" value="5" class="w-full" />
+        </div>
+
+        <div class="space-y-1">
+          <div class="flex justify-between text-xs text-slate-300">
+            <span>Preço de referência (USD)</span>
+            <span id="price-val" class="font-bold text-emerald-300">934 $</span>
+          </div>
+          <input id="price-slider" type="range" min="600" max="2000" step="1" value="934" class="w-full" />
+        </div>
+
+        <!-- Resultados calculados -->
+        <div class="grid grid-cols-2 gap-2 pt-1">
+          <div class="bg-white/5 rounded-xl p-2.5 border border-white/10">
+            <div class="text-[10px] uppercase text-slate-400">Energia útil</div>
+            <div id="usable-kwh" class="text-base font-extrabold text-white mt-0.5">14,46 kWh</div>
+          </div>
+          <div class="bg-white/5 rounded-xl p-2.5 border border-white/10">
+            <div class="text-[10px] uppercase text-slate-400">Autonomia estimada</div>
+            <div id="autonomy-hrs" class="text-base font-extrabold text-sky-300 mt-0.5">2,89 h</div>
+          </div>
+          <div class="bg-white/5 rounded-xl p-2.5 border border-white/10">
+            <div class="text-[10px] uppercase text-slate-400">Corrente aprox.</div>
+            <div id="current-amps" class="text-base font-extrabold text-amber-300 mt-0.5">97,7 A</div>
+          </div>
+          <div class="bg-white/5 rounded-xl p-2.5 border border-white/10">
+            <div class="text-[10px] uppercase text-slate-400">Custo / kWh útil</div>
+            <div id="cost-per-kwh" class="text-base font-extrabold text-emerald-300 mt-0.5">64,58 $/kWh</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Aviso discreto -->
+      <p class="border-t border-white/10 pt-3 text-[11px] text-slate-400 leading-relaxed">
+        Aviso: os valores de preço (934 $), capacidade nominal (51,2 V · 314 Ah · 16,07 kWh) e configuração seguem a referência promocional do vídeo de 11,4 s, sem considerar impostos, frete, perdas de inversor ou certificações locais.
+      </p>
+    </aside>
+  </div>
+
+  <!-- Three.js r158 + OrbitControls via CDN -->
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.158.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.158.0/examples/jsm/"
+      }
+    }
+  </script>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+    // =========================================================================
+    // Configuração da cena e iluminação de armazém limpa
+    // =========================================================================
+    const canvas = document.getElementById('scene-canvas');
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.1;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0b101b);
+    scene.fog = new THREE.Fog(0x0b101b, 14, 34);
+
+    const camera = new THREE.PerspectiveCamera(42, 16 / 9, 0.1, 80);
+    const CAMERA_PRESETS = {
+      overview: { pos: new THREE.Vector3(3.6, 2.35, 4.7), target: new THREE.Vector3(0, 1.05, 0) },
+      lcd: { pos: new THREE.Vector3(0.1, 1.55, 2.25), target: new THREE.Vector3(0, 1.45, 0.45) },
+      bay: { pos: new THREE.Vector3(1.55, 2.95, 2.35), target: new THREE.Vector3(0, 2.15, 0) },
+      exploded: { pos: new THREE.Vector3(5.4, 2.8, 5.8), target: new THREE.Vector3(0, 1.15, 0) }
+    };
+    camera.position.copy(CAMERA_PRESETS.overview.pos);
+
+    const controls = new OrbitControls(camera, canvas);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.06;
+    controls.maxPolarAngle = Math.PI * 0.495;
+    controls.target.copy(CAMERA_PRESETS.overview.target);
+
+    // Luzes suaves
+    const hemiLight = new THREE.HemisphereLight(0xe2e8f0, 0x1e293b, 0.85);
+    scene.add(hemiLight);
+
+    const keyLight = new THREE.DirectionalLight(0xffffff, 1.55);
+    keyLight.position.set(5, 9, 6);
+    keyLight.castShadow = true;
+    keyLight.shadow.mapSize.set(1024, 1024);
+    keyLight.shadow.radius = 3;
+    scene.add(keyLight);
+
+    const rimLight = new THREE.DirectionalLight(0x38bdf8, 0.45);
+    rimLight.position.set(-5, 4, -4);
+    scene.add(rimLight);
+
+    // Piso neutro de armazém com grelha subtil
+    const floor = new THREE.Mesh(
+      new THREE.CircleGeometry(14, 64),
+      new THREE.MeshStandardMaterial({ color: 0x141c2b, roughness: 0.75, metalness: 0.1 })
+    );
+    floor.rotation.x = -Math.PI / 2;
+    floor.receiveShadow = true;
+    scene.add(floor);
+
+    const grid = new THREE.GridHelper(22, 22, 0x334155, 0x1e293b);
+    grid.position.y = 0.005;
+    scene.add(grid);
+
+    // =========================================================================
+    // Texturas em Canvas (ecrã LCD frontal + rótulo frontal com logótipo solar)
+    // =========================================================================
+    const lcdCanvas = document.createElement('canvas');
+    lcdCanvas.width = 512;
+    lcdCanvas.height = 256;
+    const lcdCtx = lcdCanvas.getContext('2d');
+    const lcdTexture = new THREE.CanvasTexture(lcdCanvas);
+
+    function drawLcdTexture(socPercent, voltage, powerKw, cellVerified) {
+      lcdCtx.fillStyle = '#06101c';
+      lcdCtx.fillRect(0, 0, 512, 256);
+      lcdCtx.strokeStyle = cellVerified ? '#22c55e' : '#38bdf8';
+      lcdCtx.lineWidth = 6;
+      lcdCtx.strokeRect(10, 10, 492, 236);
+
+      lcdCtx.fillStyle = '#94a3b8';
+      lcdCtx.font = '700 22px Inter, sans-serif';
+      lcdCtx.fillText('BMS LiFePO4 · SMART MONITOR', 28, 48);
+
+      lcdCtx.fillStyle = '#4ade80';
+      lcdCtx.font = '800 58px Inter, sans-serif';
+      lcdCtx.fillText(`${voltage.toFixed(1)} V`, 28, 125);
+
+      lcdCtx.fillStyle = '#38bdf8';
+      lcdCtx.font = '700 36px Inter, sans-serif';
+      lcdCtx.fillText(`SOC ${socPercent}%`, 290, 118);
+
+      lcdCtx.fillStyle = '#f8fafc';
+      lcdCtx.font = '600 28px Inter, sans-serif';
+      lcdCtx.fillText(`Carga/Descarga: ${powerKw.toFixed(1)} kW`, 28, 182);
+
+      lcdCtx.fillStyle = cellVerified ? '#4ade80' : '#f59e0b';
+      lcdCtx.font = '700 24px Inter, sans-serif';
+      lcdCtx.fillText(cellVerified ? 'STATUS: CÉLULA OK' : 'STATUS: A AGUARDAR CÉLULA', 28, 224);
+
+      lcdTexture.needsUpdate = true;
+    }
+
+    // Rótulo frontal com logótipo solar estilizado e especificações
+    const labelCanvas = document.createElement('canvas');
+    labelCanvas.width = 512;
+    labelCanvas.height = 512;
+    const lctx = labelCanvas.getContext('2d');
+    lctx.fillStyle = '#f8fafc';
+    lctx.fillRect(0, 0, 512, 512);
+
+    // Sol estilizado
+    lctx.fillStyle = '#ea580c';
+    lctx.beginPath();
+    lctx.arc(256, 130, 52, 0, Math.PI * 2);
+    lctx.fill();
+    for (let i = 0; i < 12; i++) {
+      const ang = (i * Math.PI) / 6;
+      lctx.strokeStyle = '#f59e0b';
+      lctx.lineWidth = 10;
+      lctx.beginPath();
+      lctx.moveTo(256 + Math.cos(ang) * 64, 130 + Math.sin(ang) * 64);
+      lctx.lineTo(256 + Math.cos(ang) * 92, 130 + Math.sin(ang) * 92);
+      lctx.stroke();
+    }
+
+    lctx.fillStyle = '#0f172a';
+    lctx.font = '900 46px Inter, sans-serif';
+    lctx.textAlign = 'center';
+    lctx.fillText('LiFePO4 Battery', 256, 265);
+
+    lctx.fillStyle = '#1e3a8a';
+    lctx.font = '800 36px Inter, sans-serif';
+    lctx.fillText('51.2V · 314Ah · 16.07kWh', 256, 330);
+
+    lctx.fillStyle = '#475569';
+    lctx.font = '600 24px Inter, sans-serif';
+    lctx.fillText('ENERGY STORAGE TOWER', 256, 385);
+    const labelTexture = new THREE.CanvasTexture(labelCanvas);
+
+    // =========================================================================
+    // Construção do gabinete 3D em torre, BMS, células internas e tampa
+    // =========================================================================
+    const towerRoot = new THREE.Group();
+    scene.add(towerRoot);
+
+    const whiteShellMat = new THREE.MeshStandardMaterial({
+      color: 0xf1f5f9,
+      roughness: 0.35,
+      metalness: 0.12
+    });
+    const darkTrimMat = new THREE.MeshStandardMaterial({
+      color: 0x1e293b,
+      roughness: 0.55,
+      metalness: 0.35
+    });
+
+    // Rodízios / rodas na base (altura total das rodas ~0.14)
+    const wheelPositions = [
+      [-0.42, 0.07, -0.34],
+      [0.42, 0.07, -0.34],
+      [-0.42, 0.07, 0.34],
+      [0.42, 0.07, 0.34]
+    ];
+    wheelPositions.forEach(([x, y, z]) => {
+      const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.06, 16), darkTrimMat);
+      wheel.rotation.z = Math.PI / 2;
+      wheel.position.set(x, y, z);
+      wheel.castShadow = true;
+      towerRoot.add(wheel);
+    });
+
+    // Corpo principal do gabinete (com abertura superior visual para a baía)
+    const cabinetGroup = new THREE.Group();
+    const cabW = 1.06, cabH = 1.82, cabD = 0.88;
+    const baseY = 0.14;
+
+    const backWall = new THREE.Mesh(new THREE.BoxGeometry(cabW, cabH, 0.05), whiteShellMat);
+    backWall.position.set(0, baseY + cabH / 2, -cabD / 2 + 0.025);
+    backWall.castShadow = true;
+    backWall.receiveShadow = true;
+
+    const leftWall = new THREE.Mesh(new THREE.BoxGeometry(0.05, cabH, cabD), whiteShellMat);
+    leftWall.position.set(-cabW / 2 + 0.025, baseY + cabH / 2, 0);
+    leftWall.castShadow = true;
+
+    const rightWall = new THREE.Mesh(new THREE.BoxGeometry(0.05, cabH, cabD), whiteShellMat);
+    rightWall.position.set(cabW / 2 - 0.025, baseY + cabH / 2, 0);
+    rightWall.castShadow = true;
+
+    const frontWall = new THREE.Mesh(new THREE.BoxGeometry(cabW, cabH, 0.05), whiteShellMat);
+    frontWall.position.set(0, baseY + cabH / 2, cabD / 2 - 0.025);
+    frontWall.castShadow = true;
+
+    const bottomPlate = new THREE.Mesh(new THREE.BoxGeometry(cabW, 0.06, cabD), darkTrimMat);
+    bottomPlate.position.set(0, baseY + 0.03, 0);
+
+    // Rótulo frontal
+    const frontLabel = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.76, 0.76),
+      new THREE.MeshStandardMaterial({ map: labelTexture, roughness: 0.4 })
+    );
+    frontLabel.position.set(0, baseY + 0.62, cabD / 2 + 0.004);
+
+    cabinetGroup.add(backWall, leftWall, rightWall, frontWall, bottomPlate, frontLabel);
+    towerRoot.add(cabinetGroup);
+
+    // Módulo BMS + Ecrã LCD frontal iluminado
+    const bmsGroup = new THREE.Group();
+    const bmsChassis = new THREE.Mesh(new THREE.BoxGeometry(0.78, 0.34, 0.14), darkTrimMat);
+    bmsChassis.position.set(0, baseY + 1.44, cabD / 2 - 0.04);
+    bmsChassis.castShadow = true;
+
+    const lcdScreen = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.46, 0.22),
+      new THREE.MeshBasicMaterial({ map: lcdTexture })
+    );
+    lcdScreen.position.set(0, baseY + 1.44, cabD / 2 + 0.035);
+    bmsGroup.add(bmsChassis, lcdScreen);
+    towerRoot.add(bmsGroup);
+
+    // Banco interno de células prismáticas
+    const internalCellsGroup = new THREE.Group();
+    const cellMat = new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.35, metalness: 0.2 });
+    const termMat = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.3, metalness: 0.8 });
+    for (let i = 0; i < 4; i++) {
+      const cell = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.72, 0.56), cellMat);
+      cell.position.set(-0.28 + i * 0.19, baseY + 0.55, -0.04);
+      cell.castShadow = true;
+      internalCellsGroup.add(cell);
+
+      for (const tx of [-0.045, 0.045]) {
+        const term = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.04, 12), termMat);
+        term.position.set(-0.28 + i * 0.19 + tx, baseY + 0.93, -0.04);
+        internalCellsGroup.add(term);
+      }
+    }
+    towerRoot.add(internalCellsGroup);
+
+    // Célula prismática azul principal (deslizável/inserível na baía superior)
+    const heroCellGroup = new THREE.Group();
+    const heroBody = new THREE.Mesh(
+      new THREE.BoxGeometry(0.24, 0.86, 0.58),
+      new THREE.MeshStandardMaterial({
+        color: 0x2563eb,
+        emissive: 0x0ea5e9,
+        emissiveIntensity: 0.16,
+        roughness: 0.28,
+        metalness: 0.25
+      })
+    );
+    heroBody.castShadow = true;
+    heroCellGroup.add(heroBody);
+
+    for (const tz of [-0.14, 0.14]) {
+      const bus = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.04, 0.09), termMat);
+      bus.position.set(0, 0.45, tz);
+      heroCellGroup.add(bus);
+    }
+
+    // Posição inicial fora/acima da baía para deslizar para dentro
+    const CELL_OUT_POS = new THREE.Vector3(0.45, 2.75, 0.22);
+    const CELL_IN_POS = new THREE.Vector3(0.28, 1.62, -0.02);
+    heroCellGroup.position.copy(CELL_OUT_POS);
+    towerRoot.add(heroCellGroup);
+
+    // Tampa superior removível/aberta
+    const lidGroup = new THREE.Group();
+    const lidMesh = new THREE.Mesh(new THREE.BoxGeometry(cabW + 0.04, 0.07, cabD + 0.04), whiteShellMat);
+    lidMesh.position.set(0, baseY + cabH + 0.035, 0);
+    lidMesh.castShadow = true;
+    lidGroup.add(lidMesh);
+    towerRoot.add(lidGroup);
+
+    // =========================================================================
+    // Estado, animações e calculadora elétrica
+    // =========================================================================
+    let cellProgress = 0; // 0 = fora, 1 = inserida
+    let targetCellProgress = 0;
+    let explodeProgress = 0; // 0 = montada, 1 = explodida
+    let targetExplode = 0;
+    let targetCameraPreset = null;
+
+    const dodSlider = document.getElementById('dod-slider');
+    const powerSlider = document.getElementById('power-slider');
+    const priceSlider = document.getElementById('price-slider');
+    const cellSlider = document.getElementById('cell-slider');
+    const cellStatusBadge = document.getElementById('cell-status-badge');
+    const verifyStatusEl = document.getElementById('verify-status');
+
+    function updateCalculator() {
+      const nominalV = 51.2;
+      const capacityAh = 314;
+      const nominalKwh = 16.07;
+      const dod = Number(dodSlider.value);
+      const powerKw = Number(powerSlider.value);
+      const priceUsd = Number(priceSlider.value);
+
+      const usableKwh = nominalKwh * (dod / 100);
+      const autonomyHrs = usableKwh / Math.max(0.1, powerKw);
+      const currentA = (powerKw * 1000) / nominalV;
+      const costPerKwh = priceUsd / Math.max(0.1, usableKwh);
+
+      document.getElementById('dod-val').textContent = `${dod}%`;
+      document.getElementById('power-val').textContent = `${powerKw.toFixed(1).replace('.', ',')} kW`;
+      document.getElementById('price-val').textContent = `${priceUsd} $`;
+
+      document.getElementById('usable-kwh').textContent = `${usableKwh.toFixed(2).replace('.', ',')} kWh`;
+      document.getElementById('autonomy-hrs').textContent = `${autonomyHrs.toFixed(2).replace('.', ',')} h`;
+      document.getElementById('current-amps').textContent = `${currentA.toFixed(1).replace('.', ',')} A`;
+      document.getElementById('cost-per-kwh').textContent = `${costPerKwh.toFixed(2).replace('.', ',')} $/kWh`;
+
+      const verified = cellProgress >= 0.92;
+      drawLcdTexture(dod, nominalV, powerKw, verified);
+    }
+
+    function syncCellBadges() {
+      const pct = Math.round(cellProgress * 100);
+      cellSlider.value = String(pct);
+      document.getElementById('cell-slider-val').textContent = `${pct}%`;
+
+      if (pct >= 95) {
+        cellStatusBadge.textContent = 'Célula: Inserida e verificada';
+        cellStatusBadge.className = 'glass-panel px-3 py-2 text-xs font-semibold text-emerald-300 pointer-events-auto';
+        verifyStatusEl.textContent = 'Verificação OK';
+        verifyStatusEl.className = 'text-[11px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300';
+      } else if (pct > 5) {
+        cellStatusBadge.textContent = `Célula: A deslizar (${pct}%)`;
+        cellStatusBadge.className = 'glass-panel px-3 py-2 text-xs font-semibold text-amber-300 pointer-events-auto';
+        verifyStatusEl.textContent = 'A alinhar';
+        verifyStatusEl.className = 'text-[11px] px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300';
+      } else {
+        cellStatusBadge.textContent = 'Célula: Pronta para inserir';
+        cellStatusBadge.className = 'glass-panel px-3 py-2 text-xs font-semibold text-sky-300 pointer-events-auto';
+        verifyStatusEl.textContent = 'Verificação pendente';
+        verifyStatusEl.className = 'text-[11px] px-2 py-0.5 rounded-full bg-white/10 text-slate-300';
+      }
+    }
+
+    // Eventos da UI
+    document.getElementById('insert-cell-btn').addEventListener('click', () => {
+      targetCellProgress = targetCellProgress > 0.5 ? 0 : 1;
+      document.getElementById('insert-cell-btn').textContent =
+        targetCellProgress > 0.5 ? 'Retirar célula' : 'Inserir célula';
+    });
+
+    document.getElementById('explode-btn').addEventListener('click', () => {
+      targetExplode = targetExplode > 0.5 ? 0 : 1;
+      document.getElementById('explode-btn').textContent =
+        targetExplode > 0.5 ? 'Montar torre' : 'Vista explodida';
+    });
+
+    cellSlider.addEventListener('input', (e) => {
+      targetCellProgress = Number(e.target.value) / 100;
+      cellProgress = targetCellProgress;
+      syncCellBadges();
+      updateCalculator();
+    });
+
+    [dodSlider, powerSlider, priceSlider].forEach((el) => {
+      el.addEventListener('input', updateCalculator);
+    });
+
+    const camButtons = Array.from(document.querySelectorAll('.cam-btn'));
+    camButtons.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const key = btn.dataset.cam;
+        targetCameraPreset = CAMERA_PRESETS[key] || CAMERA_PRESETS.overview;
+        if (key === 'exploded') targetExplode = 1;
+        camButtons.forEach((b) => {
+          const active = b === btn;
+          b.className = active
+            ? 'cam-btn px-3 py-1.5 rounded-xl text-xs font-semibold bg-sky-500 text-slate-950 transition'
+            : 'cam-btn px-3 py-1.5 rounded-xl text-xs font-semibold text-slate-200 hover:bg-white/10 transition';
+        });
+      });
+    });
+
+    const controlPanel = document.getElementById('control-panel');
+    document.getElementById('toggle-drawer-btn').addEventListener('click', () => {
+      controlPanel.classList.toggle('max-h-[46vh]');
+      controlPanel.classList.toggle('max-h-[82vh]');
+    });
+
+    // Redimensionamento responsivo
+    function handleResize() {
+      const parent = canvas.parentElement;
+      const w = parent.clientWidth;
+      const h = parent.clientHeight;
+      camera.aspect = w / Math.max(1, h);
+      camera.updateProjectionMatrix();
+      renderer.setSize(w, h, false);
+    }
+    window.addEventListener('resize', handleResize);
+    handleResize();
+    updateCalculator();
+    syncCellBadges();
+
+    // =========================================================================
+    // Loop de animação
+    // =========================================================================
+    let lastNow = performance.now();
+    function animate(now) {
+      requestAnimationFrame(animate);
+      const dt = Math.min(0.05, (now - lastNow) / 1000);
+      lastNow = now;
+
+      cellProgress += (targetCellProgress - cellProgress) * Math.min(1, dt * 5.5);
+      explodeProgress += (targetExplode - explodeProgress) * Math.min(1, dt * 5.0);
+
+      // Posição da célula prismática (desliza de fora para a baía)
+      heroCellGroup.position.lerpVectors(CELL_OUT_POS, CELL_IN_POS, cellProgress);
+      heroCellGroup.position.x += explodeProgress * 0.65;
+      heroCellGroup.position.y += explodeProgress * 0.45;
+
+      // Vista explodida dos subsistemas
+      internalCellsGroup.position.x = -explodeProgress * 0.72;
+      bmsGroup.position.z = explodeProgress * 0.68;
+      lidGroup.position.y = explodeProgress * 0.85;
+      lidGroup.rotation.x = -explodeProgress * 0.22;
+
+      // Transição suave de câmara para presets
+      if (targetCameraPreset) {
+        camera.position.lerp(targetCameraPreset.pos, Math.min(1, dt * 4.5));
+        controls.target.lerp(targetCameraPreset.target, Math.min(1, dt * 5.0));
+        if (camera.position.distanceTo(targetCameraPreset.pos) < 0.03) {
+          targetCameraPreset = null;
+        }
+      }
+
+      controls.update();
+      syncCellBadges();
+      updateCalculator();
+      renderer.render(scene, camera);
+    }
+
+    requestAnimationFrame(animate);
+  </script>
+</body>
+</html>

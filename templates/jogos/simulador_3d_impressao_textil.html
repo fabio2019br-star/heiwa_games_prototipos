@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Simulador 3D — Impressão Têxtil Digital (Cabeças, Gotas &amp; Rolo)</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #0e1116;
+      color: #f3f4f6;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      overflow: hidden;
+    }
+    #hud {
+      position: fixed;
+      top: 16px;
+      left: 16px;
+      z-index: 10;
+      background: rgba(14, 17, 22, 0.86);
+      backdrop-filter: blur(8px);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 12px;
+      padding: 14px 16px;
+      max-width: 340px;
+    }
+    #hud h1 { font-size: 15px; margin-bottom: 6px; color: #f59e0b; }
+    #hud p { font-size: 12px; line-height: 1.45; color: #d1d5db; margin-bottom: 10px; }
+    .controls { display: flex; flex-wrap: wrap; gap: 8px; }
+    button {
+      background: #0284c7;
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      padding: 7px 11px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    button.secondary { background: #334155; }
+    button:hover { filter: brightness(1.12); }
+  </style>
+</head>
+<body>
+  <div id="hud">
+    <h1>Simulador 3D — Cabeças &amp; Têxtil</h1>
+    <p>Arrasta para orbitar, scroll para zoom. Simulação esquemática da ejeção de tinta, carro de impressão e rolos.</p>
+    <div class="controls">
+      <button id="btn-cam">Trocar câmara</button>
+      <button id="btn-pause" class="secondary">Pausar</button>
+      <button id="btn-download" class="secondary">Guardar .HTML</button>
+    </div>
+  </div>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.169.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.169.0/examples/jsm/"
+      }
+    }
+  </script>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x11151c);
+    scene.fog = new THREE.Fog(0x11151c, 16, 42);
+
+    const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 120);
+    camera.position.set(0, 3.2, 10.5);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.shadowMap.enabled = true;
+    document.body.appendChild(renderer.domElement);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.target.set(0, 1.4, -1);
+    controls.enableDamping = true;
+
+    scene.add(new THREE.HemisphereLight(0xe2e8f0, 0x1e293b, 1.15));
+    const keyLight = new THREE.DirectionalLight(0xfff7ed, 1.8);
+    keyLight.position.set(5, 9, 6);
+    keyLight.castShadow = true;
+    scene.add(keyLight);
+
+    const rimLight = new THREE.PointLight(0xef4444, 10, 14);
+    rimLight.position.set(0, 0.9, 2.2);
+    scene.add(rimLight);
+
+    // Textura de tecido com padrão de bolinhas (polka dots)
+    function makePolkaTexture() {
+      const c = document.createElement('canvas');
+      c.width = 512;
+      c.height = 512;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#3b2f2f';
+      ctx.fillRect(0, 0, 512, 512);
+      ctx.fillStyle = '#f8fafc';
+      for (let y = 32; y < 512; y += 64) {
+        for (let x = 32; x < 512; x += 64) {
+          ctx.beginPath();
+          ctx.arc(x + ((y / 64) % 2) * 16, y, 16, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      const tex = new THREE.CanvasTexture(c);
+      tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(3, 4);
+      return tex;
+    }
+
+    const polkaTex = makePolkaTexture();
+
+    // Mesa / percurso de tecido
+    const bed = new THREE.Mesh(
+      new THREE.BoxGeometry(6.8, 0.35, 11),
+      new THREE.MeshStandardMaterial({ map: polkaTex, roughness: 0.75 })
+    );
+    bed.position.set(0, 0.65, -0.5);
+    bed.receiveShadow = true;
+    scene.add(bed);
+
+    // Pórtico e carro de impressão
+    const gantry = new THREE.Mesh(
+      new THREE.BoxGeometry(7.4, 0.45, 0.65),
+      new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.6, roughness: 0.35 })
+    );
+    gantry.position.set(0, 3.2, -1.5);
+    scene.add(gantry);
+
+    const carriage = new THREE.Group();
+    const housing = new THREE.Mesh(
+      new THREE.BoxGeometry(2.6, 1.05, 1.5),
+      new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.5, roughness: 0.4 })
+    );
+    housing.position.y = 2.65;
+    housing.castShadow = true;
+    carriage.add(housing);
+
+    // Cabos flat amarelos/dourados
+    const cableMat = new THREE.MeshStandardMaterial({ color: 0xd4b12a, metalness: 0.75, roughness: 0.25 });
+    [-0.55, 0.55].forEach((x) => {
+      const cable = new THREE.Mesh(new THREE.BoxGeometry(0.28, 1.25, 0.08), cableMat);
+      cable.position.set(x, 3.65, 0.1);
+      cable.rotation.z = x * -0.18;
+      carriage.add(cable);
+    });
+
+    // Placa de injetores
+    const nozzlePlate = new THREE.Mesh(
+      new THREE.BoxGeometry(2.1, 0.14, 0.9),
+      new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.85, roughness: 0.2 })
+    );
+    nozzlePlate.position.y = 2.08;
+    carriage.add(nozzlePlate);
+
+    carriage.position.set(0, 0, -1.5);
+    scene.add(carriage);
+
+    // Gotas de tinta animadas
+    const drops = [];
+    const dropGeo = new THREE.SphereGeometry(0.065, 10, 10);
+    const dropMat = new THREE.MeshStandardMaterial({ color: 0x3b1d14, roughness: 0.15, metalness: 0.2 });
+    for (let i = 0; i < 18; i++) {
+      const d = new THREE.Mesh(dropGeo, dropMat);
+      const lane = (i % 9) - 4;
+      d.position.set(lane * 0.22, 2.0 - (i % 3) * 0.35, -1.5);
+      d.userData = { lane, phase: Math.random() * Math.PI * 2, speed: 1.6 + (i % 4) * 0.25 };
+      scene.add(d);
+      drops.push(d);
+    }
+
+    // Rolos de tecido armazenados atrás
+    const rollGeo = new THREE.CylinderGeometry(0.55, 0.55, 4.6, 20);
+    const rollMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.85 });
+    for (let r = 0; r < 4; r++) {
+      const roll = new THREE.Mesh(rollGeo, rollMat);
+      roll.rotation.z = Math.PI / 2;
+      roll.position.set(-4.6, 1.0 + r * 1.15, -6.2);
+      scene.add(roll);
+    }
+
+    // Câmaras
+    const views = [
+      { pos: [0, 3.2, 10.5], target: [0, 1.4, -1.5] },
+      { pos: [0, 2.35, 1.2], target: [0, 1.75, -1.5] },
+      { pos: [-5.5, 3.4, -1.8], target: [-2.5, 1.8, -5.8] }
+    ];
+    let camIdx = 0;
+    document.getElementById('btn-cam').addEventListener('click', () => {
+      camIdx = (camIdx + 1) % views.length;
+      camera.position.set(...views[camIdx].pos);
+      controls.target.set(...views[camIdx].target);
+    });
+
+    let paused = false;
+    const btnPause = document.getElementById('btn-pause');
+    btnPause.addEventListener('click', () => {
+      paused = !paused;
+      btnPause.textContent = paused ? 'Retomar' : 'Pausar';
+    });
+
+    document.getElementById('btn-download').addEventListener('click', () => {
+      const blob = new Blob([document.documentElement.outerHTML], { type: 'text/html;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'simulador_3d_impressao_textil.html';
+      a.click();
+      URL.revokeObjectURL(url);
+    });
+
+    const clock = new THREE.Clock();
+    function animate() {
+      requestAnimationFrame(animate);
+      const t = clock.getElapsedTime();
+      if (!paused) {
+        carriage.position.x = Math.sin(t * 1.4) * 1.65;
+        polkaTex.offset.y = -t * 0.25;
+        drops.forEach((d) => {
+          const cycle = (t * d.userData.speed + d.userData.phase) % 1;
+          d.position.x = carriage.position.x + d.userData.lane * 0.22;
+          d.position.y = 2.02 - cycle * 1.15;
+          d.scale.set(1, 1 + (1 - cycle) * 1.6, 1);
+        });
+      }
+      controls.update();
+      renderer.render(scene, camera);
+    }
+    animate();
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+  </script>
+</body>
+</html>

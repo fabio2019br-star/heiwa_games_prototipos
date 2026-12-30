@@ -1,0 +1,946 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Simulador 3D - Fábrica de Impressão 3D (Print Farm)</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts: Inter -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <!-- Three.js & OrbitControls -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            margin: 0;
+            overflow: hidden;
+            background-color: #0b1116;
+            color: #f1f5f9;
+            user-select: none;
+        }
+        #canvas-container {
+            position: fixed;
+            inset: 0;
+            width: 100vw;
+            height: 100vh;
+            z-index: 1;
+        }
+        .glass-panel {
+            background: rgba(15, 23, 42, 0.72);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.14);
+            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.45);
+        }
+        input[type="range"] {
+            accent-color: #10b981;
+        }
+    </style>
+</head>
+<body>
+    <!-- Contentor 3D -->
+    <div id="canvas-container"></div>
+
+    <!-- Cabeçalho Superior & Presets de Câmara -->
+    <header class="fixed top-3 left-3 right-3 z-20 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+        <!-- Título -->
+        <div class="glass-panel rounded-2xl px-4 py-2.5 pointer-events-auto flex items-center gap-3">
+            <div class="w-9 h-9 rounded-xl bg-emerald-500/20 border border-emerald-400/40 flex items-center justify-center text-emerald-400">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"></path>
+                </svg>
+            </div>
+            <div>
+                <h1 class="text-sm sm:text-base font-semibold tracking-tight text-white leading-tight">Fábrica de Impressão 3D</h1>
+                <p class="text-[11px] sm:text-xs text-slate-300">Clique numa impressora ou caixa azul para inspecionar</p>
+            </div>
+        </div>
+
+        <!-- Botões de Visão -->
+        <div class="glass-panel rounded-2xl p-1.5 pointer-events-auto flex flex-wrap items-center gap-1.5">
+            <button class="cam-btn px-3 py-1.5 rounded-xl text-xs font-medium bg-emerald-500 text-slate-950 transition hover:bg-emerald-400" data-cam="overview">
+                Visão Geral
+            </button>
+            <button class="cam-btn px-3 py-1.5 rounded-xl text-xs font-medium text-slate-200 hover:bg-white/10 transition" data-cam="corexy">
+                Impressoras Fechadas
+            </button>
+            <button class="cam-btn px-3 py-1.5 rounded-xl text-xs font-medium text-slate-200 hover:bg-white/10 transition" data-cam="a1bench">
+                Bancada A1
+            </button>
+            <button class="cam-btn px-3 py-1.5 rounded-xl text-xs font-medium text-slate-200 hover:bg-white/10 transition" data-cam="logistics">
+                Área de Expedição
+            </button>
+        </div>
+    </header>
+
+    <!-- Métricas em Tempo Real (Topo Esquerda abaixo do título em ecrãs grandes) -->
+    <section class="fixed left-3 top-20 z-20 glass-panel rounded-2xl px-4 py-3 w-56 hidden sm:block pointer-events-auto">
+        <h2 class="text-[11px] font-semibold uppercase tracking-wider text-emerald-400 mb-2">Métricas da Fábrica</h2>
+        <div class="space-y-2 text-xs">
+            <div class="flex justify-between items-center">
+                <span class="text-slate-300">Impressoras Ativas</span>
+                <span id="metric-printers" class="font-mono font-semibold text-white">20 / 20</span>
+            </div>
+            <div class="flex justify-between items-center">
+                <span class="text-slate-300">Peças Produzidas</span>
+                <span id="metric-parts" class="font-mono font-semibold text-emerald-400">1.428</span>
+            </div>
+            <div class="flex justify-between items-center">
+                <span class="text-slate-300">Caixas Embaladas</span>
+                <span id="metric-boxes" class="font-mono font-semibold text-sky-400">36</span>
+            </div>
+            <div class="flex justify-between items-center pt-1.5 border-t border-white/10">
+                <span class="text-slate-400">Velocidade</span>
+                <span id="metric-speed" class="font-mono font-semibold text-amber-300">1.0x</span>
+            </div>
+        </div>
+    </section>
+
+    <!-- Painel Lateral de Inspeção (Direita) -->
+    <aside id="inspector-panel" class="fixed right-3 top-20 z-20 w-72 sm:w-80 glass-panel rounded-2xl p-4 transition-all duration-300 transform translate-x-[120%] opacity-0">
+        <div class="flex items-start justify-between gap-2 mb-3">
+            <div>
+                <span id="insp-badge" class="inline-block px-2 py-0.5 rounded-md text-[10px] font-semibold uppercase tracking-wider bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 mb-1">
+                    Em Impressão
+                </span>
+                <h2 id="insp-title" class="text-base font-semibold text-white leading-snug">Bambu Lab P1S / X1C</h2>
+                <p id="insp-code" class="text-xs text-slate-400 font-mono mt-0.5">ID: PRN-001</p>
+            </div>
+            <button id="btn-close-inspector" class="p-1.5 rounded-lg hover:bg-white/10 text-slate-300 transition" aria-label="Fechar painel">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path>
+                </svg>
+            </button>
+        </div>
+
+        <div id="insp-body" class="space-y-2.5 text-xs">
+            <div class="flex justify-between py-1.5 border-b border-white/10">
+                <span id="insp-row1-label" class="text-slate-400">Setor</span>
+                <span id="insp-row1-val" class="text-slate-100 font-medium">Setor A - Fechadas</span>
+            </div>
+            <div class="flex justify-between py-1.5 border-b border-white/10">
+                <span id="insp-row2-label" class="text-slate-400">Filamento</span>
+                <span id="insp-row2-val" class="text-slate-100 font-medium">PLA Verde Neon</span>
+            </div>
+            <div class="flex justify-between py-1.5 border-b border-white/10">
+                <span id="insp-row3-label" class="text-slate-400">Estado</span>
+                <span id="insp-row3-val" class="text-emerald-400 font-medium">Ativa (240°C / 60°C)</span>
+            </div>
+            <div id="insp-progress-wrap" class="pt-1">
+                <div class="flex justify-between mb-1">
+                    <span class="text-slate-400">Progresso</span>
+                    <span id="insp-progress-text" class="font-mono font-semibold text-white">48%</span>
+                </div>
+                <div class="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
+                    <div id="insp-progress-bar" class="h-full bg-emerald-400 transition-all duration-200" style="width: 48%"></div>
+                </div>
+            </div>
+        </div>
+
+        <button id="btn-focus-item" class="mt-4 w-full py-2 px-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-xs transition">
+            Focar neste Elemento
+        </button>
+    </aside>
+
+    <!-- Barra de Controlo Inferior -->
+    <footer class="fixed bottom-3 left-3 right-3 z-20 flex justify-center pointer-events-none">
+        <div class="glass-panel rounded-2xl px-4 py-2.5 pointer-events-auto flex flex-wrap items-center justify-center gap-3 sm:gap-4">
+            <!-- Pausar / Retomar -->
+            <button id="btn-toggle-play" class="px-3.5 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-xs transition flex items-center gap-1.5">
+                <svg id="icon-pause" class="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 24 24">
+                    <path d="M6 4h4v16H6V4zm8 0h4v16h-4V4z"/>
+                </svg>
+                <svg id="icon-play" class="w-3.5 h-3.5 hidden" fill="currentColor" viewBox="0 0 24 24">
+                    <path d="M8 5v14l11-7z"/>
+                </svg>
+                <span id="play-label">Pausar</span>
+            </button>
+
+            <!-- Controlo de Velocidade -->
+            <div class="flex items-center gap-2 text-xs">
+                <span class="text-slate-300 hidden sm:inline">Velocidade:</span>
+                <input id="speed-slider" type="range" min="1" max="5" step="0.5" value="1" class="w-24 sm:w-28 h-1.5 rounded-lg cursor-pointer">
+                <span id="speed-val" class="font-mono font-semibold text-emerald-400 w-8">1.0x</span>
+            </div>
+
+            <div class="h-5 w-px bg-white/15 hidden sm:block"></div>
+
+            <!-- Alternar Iluminação -->
+            <button id="btn-lighting" class="px-3.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-slate-100 font-medium text-xs border border-white/10 transition flex items-center gap-1.5">
+                <span id="light-dot" class="w-2 h-2 rounded-full bg-white shadow-[0_0_8px_#fff]"></span>
+                <span id="light-label">Iluminação: Alta</span>
+            </button>
+        </div>
+    </footer>
+
+    <script>
+        // ============================================================
+        // VARIÁVEIS GLOBAIS E ESTADO
+        // ============================================================
+        let scene, camera, renderer, controls;
+        let isPlaying = true;
+        let simSpeed = 1.0;
+        let brightLighting = true;
+        let partsProduced = 1428;
+        let boxesPacked = 36;
+        let partsAccumulator = 0;
+
+        const interactiveItems = [];
+        const printers = [];
+        let selectedItem = null;
+        let hoveredItem = null;
+
+        // Luzes para alternar modo
+        let ambientLight, hemiLight, dirLight, ledStrips = [], ledPointLights = [];
+
+        // Câmara e Raycaster
+        const raycaster = new THREE.Raycaster();
+        const pointer = new THREE.Vector2();
+        const clock = new THREE.Clock();
+        let targetCamPos = new THREE.Vector3(0, 7.2, 16.5);
+        let targetLookAt = new THREE.Vector3(0, 1.2, -1.5);
+        let isTransitioningCam = false;
+
+        // ============================================================
+        // TEXTURAS PROCEDURAIS (CANVAS)
+        // ============================================================
+        function createGreenEpoxyTexture() {
+            const c = document.createElement('canvas');
+            c.width = 512;
+            c.height = 512;
+            const ctx = c.getContext('2d');
+            ctx.fillStyle = '#2d8a4e';
+            ctx.fillRect(0, 0, 512, 512);
+
+            // Variação subtil do brilho epóxi
+            for (let i = 0; i < 6000; i++) {
+                const x = Math.random() * 512;
+                const y = Math.random() * 512;
+                ctx.fillStyle = Math.random() > 0.5 ? 'rgba(255,255,255,0.03)' : 'rgba(0,0,0,0.04)';
+                ctx.fillRect(x, y, 3, 3);
+            }
+            // Linhas subtis de secção industrial
+            ctx.strokeStyle = 'rgba(15, 70, 35, 0.25)';
+            ctx.lineWidth = 2;
+            ctx.strokeRect(0, 0, 512, 512);
+
+            const tex = new THREE.CanvasTexture(c);
+            tex.wrapS = THREE.RepeatWrapping;
+            tex.wrapT = THREE.RepeatWrapping;
+            tex.repeat.set(8, 8);
+            return tex;
+        }
+
+        function createEggGradientTexture() {
+            const c = document.createElement('canvas');
+            c.width = 64;
+            c.height = 64;
+            const ctx = c.getContext('2d');
+            const grad = ctx.createLinearGradient(0, 0, 0, 64);
+            grad.addColorStop(0.0, '#10b981');
+            grad.addColorStop(0.5, '#06b6d4');
+            grad.addColorStop(1.0, '#2563eb');
+            ctx.fillStyle = grad;
+            ctx.fillRect(0, 0, 64, 64);
+            return new THREE.CanvasTexture(c);
+        }
+
+        // ============================================================
+        // INICIALIZAÇÃO DA CENA
+        // ============================================================
+        function init() {
+            try {
+                const container = document.getElementById('canvas-container');
+                scene = new THREE.Scene();
+                scene.background = new THREE.Color(0xdbe2e8);
+                scene.fog = new THREE.FogExp2(0xdbe2e8, 0.015);
+
+                camera = new THREE.PerspectiveCamera(48, window.innerWidth / window.innerHeight, 0.1, 100);
+                camera.position.copy(targetCamPos);
+
+                renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+                renderer.setSize(window.innerWidth, window.innerHeight);
+                renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+                renderer.shadowMap.enabled = true;
+                renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+                renderer.toneMapping = THREE.ACESFilmicToneMapping;
+                renderer.toneMappingExposure = 1.08;
+                container.appendChild(renderer.domElement);
+
+                controls = new THREE.OrbitControls(camera, renderer.domElement);
+                controls.target.copy(targetLookAt);
+                controls.enableDamping = true;
+                controls.dampingFactor = 0.06;
+                controls.maxPolarAngle = Math.PI / 2 - 0.03;
+                controls.minDistance = 2.0;
+                controls.maxDistance = 30.0;
+                controls.addEventListener('start', () => {
+                    isTransitioningCam = false;
+                });
+
+                buildEnvironment();
+                buildLighting();
+                buildSectorACoreXY();
+                buildSectorBA1Bench();
+                buildSectorCLogistics();
+                setupEvents();
+                updateMetricsUI();
+            } catch (err) {
+                console.error('Erro ao inicializar o simulador 3D:', err);
+            }
+        }
+
+        // ============================================================
+        // AMBIENTE INDUSTRIAL (PISO EPÓXI VERDE, TETO, TUBULAÇÕES)
+        // ============================================================
+        function buildEnvironment() {
+            // Piso epóxi verde característico
+            const floorTex = createGreenEpoxyTexture();
+            const floor = new THREE.Mesh(
+                new THREE.PlaneGeometry(46, 36),
+                new THREE.MeshStandardMaterial({
+                    map: floorTex,
+                    roughness: 0.25,
+                    metalness: 0.08
+                })
+            );
+            floor.rotation.x = -Math.PI / 2;
+            floor.receiveShadow = true;
+            scene.add(floor);
+
+            // Faixas amarelas de demarcação de corredores
+            const stripeMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.5 });
+            const stripePositions = [
+                { x: -1.8, z: -1, w: 0.12, d: 24 },
+                { x: 4.5,  z: -1, w: 0.12, d: 24 }
+            ];
+            stripePositions.forEach(s => {
+                const stripe = new THREE.Mesh(new THREE.PlaneGeometry(s.w, s.d), stripeMat);
+                stripe.rotation.x = -Math.PI / 2;
+                stripe.position.set(s.x, 0.01, s.z);
+                scene.add(stripe);
+            });
+
+            // Paredes industriais claras
+            const wallMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.9 });
+            const backWall = new THREE.Mesh(new THREE.BoxGeometry(46, 9, 0.4), wallMat);
+            backWall.position.set(0, 4.5, -14);
+            scene.add(backWall);
+
+            const leftWall = new THREE.Mesh(new THREE.BoxGeometry(0.4, 9, 36), wallMat);
+            leftWall.position.set(-20, 4.5, 0);
+            scene.add(leftWall);
+
+            const rightWall = new THREE.Mesh(new THREE.BoxGeometry(0.4, 9, 36), wallMat);
+            rightWall.position.set(20, 4.5, 0);
+            scene.add(rightWall);
+
+            // Teto alto
+            const ceiling = new THREE.Mesh(
+                new THREE.PlaneGeometry(46, 36),
+                new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.95 })
+            );
+            ceiling.rotation.x = Math.PI / 2;
+            ceiling.position.y = 8.4;
+            scene.add(ceiling);
+
+            // Pilares amarelos/cinza
+            const pillarMat = new THREE.MeshStandardMaterial({ color: 0x9ca3af, roughness: 0.8 });
+            const pillarBaseMat = new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.6 });
+            [-10, 0, 10].forEach(x => {
+                [-9, 3].forEach(z => {
+                    const col = new THREE.Mesh(new THREE.BoxGeometry(0.7, 8.4, 0.7), pillarMat);
+                    col.position.set(x, 4.2, z);
+                    col.castShadow = true;
+                    const base = new THREE.Mesh(new THREE.BoxGeometry(0.74, 1.4, 0.74), pillarBaseMat);
+                    base.position.set(x, 0.7, z);
+                    scene.add(col, base);
+                });
+            });
+
+            // Tubulações industriais suspensas no teto
+            const pipeMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.45, roughness: 0.4 });
+            [-6, 1.5, 8.5].forEach(x => {
+                const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 28, 12), pipeMat);
+                pipe.rotation.x = Math.PI / 2;
+                pipe.position.set(x, 7.2, -2);
+                scene.add(pipe);
+            });
+        }
+
+        // ============================================================
+        // ILUMINAÇÃO LED LINEAR BRANCA
+        // ============================================================
+        function buildLighting() {
+            hemiLight = new THREE.HemisphereLight(0xf8fafc, 0x2d8a4e, 0.75);
+            scene.add(hemiLight);
+
+            ambientLight = new THREE.AmbientLight(0xffffff, 0.45);
+            scene.add(ambientLight);
+
+            dirLight = new THREE.DirectionalLight(0xffffff, 0.9);
+            dirLight.position.set(8, 16, 10);
+            dirLight.castShadow = true;
+            dirLight.shadow.mapSize.width = 2048;
+            dirLight.shadow.mapSize.height = 2048;
+            const d = 18;
+            dirLight.shadow.camera.left = -d;
+            dirLight.shadow.camera.right = d;
+            dirLight.shadow.camera.top = d;
+            dirLight.shadow.camera.bottom = -d;
+            scene.add(dirLight);
+
+            // Barras LED lineares no teto
+            const ledMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+            const lampXs = [-8, 1.5, 9];
+            const lampZs = [-6, 0, 5];
+
+            lampXs.forEach(x => {
+                lampZs.forEach(z => {
+                    const bar = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.08, 3.6), ledMat);
+                    bar.position.set(x, 7.45, z);
+                    scene.add(bar);
+                    ledStrips.push(bar);
+                });
+                const pl = new THREE.PointLight(0xf0f9ff, 0.4, 18);
+                pl.position.set(x, 6.8, -1);
+                scene.add(pl);
+                ledPointLights.push(pl);
+            });
+        }
+
+        // ============================================================
+        // SETOR A: IMPRESSORAS FECHADAS (ESTILO COREXY P1S / X1C)
+        // ============================================================
+        function createCoreXYPrinter(id, spoolColorHex, spoolName) {
+            const group = new THREE.Group();
+
+            const bodyMat = new THREE.MeshStandardMaterial({ color: 0x26292e, metalness: 0.35, roughness: 0.55 });
+            const glassMat = new THREE.MeshStandardMaterial({
+                color: 0x1e293b,
+                transparent: true,
+                opacity: 0.35,
+                roughness: 0.1
+            });
+            const frameMat = new THREE.MeshStandardMaterial({ color: 0x4b5563, metalness: 0.6, roughness: 0.4 });
+            const bedMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.7 });
+
+            // Caixa principal fechada
+            const chassis = new THREE.Mesh(new THREE.BoxGeometry(0.95, 1.05, 0.95), bodyMat);
+            chassis.position.y = 0.525;
+            chassis.castShadow = true;
+            chassis.receiveShadow = true;
+            group.add(chassis);
+
+            // Cavidade frontal de vidro simulada
+            const door = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.76, 0.04), glassMat);
+            door.position.set(0, 0.5, 0.47);
+            group.add(door);
+
+            // Mesa de impressão interna
+            const bed = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.04, 0.68), bedMat);
+            bed.position.set(0, 0.36, 0);
+            group.add(bed);
+
+            // Peça em impressão na mesa
+            const printPart = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.14, 0.18, 0.16, 14),
+                new THREE.MeshStandardMaterial({ color: spoolColorHex, roughness: 0.4 })
+            );
+            printPart.position.set(0, 0.45, 0);
+            group.add(printPart);
+
+            // Cabeçote X/Y no interior
+            const headGroup = new THREE.Group();
+            headGroup.position.set(0, 0.76, 0);
+            const rail = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.04, 0.04), frameMat);
+            const toolhead = new THREE.Mesh(
+                new THREE.BoxGeometry(0.15, 0.16, 0.15),
+                new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.4 })
+            );
+            headGroup.add(rail, toolhead);
+            group.add(headGroup);
+
+            // Carretel lateral de filamento giratório
+            const spoolPivot = new THREE.Group();
+            spoolPivot.position.set(0.56, 0.72, 0.05);
+            const spoolRimMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.6 });
+            const filamentMat = new THREE.MeshStandardMaterial({ color: spoolColorHex, roughness: 0.35 });
+
+            const rim1 = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.02, 20), spoolRimMat);
+            rim1.rotation.z = Math.PI / 2;
+            rim1.position.x = -0.05;
+            const rim2 = rim1.clone();
+            rim2.position.x = 0.05;
+            const fil = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.09, 20), filamentMat);
+            fil.rotation.z = Math.PI / 2;
+            // Marcador visual para notar a rotação
+            const marker = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.04, 0.08), new THREE.MeshStandardMaterial({ color: 0xffffff }));
+            marker.position.y = 0.18;
+
+            spoolPivot.add(rim1, rim2, fil, marker);
+            group.add(spoolPivot);
+
+            const progress = Math.floor(15 + Math.random() * 80);
+            group.userData = {
+                type: 'printer',
+                id: `PRN-X1-${String(id).padStart(2, '0')}`,
+                title: 'Bambu Lab P1S / X1C',
+                sector: 'Setor A - CoreXY Fechadas',
+                filament: spoolName,
+                status: 'Ativa (240°C / 60°C)',
+                progress,
+                headGroup,
+                toolhead,
+                spoolPivot,
+                phase: Math.random() * Math.PI * 2
+            };
+
+            return group;
+        }
+
+        function buildSectorACoreXY() {
+            const benchMat = new THREE.MeshStandardMaterial({ color: 0x1f2937, roughness: 0.75 });
+            const spoolPalette = [
+                { hex: 0x22c55e, name: 'PLA Verde Neon' },
+                { hex: 0x3b82f6, name: 'PLA Azul Royal' },
+                { hex: 0x111827, name: 'PLA Preto Matte' },
+                { hex: 0xef4444, name: 'PLA Vermelho' }
+            ];
+
+            let idx = 1;
+            const rowZs = [-6.2, -2.5, 1.2];
+            rowZs.forEach(z => {
+                // Bancada metálica
+                const bench = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.9, 1.45), benchMat);
+                bench.position.set(-6.8, 0.45, z);
+                bench.castShadow = true;
+                bench.receiveShadow = true;
+                scene.add(bench);
+
+                // 4 impressoras por bancada (12 no total)
+                for (let i = 0; i < 4; i++) {
+                    const spool = spoolPalette[(idx + i) % spoolPalette.length];
+                    const printer = createCoreXYPrinter(idx++, spool.hex, spool.name);
+                    printer.position.set(-9.4 + i * 1.72, 0.9, z);
+                    scene.add(printer);
+                    printers.push(printer);
+                    interactiveItems.push(printer);
+                }
+            });
+        }
+
+        // ============================================================
+        // SETOR B: IMPRESSORAS ABERTAS (ESTILO A1 COM AMS LITE)
+        // ============================================================
+        function createA1Printer(id) {
+            const group = new THREE.Group();
+            const aluMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.55, roughness: 0.3 });
+            const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.45 });
+            const darkMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.6 });
+
+            // Base branca/prata
+            const base = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.14, 0.95), whiteMat);
+            base.position.y = 0.07;
+            base.castShadow = true;
+            group.add(base);
+
+            // Mesa de impressão com peças verdes em lote
+            const bed = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.04, 0.68), darkMat);
+            bed.position.set(0, 0.18, 0);
+            group.add(bed);
+
+            const greenMat = new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.35 });
+            for (let rx = -1; rx <= 1; rx++) {
+                for (let rz = -1; rz <= 1; rz++) {
+                    const piece = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 0.09, 10), greenMat);
+                    piece.position.set(rx * 0.18, 0.24, rz * 0.18);
+                    group.add(piece);
+                }
+            }
+
+            // Pórtico vertical (estilo A1 aberta)
+            const pillarL = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.98, 0.1), aluMat);
+            pillarL.position.set(-0.42, 0.56, -0.1);
+            const pillarR = pillarL.clone();
+            pillarR.position.x = 0.42;
+            const topBar = new THREE.Mesh(new THREE.BoxGeometry(0.94, 0.08, 0.1), aluMat);
+            topBar.position.set(0, 1.05, -0.1);
+            group.add(pillarL, pillarR, topBar);
+
+            // Cabeçote móvel
+            const headGroup = new THREE.Group();
+            headGroup.position.set(0, 0.58, 0);
+            const xBeam = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.06, 0.06), aluMat);
+            const toolhead = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.18, 0.14), whiteMat);
+            headGroup.add(xBeam, toolhead);
+            group.add(headGroup);
+
+            // AMS Lite com 4 carretéis coloridos (Vermelho, Amarelo, Verde, Preto)
+            const amsGroup = new THREE.Group();
+            amsGroup.position.set(0, 1.32, -0.12);
+            const colors = [0xef4444, 0xeab308, 0x22c55e, 0x111827];
+            colors.forEach((col, i) => {
+                const spool = new THREE.Mesh(
+                    new THREE.CylinderGeometry(0.13, 0.13, 0.08, 16),
+                    new THREE.MeshStandardMaterial({ color: col, roughness: 0.35 })
+                );
+                spool.rotation.x = Math.PI / 2;
+                spool.position.set(-0.32 + i * 0.215, 0, 0);
+                amsGroup.add(spool);
+            });
+            group.add(amsGroup);
+
+            const progress = Math.floor(20 + Math.random() * 75);
+            group.userData = {
+                type: 'printer',
+                id: `PRN-A1-${String(id).padStart(2, '0')}`,
+                title: 'Bambu Lab A1 + AMS Lite',
+                sector: 'Setor B - Bancada Aberta',
+                filament: 'Multi-Cor (Vrm/Amr/Vrd/Prt)',
+                status: 'Impressão em Lote (9 un.)',
+                progress,
+                headGroup,
+                toolhead,
+                spoolPivot: amsGroup,
+                phase: Math.random() * Math.PI * 2,
+                isA1: true
+            };
+
+            return group;
+        }
+
+        function buildSectorBA1Bench() {
+            const benchMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.7 });
+            const longBench = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.85, 13.5), benchMat);
+            longBench.position.set(1.4, 0.425, -1.8);
+            longBench.castShadow = true;
+            longBench.receiveShadow = true;
+            scene.add(longBench);
+
+            // 8 impressoras A1 ao longo da bancada longa
+            for (let i = 0; i < 8; i++) {
+                const p = createA1Printer(i + 1);
+                p.position.set(1.4, 0.85, -7.2 + i * 1.55);
+                p.rotation.y = Math.PI / 2;
+                scene.add(p);
+                printers.push(p);
+                interactiveItems.push(p);
+            }
+        }
+
+        // ============================================================
+        // SETOR C: LOGÍSTICA, CAIXAS AZUIS COM OVOS 3D E EXPEDIÇÃO
+        // ============================================================
+        function buildSectorCLogistics() {
+            const eggTex = createEggGradientTexture();
+            const eggMat = new THREE.MeshStandardMaterial({ map: eggTex, roughness: 0.35, metalness: 0.1 });
+            const blueCrateMat = new THREE.MeshStandardMaterial({ color: 0x2563eb, roughness: 0.45 });
+            const cardboardMat = new THREE.MeshStandardMaterial({ color: 0xb08968, roughness: 0.85 });
+
+            // Caixas plásticas azuis empilhadas com peças em gradiente verde/azul
+            const crateCoords = [
+                { x: 7.4, y: 0,    z: -4.2, qty: 142 },
+                { x: 7.4, y: 0.82, z: -4.2, qty: 128 },
+                { x: 9.2, y: 0,    z: -4.2, qty: 150 },
+                { x: 7.4, y: 0,    z: -1.8, qty: 118 },
+                { x: 9.2, y: 0,    z: -1.8, qty: 135 },
+                { x: 9.2, y: 0.82, z: -1.8, qty: 124 }
+            ];
+
+            crateCoords.forEach((cfg, idx) => {
+                const crate = new THREE.Group();
+                crate.position.set(cfg.x, cfg.y, cfg.z);
+
+                // Caixa plástica azul
+                const box = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.8, 1.2), blueCrateMat);
+                box.position.y = 0.4;
+                box.castShadow = true;
+                box.receiveShadow = true;
+                crate.add(box);
+
+                // Topo repleto de ovos/espirais 3D em gradiente verde-azul
+                for (let ex = -2; ex <= 2; ex++) {
+                    for (let ez = -1; ez <= 1; ez++) {
+                        const egg = new THREE.Mesh(new THREE.SphereGeometry(0.14, 12, 12), eggMat);
+                        egg.scale.set(1, 1.35, 1);
+                        egg.position.set(ex * 0.25, 0.82 + Math.random() * 0.08, ez * 0.31);
+                        egg.castShadow = true;
+                        crate.add(egg);
+                    }
+                }
+
+                crate.userData = {
+                    type: 'crate',
+                    id: `CX-AZ-${String(idx + 1).padStart(2, '0')}`,
+                    title: 'Caixa Plástica Logística',
+                    sector: 'Setor C - Expedição',
+                    contents: 'Ovos / Espirais 3D (Gradiente)',
+                    quantity: `${cfg.qty} peças prontas`,
+                    status: 'Pronta para Embalagem'
+                };
+
+                scene.add(crate);
+                interactiveItems.push(crate);
+            });
+
+            // Caixas de papelão marrons prontas para envio
+            const cardboardPositions = [
+                { x: 7.4, y: 0.45, z: 1.5, w: 1.1, h: 0.9, d: 1.0 },
+                { x: 8.7, y: 0.45, z: 1.5, w: 1.1, h: 0.9, d: 1.0 },
+                { x: 8.0, y: 1.35, z: 1.5, w: 1.0, h: 0.9, d: 0.9 },
+                { x: 10.1, y: 0.45, z: 1.5, w: 1.1, h: 0.9, d: 1.0 }
+            ];
+            cardboardPositions.forEach(p => {
+                const cb = new THREE.Mesh(new THREE.BoxGeometry(p.w, p.h, p.d), cardboardMat);
+                cb.position.set(p.x, p.y, p.z);
+                cb.castShadow = true;
+                cb.receiveShadow = true;
+                scene.add(cb);
+            });
+
+            // Bancada de embalagem
+            const packTable = new THREE.Mesh(
+                new THREE.BoxGeometry(3.4, 0.85, 1.5),
+                new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.7 })
+            );
+            packTable.position.set(8.6, 0.425, 3.8);
+            packTable.castShadow = true;
+            packTable.receiveShadow = true;
+            scene.add(packTable);
+
+            const tapeBox = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.45, 0.65), cardboardMat);
+            tapeBox.position.set(8.0, 1.075, 3.8);
+            scene.add(tapeBox);
+        }
+
+        // ============================================================
+        // INSPEÇÃO E DESTAQUE
+        // ============================================================
+        function openInspector(item) {
+            selectedItem = item;
+            const d = item.userData;
+            document.getElementById('insp-title').textContent = d.title;
+            document.getElementById('insp-code').textContent = `ID: ${d.id}`;
+
+            if (d.type === 'printer') {
+                document.getElementById('insp-badge').textContent = 'Em Impressão';
+                document.getElementById('insp-row1-label').textContent = 'Setor';
+                document.getElementById('insp-row1-val').textContent = d.sector;
+                document.getElementById('insp-row2-label').textContent = 'Filamento';
+                document.getElementById('insp-row2-val').textContent = d.filament;
+                document.getElementById('insp-row3-label').textContent = 'Estado';
+                document.getElementById('insp-row3-val').textContent = d.status;
+                document.getElementById('insp-progress-wrap').classList.remove('hidden');
+                updateInspectorProgress(d.progress);
+            } else {
+                document.getElementById('insp-badge').textContent = 'Estoque / Logística';
+                document.getElementById('insp-row1-label').textContent = 'Setor';
+                document.getElementById('insp-row1-val').textContent = d.sector;
+                document.getElementById('insp-row2-label').textContent = 'Conteúdo';
+                document.getElementById('insp-row2-val').textContent = d.contents;
+                document.getElementById('insp-row3-label').textContent = 'Quantidade';
+                document.getElementById('insp-row3-val').textContent = d.quantity;
+                document.getElementById('insp-progress-wrap').classList.add('hidden');
+            }
+
+            const panel = document.getElementById('inspector-panel');
+            panel.classList.remove('translate-x-[120%]', 'opacity-0');
+        }
+
+        function updateInspectorProgress(val) {
+            const p = Math.min(100, Math.floor(val));
+            document.getElementById('insp-progress-text').textContent = `${p}%`;
+            document.getElementById('insp-progress-bar').style.width = `${p}%`;
+        }
+
+        function closeInspector() {
+            selectedItem = null;
+            document.getElementById('inspector-panel').classList.add('translate-x-[120%]', 'opacity-0');
+        }
+
+        function updateMetricsUI() {
+            document.getElementById('metric-printers').textContent = `${printers.length} / ${printers.length}`;
+            document.getElementById('metric-parts').textContent = partsProduced.toLocaleString('pt-PT');
+            document.getElementById('metric-boxes').textContent = boxesPacked;
+            document.getElementById('metric-speed').textContent = `${simSpeed.toFixed(1)}x`;
+        }
+
+        // ============================================================
+        // EVENTOS DE INTERFACE E INTERAÇÃO
+        // ============================================================
+        function setupEvents() {
+            window.addEventListener('resize', () => {
+                camera.aspect = window.innerWidth / window.innerHeight;
+                camera.updateProjectionMatrix();
+                renderer.setSize(window.innerWidth, window.innerHeight);
+            });
+
+            renderer.domElement.addEventListener('pointermove', (e) => {
+                const rect = renderer.domElement.getBoundingClientRect();
+                pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+                pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+
+                raycaster.setFromCamera(pointer, camera);
+                const hits = raycaster.intersectObjects(interactiveItems, true);
+                if (hits.length > 0) {
+                    let obj = hits[0].object;
+                    while (obj.parent && !interactiveItems.includes(obj)) obj = obj.parent;
+                    hoveredItem = obj;
+                    renderer.domElement.style.cursor = 'pointer';
+                } else {
+                    hoveredItem = null;
+                    renderer.domElement.style.cursor = 'grab';
+                }
+            });
+
+            renderer.domElement.addEventListener('click', () => {
+                if (hoveredItem) openInspector(hoveredItem);
+            });
+
+            // Presets de câmara
+            document.querySelectorAll('.cam-btn').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    document.querySelectorAll('.cam-btn').forEach(b => {
+                        b.classList.remove('bg-emerald-500', 'text-slate-950');
+                        b.classList.add('text-slate-200');
+                    });
+                    btn.classList.add('bg-emerald-500', 'text-slate-950');
+                    btn.classList.remove('text-slate-200');
+
+                    isTransitioningCam = true;
+                    const preset = btn.dataset.cam;
+                    if (preset === 'overview') {
+                        targetCamPos.set(0, 7.2, 16.5);
+                        targetLookAt.set(0, 1.2, -1.5);
+                    } else if (preset === 'corexy') {
+                        targetCamPos.set(-6.5, 4.2, 7.8);
+                        targetLookAt.set(-6.8, 1.4, -2.5);
+                    } else if (preset === 'a1bench') {
+                        targetCamPos.set(5.4, 3.6, 5.2);
+                        targetLookAt.set(1.4, 1.5, -2.2);
+                    } else if (preset === 'logistics') {
+                        targetCamPos.set(12.2, 4.8, 7.4);
+                        targetLookAt.set(8.2, 0.8, -0.5);
+                    }
+                });
+            });
+
+            // Pausar / Retomar
+            document.getElementById('btn-toggle-play').addEventListener('click', () => {
+                isPlaying = !isPlaying;
+                document.getElementById('icon-pause').classList.toggle('hidden', !isPlaying);
+                document.getElementById('icon-play').classList.toggle('hidden', isPlaying);
+                document.getElementById('play-label').textContent = isPlaying ? 'Pausar' : 'Retomar';
+            });
+
+            // Velocidade
+            document.getElementById('speed-slider').addEventListener('input', (e) => {
+                simSpeed = parseFloat(e.target.value);
+                document.getElementById('speed-val').textContent = `${simSpeed.toFixed(1)}x`;
+                document.getElementById('metric-speed').textContent = `${simSpeed.toFixed(1)}x`;
+            });
+
+            // Alternar Iluminação
+            document.getElementById('btn-lighting').addEventListener('click', () => {
+                brightLighting = !brightLighting;
+                const dot = document.getElementById('light-dot');
+                const label = document.getElementById('light-label');
+                if (brightLighting) {
+                    scene.background.setHex(0xdbe2e8);
+                    scene.fog.color.setHex(0xdbe2e8);
+                    ambientLight.intensity = 0.45;
+                    dirLight.intensity = 0.9;
+                    ledStrips.forEach(b => b.material.color.setHex(0xffffff));
+                    ledPointLights.forEach(p => p.intensity = 0.4);
+                    dot.className = 'w-2 h-2 rounded-full bg-white shadow-[0_0_8px_#fff]';
+                    label.textContent = 'Iluminação: Alta';
+                } else {
+                    scene.background.setHex(0x111827);
+                    scene.fog.color.setHex(0x111827);
+                    ambientLight.intensity = 0.2;
+                    dirLight.intensity = 0.35;
+                    ledStrips.forEach(b => b.material.color.setHex(0x64748b));
+                    ledPointLights.forEach(p => p.intensity = 0.9);
+                    dot.className = 'w-2 h-2 rounded-full bg-amber-400';
+                    label.textContent = 'Iluminação: Noturna';
+                }
+            });
+
+            // Fechar / Focar Inspetor
+            document.getElementById('btn-close-inspector').addEventListener('click', closeInspector);
+            document.getElementById('btn-focus-item').addEventListener('click', () => {
+                if (!selectedItem) return;
+                const p = selectedItem.position;
+                targetCamPos.set(p.x + 2.2, p.y + 2.1, p.z + 3.0);
+                targetLookAt.set(p.x, p.y + 0.6, p.z);
+                isTransitioningCam = true;
+            });
+        }
+
+        // ============================================================
+        // CICLO DE ANIMAÇÃO
+        // ============================================================
+        function animate() {
+            requestAnimationFrame(animate);
+            const delta = clock.getDelta();
+            const elapsed = clock.getElapsedTime();
+
+            if (isPlaying) {
+                const effDelta = delta * simSpeed;
+                partsAccumulator += effDelta * 0.85;
+                if (partsAccumulator >= 1) {
+                    const add = Math.floor(partsAccumulator);
+                    partsProduced += add;
+                    partsAccumulator -= add;
+                    if (partsProduced % 25 === 0) boxesPacked += 1;
+                    updateMetricsUI();
+                }
+
+                // Animar cabeçotes X/Y, carretéis e progresso de todas as impressoras
+                printers.forEach(p => {
+                    const d = p.userData;
+                    const t = elapsed * simSpeed + d.phase;
+                    // Movimento suave X/Y do cabeçote
+                    d.toolhead.position.x = Math.sin(t * 2.8) * 0.26;
+                    d.headGroup.position.z = Math.cos(t * 1.9) * 0.24;
+
+                    // Carretéis laterais das fechadas giram lentamente
+                    if (!d.isA1 && d.spoolPivot) {
+                        d.spoolPivot.rotation.x += effDelta * 0.55;
+                    }
+
+                    // Atualizar progresso
+                    d.progress += effDelta * 1.8;
+                    if (d.progress >= 100) d.progress = 0;
+
+                    if (selectedItem === p) {
+                        updateInspectorProgress(d.progress);
+                    }
+                });
+            }
+
+            // Transição suave de câmara
+            if (isTransitioningCam) {
+                camera.position.lerp(targetCamPos, 0.06);
+                controls.target.lerp(targetLookAt, 0.06);
+                if (camera.position.distanceTo(targetCamPos) < 0.05) {
+                    isTransitioningCam = false;
+                }
+            }
+
+            controls.update();
+            renderer.render(scene, camera);
+        }
+
+        window.onload = function () {
+            init();
+            animate();
+        };
+    </script>
+</body>
+</html>

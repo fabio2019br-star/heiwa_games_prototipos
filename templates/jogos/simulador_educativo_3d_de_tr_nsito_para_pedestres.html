@@ -1,0 +1,1290 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Simulador Educativo 3D de Trânsito para Pedestres</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #0b1220;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: none;
+    }
+
+    #canvas-container {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      z-index: 1;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    .glass {
+      background: rgba(11, 18, 32, 0.72);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+    }
+
+    .glass-light {
+      background: rgba(18, 28, 48, 0.85);
+      backdrop-filter: blur(14px);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+    }
+
+    .btn-game {
+      transition: transform 0.1s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+    }
+    .btn-game:active {
+      transform: scale(0.94);
+    }
+
+    .dpad-btn {
+      width: 50px;
+      height: 50px;
+      border-radius: 14px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 700;
+      font-size: 18px;
+      background: rgba(15, 23, 42, 0.78);
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      color: #f8fafc;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+      touch-action: none;
+    }
+    .dpad-btn.active, .dpad-btn:active {
+      background: rgba(56, 189, 248, 0.45);
+      border-color: #7dd3fc;
+      transform: scale(0.93);
+    }
+
+    @keyframes pulse-border {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(56, 189, 248, 0.55); }
+      50% { box-shadow: 0 0 0 8px rgba(56, 189, 248, 0); }
+    }
+    .look-active {
+      animation: pulse-border 1.1s infinite;
+    }
+  </style>
+</head>
+<body>
+  <!-- Contêiner principal da cena 3D -->
+  <div id="canvas-container"></div>
+
+  <!-- Fallback caso o CDN do Three.js falhe -->
+  <div id="cdn-fallback" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-slate-950 text-white p-6">
+    <div class="max-w-md glass p-6 rounded-2xl text-center space-y-3">
+      <h2 class="text-xl font-bold text-amber-400">Erro ao carregar motor 3D</h2>
+      <p class="text-sm text-slate-300">Não foi possível carregar o Three.js via CDN. Verifique sua conexão com a internet e recarregue a página.</p>
+      <button onclick="location.reload()" class="px-4 py-2 rounded-xl bg-sky-500 text-slate-950 font-semibold">Recarregar</button>
+    </div>
+  </div>
+
+  <!-- HUD SUPERIOR COMPACTO -->
+  <header class="fixed top-2 left-2 right-2 z-20 flex flex-wrap items-start justify-between gap-2 pointer-events-none">
+    <!-- Esquerda: Cenário e Métricas -->
+    <div class="flex flex-wrap items-center gap-1.5 pointer-events-auto">
+      <div class="glass rounded-xl px-3 py-1.5 flex items-center gap-2">
+        <span class="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse"></span>
+        <span class="text-xs font-bold text-white tracking-wide">SIMULADOR 3D</span>
+        <select id="scenario-select" aria-label="Selecionar cenário" class="bg-slate-900/90 text-sky-200 text-xs font-semibold rounded-lg px-2 py-1 border border-white/15 focus:outline-none focus:border-sky-400">
+          <option value="signal">1. Faixa com Semáforo</option>
+          <option value="unsignalized">2. Faixa Sem Semáforo</option>
+          <option value="rain">3. Dia de Chuva / Baixa Visibilidade</option>
+          <option value="blindspot">4. Ponto Cego & Moto no Corredor</option>
+        </select>
+      </div>
+
+      <div class="glass rounded-xl px-3 py-1.5 flex items-center gap-3 text-xs text-slate-100">
+        <div><span class="text-slate-400">PTS</span> <strong id="hud-score" class="text-emerald-400 font-extrabold">0</strong></div>
+        <div><span class="text-slate-400">SEQ</span> <strong id="hud-streak" class="text-sky-300 font-bold">0</strong></div>
+        <div><span class="text-slate-400">OK</span> <strong id="hud-safe" class="text-white font-bold">0</strong></div>
+        <div><span class="text-slate-400">QUASE</span> <strong id="hud-near" class="text-amber-300 font-bold">0</strong></div>
+        <div><span class="text-slate-400">INF</span> <strong id="hud-violations" class="text-rose-400 font-bold">0</strong></div>
+      </div>
+    </div>
+
+    <!-- Direita: Controles rápidos de simulação -->
+    <div class="flex flex-wrap items-center gap-1.5 pointer-events-auto">
+      <button id="btn-request-signal" class="btn-game glass rounded-xl px-2.5 py-1.5 text-xs font-semibold text-amber-300 hover:bg-amber-500/20 border border-amber-400/30">
+        Pedir Semáforo
+      </button>
+      <button id="btn-distraction" class="btn-game glass rounded-xl px-2.5 py-1.5 text-xs font-semibold text-slate-200 hover:bg-white/10">
+        📱 Celular: OFF
+      </button>
+      <button id="btn-camera" class="btn-game glass rounded-xl px-2.5 py-1.5 text-xs font-semibold text-sky-300 hover:bg-sky-500/20">
+        📷 Câmera (C)
+      </button>
+      <button id="btn-audio" class="btn-game glass rounded-xl px-2.5 py-1.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/20">
+        🔊 Som ON
+      </button>
+      <button id="btn-guide" class="btn-game glass rounded-xl px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-white/15">
+        📘 Guia Rápido
+      </button>
+    </div>
+  </header>
+
+  <!-- CHECKLIST DE SEGURANÇA (CANTO SUPERIOR ESQUERDO, COMPACTO) -->
+  <aside class="fixed top-14 left-2 z-20 glass rounded-2xl p-2.5 w-52 sm:w-56 pointer-events-none">
+    <div class="flex items-center justify-between mb-1.5">
+      <span class="text-[11px] font-bold uppercase tracking-wider text-sky-300">Checklist Antes de Cruzar</span>
+      <span id="signal-badge" class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-rose-500/30 text-rose-200 border border-rose-400/40">NÃO ATRAVESSE</span>
+    </div>
+    <ul class="space-y-1 text-xs">
+      <li id="chk-left" class="flex items-center gap-2 text-slate-300">
+        <span class="w-4 h-4 rounded flex items-center justify-center border border-slate-500 text-[10px]"></span>
+        <span>Olhou Esquerda <kbd class="text-[10px] text-slate-400">(Q)</kbd></span>
+      </li>
+      <li id="chk-right" class="flex items-center gap-2 text-slate-300">
+        <span class="w-4 h-4 rounded flex items-center justify-center border border-slate-500 text-[10px]"></span>
+        <span>Olhou Direita <kbd class="text-[10px] text-slate-400">(E)</kbd></span>
+      </li>
+      <li id="chk-signal" class="flex items-center gap-2 text-slate-300">
+        <span class="w-4 h-4 rounded flex items-center justify-center border border-slate-500 text-[10px]"></span>
+        <span id="chk-signal-text">Semáforo / Fluxo Seguro</span>
+      </li>
+      <li id="chk-crosswalk" class="flex items-center gap-2 text-slate-300">
+        <span class="w-4 h-4 rounded flex items-center justify-center border border-slate-500 text-[10px]"></span>
+        <span>Na Faixa de Pedestres</span>
+      </li>
+    </ul>
+  </aside>
+
+  <!-- BANNER DE FEEDBACK EDUCATIVO (TOPO CENTRO, NÃO BLOQUEIA O CENTRO 3D) -->
+  <div id="feedback-banner" class="fixed top-28 sm:top-14 left-1/2 -translate-x-1/2 z-20 pointer-events-none transition-all duration-300 opacity-0 -translate-y-2 max-w-[92vw] sm:max-w-lg">
+    <div id="feedback-card" class="glass-light rounded-2xl px-4 py-2 text-center border border-sky-400/40">
+      <p id="feedback-text" class="text-xs sm:text-sm font-semibold text-white">Aproxime-se da faixa, olhe para os dois lados (Q / E) e atravesse com segurança.</p>
+    </div>
+  </div>
+
+  <!-- GAVETA DO GUIA RÁPIDO (CTB / DICAS) -->
+  <aside id="guide-drawer" class="hidden fixed top-14 right-2 z-30 w-80 max-w-[92vw] max-h-[75vh] overflow-y-auto glass-light rounded-2xl p-4 text-slate-100 space-y-3">
+    <div class="flex items-center justify-between border-b border-white/10 pb-2">
+      <h3 class="text-sm font-bold text-sky-300">Guia Rápido — Segurança Viária</h3>
+      <button id="btn-close-guide" class="text-xs px-2 py-0.5 rounded bg-white/10 hover:bg-white/20">Fechar</button>
+    </div>
+    <div class="space-y-2 text-xs leading-relaxed text-slate-200">
+      <p><strong class="text-emerald-300">1. Faixa de Pedestres (CTB):</strong> Sempre que existir faixa, a travessia deve ser feita sobre ela. O pedestre tem prioridade quando o sinal abre ou na faixa sem semáforo com fluxo adequado.</p>
+      <p><strong class="text-sky-300">2. Olhar para os 2 lados:</strong> Antes de pisar na pista, olhe <strong>Esquerda (Q)</strong>, <strong>Direita (E)</strong> e novamente para a esquerda. Garanta que o motorista fez contato visual e parou.</p>
+      <p><strong class="text-amber-300">3. Distância de Frenagem e Chuva:</strong> Em piso molhado, a aderência cai e o carro precisa de muito mais espaço para parar. Nunca corra na frente de veículos.</p>
+      <p><strong class="text-rose-300">4. Pontos Cegos e Motos:</strong> Ônibus e caminhões têm grandes pontos cegos. Motocicletas costumam transitar entre faixas ("corredor") — redobre a atenção.</p>
+      <p><strong class="text-purple-300">5. Celular e Fone:</strong> Digitar ou usar fone alto reduz seu campo visual e impede ouvir buzinas e sirenes.</p>
+    </div>
+  </aside>
+
+  <!-- CONTROLES INFERIORES (D-PAD TOUCH + AÇÕES DE OLHAR) -->
+  <footer class="fixed bottom-2 left-2 right-2 z-20 flex items-end justify-between gap-2 pointer-events-none">
+    <!-- D-Pad Virtual (Mobile / Mouse) -->
+    <div class="pointer-events-auto flex flex-col items-center gap-1">
+      <button class="dpad-btn" data-dir="up" aria-label="Mover para frente">▲</button>
+      <div class="flex items-center gap-1">
+        <button class="dpad-btn" data-dir="left" aria-label="Mover para esquerda">◀</button>
+        <button class="dpad-btn" data-dir="down" aria-label="Mover para trás">▼</button>
+        <button class="dpad-btn" data-dir="right" aria-label="Mover para direita">▶</button>
+      </div>
+    </div>
+
+    <!-- Dica compacta de teclado no centro -->
+    <div class="hidden md:flex glass rounded-xl px-3 py-1.5 text-[11px] text-slate-300 gap-3 mb-1">
+      <span><strong class="text-white">WASD / Setas</strong> Mover</span>
+      <span><strong class="text-sky-300">Q</strong> Olhar Esquerda</span>
+      <span><strong class="text-amber-300">E</strong> Olhar Direita</span>
+      <span><strong class="text-emerald-300">C</strong> Câmera</span>
+    </div>
+
+    <!-- Botões de Ação: Olhar Esquerda / Direita / Resetar -->
+    <div class="pointer-events-auto flex items-center gap-2 mb-1">
+      <button id="btn-look-left" class="btn-game glass rounded-2xl px-3.5 py-3 text-xs sm:text-sm font-bold text-sky-200 border border-sky-400/40 hover:bg-sky-500/25 flex flex-col items-center leading-tight">
+        <span>◀ Olhar Esq.</span>
+        <span class="text-[10px] text-sky-300/80 font-normal">Tecla Q</span>
+      </button>
+      <button id="btn-look-right" class="btn-game glass rounded-2xl px-3.5 py-3 text-xs sm:text-sm font-bold text-amber-200 border border-amber-400/40 hover:bg-amber-500/25 flex flex-col items-center leading-tight">
+        <span>Olhar Dir. ▶</span>
+        <span class="text-[10px] text-amber-300/80 font-normal">Tecla E</span>
+      </button>
+      <button id="btn-reset-pos" class="btn-game glass rounded-2xl px-3 py-3 text-xs font-bold text-slate-200 border border-white/20 hover:bg-white/15">
+        ↺ Posição
+      </button>
+    </div>
+  </footer>
+
+  <script>
+    // =========================================================================
+    // 1. SISTEMA DE ÁUDIO SINTETIZADO (WEB AUDIO API)
+    // =========================================================================
+    class TrafficAudio {
+      constructor() {
+        this.ctx = null;
+        this.enabled = true;
+        this.lastChirp = 0;
+        this.lastHorn = 0;
+      }
+
+      ensureContext() {
+        if (!this.enabled) return null;
+        if (!this.ctx) {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          if (AudioCtx) this.ctx = new AudioCtx();
+        }
+        if (this.ctx && this.ctx.state === 'suspended') {
+          this.ctx.resume().catch(() => {});
+        }
+        return this.ctx;
+      }
+
+      playTone(freq, duration, type = 'sine', volume = 0.08, delay = 0) {
+        const ctx = this.ensureContext();
+        if (!ctx) return;
+        const now = ctx.currentTime + delay;
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, now);
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.exponentialRampToValueAtTime(volume, now + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + duration + 0.02);
+      }
+
+      chirp(urgent = false) {
+        const now = performance.now();
+        if (now - this.lastChirp < (urgent ? 350 : 950)) return;
+        this.lastChirp = now;
+        this.playTone(urgent ? 1350 : 980, urgent ? 0.08 : 0.14, 'triangle', 0.045);
+      }
+
+      horn() {
+        const now = performance.now();
+        if (now - this.lastHorn < 1200) return;
+        this.lastHorn = now;
+        this.playTone(420, 0.28, 'sawtooth', 0.06, 0);
+        this.playTone(525, 0.28, 'sawtooth', 0.05, 0.02);
+      }
+
+      success() {
+        this.playTone(587.33, 0.14, 'sine', 0.09, 0);
+        this.playTone(783.99, 0.18, 'sine', 0.09, 0.1);
+        this.playTone(1046.5, 0.28, 'sine', 0.1, 0.2);
+      }
+
+      alert() {
+        this.playTone(260, 0.18, 'square', 0.06, 0);
+        this.playTone(190, 0.26, 'sawtooth', 0.07, 0.14);
+      }
+
+      click() {
+        this.playTone(680, 0.05, 'sine', 0.04, 0);
+      }
+    }
+
+    // =========================================================================
+    // 2. ESTADO GLOBAL E CONFIGURAÇÕES DE CENÁRIO
+    // =========================================================================
+    const SCENARIOS = {
+      signal: {
+        name: 'Faixa com Semáforo',
+        hasSignal: true,
+        rain: false,
+        blindSpot: false,
+        baseSpeed: 10.5,
+        spawnInterval: 2.3,
+        frictionMult: 1.0,
+        tip: 'Peça o semáforo (se necessário), olhe Esquerda (Q) e Direita (E) e aguarde o verde para pedestres.'
+      },
+      unsignalized: {
+        name: 'Faixa Sem Semáforo',
+        hasSignal: false,
+        rain: false,
+        blindSpot: false,
+        baseSpeed: 9.0,
+        spawnInterval: 2.7,
+        frictionMult: 1.0,
+        tip: 'Sem semáforo: olhe bem para os dois lados e aguarde os veículos pararem ou abrirem espaço seguro.'
+      },
+      rain: {
+        name: 'Dia de Chuva / Baixa Visibilidade',
+        hasSignal: true,
+        rain: true,
+        blindSpot: false,
+        baseSpeed: 8.5,
+        spawnInterval: 2.6,
+        frictionMult: 1.85,
+        tip: 'Chuva reduz a aderência e a visibilidade: carros precisam de muito mais distância para frear!'
+      },
+      blindspot: {
+        name: 'Ponto Cego & Moto no Corredor',
+        hasSignal: false,
+        rain: false,
+        blindSpot: true,
+        baseSpeed: 11.2,
+        spawnInterval: 2.2,
+        frictionMult: 1.15,
+        tip: 'Atenção a ônibus/caminhões (pontos cegos) e motocicletas que podem passar pelo corredor.'
+      }
+    };
+
+    const state = {
+      scenarioKey: 'signal',
+      score: 0,
+      streak: 0,
+      safeCrossings: 0,
+      nearMisses: 0,
+      violations: 0,
+      distracted: false,
+      cameraMode: 0, // 0: 3ª pessoa, 1: vista elevada, 2: inspeção lateral
+      // Checklist de travessia atual
+      lookedLeft: false,
+      lookedRight: false,
+      leftTimer: 0,
+      rightTimer: 0,
+      lookDirection: 0, // -1 esquerda, 0 centro, +1 direita
+      inCrosswalk: false,
+      onFarSide: false,
+      crossingStarted: false,
+      crossingUsedCrosswalk: true,
+      crossingCheckedBoth: false,
+      crossingSignalOk: true,
+      cooldownCollision: 0,
+      cooldownNearMiss: 0,
+      cooldownOffCrosswalk: 0,
+      // Semáforo
+      signalPhase: 'CAR_GREEN', // CAR_GREEN, CAR_YELLOW, PED_WALK, PED_BLINK
+      signalTimer: 0,
+      pedRequested: false,
+      // Entradas
+      keys: {},
+      touchDir: { up: false, down: false, left: false, right: false }
+    };
+
+    const audio = new TrafficAudio();
+
+    // =========================================================================
+    // 3. INICIALIZAÇÃO DO THREE.JS (COM FALLBACK SEGURO)
+    // =========================================================================
+    if (typeof THREE === 'undefined') {
+      document.getElementById('cdn-fallback').classList.remove('hidden');
+      throw new Error('Three.js não carregado.');
+    }
+
+    const container = document.getElementById('canvas-container');
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0f1b2d);
+    const fog = new THREE.FogExp2(0x0f1b2d, 0.011);
+    scene.fog = fog;
+
+    const camera = new THREE.PerspectiveCamera(54, window.innerWidth / window.innerHeight, 0.1, 220);
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    container.appendChild(renderer.domElement);
+
+    // Iluminação
+    const hemiLight = new THREE.HemisphereLight(0xbbe1fa, 0x1e293b, 0.95);
+    scene.add(hemiLight);
+
+    const dirLight = new THREE.DirectionalLight(0xfff4d6, 1.25);
+    dirLight.position.set(22, 34, 18);
+    dirLight.castShadow = true;
+    dirLight.shadow.mapSize.set(1024, 1024);
+    dirLight.shadow.camera.near = 5;
+    dirLight.shadow.camera.far = 110;
+    const d = 38;
+    dirLight.shadow.camera.left = -d;
+    dirLight.shadow.camera.right = d;
+    dirLight.shadow.camera.top = d;
+    dirLight.shadow.camera.bottom = -d;
+    scene.add(dirLight);
+
+    // =========================================================================
+    // 4. CENÁRIO URBANO 3D (CALÇADAS, FAIXA, SEMÁFOROS, PRÉDIOS, CHUVA)
+    // =========================================================================
+    const ROAD_HALF_WIDTH = 8.2; // Z de -8.2 a +8.2
+    const CROSSWALK_HALF_WIDTH = 2.6; // X de -2.6 a +2.6
+    const LANES = [
+      { z: -5.8, dir: 1, color: 0x38bdf8 },  // Faixa 1: vai para +X (esquerda -> direita na visão padrão)
+      { z: -2.0, dir: 1, color: 0x38bdf8 },  // Faixa 2: vai para +X (moto/corredor ou apoio)
+      { z:  2.0, dir: -1, color: 0xfbbf24 }, // Faixa 3: vai para -X (direita -> esquerda)
+      { z:  5.8, dir: -1, color: 0xfbbf24 }  // Faixa 4: vai para -X
+    ];
+
+    // Asfalto
+    const roadMat = new THREE.MeshStandardMaterial({
+      color: 0x1e2530,
+      roughness: 0.78,
+      metalness: 0.12
+    });
+    const road = new THREE.Mesh(new THREE.PlaneGeometry(140, ROAD_HALF_WIDTH * 2), roadMat);
+    road.rotation.x = -Math.PI / 2;
+    road.receiveShadow = true;
+    scene.add(road);
+
+    // Faixas divisórias tracejadas e linha central amarela
+    const lineMat = new THREE.MeshBasicMaterial({ color: 0xe2e8f0 });
+    const yellowMat = new THREE.MeshBasicMaterial({ color: 0xfacc15 });
+    const centerLine = new THREE.Mesh(new THREE.PlaneGeometry(140, 0.22), yellowMat);
+    centerLine.rotation.x = -Math.PI / 2;
+    centerLine.position.y = 0.02;
+    scene.add(centerLine);
+
+    [-3.9, 3.9].forEach(zPos => {
+      for (let x = -65; x <= 65; x += 5) {
+        if (Math.abs(x) < 4.5) continue;
+        const dash = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 0.14), lineMat);
+        dash.rotation.x = -Math.PI / 2;
+        dash.position.set(x, 0.02, zPos);
+        scene.add(dash);
+      }
+    });
+
+    // Faixa de pedestres (zebrada)
+    const zebraGroup = new THREE.Group();
+    const zebraMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.6 });
+    for (let z = -ROAD_HALF_WIDTH + 0.9; z <= ROAD_HALF_WIDTH - 0.9; z += 1.45) {
+      const stripe = new THREE.Mesh(new THREE.BoxGeometry(CROSSWALK_HALF_WIDTH * 2, 0.05, 0.75), zebraMat);
+      stripe.position.set(0, 0.03, z);
+      stripe.receiveShadow = true;
+      zebraGroup.add(stripe);
+    }
+    scene.add(zebraGroup);
+
+    // Calçadas (perto: z = +13.5, longe: z = -13.5) + rampas de acessibilidade
+    const sidewalkMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.9 });
+    const curbMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.8 });
+    [-1, 1].forEach(side => {
+      const sw = new THREE.Mesh(new THREE.BoxGeometry(140, 0.35, 11), sidewalkMat);
+      sw.position.set(0, 0.175, side * (ROAD_HALF_WIDTH + 5.5));
+      sw.receiveShadow = true;
+      scene.add(sw);
+
+      // Guia lateral fora da faixa
+      [-1, 1].forEach(xSide => {
+        const curb = new THREE.Mesh(new THREE.BoxGeometry(66, 0.42, 0.45), curbMat);
+        curb.position.set(xSide * 35.6, 0.21, side * (ROAD_HALF_WIDTH + 0.15));
+        scene.add(curb);
+      });
+
+      // Rampa tátil amarela na faixa
+      const ramp = new THREE.Mesh(new THREE.BoxGeometry(CROSSWALK_HALF_WIDTH * 2, 0.18, 1.1), yellowMat);
+      ramp.rotation.x = side * 0.28;
+      ramp.position.set(0, 0.14, side * (ROAD_HALF_WIDTH + 0.2));
+      scene.add(ramp);
+    });
+
+    // Árvores e prédios estilizados
+    function createTree(x, z) {
+      const g = new THREE.Group();
+      const trunk = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.22, 0.32, 2.2, 7),
+        new THREE.MeshStandardMaterial({ color: 0x5c3a21, roughness: 0.9 })
+      );
+      trunk.position.y = 1.1;
+      trunk.castShadow = true;
+      g.add(trunk);
+
+      const crown = new THREE.Mesh(
+        new THREE.DodecahedronGeometry(1.55, 0),
+        new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.85 })
+      );
+      crown.position.y = 3.0;
+      crown.castShadow = true;
+      g.add(crown);
+      g.position.set(x, 0.35, z);
+      scene.add(g);
+    }
+
+    function createBuilding(x, z, w, h, d, color) {
+      const mesh = new THREE.Mesh(
+        new THREE.BoxGeometry(w, h, d),
+        new THREE.MeshStandardMaterial({ color, roughness: 0.7, metalness: 0.15 })
+      );
+      mesh.position.set(x, h / 2 + 0.3, z);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      scene.add(mesh);
+
+      // Janelas iluminadas
+      const winMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
+      for (let yy = 3; yy < h - 1.5; yy += 3.2) {
+        for (let xx = -w / 2 + 1.6; xx <= w / 2 - 1.6; xx += 2.8) {
+          if (Math.random() > 0.45) {
+            const win = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 1.4), winMat);
+            win.position.set(x + xx, yy + 0.3, z + (z > 0 ? -d / 2 - 0.04 : d / 2 + 0.04));
+            if (z > 0) win.rotation.y = Math.PI;
+            scene.add(win);
+          }
+        }
+      }
+    }
+
+    const buildingColors = [0x1e293b, 0x263349, 0x1f2d3d, 0x334155];
+    for (let x = -48; x <= 48; x += 14) {
+      if (Math.abs(x) < 7) continue;
+      createTree(x, 11.2);
+      createTree(x + 5, -11.2);
+      createBuilding(x, 22.5, 11, 12 + ((Math.abs(x) * 3) % 14), 9, buildingColors[Math.abs(x) % buildingColors.length]);
+      createBuilding(x, -22.5, 11, 14 + ((Math.abs(x) * 5) % 16), 9, buildingColors[(Math.abs(x) + 1) % buildingColors.length]);
+    }
+
+    // Postes de iluminação pública
+    const poleMat = new THREE.MeshStandardMaterial({ color: 0x64748b, metalness: 0.7, roughness: 0.3 });
+    [-14, 14].forEach(x => {
+      [9.4, -9.4].forEach(z => {
+        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.16, 6.2, 8), poleMat);
+        pole.position.set(x, 3.3, z);
+        pole.castShadow = true;
+        scene.add(pole);
+
+        const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.18, 0.35), new THREE.MeshBasicMaterial({ color: 0xfffbeb }));
+        lamp.position.set(x + (x > 0 ? -0.35 : 0.35), 6.3, z);
+        scene.add(lamp);
+      });
+    });
+
+    // Semáforos de veículos e pedestres
+    const carLightMeshes = { red: null, yellow: null, green: null };
+    const pedLightMeshes = { stop: null, walk: null };
+    const signalGroup = new THREE.Group();
+
+    function buildTrafficSignals() {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.16, 5.4, 8), poleMat);
+      post.position.set(4.3, 2.7, ROAD_HALF_WIDTH + 0.9);
+      signalGroup.add(post);
+
+      // Caixa do semáforo de veículos
+      const box = new THREE.Mesh(new THREE.BoxGeometry(0.75, 2.1, 0.65), new THREE.MeshStandardMaterial({ color: 0x0f172a }));
+      box.position.set(4.3, 4.7, ROAD_HALF_WIDTH + 0.9);
+      signalGroup.add(box);
+
+      const mkLamp = (y, color) => {
+        const m = new THREE.Mesh(new THREE.SphereGeometry(0.22, 12, 12), new THREE.MeshBasicMaterial({ color }));
+        m.position.set(4.3, y, ROAD_HALF_WIDTH + 1.24);
+        signalGroup.add(m);
+        return m;
+      };
+      carLightMeshes.red = mkLamp(5.3, 0x450a0a);
+      carLightMeshes.yellow = mkLamp(4.7, 0x422006);
+      carLightMeshes.green = mkLamp(4.1, 0x052e16);
+
+      // Caixa do semáforo de pedestres (voltada para o jogador)
+      const pedBox = new THREE.Mesh(new THREE.BoxGeometry(0.65, 1.15, 0.45), new THREE.MeshStandardMaterial({ color: 0x1e293b }));
+      pedBox.position.set(4.3, 2.6, ROAD_HALF_WIDTH + 1.15);
+      signalGroup.add(pedBox);
+
+      pedLightMeshes.stop = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.38, 0.1), new THREE.MeshBasicMaterial({ color: 0x450a0a }));
+      pedLightMeshes.stop.position.set(4.3, 2.86, ROAD_HALF_WIDTH + 1.38);
+      signalGroup.add(pedLightMeshes.stop);
+
+      pedLightMeshes.walk = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.38, 0.1), new THREE.MeshBasicMaterial({ color: 0x052e16 }));
+      pedLightMeshes.walk.position.set(4.3, 2.34, ROAD_HALF_WIDTH + 1.38);
+      signalGroup.add(pedLightMeshes.walk);
+
+      scene.add(signalGroup);
+    }
+    buildTrafficSignals();
+
+    // Partículas de chuva
+    const rainCount = 1400;
+    const rainGeo = new THREE.BufferGeometry();
+    const rainPositions = new Float32Array(rainCount * 3);
+    for (let i = 0; i < rainCount; i++) {
+      rainPositions[i * 3] = (Math.random() - 0.5) * 70;
+      rainPositions[i * 3 + 1] = Math.random() * 26;
+      rainPositions[i * 3 + 2] = (Math.random() - 0.5) * 50;
+    }
+    rainGeo.setAttribute('position', new THREE.BufferAttribute(rainPositions, 3));
+    const rainPoints = new THREE.Points(
+      rainGeo,
+      new THREE.PointsMaterial({ color: 0xbae6fd, size: 0.16, transparent: true, opacity: 0.65 })
+    );
+    rainPoints.visible = false;
+    scene.add(rainPoints);
+
+    // =========================================================================
+    // 5. PERSONAGEM PEDESTRE 3D + CONE DE VISÃO (FOV)
+    // =========================================================================
+    const pedRoot = new THREE.Group();
+    pedRoot.position.set(0, 0.35, ROAD_HALF_WIDTH + 2.4);
+
+    const pedBodyPivot = new THREE.Group();
+    pedRoot.add(pedBodyPivot);
+
+    const torso = new THREE.Mesh(
+      new THREE.BoxGeometry(0.62, 0.85, 0.36),
+      new THREE.MeshStandardMaterial({ color: 0x0ea5e9, roughness: 0.6 })
+    );
+    torso.position.y = 1.15;
+    torso.castShadow = true;
+    pedBodyPivot.add(torso);
+
+    const headPivot = new THREE.Group();
+    headPivot.position.set(0, 1.78, 0);
+    pedBodyPivot.add(headPivot);
+
+    const head = new THREE.Mesh(
+      new THREE.BoxGeometry(0.44, 0.44, 0.44),
+      new THREE.MeshStandardMaterial({ color: 0xfde68a, roughness: 0.7 })
+    );
+    head.castShadow = true;
+    headPivot.add(head);
+
+    // Visor / direção do olhar na cabeça
+    const visor = new THREE.Mesh(
+      new THREE.BoxGeometry(0.36, 0.12, 0.12),
+      new THREE.MeshBasicMaterial({ color: 0x0f172a })
+    );
+    visor.position.set(0, 0.04, -0.22);
+    headPivot.add(visor);
+
+    // Braços e pernas articulados
+    const limbMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.8 });
+    const leftLeg = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.72, 0.24), limbMat);
+    leftLeg.position.set(-0.17, 0.36, 0);
+    leftLeg.castShadow = true;
+    pedBodyPivot.add(leftLeg);
+
+    const rightLeg = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.72, 0.24), limbMat);
+    rightLeg.position.set(0.17, 0.36, 0);
+    rightLeg.castShadow = true;
+    pedBodyPivot.add(rightLeg);
+
+    const leftArm = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.62, 0.18), torso.material);
+    leftArm.position.set(-0.42, 1.16, 0);
+    pedBodyPivot.add(leftArm);
+
+    const rightArm = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.62, 0.18), torso.material);
+    rightArm.position.set(0.42, 1.16, 0);
+    pedBodyPivot.add(rightArm);
+
+    // Cone de visão (FOV) no chão para mostrar para onde o pedestre está olhando
+    const fovGeo = new THREE.ConeGeometry(3.4, 7.2, 20, 1, true);
+    fovGeo.rotateX(Math.PI / 2);
+    fovGeo.translate(0, 0, -3.6);
+    const fovMat = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.22,
+      side: THREE.DoubleSide,
+      depthWrite: false
+    });
+    const fovCone = new THREE.Mesh(fovGeo, fovMat);
+    fovCone.position.set(0, -0.25, 0);
+    headPivot.add(fovCone);
+
+    scene.add(pedRoot);
+
+    // =========================================================================
+    // 6. VEÍCULOS IA (CARROS, ÔNIBUS, MOTOS) COM FARÓIS E LUZ DE FREIO
+    // =========================================================================
+    const vehicles = [];
+
+    function createVehicle(type, laneIndex) {
+      const lane = LANES[laneIndex];
+      const group = new THREE.Group();
+
+      let width = 1.9, height = 1.45, length = 4.2, color = 0xef4444;
+      if (type === 'bus') {
+        width = 2.35; height = 2.95; length = 9.2; color = 0xeab308;
+      } else if (type === 'moto') {
+        width = 0.85; height = 1.25; length = 2.1; color = 0xf97316;
+      } else {
+        const palette = [0xef4444, 0x3b82f6, 0x10b981, 0xa855f7, 0xf1f5f9, 0xec4899];
+        color = palette[Math.floor(Math.random() * palette.length)];
+      }
+
+      const body = new THREE.Mesh(
+        new THREE.BoxGeometry(width, height, length),
+        new THREE.MeshStandardMaterial({ color, roughness: 0.35, metalness: 0.35 })
+      );
+      body.position.y = height / 2 + 0.22;
+      body.castShadow = true;
+      group.add(body);
+
+      if (type !== 'moto') {
+        const cabin = new THREE.Mesh(
+          new THREE.BoxGeometry(width * 0.84, height * 0.48, length * 0.52),
+          new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.15, metalness: 0.8 })
+        );
+        cabin.position.set(0, height + 0.05, -length * 0.05);
+        group.add(cabin);
+      }
+
+      // Faróis (frente = +Z local antes da rotação)
+      const headMat = new THREE.MeshBasicMaterial({ color: 0xfef9c3 });
+      [-width * 0.32, width * 0.32].forEach(xOff => {
+        const hl = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.2, 0.12), headMat);
+        hl.position.set(xOff, 0.72, length / 2 + 0.04);
+        group.add(hl);
+      });
+
+      // Lanternas traseiras / luz de freio
+      const brakeMat = new THREE.MeshBasicMaterial({ color: 0x7f1d1d });
+      const brakeLights = [];
+      [-width * 0.32, width * 0.32].forEach(xOff => {
+        const bl = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.22, 0.12), brakeMat.clone());
+        bl.position.set(xOff, 0.75, -length / 2 - 0.04);
+        group.add(bl);
+        brakeLights.push(bl);
+      });
+
+      // Orientação conforme direção da faixa
+      group.rotation.y = lane.dir === 1 ? 0 : Math.PI;
+
+      const startX = lane.dir === 1 ? -62 : 62;
+      const zOffset = (type === 'moto' && state.scenarioKey === 'blindspot') ? (lane.dir === 1 ? 1.55 : -1.55) : 0;
+      group.position.set(startX, 0, lane.z + zOffset);
+      scene.add(group);
+
+      const cfg = SCENARIOS[state.scenarioKey];
+      const speedVar = (Math.random() - 0.5) * 2.2;
+      const maxSpeed = Math.max(5.5, cfg.baseSpeed + speedVar + (type === 'moto' ? 2.5 : -1.2));
+
+      vehicles.push({
+        group,
+        type,
+        laneIndex,
+        dir: lane.dir,
+        length,
+        width,
+        speed: maxSpeed,
+        maxSpeed,
+        braking: false,
+        brakeLights,
+        yieldedForPed: false
+      });
+    }
+
+    let spawnTimer = 0.4;
+
+    // =========================================================================
+    // 7. UI, FEEDBACK EDUCATIVO E CONTROLES
+    // =========================================================================
+    const elScore = document.getElementById('hud-score');
+    const elStreak = document.getElementById('hud-streak');
+    const elSafe = document.getElementById('hud-safe');
+    const elNear = document.getElementById('hud-near');
+    const elViol = document.getElementById('hud-violations');
+    const elSignalBadge = document.getElementById('signal-badge');
+    const elFeedbackBanner = document.getElementById('feedback-banner');
+    const elFeedbackCard = document.getElementById('feedback-card');
+    const elFeedbackText = document.getElementById('feedback-text');
+
+    let feedbackTimeout = null;
+    function showFeedback(text, tone = 'info') {
+      elFeedbackText.textContent = text;
+      elFeedbackCard.className = 'glass-light rounded-2xl px-4 py-2 text-center border ';
+      if (tone === 'good') elFeedbackCard.className += 'border-emerald-400/60 text-emerald-200';
+      else if (tone === 'warn') elFeedbackCard.className += 'border-amber-400/60 text-amber-200';
+      else if (tone === 'bad') elFeedbackCard.className += 'border-rose-500/70 text-rose-200';
+      else elFeedbackCard.className += 'border-sky-400/50 text-white';
+
+      elFeedbackBanner.classList.remove('opacity-0', '-translate-y-2');
+      elFeedbackBanner.classList.add('opacity-100', 'translate-y-0');
+
+      clearTimeout(feedbackTimeout);
+      feedbackTimeout = setTimeout(() => {
+        elFeedbackBanner.classList.remove('opacity-100', 'translate-y-0');
+        elFeedbackBanner.classList.add('opacity-0', '-translate-y-2');
+      }, 3600);
+    }
+
+    function updateHud() {
+      elScore.textContent = state.score;
+      elStreak.textContent = state.streak;
+      elSafe.textContent = state.safeCrossings;
+      elNear.textContent = state.nearMisses;
+      elViol.textContent = state.violations;
+
+      const setChk = (id, ok) => {
+        const li = document.getElementById(id);
+        const box = li.firstElementChild;
+        if (ok) {
+          li.className = 'flex items-center gap-2 text-emerald-300 font-semibold';
+          box.className = 'w-4 h-4 rounded flex items-center justify-center bg-emerald-500 text-slate-950 text-[10px] font-extrabold';
+          box.textContent = '✓';
+        } else {
+          li.className = 'flex items-center gap-2 text-slate-300';
+          box.className = 'w-4 h-4 rounded flex items-center justify-center border border-slate-500 text-[10px]';
+          box.textContent = '';
+        }
+      };
+
+      setChk('chk-left', state.lookedLeft);
+      setChk('chk-right', state.lookedRight);
+      setChk('chk-crosswalk', state.inCrosswalk);
+
+      const cfg = SCENARIOS[state.scenarioKey];
+      const signalSafe = !cfg.hasSignal || state.signalPhase === 'PED_WALK' || state.signalPhase === 'PED_BLINK';
+      setChk('chk-signal', signalSafe);
+      document.getElementById('chk-signal-text').textContent = cfg.hasSignal
+        ? (state.signalPhase === 'PED_WALK' ? 'Semáforo Verde (Atravesse)' : state.signalPhase === 'PED_BLINK' ? 'Piscando (Apresse/Aguarde)' : 'Semáforo Vermelho')
+        : 'Sem Semáforo (Avalie Fluxo)';
+
+      if (!cfg.hasSignal) {
+        elSignalBadge.textContent = 'FAIXA LIVRE';
+        elSignalBadge.className = 'text-[10px] font-bold px-1.5 py-0.5 rounded bg-sky-500/25 text-sky-200 border border-sky-400/40';
+      } else if (state.signalPhase === 'PED_WALK') {
+        elSignalBadge.textContent = 'ATRAVESSE';
+        elSignalBadge.className = 'text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/30 text-emerald-200 border border-emerald-400/50';
+      } else if (state.signalPhase === 'PED_BLINK') {
+        elSignalBadge.textContent = 'PISCANDO';
+        elSignalBadge.className = 'text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-500/30 text-amber-200 border border-amber-400/50';
+      } else {
+        elSignalBadge.textContent = 'NÃO ATRAVESSE';
+        elSignalBadge.className = 'text-[10px] font-bold px-1.5 py-0.5 rounded bg-rose-500/30 text-rose-200 border border-rose-400/50';
+      }
+    }
+
+    function triggerLook(dir) {
+      // Com celular ligado, há chance de atraso/distração
+      if (state.distracted && Math.random() < 0.35) {
+        showFeedback('Celular distraiu você! Olhar demorou mais para registrar o fluxo.', 'warn');
+      }
+      state.lookDirection = dir;
+      if (dir === -1) {
+        state.lookedLeft = true;
+        state.leftTimer = 6.5;
+        document.getElementById('btn-look-left').classList.add('look-active');
+        setTimeout(() => document.getElementById('btn-look-left').classList.remove('look-active'), 700);
+      } else if (dir === 1) {
+        state.lookedRight = true;
+        state.rightTimer = 6.5;
+        document.getElementById('btn-look-right').classList.add('look-active');
+        setTimeout(() => document.getElementById('btn-look-right').classList.remove('look-active'), 700);
+      }
+      audio.click();
+      updateHud();
+    }
+
+    function applyScenario(key) {
+      state.scenarioKey = key;
+      const cfg = SCENARIOS[key];
+      fog.density = cfg.rain ? 0.032 : 0.011;
+      fog.color.setHex(cfg.rain ? 0x1e293b : 0x0f1b2d);
+      scene.background.setHex(cfg.rain ? 0x1e293b : 0x0f1b2d);
+      roadMat.roughness = cfg.rain ? 0.18 : 0.78;
+      roadMat.metalness = cfg.rain ? 0.65 : 0.12;
+      rainPoints.visible = cfg.rain;
+      signalGroup.visible = cfg.hasSignal;
+
+      state.signalPhase = 'CAR_GREEN';
+      state.signalTimer = 0;
+      state.pedRequested = false;
+
+      resetPedestrianPosition();
+      showFeedback(`Cenário: ${cfg.name} — ${cfg.tip}`, 'info');
+      updateHud();
+    }
+
+    function resetPedestrianPosition() {
+      pedRoot.position.set(0, 0.35, ROAD_HALF_WIDTH + 2.4);
+      pedBodyPivot.rotation.y = 0;
+      state.crossingStarted = false;
+      state.onFarSide = false;
+      state.lookedLeft = false;
+      state.lookedRight = false;
+      state.lookDirection = 0;
+    }
+
+    // Eventos de teclado
+    window.addEventListener('keydown', (e) => {
+      const k = e.key.toLowerCase();
+      state.keys[k] = true;
+      if (k === 'q') triggerLook(-1);
+      if (k === 'e') triggerLook(1);
+      if (k === 'c') cycleCamera();
+    });
+    window.addEventListener('keyup', (e) => {
+      state.keys[e.key.toLowerCase()] = false;
+    });
+
+    // Eventos de UI
+    document.getElementById('scenario-select').addEventListener('change', (e) => applyScenario(e.target.value));
+    document.getElementById('btn-look-left').addEventListener('click', () => triggerLook(-1));
+    document.getElementById('btn-look-right').addEventListener('click', () => triggerLook(1));
+    document.getElementById('btn-reset-pos').addEventListener('click', () => { audio.click(); resetPedestrianPosition(); });
+
+    document.getElementById('btn-request-signal').addEventListener('click', () => {
+      state.pedRequested = true;
+      audio.chirp(false);
+      showFeedback('Botão acionado! Aguarde o sinal sonoro e o verde para pedestres.', 'info');
+    });
+
+    document.getElementById('btn-distraction').addEventListener('click', (e) => {
+      state.distracted = !state.distracted;
+      e.currentTarget.textContent = state.distracted ? '📱 Celular: ON' : '📱 Celular: OFF';
+      e.currentTarget.classList.toggle('text-rose-300', state.distracted);
+      audio.click();
+      showFeedback(
+        state.distracted
+          ? 'Modo Distração ativado: visão periférica reduzida e maior risco de infrações.'
+          : 'Modo Distração desativado: atenção total ao trânsito.',
+        state.distracted ? 'warn' : 'good'
+      );
+    });
+
+    function cycleCamera() {
+      state.cameraMode = (state.cameraMode + 1) % 3;
+      audio.click();
+      const names = ['3ª Pessoa', 'Panorâmica Educativa', 'Inspeção Lateral'];
+      showFeedback(`Câmera: ${names[state.cameraMode]}`, 'info');
+    }
+    document.getElementById('btn-camera').addEventListener('click', cycleCamera);
+
+    document.getElementById('btn-audio').addEventListener('click', (e) => {
+      audio.enabled = !audio.enabled;
+      e.currentTarget.textContent = audio.enabled ? '🔊 Som ON' : '🔇 Som OFF';
+      if (audio.enabled) audio.click();
+    });
+
+    const guideDrawer = document.getElementById('guide-drawer');
+    document.getElementById('btn-guide').addEventListener('click', () => {
+      audio.click();
+      guideDrawer.classList.toggle('hidden');
+    });
+    document.getElementById('btn-close-guide').addEventListener('click', () => {
+      audio.click();
+      guideDrawer.classList.add('hidden');
+    });
+
+    // D-Pad Touch / Mouse
+    document.querySelectorAll('.dpad-btn').forEach(btn => {
+      const dir = btn.dataset.dir;
+      const setDir = (val) => {
+        state.touchDir[dir] = val;
+        btn.classList.toggle('active', val);
+      };
+      btn.addEventListener('pointerdown', (e) => { e.preventDefault(); audio.ensureContext(); setDir(true); });
+      btn.addEventListener('pointerup', () => setDir(false));
+      btn.addEventListener('pointerleave', () => setDir(false));
+      btn.addEventListener('pointercancel', () => setDir(false));
+    });
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    // =========================================================================
+    // 8. LOOP PRINCIPAL DE SIMULAÇÃO (SEMÁFORO, IA, FÍSICA E CÂMERA)
+    // =========================================================================
+    let lastTime = performance.now();
+    let walkPhase = 0;
+
+    function updateSignal(dt) {
+      const cfg = SCENARIOS[state.scenarioKey];
+      if (!cfg.hasSignal) return;
+
+      state.signalTimer += dt;
+      const reqBoost = state.pedRequested ? 0.65 : 1.0;
+
+      if (state.signalPhase === 'CAR_GREEN' && state.signalTimer > 7.5 * reqBoost) {
+        state.signalPhase = 'CAR_YELLOW';
+        state.signalTimer = 0;
+      } else if (state.signalPhase === 'CAR_YELLOW' && state.signalTimer > 2.0) {
+        state.signalPhase = 'PED_WALK';
+        state.signalTimer = 0;
+        state.pedRequested = false;
+      } else if (state.signalPhase === 'PED_WALK' && state.signalTimer > 6.5) {
+        state.signalPhase = 'PED_BLINK';
+        state.signalTimer = 0;
+      } else if (state.signalPhase === 'PED_BLINK' && state.signalTimer > 3.2) {
+        state.signalPhase = 'CAR_GREEN';
+        state.signalTimer = 0;
+      }
+
+      // Atualiza lâmpadas 3D
+      carLightMeshes.red.material.color.setHex(state.signalPhase !== 'CAR_GREEN' ? 0xff2a2a : 0x450a0a);
+      carLightMeshes.yellow.material.color.setHex(state.signalPhase === 'CAR_YELLOW' ? 0xfacc15 : 0x422006);
+      carLightMeshes.green.material.color.setHex(state.signalPhase === 'CAR_GREEN' ? 0x22c55e : 0x052e16);
+
+      const blinkOn = Math.floor(performance.now() / 260) % 2 === 0;
+      pedLightMeshes.stop.material.color.setHex(
+        state.signalPhase === 'PED_BLINK' ? (blinkOn ? 0xff3b30 : 0x450a0a) :
+        state.signalPhase === 'PED_WALK' ? 0x450a0a : 0xff3b30
+      );
+      pedLightMeshes.walk.material.color.setHex(state.signalPhase === 'PED_WALK' ? 0x22c55e : 0x052e16);
+
+      if (state.signalPhase === 'PED_WALK') audio.chirp(false);
+      else if (state.signalPhase === 'PED_BLINK') audio.chirp(true);
+    }
+
+    function updatePedestrian(dt) {
+      const k = state.keys;
+      const t = state.touchDir;
+      let moveX = 0;
+      let moveZ = 0;
+      if (k['a'] || k['arrowleft'] || t.left) moveX -= 1;
+      if (k['d'] || k['arrowright'] || t.right) moveX += 1;
+      if (k['w'] || k['arrowup'] || t.up) moveZ -= 1;
+      if (k['s'] || k['arrowdown'] || t.down) moveZ += 1;
+
+      const moving = moveX !== 0 || moveZ !== 0;
+      if (moving) {
+        const len = Math.hypot(moveX, moveZ);
+        moveX /= len;
+        moveZ /= len;
+        const speed = state.distracted ? 4.4 : 5.6;
+        pedRoot.position.x = THREE.MathUtils.clamp(pedRoot.position.x + moveX * speed * dt, -26, 26);
+        pedRoot.position.z = THREE.MathUtils.clamp(pedRoot.position.z + moveZ * speed * dt, -ROAD_HALF_WIDTH - 4.2, ROAD_HALF_WIDTH + 4.2);
+
+        const targetYaw = Math.atan2(-moveX, -moveZ);
+        pedBodyPivot.rotation.y = targetYaw;
+
+        walkPhase += dt * 11;
+        leftLeg.rotation.x = Math.sin(walkPhase) * 0.65;
+        rightLeg.rotation.x = -Math.sin(walkPhase) * 0.65;
+        leftArm.rotation.x = -Math.sin(walkPhase) * 0.55;
+        rightArm.rotation.x = Math.sin(walkPhase) * 0.55;
+      } else {
+        leftLeg.rotation.x *= 0.8;
+        rightLeg.rotation.x *= 0.8;
+        leftArm.rotation.x *= 0.8;
+        rightArm.rotation.x *= 0.8;
+      }
+
+      // Rotação da cabeça e cone FOV
+      const targetHeadYaw = state.distracted ? state.lookDirection * 0.45 : state.lookDirection * 1.15;
+      headPivot.rotation.y = THREE.MathUtils.lerp(headPivot.rotation.y, targetHeadYaw, Math.min(1, dt * 10));
+      fovMat.opacity = state.distracted ? 0.1 : 0.24;
+      fovMat.color.setHex(state.lookDirection === 0 ? 0x38bdf8 : 0x34d399);
+
+      // Temporizadores de checagem
+      if (state.leftTimer > 0) state.leftTimer -= dt;
+      else state.lookedLeft = false;
+      if (state.rightTimer > 0) state.rightTimer -= dt;
+      else state.lookedRight = false;
+
+      // Posição em relação à pista e faixa
+      const onRoad = Math.abs(pedRoot.position.z) < ROAD_HALF_WIDTH - 0.35;
+      state.inCrosswalk = Math.abs(pedRoot.position.x) <= CROSSWALK_HALF_WIDTH + 0.4;
+
+      if (onRoad && !state.crossingStarted) {
+        state.crossingStarted = true;
+        state.crossingUsedCrosswalk = state.inCrosswalk;
+        state.crossingCheckedBoth = state.lookedLeft && state.lookedRight;
+        const cfg = SCENARIOS[state.scenarioKey];
+        state.crossingSignalOk = !cfg.hasSignal || state.signalPhase === 'PED_WALK' || state.signalPhase === 'PED_BLINK';
+
+        if (!state.inCrosswalk) {
+          state.violations++;
+          state.streak = 0;
+          state.score = Math.max(0, state.score - 25);
+          audio.alert();
+          showFeedback('Você atravessou FORA da faixa de pedestres! (-25 pts)', 'bad');
+        } else if (!state.crossingCheckedBoth) {
+          state.violations++;
+          state.streak = 0;
+          state.score = Math.max(0, state.score - 20);
+          audio.alert();
+          showFeedback('Entrou na faixa sem olhar para os 2 lados (Q e E)! (-20 pts)', 'bad');
+        } else if (!state.crossingSignalOk) {
+          state.violations++;
+          state.streak = 0;
+          state.score = Math.max(0, state.score - 30);
+          audio.alert();
+          showFeedback('Cruzou com o semáforo de pedestres fechado! (-30 pts)', 'bad');
+        }
+      }
+
+      if (onRoad && !state.inCrosswalk && state.cooldownOffCrosswalk <= 0) {
+        state.cooldownOffCrosswalk = 2.2;
+        showFeedback('Procure sempre atravessar sobre as listras brancas da faixa.', 'warn');
+      }
+
+      // Concluiu travessia para o outro lado
+      if (state.crossingStarted && !onRoad && pedRoot.position.z < -ROAD_HALF_WIDTH + 0.2) {
+        state.crossingStarted = false;
+        if (state.crossingUsedCrosswalk && state.crossingCheckedBoth && state.crossingSignalOk) {
+          const bonus = state.distracted ? 50 : 100;
+          state.safeCrossings++;
+          state.streak++;
+          state.score += bonus + state.streak * 15;
+          audio.success();
+          showFeedback(`Ótimo! Travessia segura (+${bonus + state.streak * 15} pts).`, 'good');
+        } else {
+          showFeedback('Travessia concluída, mas revise as regras de segurança no checklist.', 'warn');
+        }
+        state.lookedLeft = false;
+        state.lookedRight = false;
+      }
+
+      if (state.cooldownCollision > 0) state.cooldownCollision -= dt;
+      if (state.cooldownNearMiss > 0) state.cooldownNearMiss -= dt;
+      if (state.cooldownOffCrosswalk > 0) state.cooldownOffCrosswalk -= dt;
+    }
+
+    function updateVehicles(dt) {
+      const cfg = SCENARIOS[state.scenarioKey];
+      spawnTimer -= dt;
+      if (spawnTimer <= 0) {
+        spawnTimer = cfg.spawnInterval * (0.75 + Math.random() * 0.6);
+        const laneIdx = Math.floor(Math.random() * LANES.length);
+        let type = 'car';
+        const r = Math.random();
+        if (cfg.blindSpot) {
+          type = r < 0.35 ? 'bus' : (r < 0.68 ? 'moto' : 'car');
+        } else {
+          type = r < 0.18 ? 'bus' : (r < 0.34 ? 'moto' : 'car');
+        }
+        createVehicle(type, laneIdx);
+      }
+
+      const redLightStop = cfg.hasSignal && state.signalPhase !== 'CAR_GREEN';
+
+      for (let i = vehicles.length - 1; i >= 0; i--) {
+        const v = vehicles[i];
+        const pos = v.group.position;
+        const distToStopLine = v.dir === 1 ? (-CROSSWALK_HALF_WIDTH - 1.6 - pos.x) : (pos.x - (CROSSWALK_HALF_WIDTH + 1.6));
+
+        let shouldBrake = false;
+
+        // Parar no semáforo vermelho/amarelo
+        if (redLightStop && distToStopLine > -1.2 && distToStopLine < 14.5 * cfg.frictionMult) {
+          shouldBrake = true;
+        }
+
+        // Ceder na faixa se pedestre estiver nela (exceto motos imprudentes no cenário blindspot)
+        const pedOnRoad = Math.abs(pedRoot.position.z) < ROAD_HALF_WIDTH;
+        const pedNearLane = Math.abs(pedRoot.position.z - pos.z) < 5.5;
+        if (pedOnRoad && pedNearLane && distToStopLine > 0 && distToStopLine < 12.0 * cfg.frictionMult) {
+          if (!(cfg.blindSpot && v.type === 'moto' && Math.random() < 0.35)) {
+            shouldBrake = true;
+          }
+        }
+
+        // Evitar colisão com veículo à frente
+        for (let j = 0; j < vehicles.length; j++) {
+          if (i === j) continue;
+          const o = vehicles[j];
+          if (o.laneIndex !== v.laneIndex) continue;
+          const gap = (o.group.position.x - pos.x) * v.dir;
+          if (gap > 0 && gap < (v.length + o.length) * 0.65 + 3.2) {
+            shouldBrake = true;
+            break;
+          }
+        }
+
+        const accel = (shouldBrake ? -19 : 11) / cfg.frictionMult;
+        v.speed = THREE.MathUtils.clamp(v.speed + accel * dt, 0, v.maxSpeed);
+        v.braking = shouldBrake && v.speed > 0.2;
+
+        // Luz de freio
+        const brakeHex = v.braking ? 0xff1e1e : 0x7f1d1d;
+        v.brakeLights.forEach(bl => bl.material.color.setHex(brakeHex));
+
+        pos.x += v.dir * v.speed * dt;
+
+        // Colisão e quase-acidente com pedestre
+        const dx = Math.abs(pos.x - pedRoot.position.x);
+        const dz = Math.abs(pos.z - pedRoot.position.z);
+        const hitX = v.length * 0.5 + 0.55;
+        const hitZ = v.width * 0.5 + 0.55;
+
+        if (dx < hitX && dz < hitZ) {
+          if (state.cooldownCollision <= 0) {
+            state.cooldownCollision = 1.6;
+            state.violations++;
+            state.streak = 0;
+            state.score = Math.max(0, state.score - 60);
+            audio.horn();
+            audio.alert();
+            showFeedback('Colisão! Nunca entre na frente de veículos em movimento. (-60 pts)', 'bad');
+            resetPedestrianPosition();
+          }
+        } else if (dx < hitX + 1.3 && dz < hitZ + 1.1 && v.speed > 3.5 && state.cooldownNearMiss <= 0) {
+          state.cooldownNearMiss = 2.4;
+          state.nearMisses++;
+          state.streak = 0;
+          audio.horn();
+          showFeedback('Quase acidente! Veículo buzinoou — redobre a atenção.', 'warn');
+        }
+
+        if (Math.abs(pos.x) > 74) {
+          scene.remove(v.group);
+          vehicles.splice(i, 1);
+        }
+      }
+    }
+
+    function updateCamera(dt) {
+      const target = pedRoot.position.clone();
+      let desiredPos = new THREE.Vector3();
+      let lookAtPos = new THREE.Vector3(target.x, 1.3, target.z - 4);
+
+      if (state.cameraMode === 0) {
+        // 3ª pessoa com leve deslocamento para o lado que o pedestre olha
+        const sideOffset = state.lookDirection * 4.2;
+        desiredPos.set(target.x + sideOffset, target.y + 6.4, target.z + 10.5);
+        lookAtPos.set(target.x + sideOffset * 0.5, 1.2, target.z - 3.5);
+      } else if (state.cameraMode === 1) {
+        // Visão elevada educativa
+        desiredPos.set(target.x, 19.5, target.z + 14.5);
+        lookAtPos.set(target.x, 0.5, -1.5);
+      } else {
+        // Inspeção lateral para checar fluxo
+        const dir = state.lookDirection === 0 ? -1 : state.lookDirection;
+        desiredPos.set(target.x + dir * 13.5, 4.2, target.z - 2.0);
+        lookAtPos.set(target.x, 1.2, 0);
+      }
+
+      camera.position.lerp(desiredPos, Math.min(1, dt * 6));
+      camera.lookAt(lookAtPos);
+    }
+
+    function updateRain(dt) {
+      if (!rainPoints.visible) return;
+      const arr = rainGeo.attributes.position.array;
+      for (let i = 1; i < arr.length; i += 3) {
+        arr[i] -= 28 * dt;
+        if (arr[i] < 0) arr[i] = 26;
+      }
+      rainGeo.attributes.position.needsUpdate = true;
+    }
+
+    function animate(now) {
+      requestAnimationFrame(animate);
+      const dt = Math.min(0.05, (now - lastTime) / 1000);
+      lastTime = now;
+
+      updateSignal(dt);
+      updatePedestrian(dt);
+      updateVehicles(dt);
+      updateRain(dt);
+      updateCamera(dt);
+      updateHud();
+
+      renderer.render(scene, camera);
+    }
+
+    // Inicia direto no cenário 1 sem tela de boas-vindas
+    applyScenario('signal');
+    requestAnimationFrame(animate);
+  </script>
+</body>
+</html>
