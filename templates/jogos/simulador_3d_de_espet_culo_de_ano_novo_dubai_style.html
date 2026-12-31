@@ -1,0 +1,1028 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Simulador 3D Espetáculo de Ano Novo — Dubai Style (Hard)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #04060d;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      color: #f8fafc;
+      user-select: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+    #canvas-wrap {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+    .glass {
+      background: rgba(8, 13, 26, 0.72);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      box-shadow: 0 12px 36px rgba(0, 0, 0, 0.58);
+    }
+    .hud-hidden {
+      opacity: 0;
+      pointer-events: none;
+      transform: translateY(10px);
+    }
+    input[type="range"] {
+      accent-color: #fbbf24;
+    }
+  </style>
+</head>
+<body>
+  <div id="canvas-wrap"></div>
+
+  <!-- Fallback / Erro WebGL -->
+  <div id="error-box" class="hidden fixed inset-0 z-50 flex items-center justify-center p-6 bg-slate-950/95">
+    <div class="glass rounded-2xl max-w-md w-full p-6 text-center space-y-3">
+      <div class="text-lg font-semibold text-rose-400">Falha ao iniciar WebGL2 / Three.js</div>
+      <p id="error-msg" class="text-sm text-slate-300"></p>
+    </div>
+  </div>
+
+  <!-- Botão flutuante para reabrir HUD -->
+  <button id="btn-show-hud" title="Mostrar HUD (H)"
+    class="hidden fixed top-4 right-4 z-30 glass rounded-xl px-3.5 py-2 text-xs font-medium text-slate-100 hover:bg-slate-800/80 transition cursor-pointer">
+    HUD (H)
+  </button>
+
+  <!-- HUD Principal -->
+  <div id="hud" class="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between p-3 sm:p-4 transition-all duration-300">
+    <!-- Topo -->
+    <div class="flex flex-wrap items-start justify-between gap-2.5">
+      <div class="glass rounded-2xl px-4 py-2.5 pointer-events-auto max-w-md">
+        <div class="flex items-center gap-2.5">
+          <span class="inline-block w-2.5 h-2.5 rounded-full bg-amber-400 shadow-[0_0_10px_#fbbf24]"></span>
+          <h1 class="text-sm sm:text-base font-semibold tracking-tight">Dubai NYE 2027 — Drones & Burj 3D</h1>
+        </div>
+        <p class="text-[11px] text-slate-300 mt-0.5">
+          Arraste para orbitar • Scroll zoom • <kbd class="px-1.5 py-0.5 rounded bg-white/10 text-[10px]">Espaço</kbd> play/pause • <kbd class="px-1.5 py-0.5 rounded bg-white/10 text-[10px]">H</kbd> HUD
+        </p>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2 pointer-events-auto">
+        <div class="glass rounded-xl px-3 py-2 text-xs font-mono flex items-center gap-2.5">
+          <span id="fps-readout" class="text-emerald-300 font-semibold">-- FPS</span>
+          <span class="text-slate-500">|</span>
+          <span id="drone-readout" class="text-amber-300">20.000 drones</span>
+          <span class="text-slate-500">|</span>
+          <span id="quality-badge" class="text-sky-300">HDR-HARD</span>
+        </div>
+        <button id="btn-audio" class="glass rounded-xl px-3 py-2 text-xs font-medium hover:bg-white/10 transition cursor-pointer">
+          Áudio: OFF
+        </button>
+        <button id="btn-hide-hud" title="Ocultar HUD (H)"
+          class="glass rounded-xl px-3 py-2 text-xs font-medium hover:bg-white/10 transition cursor-pointer">
+          Ocultar
+        </button>
+      </div>
+    </div>
+
+    <!-- Base: Timeline, Cenas, Câmeras & Sliders -->
+    <div class="flex flex-col gap-2 max-w-6xl w-full mx-auto">
+      <!-- Timeline + Seletor de Cenas -->
+      <div class="glass rounded-2xl p-2.5 pointer-events-auto flex flex-col gap-2">
+        <div class="flex items-center gap-3">
+          <button id="btn-play" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-amber-400 hover:bg-amber-300 text-slate-950 transition cursor-pointer shrink-0">
+            Pausar
+          </button>
+          <span id="time-current" class="text-xs font-mono text-amber-200 shrink-0">00:00</span>
+          <input id="scrubber" type="range" min="0" max="70" step="0.05" value="0" class="w-full" />
+          <span class="text-xs font-mono text-slate-400 shrink-0">01:10</span>
+        </div>
+        <div id="scene-buttons" class="flex flex-wrap items-center gap-1.5"></div>
+      </div>
+
+      <!-- Câmeras & Parâmetros HDR -->
+      <div class="glass rounded-2xl p-2.5 pointer-events-auto grid grid-cols-1 lg:grid-cols-12 gap-2.5 items-center">
+        <div class="lg:col-span-6 flex flex-wrap items-center gap-1.5">
+          <span class="text-[11px] uppercase tracking-wider text-slate-400 mr-1">Câmera:</span>
+          <button data-cam="plaza" class="cam-btn px-2.5 py-1.5 rounded-lg text-xs bg-amber-400/25 border border-amber-300/60 text-amber-100 cursor-pointer">Orla / Público</button>
+          <button data-cam="tower" class="cam-btn px-2.5 py-1.5 rounded-lg text-xs bg-white/5 border border-white/10 text-slate-300 hover:bg-white/10 cursor-pointer">Torre (Burj)</button>
+          <button data-cam="clock" class="cam-btn px-2.5 py-1.5 rounded-lg text-xs bg-white/5 border border-white/10 text-slate-300 hover:bg-white/10 cursor-pointer">Relógio / 2027</button>
+          <button data-cam="aerial" class="cam-btn px-2.5 py-1.5 rounded-lg text-xs bg-white/5 border border-white/10 text-slate-300 hover:bg-white/10 cursor-pointer">Aéreo / Anéis</button>
+          <button data-cam="free" class="cam-btn px-2.5 py-1.5 rounded-lg text-xs bg-white/5 border border-white/10 text-slate-300 hover:bg-white/10 cursor-pointer">Órbita Livre</button>
+        </div>
+
+        <div class="lg:col-span-6 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+          <label class="flex flex-col gap-1">
+            <div class="flex justify-between text-slate-300">
+              <span>Drones</span>
+              <span id="val-count" class="font-mono text-amber-300">20k</span>
+            </div>
+            <input id="slider-count" type="range" min="12000" max="24000" step="1000" value="20000" class="w-full" />
+          </label>
+          <label class="flex flex-col gap-1">
+            <div class="flex justify-between text-slate-300">
+              <span>Bloom HDR</span>
+              <span id="val-bloom" class="font-mono text-amber-300">0.72</span>
+            </div>
+            <input id="slider-bloom" type="range" min="0.2" max="1.6" step="0.02" value="0.72" class="w-full" />
+          </label>
+          <label class="flex flex-col gap-1">
+            <div class="flex justify-between text-slate-300">
+              <span>Exposição</span>
+              <span id="val-exposure" class="font-mono text-amber-300">1.08</span>
+            </div>
+            <input id="slider-exposure" type="range" min="0.7" max="1.6" step="0.02" value="1.08" class="w-full" />
+          </label>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/"
+    }
+  }
+  </script>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+    import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+    import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+    import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+
+    // =========================================================================
+    // CONFIGURAÇÃO & TIMELINE (70s / 8 FASES)
+    // =========================================================================
+    const TOTAL_DURATION = 70.0;
+    const MAX_DRONES = 24000;
+    const FIREWORK_COUNT = 2600;
+    const SMOKE_COUNT = 260;
+
+    const PHASES = [
+      { id: 0, start: 0,  end: 6,  label: '00-06s Ascensão' },
+      { id: 1, start: 6,  end: 14, label: '06-14s Projeção' },
+      { id: 2, start: 14, end: 21, label: '14-21s Relógio' },
+      { id: 3, start: 21, end: 32, label: '21-32s 2027' },
+      { id: 4, start: 32, end: 43, label: '32-43s Anéis' },
+      { id: 5, start: 43, end: 55, label: '43-55s Cascata' },
+      { id: 6, start: 55, end: 63, label: '55-63s Palmeira' },
+      { id: 7, start: 63, end: 70, label: '63-70s EAU' }
+    ];
+
+    const state = {
+      time: 0.0,
+      playing: true,
+      droneCount: 20000,
+      bloomStrength: 0.72,
+      exposure: 1.08,
+      cameraPreset: 'plaza',
+      hudVisible: true,
+      audioEnabled: false,
+      autoFallbackTriggered: false,
+      activePhase: 0
+    };
+
+    const wrap = document.getElementById('canvas-wrap');
+    const errorBox = document.getElementById('error-box');
+    const errorMsg = document.getElementById('error-msg');
+
+    function showError(msg) {
+      errorMsg.textContent = msg;
+      errorBox.classList.remove('hidden');
+    }
+
+    function mulberry32(seed) {
+      let a = seed >>> 0;
+      return function () {
+        a |= 0;
+        a = (a + 0x6d2b79f5) | 0;
+        let t = Math.imul(a ^ (a >>> 15), 1 | a);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+    }
+
+    // =========================================================================
+    // RASTERIZADOR 2D -> PONTOS 3D (RELÓGIO I-XII, 2027, BANDEIRA EAU)
+    // =========================================================================
+    function sampleCanvasMask(drawFn, count, width, height, zDepth, seed) {
+      const canvas = document.createElement('canvas');
+      canvas.width = 512;
+      canvas.height = 256;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#000';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      drawFn(ctx, canvas.width, canvas.height);
+
+      const img = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+      const pixels = [];
+      for (let y = 0; y < canvas.height; y += 2) {
+        for (let x = 0; x < canvas.width; x += 2) {
+          const i = (y * canvas.width + x) * 4;
+          const r = img[i], g = img[i + 1], b = img[i + 2];
+          if (r + g + b > 40) {
+            pixels.push({
+              nx: (x / canvas.width) - 0.5,
+              ny: 0.5 - (y / canvas.height),
+              r: r / 255,
+              g: g / 255,
+              b: b / 255
+            });
+          }
+        }
+      }
+
+      const pos = new Float32Array(count * 3);
+      const col = new Float32Array(count * 3);
+      const rnd = mulberry32(seed);
+      for (let i = 0; i < count; i++) {
+        const p = pixels[Math.floor(rnd() * pixels.length)] || { nx: 0, ny: 0, r: 1, g: 0.8, b: 0.2 };
+        const i3 = i * 3;
+        pos[i3] = p.nx * width + (rnd() - 0.5) * 0.6;
+        pos[i3 + 1] = 44 + p.ny * height + (rnd() - 0.5) * 0.6;
+        pos[i3 + 2] = (rnd() - 0.5) * zDepth;
+        col[i3] = p.r;
+        col[i3 + 1] = p.g;
+        col[i3 + 2] = p.b;
+      }
+      return { pos, col };
+    }
+
+    function buildPhaseFormations() {
+      const rnd0 = mulberry32(101);
+      // 0: Ascensão multicor envolvendo o Burj
+      const p0 = new Float32Array(MAX_DRONES * 3);
+      const c0 = new Float32Array(MAX_DRONES * 3);
+      const pal = ['#ff3355', '#ffbe2e', '#19e6ff', '#22e584', '#ff5ec4', '#ffffff'];
+      const tmp = new THREE.Color();
+      for (let i = 0; i < MAX_DRONES; i++) {
+        const i3 = i * 3;
+        const h = rnd0();
+        const ang = h * Math.PI * 14.0 + rnd0() * 0.5;
+        const rad = 3.5 + (1.0 - h) * 34.0 + (rnd0() - 0.5) * 5.0;
+        p0[i3] = Math.cos(ang) * rad;
+        p0[i3 + 1] = 2.0 + h * 112.0;
+        p0[i3 + 2] = -24.0 + Math.sin(ang) * rad;
+        tmp.set(pal[i % pal.length]);
+        c0[i3] = tmp.r; c0[i3 + 1] = tmp.g; c0[i3 + 2] = tmp.b;
+      }
+
+      // 1: Arco superior + contorno da torre
+      const p1 = new Float32Array(MAX_DRONES * 3);
+      const c1 = new Float32Array(MAX_DRONES * 3);
+      const rnd1 = mulberry32(202);
+      for (let i = 0; i < MAX_DRONES; i++) {
+        const i3 = i * 3;
+        if (i < MAX_DRONES * 0.55) {
+          const ang = -Math.PI * 0.92 + rnd1() * Math.PI * 0.84;
+          const r = 46.0 + (rnd1() - 0.5) * 4.5;
+          p1[i3] = Math.cos(ang) * r * 1.35;
+          p1[i3 + 1] = 52.0 - Math.sin(ang) * r * 0.72;
+          p1[i3 + 2] = -22.0 + (rnd1() - 0.5) * 4.0;
+          tmp.set(i % 3 === 0 ? '#ffcf40' : (i % 3 === 1 ? '#ff2a55' : '#22e584'));
+        } else {
+          const h = rnd1();
+          const taper = Math.pow(1.0 - h, 1.35);
+          const side = rnd1() < 0.5 ? -1 : 1;
+          p1[i3] = side * (1.2 + taper * 13.5);
+          p1[i3 + 1] = 2.0 + h * 114.0;
+          p1[i3 + 2] = -24.0 + (rnd1() - 0.5) * 5.0;
+          tmp.set(h > 0.7 ? '#ffd166' : '#ff2a55');
+        }
+        c1[i3] = tmp.r; c1[i3 + 1] = tmp.g; c1[i3 + 2] = tmp.b;
+      }
+
+      // 2: Relógio monumental I-XII
+      const clockForm = sampleCanvasMask((ctx, w, h) => {
+        const cx = w * 0.5, cy = h * 0.52, r = Math.min(w, h) * 0.42;
+        ctx.strokeStyle = '#ffd166';
+        ctx.lineWidth = 6;
+        ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke();
+        ctx.strokeStyle = '#ff3ca6';
+        ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.arc(cx, cy, r * 0.86, 0, Math.PI * 2); ctx.stroke();
+
+        const romans = ['XII', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI'];
+        const colors = ['#ffd166', '#ff7b1c', '#19e6ff', '#22e584', '#ff3ca6', '#ffffff'];
+        ctx.font = 'bold 20px Inter, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        for (let k = 0; k < 12; k++) {
+          const a = (k / 12) * Math.PI * 2 - Math.PI * 0.5;
+          const tx = cx + Math.cos(a) * r * 0.73;
+          const ty = cy + Math.sin(a) * r * 0.73;
+          ctx.fillStyle = colors[k % colors.length];
+          ctx.fillText(romans[k], tx, ty);
+        }
+      }, MAX_DRONES, 108, 56, 3.0, 303);
+
+      // 3: 2027 dourado/magenta
+      const y2027Form = sampleCanvasMask((ctx, w, h) => {
+        const grad = ctx.createLinearGradient(0, 0, w, 0);
+        grad.addColorStop(0, '#ffd166');
+        grad.addColorStop(0.5, '#ff5ec4');
+        grad.addColorStop(1, '#ffcf40');
+        ctx.fillStyle = grad;
+        ctx.font = '900 156px Inter, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('2027', w * 0.5, h * 0.53);
+      }, MAX_DRONES, 116, 56, 4.5, 404);
+
+      // 4: Anéis concêntricos dourados
+      const p4 = new Float32Array(MAX_DRONES * 3);
+      const c4 = new Float32Array(MAX_DRONES * 3);
+      const rnd4 = mulberry32(505);
+      for (let i = 0; i < MAX_DRONES; i++) {
+        const i3 = i * 3;
+        const ring = i % 4;
+        const rad = 11.0 + ring * 11.5 + (rnd4() - 0.5) * 2.2;
+        const ang = rnd4() * Math.PI * 2;
+        p4[i3] = Math.cos(ang) * rad * 1.25;
+        p4[i3 + 1] = 48.0 + Math.sin(ang) * rad * 0.72;
+        p4[i3 + 2] = -6.0 + (ring - 1.5) * 5.0 + (rnd4() - 0.5) * 2.0;
+        tmp.set(ring % 2 === 0 ? '#ffd166' : '#ff9a2e');
+        c4[i3] = tmp.r; c4[i3 + 1] = tmp.g; c4[i3 + 2] = tmp.b;
+      }
+
+      // 5: Cascata/chuva prateada vertical
+      const p5 = new Float32Array(MAX_DRONES * 3);
+      const c5 = new Float32Array(MAX_DRONES * 3);
+      const rnd5 = mulberry32(606);
+      for (let i = 0; i < MAX_DRONES; i++) {
+        const i3 = i * 3;
+        const u = rnd5();
+        const spread = 5.0 + (1.0 - u) * 52.0;
+        p5[i3] = (rnd5() - 0.5) * spread * 1.7;
+        p5[i3 + 1] = 4.0 + u * 96.0;
+        p5[i3 + 2] = -14.0 + (rnd5() - 0.5) * 18.0;
+        tmp.set(rnd5() < 0.8 ? '#eef6ff' : '#ffd166');
+        c5[i3] = tmp.r; c5[i3 + 1] = tmp.g; c5[i3 + 2] = tmp.b;
+      }
+
+      // 6: Palmeira monumental
+      const p6 = new Float32Array(MAX_DRONES * 3);
+      const c6 = new Float32Array(MAX_DRONES * 3);
+      const rnd6 = mulberry32(707);
+      for (let i = 0; i < MAX_DRONES; i++) {
+        const i3 = i * 3;
+        if (i < MAX_DRONES * 0.42) {
+          const h = rnd6();
+          const curve = Math.sin(h * Math.PI * 0.7) * 5.0;
+          const wTrunk = 4.5 + (1.0 - h) * 6.5;
+          p6[i3] = curve + (rnd6() - 0.5) * wTrunk;
+          p6[i3 + 1] = 2.0 + h * 64.0;
+          p6[i3 + 2] = -16.0 + (rnd6() - 0.5) * 4.0;
+          tmp.set(h > 0.75 ? '#ffd166' : '#ff3b2f');
+        } else {
+          const frond = i % 9;
+          const baseAng = (frond / 9) * Math.PI * 2;
+          const t = rnd6();
+          const len = t * 38.0;
+          const droop = Math.pow(t, 1.85) * 20.0;
+          p6[i3] = 5.0 + Math.cos(baseAng) * len;
+          p6[i3 + 1] = 66.0 + Math.sin(baseAng) * len * 0.45 - droop;
+          p6[i3 + 2] = -16.0 + Math.sin(baseAng) * len * 0.35;
+          if (frond % 3 === 0) tmp.set('#16db7a');
+          else if (frond % 3 === 1) tmp.set('#f8fafc');
+          else tmp.set('#ff2a55');
+        }
+        c6[i3] = tmp.r; c6[i3 + 1] = tmp.g; c6[i3 + 2] = tmp.b;
+      }
+
+      // 7: Bandeira dos Emirados Árabes Unidos
+      const uaeForm = sampleCanvasMask((ctx, w, h) => {
+        const fx = w * 0.14, fy = h * 0.18, fw = w * 0.72, fh = h * 0.64;
+        // Vermelho vertical à esquerda
+        ctx.fillStyle = '#ff2438';
+        ctx.fillRect(fx, fy, fw * 0.24, fh);
+        // Verde
+        ctx.fillStyle = '#00b85c';
+        ctx.fillRect(fx + fw * 0.24, fy, fw * 0.76, fh / 3);
+        // Branco
+        ctx.fillStyle = '#f8fafc';
+        ctx.fillRect(fx + fw * 0.24, fy + fh / 3, fw * 0.76, fh / 3);
+        // Preto/grafite luminoso
+        ctx.fillStyle = '#334155';
+        ctx.fillRect(fx + fw * 0.24, fy + (fh * 2) / 3, fw * 0.76, fh / 3);
+      }, MAX_DRONES, 114, 58, 2.0, 808);
+
+      return [
+        { pos: p0, col: c0 },
+        { pos: p1, col: c1 },
+        clockForm,
+        y2027Form,
+        { pos: p4, col: c4 },
+        { pos: p5, col: c5 },
+        { pos: p6, col: c6 },
+        uaeForm
+      ];
+    }
+
+    // =========================================================================
+    // RENDERER + COMPOSER (HDR / BLOOM / ACES FILMIC)
+    // =========================================================================
+    let renderer, scene, camera, controls, composer, bloomPass;
+    let burjMaterial, waterUniforms, droneGeometry, droneMaterial;
+    let fireworkGeo, fireworkMat, smokeGeo, smokeMat;
+    let crowdMeshes = [];
+
+    try {
+      renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = state.exposure;
+      wrap.appendChild(renderer.domElement);
+
+      scene = new THREE.Scene();
+      scene.background = new THREE.Color('#040713');
+      scene.fog = new THREE.FogExp2('#070d21', 0.0034);
+
+      camera = new THREE.PerspectiveCamera(48, window.innerWidth / window.innerHeight, 0.5, 950);
+      camera.position.set(0, 14, 116);
+
+      controls = new OrbitControls(camera, renderer.domElement);
+      controls.target.set(0, 44, -12);
+      controls.enableDamping = true;
+      controls.dampingFactor = 0.055;
+      controls.maxPolarAngle = Math.PI * 0.495;
+      controls.minDistance = 24;
+      controls.maxDistance = 230;
+
+      composer = new EffectComposer(renderer);
+      composer.addPass(new RenderPass(scene, camera));
+      bloomPass = new UnrealBloomPass(
+        new THREE.Vector2(window.innerWidth, window.innerHeight),
+        state.bloomStrength,
+        0.55,
+        0.82
+      );
+      composer.addPass(bloomPass);
+      composer.addPass(new OutputPass());
+    } catch (err) {
+      showError('Falha ao inicializar WebGL2/Composer: ' + err.message);
+      throw err;
+    }
+
+    // =========================================================================
+    // BURJ KHALIFA PROCEDURAL (SETBACKS + AGULHA + SHADER DE PROJEÇÃO)
+    // =========================================================================
+    function buildBurjKhalifa() {
+      const group = new THREE.Group();
+      burjMaterial = new THREE.ShaderMaterial({
+        uniforms: {
+          uTime: { value: 0 },
+          uFlash: { value: 0 },
+          uMode: { value: 0 }
+        },
+        vertexShader: `
+          varying vec3 vPos;
+          varying vec3 vNormal;
+          void main() {
+            vPos = position;
+            vNormal = normal;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: `
+          uniform float uTime;
+          uniform float uFlash;
+          uniform float uMode;
+          varying vec3 vPos;
+          varying vec3 vNormal;
+          void main() {
+            float y = clamp(vPos.y / 118.0, 0.0, 1.0);
+            float stripe = step(0.84, fract(vPos.y * 0.45 - uTime * 1.4));
+            float winGrid = step(0.72, fract(vPos.x * 1.9)) * step(0.65, fract(vPos.y * 1.25));
+            vec3 redGold = mix(vec3(0.75, 0.08, 0.16), vec3(1.0, 0.78, 0.22), stripe * 0.75 + y * 0.35);
+            vec3 baseCol = mix(vec3(0.08, 0.12, 0.22), redGold, 0.72);
+            baseCol += vec3(1.0, 0.85, 0.45) * winGrid * 0.42;
+            float rim = pow(1.0 - abs(vNormal.z), 2.2);
+            baseCol += vec3(1.0, 0.65, 0.25) * rim * 0.45;
+            baseCol += vec3(1.0, 0.96, 0.88) * uFlash * 0.65;
+            gl_FragColor = vec4(baseCol, 1.0);
+          }
+        `
+      });
+
+      const tiers = [
+        { h: 28, r: 13.5, y: 14 },
+        { h: 24, r: 10.6, y: 38 },
+        { h: 20, r: 7.9,  y: 58 },
+        { h: 16, r: 5.4,  y: 74 },
+        { h: 13, r: 3.3,  y: 88 },
+        { h: 11, r: 1.7,  y: 100 }
+      ];
+      tiers.forEach(t => {
+        const geo = new THREE.CylinderGeometry(t.r * 0.88, t.r, t.h, 6);
+        const mesh = new THREE.Mesh(geo, burjMaterial);
+        mesh.position.set(0, t.y, -26);
+        group.add(mesh);
+      });
+
+      // Agulha superior
+      const spireGeo = new THREE.CylinderGeometry(0.18, 1.05, 22, 8);
+      const spire = new THREE.Mesh(spireGeo, burjMaterial);
+      spire.position.set(0, 116, -26);
+      group.add(spire);
+
+      scene.add(group);
+    }
+
+    // =========================================================================
+    // SKYLINE, ÁGUA, FUMAÇA VOLUMÉTRICA & PÚBLICO
+    // =========================================================================
+    function buildSkyline() {
+      const rnd = mulberry32(5511);
+      const geo = new THREE.BoxGeometry(1, 1, 1);
+      for (let i = 0; i < 82; i++) {
+        const x = (i / 81 - 0.5) * 280 + (rnd() - 0.5) * 3.0;
+        if (Math.abs(x) < 16) continue;
+        const h = 14 + Math.pow(rnd(), 1.4) * 42;
+        const w = 5 + rnd() * 8;
+        const d = 5 + rnd() * 7;
+        const mat = new THREE.MeshBasicMaterial({
+          color: new THREE.Color().setHSL(0.58 + (rnd() - 0.5) * 0.16, 0.35, 0.16 + rnd() * 0.18)
+        });
+        const m = new THREE.Mesh(geo, mat);
+        m.scale.set(w, h, d);
+        m.position.set(x, h * 0.5 - 1, -46 - rnd() * 26);
+        scene.add(m);
+      }
+    }
+
+    function buildWater() {
+      waterUniforms = {
+        uTime: { value: 0 },
+        uGlow: { value: new THREE.Color('#ffae38') }
+      };
+      const geo = new THREE.PlaneGeometry(460, 220, 48, 48);
+      geo.rotateX(-Math.PI * 0.5);
+      const mat = new THREE.ShaderMaterial({
+        uniforms: waterUniforms,
+        vertexShader: `
+          uniform float uTime;
+          varying vec3 vPos;
+          void main() {
+            vec3 p = position;
+            p.y += sin(p.x * 0.12 + uTime * 1.5) * 0.3;
+            vec4 wp = modelMatrix * vec4(p, 1.0);
+            vPos = wp.xyz;
+            gl_Position = projectionMatrix * viewMatrix * wp;
+          }
+        `,
+        fragmentShader: `
+          uniform float uTime;
+          uniform vec3 uGlow;
+          varying vec3 vPos;
+          void main() {
+            float wave = sin(vPos.z * 0.55 - uTime * 2.8) * 0.5 + 0.5;
+            float beam = exp(-pow(vPos.x * 0.038, 2.0));
+            vec3 col = mix(vec3(0.02, 0.04, 0.09), uGlow, pow(wave, 2.5) * (0.25 + 0.75 * beam));
+            gl_FragColor = vec4(col, 0.95);
+          }
+        `
+      });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(0, -1.2, 18);
+      scene.add(mesh);
+    }
+
+    function buildCrowd() {
+      const rnd = mulberry32(9090);
+      const geo = new THREE.CapsuleGeometry(0.65, 1.35, 3, 6);
+      const mat = new THREE.MeshBasicMaterial({ color: '#03050a' });
+      for (let i = 0; i < 84; i++) {
+        const m = new THREE.Mesh(geo, mat);
+        const x = (i / 83 - 0.5) * 136 + (rnd() - 0.5) * 1.6;
+        const z = 88 + (rnd() - 0.5) * 6.0;
+        const s = 0.85 + rnd() * 0.4;
+        m.scale.set(s, s, s);
+        m.position.set(x, 0.8, z);
+        scene.add(m);
+        crowdMeshes.push({ mesh: m, phase: rnd() * Math.PI * 2, baseY: 0.8 });
+      }
+    }
+
+    // =========================================================================
+    // DRONES GPU + TRAILS SUAVES
+    // =========================================================================
+    const formations = buildPhaseFormations();
+
+    function buildDrones() {
+      droneGeometry = new THREE.BufferGeometry();
+      const pos = new Float32Array(MAX_DRONES * 3);
+      const seed = new Float32Array(MAX_DRONES);
+      const rnd = mulberry32(1337);
+      for (let i = 0; i < MAX_DRONES; i++) seed[i] = rnd();
+
+      droneGeometry.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      droneGeometry.setAttribute('aPosA', new THREE.BufferAttribute(new Float32Array(formations[0].pos), 3));
+      droneGeometry.setAttribute('aPosB', new THREE.BufferAttribute(new Float32Array(formations[1].pos), 3));
+      droneGeometry.setAttribute('aColA', new THREE.BufferAttribute(new Float32Array(formations[0].col), 3));
+      droneGeometry.setAttribute('aColB', new THREE.BufferAttribute(new Float32Array(formations[1].col), 3));
+      droneGeometry.setAttribute('aSeed', new THREE.BufferAttribute(seed, 1));
+      droneGeometry.setDrawRange(0, state.droneCount);
+
+      droneMaterial = new THREE.ShaderMaterial({
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        uniforms: {
+          uTime: { value: 0 },
+          uMorph: { value: 0 },
+          uClockAngle: { value: 0 },
+          uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) }
+        },
+        vertexShader: `
+          attribute vec3 aPosA;
+          attribute vec3 aPosB;
+          attribute vec3 aColA;
+          attribute vec3 aColB;
+          attribute float aSeed;
+          uniform float uTime;
+          uniform float uMorph;
+          uniform float uClockAngle;
+          uniform float uPixelRatio;
+          varying vec3 vColor;
+          void main() {
+            float t = smoothstep(0.0, 1.0, uMorph);
+            vec3 p = mix(aPosA, aPosB, t);
+            // Vórtice & curl-like jitter orgânico
+            float swirl = sin(t * 3.14159) * 9.0;
+            float ang = aSeed * 6.2831 + swirl * 0.12;
+            p.x += cos(ang) * swirl * 0.35 + sin(uTime * 2.4 + aSeed * 40.0) * 0.38;
+            p.y += sin(ang) * swirl * 0.25 + cos(uTime * 2.1 + aSeed * 35.0) * 0.38;
+            p.z += sin(uTime * 1.5 + aSeed * 20.0) * 0.65;
+
+            vec4 mv = modelViewMatrix * vec4(p, 1.0);
+            gl_Position = projectionMatrix * mv;
+            vColor = mix(aColA, aColB, t);
+            gl_PointSize = clamp((195.0 / max(14.0, -mv.z)) * uPixelRatio, 1.4, 6.2);
+          }
+        `,
+        fragmentShader: `
+          varying vec3 vColor;
+          void main() {
+            vec2 uv = gl_PointCoord * 2.0 - 1.0;
+            float d2 = dot(uv, uv);
+            if (d2 > 1.0) discard;
+            float core = exp(-d2 * 8.0);
+            float halo = exp(-d2 * 2.4) * 0.45;
+            gl_FragColor = vec4(vColor * (core * 1.45 + halo), clamp(core + halo, 0.0, 1.0));
+          }
+        `
+      });
+
+      scene.add(new THREE.Points(droneGeometry, droneMaterial));
+    }
+
+    // =========================================================================
+    // PIROTECNIA 3D & FUMAÇA VOLUMÉTRICA
+    // =========================================================================
+    const fwPos = new Float32Array(FIREWORK_COUNT * 3);
+    const fwVel = new Float32Array(FIREWORK_COUNT * 3);
+    const fwCol = new Float32Array(FIREWORK_COUNT * 3);
+    const fwLife = new Float32Array(FIREWORK_COUNT);
+    const fwRnd = mulberry32(2027);
+
+    function spawnBurst(cx, cy, cz, colorHex, count, speed) {
+      const col = new THREE.Color(colorHex);
+      let spawned = 0;
+      for (let i = 0; i < FIREWORK_COUNT && spawned < count; i++) {
+        if (fwLife[i] <= 0) {
+          const i3 = i * 3;
+          fwPos[i3] = cx; fwPos[i3 + 1] = cy; fwPos[i3 + 2] = cz;
+          const theta = fwRnd() * Math.PI * 2;
+          const phi = Math.acos(2 * fwRnd() - 1);
+          const spd = speed * (0.45 + 0.75 * fwRnd());
+          fwVel[i3] = Math.sin(phi) * Math.cos(theta) * spd;
+          fwVel[i3 + 1] = Math.cos(phi) * spd + 6.0;
+          fwVel[i3 + 2] = Math.sin(phi) * Math.sin(theta) * spd;
+          fwCol[i3] = col.r; fwCol[i3 + 1] = col.g; fwCol[i3 + 2] = col.b;
+          fwLife[i] = 1.2 + fwRnd() * 1.4;
+          spawned++;
+        }
+      }
+    }
+
+    function buildFireworksAndSmoke() {
+      fireworkGeo = new THREE.BufferGeometry();
+      fireworkGeo.setAttribute('position', new THREE.BufferAttribute(fwPos, 3));
+      fireworkGeo.setAttribute('color', new THREE.BufferAttribute(fwCol, 3));
+      fireworkMat = new THREE.PointsMaterial({
+        size: 1.45,
+        vertexColors: true,
+        transparent: true,
+        opacity: 0.92,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      });
+      scene.add(new THREE.Points(fireworkGeo, fireworkMat));
+
+      const sPos = new Float32Array(SMOKE_COUNT * 3);
+      const sRnd = mulberry32(8844);
+      for (let i = 0; i < SMOKE_COUNT; i++) {
+        const i3 = i * 3;
+        sPos[i3] = (sRnd() - 0.5) * 180;
+        sPos[i3 + 1] = 8 + sRnd() * 88;
+        sPos[i3 + 2] = -40 + (sRnd() - 0.5) * 65;
+      }
+      smokeGeo = new THREE.BufferGeometry();
+      smokeGeo.setAttribute('position', new THREE.BufferAttribute(sPos, 3));
+      smokeMat = new THREE.PointsMaterial({
+        size: 24,
+        color: '#233154',
+        transparent: true,
+        opacity: 0.14,
+        depthWrite: false
+      });
+      scene.add(new THREE.Points(smokeGeo, smokeMat));
+    }
+
+    // =========================================================================
+    // ÁUDIO SINTÉTICO (WEB AUDIO API)
+    // =========================================================================
+    let audioCtx = null;
+    function triggerBoomSound(intensity = 0.6) {
+      if (!state.audioEnabled) return;
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      const now = audioCtx.currentTime;
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(110, now);
+      osc.frequency.exponentialRampToValueAtTime(28, now + 0.55);
+      gain.gain.setValueAtTime(0.18 * intensity, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.6);
+      osc.connect(gain).connect(audioCtx.destination);
+      osc.start(now);
+      osc.stop(now + 0.62);
+    }
+
+    // =========================================================================
+    // UI & CONTROLES
+    // =========================================================================
+    const sceneButtons = document.getElementById('scene-buttons');
+    PHASES.forEach(ph => {
+      const btn = document.createElement('button');
+      btn.textContent = ph.label;
+      btn.className = 'phase-btn px-2 py-1 rounded-lg text-[11px] font-medium transition cursor-pointer';
+      btn.addEventListener('click', () => {
+        state.time = ph.start + 0.05;
+        syncPhaseBuffers(true);
+      });
+      sceneButtons.appendChild(btn);
+    });
+
+    function updatePhaseButtons(idx) {
+      document.querySelectorAll('.phase-btn').forEach((btn, i) => {
+        btn.className = i === idx
+          ? 'phase-btn px-2 py-1 rounded-lg text-[11px] font-semibold bg-amber-400 text-slate-950 cursor-pointer'
+          : 'phase-btn px-2 py-1 rounded-lg text-[11px] font-medium bg-white/5 text-slate-200 hover:bg-white/15 cursor-pointer';
+      });
+    }
+
+    const hudEl = document.getElementById('hud');
+    const btnShowHud = document.getElementById('btn-show-hud');
+    function setHudVisible(v) {
+      state.hudVisible = v;
+      hudEl.classList.toggle('hud-hidden', !v);
+      btnShowHud.classList.toggle('hidden', v);
+    }
+    document.getElementById('btn-hide-hud').addEventListener('click', () => setHudVisible(false));
+    btnShowHud.addEventListener('click', () => setHudVisible(true));
+
+    const btnPlay = document.getElementById('btn-play');
+    function togglePlay() {
+      state.playing = !state.playing;
+      btnPlay.textContent = state.playing ? 'Pausar' : 'Play';
+    }
+    btnPlay.addEventListener('click', togglePlay);
+
+    const btnAudio = document.getElementById('btn-audio');
+    btnAudio.addEventListener('click', () => {
+      state.audioEnabled = !state.audioEnabled;
+      btnAudio.textContent = `Áudio: ${state.audioEnabled ? 'ON' : 'OFF'}`;
+      if (state.audioEnabled) triggerBoomSound(0.5);
+    });
+
+    const scrubber = document.getElementById('scrubber');
+    const timeCurrent = document.getElementById('time-current');
+    scrubber.addEventListener('input', e => {
+      state.time = Number(e.target.value);
+      syncPhaseBuffers(true);
+    });
+
+    window.addEventListener('keydown', e => {
+      if (e.code === 'Space') { e.preventDefault(); togglePlay(); }
+      if (e.key.toLowerCase() === 'h') setHudVisible(!state.hudVisible);
+    });
+
+    const CAM_PRESETS = {
+      plaza:  { pos: [0, 14, 116], target: [0, 44, -12] },
+      tower:  { pos: [28, 56, 86],  target: [0, 62, -24] },
+      clock:  { pos: [0, 44, 78],  target: [0, 44, 0] },
+      aerial: { pos: [54, 96, 118], target: [0, 38, -10] },
+      free:   null
+    };
+    document.querySelectorAll('.cam-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.cameraPreset = btn.dataset.cam;
+        document.querySelectorAll('.cam-btn').forEach(b => {
+          const active = b.dataset.cam === state.cameraPreset;
+          b.className = active
+            ? 'cam-btn px-2.5 py-1.5 rounded-lg text-xs bg-amber-400/25 border border-amber-300/60 text-amber-100 cursor-pointer'
+            : 'cam-btn px-2.5 py-1.5 rounded-lg text-xs bg-white/5 border border-white/10 text-slate-300 hover:bg-white/10 cursor-pointer';
+        });
+      });
+    });
+
+    const sliderCount = document.getElementById('slider-count');
+    const valCount = document.getElementById('val-count');
+    const droneReadout = document.getElementById('drone-readout');
+    function syncCount(v) {
+      state.droneCount = v;
+      sliderCount.value = String(v);
+      valCount.textContent = `${Math.round(v / 1000)}k`;
+      droneReadout.textContent = `${v.toLocaleString('pt-BR')} drones`;
+      droneGeometry.setDrawRange(0, v);
+    }
+    sliderCount.addEventListener('input', e => syncCount(Number(e.target.value)));
+
+    const sliderBloom = document.getElementById('slider-bloom');
+    const valBloom = document.getElementById('val-bloom');
+    sliderBloom.addEventListener('input', e => {
+      state.bloomStrength = Number(e.target.value);
+      valBloom.textContent = state.bloomStrength.toFixed(2);
+      bloomPass.strength = state.bloomStrength;
+    });
+
+    const sliderExp = document.getElementById('slider-exposure');
+    const valExp = document.getElementById('val-exposure');
+    sliderExp.addEventListener('input', e => {
+      state.exposure = Number(e.target.value);
+      valExp.textContent = state.exposure.toFixed(2);
+      renderer.toneMappingExposure = state.exposure;
+    });
+
+    let lastPhaseIdx = -1;
+    function syncPhaseBuffers(force = false) {
+      const idx = PHASES.findIndex(p => state.time >= p.start && state.time < p.end);
+      const cur = idx === -1 ? PHASES.length - 1 : idx;
+      const next = (cur + 1) % PHASES.length;
+      const ph = PHASES[cur];
+      const prog = Math.min(1, Math.max(0, (state.time - ph.start) / (ph.end - ph.start)));
+
+      if (cur !== lastPhaseIdx || force) {
+        droneGeometry.attributes.aPosA.array.set(formations[cur].pos);
+        droneGeometry.attributes.aPosB.array.set(formations[next].pos);
+        droneGeometry.attributes.aColA.array.set(formations[cur].col);
+        droneGeometry.attributes.aColB.array.set(formations[next].col);
+        droneGeometry.attributes.aPosA.needsUpdate = true;
+        droneGeometry.attributes.aPosB.needsUpdate = true;
+        droneGeometry.attributes.aColA.needsUpdate = true;
+        droneGeometry.attributes.aColB.needsUpdate = true;
+        lastPhaseIdx = cur;
+        updatePhaseButtons(cur);
+      }
+      droneMaterial.uniforms.uMorph.value = Math.pow(prog, 1.35);
+    }
+
+    // =========================================================================
+    // CONSTRUÇÃO & LOOP PRINCIPAL
+    // =========================================================================
+    buildBurjKhalifa();
+    buildSkyline();
+    buildWater();
+    buildCrowd();
+    buildDrones();
+    buildFireworksAndSmoke();
+    syncCount(state.droneCount);
+    syncPhaseBuffers(true);
+
+    window.addEventListener('resize', () => {
+      const pr = Math.min(window.devicePixelRatio || 1, 2);
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setPixelRatio(pr);
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      composer.setSize(window.innerWidth, window.innerHeight);
+      bloomPass.setSize(window.innerWidth, window.innerHeight);
+      droneMaterial.uniforms.uPixelRatio.value = pr;
+    });
+
+    const fpsReadout = document.getElementById('fps-readout');
+    const qualityBadge = document.getElementById('quality-badge');
+    let lastNow = performance.now();
+    let fpsFrames = 0, fpsAccum = 0, lowFpsAccum = 0, burstCooldown = 0;
+
+    function formatTime(sec) {
+      const s = Math.floor(sec % 60);
+      const m = Math.floor(sec / 60);
+      return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+    }
+
+    function animate(now) {
+      requestAnimationFrame(animate);
+      const dt = Math.min(0.05, (now - lastNow) * 0.001);
+      lastNow = now;
+
+      fpsFrames++;
+      fpsAccum += dt;
+      if (fpsAccum >= 0.5) {
+        const fps = Math.round(fpsFrames / fpsAccum);
+        fpsReadout.textContent = `${fps} FPS`;
+        fpsFrames = 0; fpsAccum = 0;
+        if (fps < 34 && !state.autoFallbackTriggered && state.droneCount > 13000) {
+          lowFpsAccum += 0.5;
+          if (lowFpsAccum >= 2.0) {
+            state.autoFallbackTriggered = true;
+            syncCount(13000);
+            qualityBadge.textContent = 'AUTO-60FPS';
+            qualityBadge.className = 'text-emerald-300';
+          }
+        } else {
+          lowFpsAccum = 0;
+        }
+      }
+
+      if (state.playing) {
+        state.time = (state.time + dt) % TOTAL_DURATION;
+      }
+      scrubber.value = state.time.toFixed(2);
+      timeCurrent.textContent = formatTime(state.time);
+      syncPhaseBuffers(false);
+
+      // Fogos de artifício sincronizados com a timeline
+      burstCooldown -= dt;
+      if (burstCooldown <= 0 && state.playing) {
+        const isFinale = state.time > 43;
+        const colors = ['#ffd166', '#ff2a55', '#19e6ff', '#22e584', '#ff5ec4'];
+        const col = colors[Math.floor(Math.random() * colors.length)];
+        const bx = (Math.random() - 0.5) * 90;
+        const by = 45 + Math.random() * 48;
+        spawnBurst(bx, by, -24 + (Math.random() - 0.5) * 20, col, isFinale ? 260 : 140, isFinale ? 26 : 18);
+        burstCooldown = isFinale ? 0.35 : 0.85;
+        triggerBoomSound(isFinale ? 0.9 : 0.5);
+      }
+
+      for (let i = 0; i < FIREWORK_COUNT; i++) {
+        if (fwLife[i] > 0) {
+          const i3 = i * 3;
+          fwVel[i3 + 1] -= 9.8 * dt;
+          fwPos[i3] += fwVel[i3] * dt;
+          fwPos[i3 + 1] += fwVel[i3 + 1] * dt;
+          fwPos[i3 + 2] += fwVel[i3 + 2] * dt;
+          fwLife[i] -= dt;
+        }
+      }
+      fireworkGeo.attributes.position.needsUpdate = true;
+      fireworkGeo.attributes.color.needsUpdate = true;
+
+      // Público levantando braços
+      const elapsed = now * 0.001;
+      for (let i = 0; i < crowdMeshes.length; i++) {
+        const c = crowdMeshes[i];
+        c.mesh.position.y = c.baseY + Math.abs(Math.sin(elapsed * 2.2 + c.phase)) * 0.38;
+      }
+
+      // Câmera orbital suave
+      const preset = CAM_PRESETS[state.cameraPreset];
+      if (preset) {
+        const sway = Math.sin(elapsed * 0.25) * 4.0;
+        camera.position.lerp(new THREE.Vector3(preset.pos[0] + sway, preset.pos[1], preset.pos[2]), 0.03);
+        controls.target.lerp(new THREE.Vector3(...preset.target), 0.04);
+      }
+      controls.update();
+
+      droneMaterial.uniforms.uTime.value = elapsed;
+      burjMaterial.uniforms.uTime.value = elapsed;
+      burjMaterial.uniforms.uFlash.value = burstCooldown > 0.2 ? Math.max(0, (burstCooldown - 0.1) * 2.0) : 0;
+      waterUniforms.uTime.value = elapsed;
+      smokeMat.color.set(state.time > 55 ? '#1b4332' : '#26355d');
+
+      composer.render();
+    }
+
+    requestAnimationFrame(animate);
+  </script>
+</body>
+</html>

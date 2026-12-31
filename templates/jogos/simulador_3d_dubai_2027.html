@@ -1,0 +1,1189 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Dubai 2027 — Simulador 3D HDR (Burj Khalifa, Drones & Fogos)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #04060c;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      color: #f8fafc;
+      user-select: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    #canvas-container {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 1;
+    }
+
+    .glass {
+      background: rgba(9, 13, 24, 0.58);
+      backdrop-filter: blur(16px) saturate(140%);
+      -webkit-backdrop-filter: blur(16px) saturate(140%);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      box-shadow: 0 18px 45px rgba(0, 0, 0, 0.55);
+    }
+
+    .glass-btn {
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      transition: all 0.18s ease;
+    }
+    .glass-btn:hover {
+      background: rgba(255, 255, 255, 0.14);
+      border-color: rgba(255, 255, 255, 0.25);
+    }
+    .glass-btn.active {
+      background: linear-gradient(135deg, rgba(251, 191, 36, 0.28), rgba(245, 158, 11, 0.16));
+      border-color: rgba(251, 191, 36, 0.65);
+      color: #fde68a;
+    }
+
+    /* Custom timeline scrubber */
+    input[type="range"].timeline-slider {
+      -webkit-appearance: none;
+      appearance: none;
+      height: 6px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.16);
+      outline: none;
+      cursor: pointer;
+    }
+    input[type="range"].timeline-slider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 16px;
+      height: 16px;
+      border-radius: 999px;
+      background: #fbbf24;
+      border: 2px solid #090d18;
+      box-shadow: 0 0 14px rgba(251, 191, 36, 0.9);
+      cursor: pointer;
+    }
+
+    /* Scrollbar hide for mobile phase strip */
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+  </style>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.162.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.162.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="canvas-container"></div>
+
+  <!-- Loading / Error Toast -->
+  <div id="toast" class="fixed top-20 left-1/2 -translate-x-1/2 z-50 pointer-events-none opacity-0 transition-opacity duration-300 glass px-4 py-2 rounded-full text-xs text-amber-200"></div>
+
+  <!-- Top HUD -->
+  <header class="fixed top-3 left-3 right-3 z-20 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+    <div class="glass rounded-2xl px-3.5 py-2 flex items-center gap-3 pointer-events-auto">
+      <div class="w-2.5 h-2.5 rounded-full bg-amber-400 shadow-[0_0_12px_#fbbf24] animate-pulse"></div>
+      <div>
+        <div class="flex items-center gap-2">
+          <span class="text-xs sm:text-sm font-semibold tracking-wide text-white">DUBAI 2027</span>
+          <span class="text-[10px] px-1.5 py-0.5 rounded-md bg-amber-400/15 text-amber-300 border border-amber-400/30 font-medium">HDR 3D</span>
+        </div>
+        <p id="phase-subtitle" class="text-[10px] sm:text-[11px] text-slate-300/85 truncate max-w-[200px] sm:max-w-[340px]">
+          Fase 1 · Chuva Colorida & Mapping Vertical
+        </p>
+      </div>
+    </div>
+
+    <!-- Telemetry & Toggles -->
+    <div class="glass rounded-2xl px-2.5 py-1.5 flex items-center gap-1.5 sm:gap-2 pointer-events-auto text-[11px]">
+      <div id="fps-badge" class="px-2 py-1 rounded-xl bg-white/5 text-emerald-300 font-mono tabular-nums">
+        -- FPS
+      </div>
+      <button id="btn-audio" class="glass-btn px-2.5 py-1.5 rounded-xl flex items-center gap-1.5 text-slate-200" title="Áudio sintético Web Audio">
+        <span>🔊</span><span class="hidden sm:inline">Áudio</span>
+      </button>
+      <button id="btn-bloom" class="glass-btn active px-2.5 py-1.5 rounded-xl flex items-center gap-1.5" title="Alternar HDR Bloom">
+        <span>✨</span><span class="hidden sm:inline">Bloom</span>
+      </button>
+      <button id="btn-smoke" class="glass-btn active px-2.5 py-1.5 rounded-xl flex items-center gap-1.5" title="Alternar Fumaça Volumétrica">
+        <span>☁️</span><span class="hidden sm:inline">Fumaça</span>
+      </button>
+      <button id="btn-hud" class="glass-btn px-2.5 py-1.5 rounded-xl text-slate-200" title="Ocultar/Mostrar HUD">
+        <span>⛶</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Camera Presets (Left Side on Desktop, Compact Strip on Mobile) -->
+  <aside id="cam-panel" class="fixed left-3 top-20 z-20 flex sm:flex-col gap-1.5 overflow-x-auto no-scrollbar max-w-[calc(100vw-24px)] pointer-events-auto">
+    <button data-cam="panorama" class="cam-btn glass glass-btn active px-3 py-1.5 rounded-xl text-[11px] font-medium whitespace-nowrap text-left">
+      🎥 Panorâmica
+    </button>
+    <button data-cam="tower" class="cam-btn glass glass-btn px-3 py-1.5 rounded-xl text-[11px] font-medium whitespace-nowrap text-left">
+      🏙️ Close Torre
+    </button>
+    <button data-cam="drones" class="cam-btn glass glass-btn px-3 py-1.5 rounded-xl text-[11px] font-medium whitespace-nowrap text-left">
+      🚁 Drones / Aérea
+    </button>
+    <button data-cam="crowd" class="cam-btn glass glass-btn px-3 py-1.5 rounded-xl text-[11px] font-medium whitespace-nowrap text-left">
+      👥 Público
+    </button>
+  </aside>
+
+  <!-- Bottom Timeline & Controls -->
+  <footer id="controls-panel" class="fixed bottom-3 left-3 right-3 z-20 flex justify-center pointer-events-none">
+    <div class="glass rounded-3xl p-3 sm:p-4 w-full max-w-4xl pointer-events-auto space-y-2.5">
+      <!-- Phase Selector -->
+      <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+        <button data-phase="0" class="phase-btn glass-btn active px-2.5 py-1 rounded-xl text-[11px] whitespace-nowrap">1. Chuva & LED</button>
+        <button data-phase="1" class="phase-btn glass-btn px-2.5 py-1 rounded-xl text-[11px] whitespace-nowrap">2. Relógio Drones</button>
+        <button data-phase="2" class="phase-btn glass-btn px-2.5 py-1 rounded-xl text-[11px] whitespace-nowrap">3. 2027 Céu</button>
+        <button data-phase="3" class="phase-btn glass-btn px-2.5 py-1 rounded-xl text-[11px] whitespace-nowrap">4. Anéis & Cascata</button>
+        <button data-phase="4" class="phase-btn glass-btn px-2.5 py-1 rounded-xl text-[11px] whitespace-nowrap">5. Palmeira & EAU</button>
+      </div>
+
+      <!-- Scrubber Row -->
+      <div class="flex items-center gap-3">
+        <button id="btn-play" class="glass-btn active w-9 h-9 rounded-full flex items-center justify-center text-sm shrink-0" title="Play / Pause">
+          ⏸
+        </button>
+        <button id="btn-restart" class="glass-btn w-9 h-9 rounded-full flex items-center justify-center text-sm shrink-0" title="Reiniciar">
+          ↺
+        </button>
+
+        <div class="flex-1 flex flex-col gap-1">
+          <input id="timeline" type="range" min="0" max="70" step="0.05" value="0" class="timeline-slider w-full" />
+          <div class="flex justify-between text-[10px] font-mono text-slate-400 tabular-nums">
+            <span id="time-current">00.0s</span>
+            <span>0:12</span>
+            <span>0:22</span>
+            <span>0:34</span>
+            <span>0:54</span>
+            <span id="time-total">70.0s</span>
+          </div>
+        </div>
+
+        <div class="flex items-center gap-1 shrink-0">
+          <button data-speed="0.5" class="speed-btn glass-btn px-2 py-1 rounded-lg text-[10px] font-mono">0.5x</button>
+          <button data-speed="1" class="speed-btn glass-btn active px-2 py-1 rounded-lg text-[10px] font-mono">1x</button>
+          <button data-speed="1.5" class="speed-btn glass-btn px-2 py-1 rounded-lg text-[10px] font-mono">1.5x</button>
+        </div>
+      </div>
+    </div>
+  </footer>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+    import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+    import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+
+    // =========================================================================
+    // 0. CONSTANTES & CONFIGURAÇÃO
+    // =========================================================================
+    const TOTAL_DURATION = 70.0;
+    const DRONE_COUNT = 6800;
+    const SPARK_COUNT = 9500;
+    const RAIN_COUNT = 4200;
+    const SMOKE_COUNT = 260;
+    const CROWD_COUNT = 1400;
+
+    const PHASES = [
+      { start: 0,  end: 12, label: 'Fase 1 · Chuva Colorida & Mapping Vertical' },
+      { start: 12, end: 22, label: 'Fase 2 · Relógio de Drones & Vórtice' },
+      { start: 22, end: 34, label: 'Fase 3 · Formação 2027 & Ondas Douradas' },
+      { start: 34, end: 54, label: 'Fase 4 · Anéis de Choque, Cascata & Leques' },
+      { start: 54, end: 70, label: 'Fase 5 · Palmeira Luminosa & Bandeira EAU' }
+    ];
+
+    const CAM_PRESETS = {
+      panorama: { pos: new THREE.Vector3(0, 28, 138), target: new THREE.Vector3(0, 44, 0) },
+      tower:    { pos: new THREE.Vector3(34, 58, 72),  target: new THREE.Vector3(0, 56, 0) },
+      drones:   { pos: new THREE.Vector3(0, 96, 128), target: new THREE.Vector3(0, 74, 0) },
+      crowd:    { pos: new THREE.Vector3(-18, 5.2, 92), target: new THREE.Vector3(0, 52, 0) }
+    };
+
+    // =========================================================================
+    // 1. ÁUDIO SINTÉTICO (WEB AUDIO API)
+    // =========================================================================
+    class FireworksAudio {
+      constructor() {
+        this.ctx = null;
+        this.enabled = false;
+        this.noiseBuffer = null;
+      }
+      toggle() {
+        if (!this.ctx) {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          if (!AudioCtx) return false;
+          this.ctx = new AudioCtx();
+          const len = this.ctx.sampleRate * 2;
+          this.noiseBuffer = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+          const data = this.noiseBuffer.getChannelData(0);
+          for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+        }
+        if (this.ctx.state === 'suspended') this.ctx.resume();
+        this.enabled = !this.enabled;
+        return this.enabled;
+      }
+      boom(volume = 0.28, pitch = 65) {
+        if (!this.enabled || !this.ctx) return;
+        const now = this.ctx.currentTime;
+        // Sub bass thump
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(pitch * 1.6, now);
+        osc.frequency.exponentialRampToValueAtTime(22, now + 0.65);
+        gain.gain.setValueAtTime(volume, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.7);
+        osc.connect(gain).connect(this.ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.72);
+
+        // Crackle noise
+        const noise = this.ctx.createBufferSource();
+        noise.buffer = this.noiseBuffer;
+        const filter = this.ctx.createBiquadFilter();
+        filter.type = 'bandpass';
+        filter.frequency.setValueAtTime(1400, now);
+        filter.Q.value = 0.8;
+        const nGain = this.ctx.createGain();
+        nGain.gain.setValueAtTime(volume * 0.45, now);
+        nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.55);
+        noise.connect(filter).connect(nGain).connect(this.ctx.destination);
+        noise.start(now);
+        noise.stop(now + 0.58);
+      }
+      whistle() {
+        if (!this.enabled || !this.ctx) return;
+        const now = this.ctx.currentTime;
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(750, now);
+        osc.frequency.exponentialRampToValueAtTime(2400, now + 0.42);
+        gain.gain.setValueAtTime(0.001, now);
+        gain.gain.linearRampToValueAtTime(0.04, now + 0.1);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.45);
+        osc.connect(gain).connect(this.ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.46);
+      }
+    }
+    const audio = new FireworksAudio();
+
+    // =========================================================================
+    // 2. UTILITÁRIOS & UI
+    // =========================================================================
+    const toastEl = document.getElementById('toast');
+    let toastTimer = null;
+    function showToast(msg) {
+      toastEl.textContent = msg;
+      toastEl.style.opacity = '1';
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => { toastEl.style.opacity = '0'; }, 2200);
+    }
+
+    function smoothstep(edge0, edge1, x) {
+      const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+      return t * t * (3 - 2 * t);
+    }
+
+    // =========================================================================
+    // 3. CENA, CÂMERA, RENDERER & COMPOSER
+    // =========================================================================
+    const container = document.getElementById('canvas-container');
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x04060d);
+    scene.fog = new THREE.FogExp2(0x070b16, 0.0038);
+
+    const camera = new THREE.PerspectiveCamera(52, window.innerWidth / window.innerHeight, 0.5, 900);
+    camera.position.copy(CAM_PRESETS.panorama.pos);
+
+    const renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      powerPreference: 'high-performance',
+      stencil: false
+    });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.15;
+    container.appendChild(renderer.domElement);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.06;
+    controls.maxPolarAngle = Math.PI * 0.495;
+    controls.minDistance = 24;
+    controls.maxDistance = 260;
+    controls.target.copy(CAM_PRESETS.panorama.target);
+
+    const composer = new EffectComposer(renderer);
+    const renderPass = new RenderPass(scene, camera);
+    composer.addPass(renderPass);
+    const bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(window.innerWidth, window.innerHeight),
+      0.95, // strength
+      0.55, // radius
+      0.22  // threshold
+    );
+    composer.addPass(bloomPass);
+
+    // Iluminação ambiente e direcional
+    scene.add(new THREE.HemisphereLight(0x3b4d7a, 0x090c14, 0.65));
+    const dirLight = new THREE.DirectionalLight(0x93c5fd, 0.8);
+    dirLight.position.set(60, 120, 80);
+    scene.add(dirLight);
+
+    // =========================================================================
+    // 4. CHÃO, ÁGUA / REFLEXO & SKYLINE DE DOWNTOWN DUBAI
+    // =========================================================================
+    const groundGeo = new THREE.CircleGeometry(420, 64);
+    const groundMat = new THREE.MeshStandardMaterial({
+      color: 0x080c16,
+      roughness: 0.35,
+      metalness: 0.65
+    });
+    const ground = new THREE.Mesh(groundGeo, groundMat);
+    ground.rotation.x = -Math.PI / 2;
+    scene.add(ground);
+
+    // Textura procedural para janelas de prédios
+    function createBuildingTexture() {
+      const canvas = document.createElement('canvas');
+      canvas.width = 128;
+      canvas.height = 256;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#0a0f1d';
+      ctx.fillRect(0, 0, 128, 256);
+      for (let y = 4; y < 252; y += 8) {
+        for (let x = 4; x < 124; x += 8) {
+          const r = Math.random();
+          if (r > 0.68) {
+            ctx.fillStyle = r > 0.9 ? '#fde68a' : (r > 0.8 ? '#93c5fd' : '#e2e8f0');
+            ctx.fillRect(x, y, 4, 5);
+          }
+        }
+      }
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(2, 6);
+      return tex;
+    }
+
+    const buildingTex = createBuildingTexture();
+    const buildingGroup = new THREE.Group();
+    const bGeo = new THREE.BoxGeometry(1, 1, 1);
+    const bMat = new THREE.MeshStandardMaterial({
+      color: 0x111827,
+      map: buildingTex,
+      emissiveMap: buildingTex,
+      emissive: new THREE.Color(0x60a5fa),
+      emissiveIntensity: 0.45,
+      roughness: 0.5,
+      metalness: 0.4
+    });
+
+    const bCount = 95;
+    const bMesh = new THREE.InstancedMesh(bGeo, bMat, bCount);
+    const dummy = new THREE.Object3D();
+    for (let i = 0; i < bCount; i++) {
+      const angle = (i / bCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.15;
+      const dist = 52 + Math.random() * 145;
+      const x = Math.cos(angle) * dist;
+      const z = Math.sin(angle) * dist;
+      // Deixar corredor frontal livre para o público
+      if (z > 30 && Math.abs(x) < 42) {
+        dummy.scale.set(0, 0, 0);
+      } else {
+        const w = 7 + Math.random() * 14;
+        const d = 7 + Math.random() * 14;
+        const h = 14 + Math.random() * 48 * (1 - dist / 240);
+        dummy.position.set(x, h * 0.5, z);
+        dummy.scale.set(w, h, d);
+        dummy.rotation.y = Math.random() * 0.4;
+      }
+      dummy.updateMatrix();
+      bMesh.setMatrixAt(i, dummy.matrix);
+    }
+    buildingGroup.add(bMesh);
+    scene.add(buildingGroup);
+
+    // =========================================================================
+    // 5. BURJ KHALIFA (CAMADAS ESCALONADAS + SPIRE + LED MAPPING)
+    // =========================================================================
+    const burjGroup = new THREE.Group();
+    const tiers = [
+      { h: 24, r: 9.2, y: 0 },
+      { h: 22, r: 7.5, y: 20 },
+      { h: 20, r: 5.9, y: 39 },
+      { h: 18, r: 4.4, y: 56 },
+      { h: 16, r: 3.1, y: 71 },
+      { h: 13, r: 2.0, y: 84 }
+    ];
+
+    const towerMat = new THREE.MeshStandardMaterial({
+      color: 0x1e293b,
+      emissive: new THREE.Color(0x1e1b4b),
+      emissiveIntensity: 0.5,
+      metalness: 0.78,
+      roughness: 0.25
+    });
+
+    tiers.forEach((t, idx) => {
+      // 3 asas Y-shaped estilizadas
+      for (let wing = 0; wing < 3; wing++) {
+        const ang = (wing * Math.PI * 2) / 3;
+        const geo = new THREE.CylinderGeometry(t.r * 0.62, t.r * 0.76, t.h, 6);
+        const mesh = new THREE.Mesh(geo, towerMat);
+        mesh.position.set(Math.cos(ang) * t.r * 0.35, t.y + t.h * 0.5, Math.sin(ang) * t.r * 0.35);
+        mesh.rotation.y = ang;
+        burjGroup.add(mesh);
+      }
+      const coreGeo = new THREE.CylinderGeometry(t.r * 0.68, t.r * 0.82, t.h, 9);
+      const core = new THREE.Mesh(coreGeo, towerMat);
+      core.position.y = t.y + t.h * 0.5;
+      burjGroup.add(core);
+    });
+
+    // Spire
+    const spireGeo = new THREE.CylinderGeometry(0.12, 1.35, 28, 12);
+    const spireMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
+    const spire = new THREE.Mesh(spireGeo, spireMat);
+    spire.position.y = 108;
+    burjGroup.add(spire);
+
+    // LED Mapping vertical na fachada (InstancedMesh)
+    const LED_ROWS = 48;
+    const LED_COLS = 18;
+    const LED_COUNT = LED_ROWS * LED_COLS;
+    const ledGeo = new THREE.BoxGeometry(0.65, 1.35, 0.35);
+    const ledMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    const ledMesh = new THREE.InstancedMesh(ledGeo, ledMat, LED_COUNT);
+    const ledMeta = [];
+
+    let lIdx = 0;
+    for (let r = 0; r < LED_ROWS; r++) {
+      const frac = r / LED_ROWS;
+      const y = 3 + frac * 94;
+      const radius = 8.4 * (1 - frac * 0.82) + 0.9;
+      for (let c = 0; c < LED_COLS; c++) {
+        const ang = (c / LED_COLS) * Math.PI * 2;
+        dummy.position.set(Math.cos(ang) * radius, y, Math.sin(ang) * radius);
+        dummy.rotation.set(0, -ang + Math.PI / 2, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        ledMesh.setMatrixAt(lIdx, dummy.matrix);
+        ledMesh.setColorAt(lIdx, new THREE.Color(0x000000));
+        ledMeta.push({ frac, ang, y, radius });
+        lIdx++;
+      }
+    }
+    ledMesh.instanceMatrix.needsUpdate = true;
+    if (ledMesh.instanceColor) ledMesh.instanceColor.needsUpdate = true;
+    burjGroup.add(ledMesh);
+    scene.add(burjGroup);
+
+    // =========================================================================
+    // 6. PRAÇA & PÚBLICO COM LUZES DE CELULARES
+    // =========================================================================
+    const crowdGeo = new THREE.CylinderGeometry(0.32, 0.42, 1.65, 6);
+    const crowdMat = new THREE.MeshStandardMaterial({ color: 0x090d16, roughness: 0.9 });
+    const crowdMesh = new THREE.InstancedMesh(crowdGeo, crowdMat, CROWD_COUNT);
+
+    const phoneGeo = new THREE.BoxGeometry(0.18, 0.28, 0.06);
+    const phoneMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    const phoneMesh = new THREE.InstancedMesh(phoneGeo, phoneMat, CROWD_COUNT);
+
+    const crowdData = [];
+    for (let i = 0; i < CROWD_COUNT; i++) {
+      const r = 34 + Math.random() * 68;
+      const ang = (Math.random() - 0.5) * Math.PI * 1.15 + Math.PI * 0.5;
+      const x = Math.cos(ang) * r;
+      const z = Math.sin(ang) * r;
+      const scaleH = 0.82 + Math.random() * 0.35;
+      dummy.position.set(x, 0.82 * scaleH, z);
+      dummy.scale.set(1, scaleH, 1);
+      dummy.rotation.set(0, Math.random() * Math.PI, 0);
+      dummy.updateMatrix();
+      crowdMesh.setMatrixAt(i, dummy.matrix);
+
+      const hasPhone = Math.random() > 0.38;
+      dummy.position.set(x, 1.55 * scaleH + (hasPhone ? 0.35 : -5), z);
+      dummy.scale.set(hasPhone ? 1 : 0, hasPhone ? 1 : 0, hasPhone ? 1 : 0);
+      dummy.updateMatrix();
+      phoneMesh.setMatrixAt(i, dummy.matrix);
+
+      const c = new THREE.Color().setHSL(Math.random(), 0.85, 0.65);
+      phoneMesh.setColorAt(i, c);
+      crowdData.push({ hasPhone, phase: Math.random() * Math.PI * 2 });
+    }
+    scene.add(crowdMesh);
+    scene.add(phoneMesh);
+
+    // =========================================================================
+    // 7. DRONES (INSTANCEDMESH GPU-FRIENDLY) & FORMAÇÕES COREOGRAFADAS
+    // =========================================================================
+    const droneGeo = new THREE.SphereGeometry(0.42, 6, 6);
+    const droneMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    const droneMesh = new THREE.InstancedMesh(droneGeo, droneMat, DRONE_COUNT);
+    droneMesh.frustumCulled = false;
+
+    const dronePos = new Float32Array(DRONE_COUNT * 3);
+    const droneCol = new Float32Array(DRONE_COUNT * 3);
+    const targetClock = new Float32Array(DRONE_COUNT * 3);
+    const colClock = new Float32Array(DRONE_COUNT * 3);
+    const target2027 = new Float32Array(DRONE_COUNT * 3);
+    const col2027 = new Float32Array(DRONE_COUNT * 3);
+    const targetPalm = new Float32Array(DRONE_COUNT * 3);
+    const colPalm = new Float32Array(DRONE_COUNT * 3);
+    const targetUAE = new Float32Array(DRONE_COUNT * 3);
+    const colUAE = new Float32Array(DRONE_COUNT * 3);
+
+    // Helper para desenhar pixels em grade 2D e converter para 3D
+    function buildGlyphMask(glyphs, scaleX, scaleY, zPos) {
+      const canvas = document.createElement('canvas');
+      canvas.width = 260;
+      canvas.height = 90;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#000';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = '#fff';
+      ctx.font = '900 68px Inter, Arial, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(glyphs, canvas.width / 2, canvas.height / 2 + 2);
+      const img = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+      const pts = [];
+      for (let y = 0; y < canvas.height; y += 2) {
+        for (let x = 0; x < canvas.width; x += 2) {
+          if (img[(y * canvas.width + x) * 4] > 140) {
+            pts.push([
+              ((x / canvas.width) - 0.5) * scaleX,
+              (0.5 - (y / canvas.height)) * scaleY + 76,
+              zPos + (Math.random() - 0.5) * 2.2
+            ]);
+          }
+        }
+      }
+      return pts;
+    }
+
+    const pts2027 = buildGlyphMask('2027', 108, 36, 12);
+
+    // Preencher formações dos drones
+    const tmpColor = new THREE.Color();
+    for (let i = 0; i < DRONE_COUNT; i++) {
+      // Inicializa em volta da torre
+      const ang = Math.random() * Math.PI * 2;
+      const rad = 14 + Math.random() * 45;
+      dronePos[i * 3] = Math.cos(ang) * rad;
+      dronePos[i * 3 + 1] = 15 + Math.random() * 85;
+      dronePos[i * 3 + 2] = Math.sin(ang) * rad;
+
+      // 1) Relógio romano gigante (Fase 2)
+      const clockR = 36;
+      const isOuter = i < DRONE_COUNT * 0.25;
+      if (isOuter) {
+        const a = (i / (DRONE_COUNT * 0.25)) * Math.PI * 2;
+        targetClock[i * 3] = Math.cos(a) * clockR;
+        targetClock[i * 3 + 1] = 74 + Math.sin(a) * clockR;
+        targetClock[i * 3 + 2] = 14;
+        tmpColor.setHSL(0.11 + Math.sin(a * 6) * 0.04, 1, 0.62);
+      } else {
+        // 12 setores de algarismos romanos coloridos
+        const sector = i % 12;
+        const secAngle = (sector / 12) * Math.PI * 2 - Math.PI / 2;
+        const subR = clockR * (0.62 + (Math.random() * 0.24));
+        const spread = ((Math.random() - 0.5) * 0.14);
+        targetClock[i * 3] = Math.cos(secAngle + spread) * subR;
+        targetClock[i * 3 + 1] = 74 + Math.sin(secAngle + spread) * subR;
+        targetClock[i * 3 + 2] = 14;
+        tmpColor.setHSL((sector / 12), 0.95, 0.6);
+      }
+      colClock[i * 3] = tmpColor.r;
+      colClock[i * 3 + 1] = tmpColor.g;
+      colClock[i * 3 + 2] = tmpColor.b;
+
+      // 2) Formação "2027" (Fase 3)
+      const p27 = pts2027[i % pts2027.length];
+      target2027[i * 3] = p27[0];
+      target2027[i * 3 + 1] = p27[1];
+      target2027[i * 3 + 2] = p27[2];
+      const waveHue = 0.11 + Math.sin(p27[0] * 0.08) * 0.08 + (i % 17 === 0 ? 0.68 : 0);
+      tmpColor.setHSL((waveHue % 1 + 1) % 1, 0.95, 0.62);
+      col2027[i * 3] = tmpColor.r;
+      col2027[i * 3 + 1] = tmpColor.g;
+      col2027[i * 3 + 2] = tmpColor.b;
+
+      // 3) Palmeira luminosa gigante (Fase 5A)
+      const isTrunk = i < DRONE_COUNT * 0.45;
+      if (isTrunk) {
+        const t = i / (DRONE_COUNT * 0.45);
+        const y = 8 + t * 76;
+        const curveX = Math.sin(t * 2.2) * 5.5;
+        const rTrunk = 4.2 + t * 5.2;
+        const a = Math.random() * Math.PI * 2;
+        targetPalm[i * 3] = curveX + Math.cos(a) * rTrunk;
+        targetPalm[i * 3 + 1] = y;
+        targetPalm[i * 3 + 2] = Math.sin(a) * rTrunk * 0.5;
+        // Vermelho -> dourado -> verde
+        if (t < 0.55) tmpColor.setRGB(1.0, 0.18 + t * 0.9, 0.08);
+        else tmpColor.setRGB(0.15, 0.95, 0.35);
+      } else {
+        const frond = (i % 9);
+        const fAng = (frond / 9) * Math.PI * 2;
+        const s = Math.random();
+        const reach = s * 36;
+        const droop = -Math.pow(s, 1.7) * 20 + Math.sin(s * Math.PI) * 9;
+        targetPalm[i * 3] = 5.5 + Math.cos(fAng) * reach;
+        targetPalm[i * 3 + 1] = 84 + droop;
+        targetPalm[i * 3 + 2] = Math.sin(fAng) * reach * 0.55;
+        if (s < 0.33) tmpColor.setRGB(1, 1, 1);
+        else if (s < 0.72) tmpColor.setRGB(0.08, 0.92, 0.38);
+        else tmpColor.setRGB(1.0, 0.15, 0.12);
+      }
+      colPalm[i * 3] = tmpColor.r;
+      colPalm[i * 3 + 1] = tmpColor.g;
+      colPalm[i * 3 + 2] = tmpColor.b;
+
+      // 4) Bandeira dos Emirados Árabes Unidos (Fase 5B)
+      const u = (i % 136) / 136; // 0..1 largura
+      const v = Math.floor(i / 136) / Math.ceil(DRONE_COUNT / 136); // 0..1 altura
+      const flagW = 92;
+      const flagH = 46;
+      targetUAE[i * 3] = (u - 0.5) * flagW;
+      targetUAE[i * 3 + 1] = 56 + v * flagH + Math.sin(u * 6.0) * 2.4;
+      targetUAE[i * 3 + 2] = 14 + Math.cos(u * 5.0) * 3.0;
+
+      if (u < 0.24) {
+        tmpColor.setRGB(0.95, 0.08, 0.08); // Vermelho
+      } else if (v > 0.66) {
+        tmpColor.setRGB(0.06, 0.85, 0.32); // Verde
+      } else if (v > 0.33) {
+        tmpColor.setRGB(0.98, 0.98, 1.0); // Branco
+      } else {
+        tmpColor.setRGB(0.05, 0.06, 0.09); // Preto sutil
+      }
+      colUAE[i * 3] = tmpColor.r;
+      colUAE[i * 3 + 1] = tmpColor.g;
+      colUAE[i * 3 + 2] = tmpColor.b;
+    }
+
+    // =========================================================================
+    // 8. PARTÍCULAS (FAÍSCAS/FOGOS & CHUVA LUMINOSA)
+    // =========================================================================
+    const sparkGeo = new THREE.BufferGeometry();
+    const sparkPos = new Float32Array(SPARK_COUNT * 3);
+    const sparkVel = new Float32Array(SPARK_COUNT * 3);
+    const sparkCol = new Float32Array(SPARK_COUNT * 3);
+    const sparkLife = new Float32Array(SPARK_COUNT);
+    const sparkMaxLife = new Float32Array(SPARK_COUNT);
+
+    for (let i = 0; i < SPARK_COUNT; i++) {
+      sparkPos[i * 3 + 1] = -999;
+      sparkLife[i] = 0;
+      sparkMaxLife[i] = 1;
+    }
+    sparkGeo.setAttribute('position', new THREE.BufferAttribute(sparkPos, 3));
+    sparkGeo.setAttribute('color', new THREE.BufferAttribute(sparkCol, 3));
+
+    const sparkMat = new THREE.PointsMaterial({
+      size: 1.45,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.95,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    });
+    const sparkPoints = new THREE.Points(sparkGeo, sparkMat);
+    sparkPoints.frustumCulled = false;
+    scene.add(sparkPoints);
+
+    let sparkCursor = 0;
+    function spawnBurst(origin, count, speed, colorHex, spread = 1.0, gravityBias = 1.0) {
+      const c = new THREE.Color(colorHex);
+      for (let i = 0; i < count; i++) {
+        const idx = (sparkCursor++) % SPARK_COUNT;
+        const i3 = idx * 3;
+        sparkPos[i3] = origin.x;
+        sparkPos[i3 + 1] = origin.y;
+        sparkPos[i3 + 2] = origin.z;
+
+        const theta = Math.random() * Math.PI * 2;
+        const phi = Math.acos(2 * Math.random() - 1);
+        const spd = speed * (0.45 + Math.random() * 0.85);
+        sparkVel[i3] = Math.sin(phi) * Math.cos(theta) * spd * spread;
+        sparkVel[i3 + 1] = Math.cos(phi) * spd * gravityBias;
+        sparkVel[i3 + 2] = Math.sin(phi) * Math.sin(theta) * spd * spread;
+
+        sparkCol[i3] = c.r;
+        sparkCol[i3 + 1] = c.g;
+        sparkCol[i3 + 2] = c.b;
+        sparkMaxLife[idx] = 1.2 + Math.random() * 1.9;
+        sparkLife[idx] = sparkMaxLife[idx];
+      }
+    }
+
+    // Chuva colorida / cascata ao redor da torre
+    const rainGeo = new THREE.BufferGeometry();
+    const rainPos = new Float32Array(RAIN_COUNT * 3);
+    const rainCol = new Float32Array(RAIN_COUNT * 3);
+    const rainSpeed = new Float32Array(RAIN_COUNT);
+    for (let i = 0; i < RAIN_COUNT; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const r = 6 + Math.random() * 38;
+      rainPos[i * 3] = Math.cos(a) * r;
+      rainPos[i * 3 + 1] = Math.random() * 125;
+      rainPos[i * 3 + 2] = Math.sin(a) * r;
+      rainSpeed[i] = 16 + Math.random() * 24;
+
+      const palette = [0xff4d6d, 0xffbe0b, 0x3a86ff, 0x06d6a0, 0xffffff, 0xfb5607];
+      const col = new THREE.Color(palette[i % palette.length]);
+      rainCol[i * 3] = col.r;
+      rainCol[i * 3 + 1] = col.g;
+      rainCol[i * 3 + 2] = col.b;
+    }
+    rainGeo.setAttribute('position', new THREE.BufferAttribute(rainPos, 3));
+    rainGeo.setAttribute('color', new THREE.BufferAttribute(rainCol, 3));
+    const rainMat = new THREE.PointsMaterial({
+      size: 1.25,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.85,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    });
+    const rainPoints = new THREE.Points(rainGeo, rainMat);
+    rainPoints.frustumCulled = false;
+    scene.add(rainPoints);
+
+    // =========================================================================
+    // 9. FUMAÇA VOLUMÉTRICA SUTIL (SPRITE / BILLBOARD INSTANCED)
+    // =========================================================================
+    function createSmokeTexture() {
+      const canvas = document.createElement('canvas');
+      canvas.width = 128;
+      canvas.height = 128;
+      const ctx = canvas.getContext('2d');
+      const grad = ctx.createRadialGradient(64, 64, 4, 64, 64, 62);
+      grad.addColorStop(0, 'rgba(180, 195, 220, 0.35)');
+      grad.addColorStop(0.5, 'rgba(120, 135, 165, 0.14)');
+      grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, 128, 128);
+      return new THREE.CanvasTexture(canvas);
+    }
+    const smokeTex = createSmokeTexture();
+    const smokeGroup = new THREE.Group();
+    const smokeSprites = [];
+    for (let i = 0; i < SMOKE_COUNT; i++) {
+      const mat = new THREE.SpriteMaterial({
+        map: smokeTex,
+        transparent: true,
+        opacity: 0.22,
+        depthWrite: false
+      });
+      const sp = new THREE.Sprite(mat);
+      const s = 26 + Math.random() * 44;
+      sp.scale.set(s, s, 1);
+      sp.position.set(
+        (Math.random() - 0.5) * 190,
+        12 + Math.random() * 95,
+        (Math.random() - 0.5) * 130 - 10
+      );
+      smokeGroup.add(sp);
+      smokeSprites.push({ sp, vx: (Math.random() - 0.5) * 2.2, vy: 0.6 + Math.random() * 1.1 });
+    }
+    scene.add(smokeGroup);
+
+    // =========================================================================
+    // 10. ESTADO DE CONTROLE & HUD
+    // =========================================================================
+    let simTime = 0;
+    let isPlaying = true;
+    let timeScale = 1.0;
+    let bloomEnabled = true;
+    let smokeEnabled = true;
+    let activeCameraPreset = 'panorama';
+    let manualCamOverride = false;
+    let burstTimer = 0;
+    let ringTimer = 0;
+
+    const phaseSubtitle = document.getElementById('phase-subtitle');
+    const timeCurrentEl = document.getElementById('time-current');
+    const timelineEl = document.getElementById('timeline');
+    const playBtn = document.getElementById('btn-play');
+    const fpsBadge = document.getElementById('fps-badge');
+
+    function setCameraPreset(key) {
+      activeCameraPreset = key;
+      manualCamOverride = false;
+      document.querySelectorAll('.cam-btn').forEach(b => {
+        b.classList.toggle('active', b.dataset.cam === key);
+      });
+      showToast(`Câmera: ${key.toUpperCase()}`);
+    }
+
+    controls.addEventListener('start', () => { manualCamOverride = true; });
+
+    document.querySelectorAll('.cam-btn').forEach(btn => {
+      btn.addEventListener('click', () => setCameraPreset(btn.dataset.cam));
+    });
+
+    document.querySelectorAll('.phase-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.dataset.phase);
+        simTime = PHASES[idx].start + 0.1;
+        timelineEl.value = simTime;
+        showToast(PHASES[idx].label);
+      });
+    });
+
+    playBtn.addEventListener('click', () => {
+      isPlaying = !isPlaying;
+      playBtn.textContent = isPlaying ? '⏸' : '▶';
+    });
+
+    document.getElementById('btn-restart').addEventListener('click', () => {
+      simTime = 0;
+      timelineEl.value = 0;
+      showToast('Simulação reiniciada');
+    });
+
+    timelineEl.addEventListener('input', (e) => {
+      simTime = Number(e.target.value);
+    });
+
+    document.querySelectorAll('.speed-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        timeScale = Number(btn.dataset.speed);
+        document.querySelectorAll('.speed-btn').forEach(b => b.classList.toggle('active', b === btn));
+        showToast(`Velocidade ${timeScale}x`);
+      });
+    });
+
+    document.getElementById('btn-audio').addEventListener('click', (e) => {
+      const on = audio.toggle();
+      e.currentTarget.classList.toggle('active', on);
+      showToast(on ? 'Áudio sintético ativado' : 'Áudio mutado');
+    });
+
+    document.getElementById('btn-bloom').addEventListener('click', (e) => {
+      bloomEnabled = !bloomEnabled;
+      bloomPass.strength = bloomEnabled ? 0.95 : 0.0;
+      e.currentTarget.classList.toggle('active', bloomEnabled);
+    });
+
+    document.getElementById('btn-smoke').addEventListener('click', (e) => {
+      smokeEnabled = !smokeEnabled;
+      smokeGroup.visible = smokeEnabled;
+      e.currentTarget.classList.toggle('active', smokeEnabled);
+    });
+
+    let hudHidden = false;
+    document.getElementById('btn-hud').addEventListener('click', () => {
+      hudHidden = !hudHidden;
+      const display = hudHidden ? 'none' : '';
+      document.getElementById('cam-panel').style.display = display;
+      document.getElementById('controls-panel').style.display = display;
+      showToast(hudHidden ? 'HUD oculto' : 'HUD visível');
+    });
+
+    // =========================================================================
+    // 11. LOOP PRINCIPAL DE SIMULAÇÃO (60+ FPS)
+    // =========================================================================
+    let lastTime = performance.now();
+    let fpsFrames = 0;
+    let fpsAccum = 0;
+    const ledColorTmp = new THREE.Color();
+
+    function updateLEDMapping(t) {
+      for (let i = 0; i < LED_COUNT; i++) {
+        const m = ledMeta[i];
+        let hue = 0;
+        let sat = 0.95;
+        let val = 0.0;
+
+        if (t < 12) {
+          // Mapping vertical subindo + chuva colorida
+          const wave = Math.sin(m.frac * 18 - t * 6.5 + m.ang * 2);
+          hue = (m.frac * 0.6 + t * 0.08) % 1;
+          val = Math.max(0, wave) * (0.45 + 0.55 * smoothstep(0, 8, t));
+        } else if (t < 22) {
+          // Vermelho/dourado festivo durante relógio
+          const pulse = 0.5 + 0.5 * Math.sin(t * 5 + m.frac * 10);
+          hue = 0.03 + pulse * 0.08;
+          val = 0.55 + pulse * 0.45;
+        } else if (t < 34) {
+          hue = 0.12;
+          val = 0.35 + 0.25 * Math.sin(m.frac * 12 - t * 4);
+        } else if (t < 54) {
+          hue = 0.11;
+          val = 0.5 + 0.5 * Math.sin(t * 8 - m.frac * 20);
+        } else {
+          // Cores da bandeira / palmeira
+          hue = m.frac < 0.5 ? 0.01 : 0.36;
+          val = 0.65 + 0.3 * Math.sin(t * 4 + m.ang);
+        }
+
+        ledColorTmp.setHSL(hue, sat, val * 0.55);
+        ledMesh.setColorAt(i, ledColorTmp);
+      }
+      if (ledMesh.instanceColor) ledMesh.instanceColor.needsUpdate = true;
+    }
+
+    function updateDrones(t, dt) {
+      const clockAngle = -t * 0.9;
+      for (let i = 0; i < DRONE_COUNT; i++) {
+        const i3 = i * 3;
+        let tx = 0, ty = 0, tz = 0;
+        let tr = 1, tg = 1, tb = 1;
+
+        if (t < 12) {
+          // Órbita em cascata ao redor da torre
+          const a = (i / DRONE_COUNT) * Math.PI * 16 + t * 0.45;
+          const r = 14 + (i % 28);
+          tx = Math.cos(a) * r;
+          ty = 12 + ((i / DRONE_COUNT) * 95 + t * 6) % 98;
+          tz = Math.sin(a) * r;
+          ledColorTmp.setHSL((i / DRONE_COUNT + t * 0.12) % 1, 0.95, 0.62);
+          tr = ledColorTmp.r; tg = ledColorTmp.g; tb = ledColorTmp.b;
+        } else if (t < 22) {
+          // Relógio gigante com ponteiros girando -> dissolução em vórtice no final
+          const dissolve = smoothstep(19.5, 22, t);
+          const dx = targetClock[i3];
+          const dy = targetClock[i3 + 1] - 74;
+          const cosA = Math.cos(clockAngle * dissolve * 2.5);
+          const sinA = Math.sin(clockAngle * dissolve * 2.5);
+          tx = (dx * cosA - dy * sinA) * (1 + dissolve * 0.9);
+          ty = 74 + (dx * sinA + dy * cosA) * (1 + dissolve * 0.9);
+          tz = targetClock[i3 + 2] + dissolve * 28 * Math.sin(i * 0.1);
+          tr = colClock[i3]; tg = colClock[i3 + 1]; tb = colClock[i3 + 2];
+
+          // Ponteiros do relógio
+          if (i % 85 === 0) {
+            const handLen = (i % 170 === 0) ? 26 : 17;
+            const handAng = (i % 170 === 0) ? -t * 0.4 : -t * 2.2;
+            const s = Math.random() * handLen;
+            tx = Math.sin(handAng) * s;
+            ty = 74 + Math.cos(handAng) * s;
+            tz = 15.5;
+            tr = 1.0; tg = 0.92; tb = 0.35;
+          }
+        } else if (t < 34) {
+          // 2027 com onda dourada
+          const wave = Math.sin(t * 4.2 - target2027[i3] * 0.09) * 2.6;
+          tx = target2027[i3];
+          ty = target2027[i3 + 1] + wave;
+          tz = target2027[i3 + 2];
+          tr = col2027[i3]; tg = col2027[i3 + 1]; tb = col2027[i3 + 2];
+        } else if (t < 54) {
+          // Anéis concêntricos dourados em expansão
+          const ringPhase = (t - 34) / 20;
+          const ringIdx = i % 4;
+          const rad = 12 + ringIdx * 15 + Math.sin(t * 2.2 + ringIdx) * 14 + ringPhase * 18;
+          const a = (i / DRONE_COUNT) * Math.PI * 24 + t * 0.6;
+          tx = Math.cos(a) * rad;
+          ty = 66 + Math.sin(a) * rad * 0.72;
+          tz = 10 + Math.cos(a * 2) * 10;
+          tr = 1.0; tg = 0.78 - ringIdx * 0.08; tb = 0.25;
+        } else {
+          // Palmeira -> Bandeira EAU
+          const morph = smoothstep(60.5, 64.5, t);
+          tx = THREE.MathUtils.lerp(targetPalm[i3], targetUAE[i3], morph);
+          ty = THREE.MathUtils.lerp(targetPalm[i3 + 1], targetUAE[i3 + 1], morph);
+          tz = THREE.MathUtils.lerp(targetPalm[i3 + 2], targetUAE[i3 + 2], morph);
+          tr = THREE.MathUtils.lerp(colPalm[i3], colUAE[i3], morph);
+          tg = THREE.MathUtils.lerp(colPalm[i3 + 1], colUAE[i3 + 1], morph);
+          tb = THREE.MathUtils.lerp(colPalm[i3 + 2], colUAE[i3 + 2], morph);
+        }
+
+        const lerpRate = Math.min(1, dt * 3.2);
+        dronePos[i3] += (tx - dronePos[i3]) * lerpRate;
+        dronePos[i3 + 1] += (ty - dronePos[i3 + 1]) * lerpRate;
+        dronePos[i3 + 2] += (tz - dronePos[i3 + 2]) * lerpRate;
+
+        droneCol[i3] += (tr - droneCol[i3]) * lerpRate;
+        droneCol[i3 + 1] += (tg - droneCol[i3 + 1]) * lerpRate;
+        droneCol[i3 + 2] += (tb - droneCol[i3 + 2]) * lerpRate;
+
+        dummy.position.set(dronePos[i3], dronePos[i3 + 1], dronePos[i3 + 2]);
+        dummy.scale.setScalar(1);
+        dummy.updateMatrix();
+        droneMesh.setMatrixAt(i, dummy.matrix);
+
+        ledColorTmp.setRGB(droneCol[i3], droneCol[i3 + 1], droneCol[i3 + 2]);
+        droneMesh.setColorAt(i, ledColorTmp);
+      }
+      droneMesh.instanceMatrix.needsUpdate = true;
+      if (droneMesh.instanceColor) droneMesh.instanceColor.needsUpdate = true;
+    }
+
+    function updateParticles(t, dt) {
+      // Chuva / cascata
+      for (let i = 0; i < RAIN_COUNT; i++) {
+        const i3 = i * 3;
+        rainPos[i3 + 1] -= rainSpeed[i] * dt * (t >= 42 && t <= 53 ? 1.85 : 1.0);
+        if (rainPos[i3 + 1] < 1) {
+          rainPos[i3 + 1] = 112 + Math.random() * 24;
+        }
+      }
+      rainGeo.attributes.position.needsUpdate = true;
+
+      // Fogos coreografados
+      burstTimer -= dt;
+      ringTimer -= dt;
+
+      if (burstTimer <= 0) {
+        if (t < 12) {
+          burstTimer = 0.55;
+          spawnBurst(new THREE.Vector3((Math.random() - 0.5) * 65, 58 + Math.random() * 38, (Math.random() - 0.5) * 24), 260, 26, 0xffbe0b);
+          audio.boom(0.18, 70);
+        } else if (t >= 34 && t < 54) {
+          burstTimer = 0.35;
+          const colors = [0xfbbf24, 0xf8fafc, 0x38bdf8, 0xf43f5e, 0x34d399];
+          spawnBurst(
+            new THREE.Vector3((Math.random() - 0.5) * 95, 52 + Math.random() * 44, (Math.random() - 0.5) * 30),
+            340,
+            34,
+            colors[Math.floor(Math.random() * colors.length)],
+            1.25,
+            0.85
+          );
+          audio.boom(0.26, 58);
+        } else if (t >= 54) {
+          burstTimer = 0.65;
+          spawnBurst(new THREE.Vector3((Math.random() - 0.5) * 80, 48 + Math.random() * 36, -12), 220, 24, 0x22c55e);
+          audio.whistle();
+        }
+      }
+
+      // Anéis de choque dourados na Fase 4
+      if (t >= 34 && t < 44 && ringTimer <= 0) {
+        ringTimer = 1.4;
+        spawnBurst(new THREE.Vector3(0, 68, 12), 620, 38, 0xffd166, 1.4, 0.25);
+        audio.boom(0.34, 48);
+      }
+
+      // Física das faíscas
+      for (let i = 0; i < SPARK_COUNT; i++) {
+        if (sparkLife[i] > 0) {
+          sparkLife[i] -= dt;
+          const i3 = i * 3;
+          sparkVel[i3 + 1] -= 9.8 * dt;
+          sparkVel[i3] *= 0.985;
+          sparkVel[i3 + 2] *= 0.985;
+          sparkPos[i3] += sparkVel[i3] * dt;
+          sparkPos[i3 + 1] += sparkVel[i3 + 1] * dt;
+          sparkPos[i3 + 2] += sparkVel[i3 + 2] * dt;
+          if (sparkLife[i] <= 0) sparkPos[i3 + 1] = -999;
+        }
+      }
+      sparkGeo.attributes.position.needsUpdate = true;
+
+      // Fumaça
+      if (smokeEnabled) {
+        for (const s of smokeSprites) {
+          s.sp.position.x += s.vx * dt;
+          s.sp.position.y += s.vy * dt;
+          if (s.sp.position.y > 125) s.sp.position.y = 14;
+        }
+      }
+
+      // Flashes de celulares no público
+      for (let i = 0; i < CROWD_COUNT; i++) {
+        const d = crowdData[i];
+        if (!d.hasPhone) continue;
+        const flash = Math.pow(Math.max(0, Math.sin(t * 7.5 + d.phase)), 18);
+        if (flash > 0.2) {
+          phoneMesh.setColorAt(i, new THREE.Color(1, 1, 1));
+        }
+      }
+      if (phoneMesh.instanceColor) phoneMesh.instanceColor.needsUpdate = true;
+    }
+
+    function updateCamera(t, dt) {
+      if (manualCamOverride) return;
+      const preset = CAM_PRESETS[activeCameraPreset];
+      const swayX = Math.sin(t * 0.22) * 8;
+      const desiredPos = preset.pos.clone().add(new THREE.Vector3(swayX, 0, 0));
+      camera.position.lerp(desiredPos, Math.min(1, dt * 1.4));
+      controls.target.lerp(preset.target, Math.min(1, dt * 2.0));
+    }
+
+    function syncHUD(t) {
+      timeCurrentEl.textContent = `${t.toFixed(1).padStart(4, '0')}s`;
+      timelineEl.value = t;
+      const phaseIdx = PHASES.findIndex(p => t >= p.start && t < p.end);
+      const activeIdx = phaseIdx === -1 ? PHASES.length - 1 : phaseIdx;
+      phaseSubtitle.textContent = PHASES[activeIdx].label;
+      document.querySelectorAll('.phase-btn').forEach((b, idx) => {
+        b.classList.toggle('active', idx === activeIdx);
+      });
+    }
+
+    function animate(now) {
+      requestAnimationFrame(animate);
+      const rawDt = Math.min(0.05, (now - lastTime) / 1000);
+      lastTime = now;
+
+      // FPS counter
+      fpsFrames++;
+      fpsAccum += rawDt;
+      if (fpsAccum >= 0.5) {
+        const fps = Math.round(fpsFrames / fpsAccum);
+        fpsBadge.textContent = `${fps} FPS`;
+        fpsFrames = 0;
+        fpsAccum = 0;
+      }
+
+      if (isPlaying) {
+        simTime = (simTime + rawDt * timeScale) % TOTAL_DURATION;
+      }
+
+      updateLEDMapping(simTime);
+      updateDrones(simTime, rawDt * timeScale);
+      updateParticles(simTime, rawDt * timeScale);
+      updateCamera(simTime, rawDt);
+      syncHUD(simTime);
+
+      controls.update();
+      composer.render();
+    }
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      composer.setSize(window.innerWidth, window.innerHeight);
+      bloomPass.resolution.set(window.innerWidth, window.innerHeight);
+    });
+
+    scene.add(droneMesh);
+    showToast('Pronto! Arraste para orbitar ou use os presets');
+    requestAnimationFrame(animate);
+  </script>
+</body>
+</html>

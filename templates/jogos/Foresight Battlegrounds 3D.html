@@ -1,0 +1,1081 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Foresight Battlegrounds — France, Île-de-France</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;900&display=swap" rel="stylesheet">
+  <style>
+    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+      font-family: 'Inter', sans-serif; background: #0f172a;
+    }
+    #game-canvas { display: block; width: 100vw; height: 100vh; cursor: grab; }
+    #game-canvas:active { cursor: grabbing; }
+
+    /* Efeitos de dano flutuante */
+    .dmg-popup {
+      position: absolute;
+      pointer-events: none;
+      font-weight: 900;
+      text-shadow: 0 2px 0 #000, -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000;
+      transform: translate(-50%, -50%);
+      animation: floatUp 0.85s ease-out forwards;
+      z-index: 30;
+      white-space: nowrap;
+    }
+    @keyframes floatUp {
+      0% { opacity: 1; transform: translate(-50%, -50%) scale(0.8); }
+      20% { transform: translate(-50%, -85%) scale(1.25); }
+      100% { opacity: 0; transform: translate(-50%, -180%) scale(0.95); }
+    }
+
+    /* Barra de vida 2D projetada sobre os dummies */
+    .enemy-hp-container {
+      position: absolute;
+      pointer-events: none;
+      transform: translate(-50%, -100%);
+      z-index: 20;
+      width: 110px;
+      text-align: center;
+    }
+
+    /* Brilho quando Foresight chega a 100% ou Awakened está ativo */
+    @keyframes foresightPulse {
+      0%, 100% { box-shadow: 0 0 12px rgba(56, 189, 248, 0.7), inset 0 0 10px rgba(255,255,255,0.4); }
+      50% { box-shadow: 0 0 26px rgba(192, 132, 252, 0.95), inset 0 0 16px rgba(255,255,255,0.7); }
+    }
+    .foresight-ready { animation: foresightPulse 1s infinite ease-in-out; cursor: pointer; }
+
+    .awakened-vignette {
+      position: fixed; inset: 0; pointer-events: none; z-index: 10;
+      box-shadow: inset 0 0 100px rgba(168, 85, 247, 0.45);
+      opacity: 0; transition: opacity 0.4s ease;
+    }
+    .awakened-vignette.active { opacity: 1; }
+
+    .skill-btn {
+      transition: transform 0.08s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+    }
+    .skill-btn:active:not(:disabled) { transform: scale(0.93); }
+    .skill-cooldown-overlay {
+      position: absolute; bottom: 0; left: 0; right: 0;
+      background: rgba(15, 23, 42, 0.78);
+      pointer-events: none;
+      transition: height 0.05s linear;
+    }
+  </style>
+</head>
+<body class="relative bg-slate-900 text-white overflow-hidden">
+
+  <!-- Vinheta do modo Awakened -->
+  <div id="awakened-vignette" class="awakened-vignette"></div>
+
+  <!-- Camada de UI projetada no ecrã (barras de vida e números de dano) -->
+  <div id="world-ui" class="fixed inset-0 pointer-events-none z-20 overflow-hidden"></div>
+
+  <!-- Topo: Etiqueta do mapa + Botões rápidos -->
+  <div class="fixed top-3 left-3 right-3 flex flex-wrap items-center justify-between gap-2 z-40 pointer-events-none">
+    <div class="flex items-center gap-2 pointer-events-auto">
+      <div class="bg-slate-900/80 backdrop-blur-md border border-slate-600/70 rounded-full px-4 py-1.5 shadow-lg flex items-center gap-2">
+        <span class="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse"></span>
+        <span class="text-xs sm:text-sm font-bold tracking-wide text-slate-100">France, Île-de-France</span>
+      </div>
+      <div id="combo-badge" class="hidden bg-purple-600/90 border border-purple-300/70 rounded-full px-3 py-1 text-xs font-black tracking-wider shadow-lg">
+        0 HIT COMBO
+      </div>
+    </div>
+
+    <div class="flex items-center gap-2 pointer-events-auto">
+      <button id="btn-reset-dummies" class="bg-slate-900/80 hover:bg-slate-800 active:scale-95 backdrop-blur-md border border-slate-600/70 rounded-lg px-3 py-1.5 text-xs font-semibold shadow-lg transition">
+        ↺ Reiniciar Dummies
+      </button>
+      <button id="btn-reset-cam" class="bg-slate-900/80 hover:bg-slate-800 active:scale-95 backdrop-blur-md border border-slate-600/70 rounded-lg px-3 py-1.5 text-xs font-semibold shadow-lg transition">
+        🎥 Câmara
+      </button>
+    </div>
+  </div>
+
+  <!-- Instruções curtas no canto superior direito (abaixo dos botões em mobile) -->
+  <div class="hidden sm:block fixed top-14 right-3 z-30 pointer-events-none">
+    <div class="bg-slate-900/65 backdrop-blur-sm border border-slate-700/60 rounded-xl px-3 py-2 text-[11px] leading-relaxed text-slate-200 shadow-lg">
+      <div><span class="font-bold text-sky-300">WASD / Setas:</span> Mover</div>
+      <div><span class="font-bold text-sky-300">Arrastar rato:</span> Rodar câmara</div>
+      <div><span class="font-bold text-sky-300">Clique Esq / F:</span> Ataque M1</div>
+      <div><span class="font-bold text-sky-300">1 – 4:</span> Habilidades</div>
+      <div><span class="font-bold text-purple-300">G:</span> Awakened (100%)</div>
+    </div>
+  </div>
+
+  <!-- Mensagem de feedback central (ex.: Awakened ativado) -->
+  <div id="banner-msg" class="fixed top-20 left-1/2 -translate-x-1/2 z-40 pointer-events-none opacity-0 transition-opacity duration-300">
+    <div class="bg-slate-950/85 border border-purple-400/80 rounded-full px-5 py-1.5 text-sm font-black tracking-widest text-purple-200 shadow-2xl">
+      AWAKENED ATIVADO!
+    </div>
+  </div>
+
+  <!-- HUD Inferior: Barra Foresight + 4 Habilidades -->
+  <div class="fixed bottom-3 left-1/2 -translate-x-1/2 z-40 flex flex-col items-center gap-2 w-[96vw] max-w-[540px] pointer-events-none">
+
+    <!-- Barra Foresight -->
+    <div id="foresight-wrapper" class="w-full max-w-[380px] pointer-events-auto">
+      <div class="flex items-center justify-between px-1 mb-0.5">
+        <span class="text-xs font-black tracking-widest uppercase text-slate-100 drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]">Foresight</span>
+        <span id="foresight-text" class="text-[11px] font-bold text-sky-200 drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]">0%</span>
+      </div>
+      <div id="foresight-bar-bg" class="relative h-4 w-full bg-slate-900/85 border-2 border-slate-400/70 rounded-full overflow-hidden shadow-xl">
+        <div id="foresight-fill" class="h-full w-0 bg-gradient-to-r from-sky-400 via-cyan-300 to-purple-500 transition-all duration-150"></div>
+        <div id="foresight-prompt" class="hidden absolute inset-0 flex items-center justify-center text-[10px] font-black tracking-wider text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]">
+          PREME [G] OU CLICA PARA AWAKENED
+        </div>
+      </div>
+    </div>
+
+    <!-- Barra de Habilidades (1–4 + botão M1 para mobile) -->
+    <div class="flex items-center justify-center gap-2 w-full pointer-events-auto">
+      <!-- 1: Despair -->
+      <button id="skill-0" data-skill="0" class="skill-btn relative flex-1 h-[68px] sm:h-[76px] bg-slate-900/85 hover:bg-slate-800/90 border-2 border-slate-400/80 hover:border-purple-400 rounded-xl overflow-hidden shadow-xl flex flex-col items-center justify-center px-1">
+        <span class="absolute top-1 left-1.5 text-[10px] font-black text-slate-300">1</span>
+        <span class="text-xs sm:text-sm font-extrabold text-purple-300 leading-tight">Despair</span>
+        <span class="text-[9px] sm:text-[10px] text-slate-300/90">18 DMG</span>
+        <div class="skill-cooldown-overlay" style="height: 0%;"></div>
+        <span class="cd-label hidden absolute inset-0 flex items-center justify-center text-base font-black text-white drop-shadow"></span>
+      </button>
+
+      <!-- 2: Shut Up! -->
+      <button id="skill-1" data-skill="1" class="skill-btn relative flex-1 h-[68px] sm:h-[76px] bg-slate-900/85 hover:bg-slate-800/90 border-2 border-slate-400/80 hover:border-sky-400 rounded-xl overflow-hidden shadow-xl flex flex-col items-center justify-center px-1">
+        <span class="absolute top-1 left-1.5 text-[10px] font-black text-slate-300">2</span>
+        <span class="text-xs sm:text-sm font-extrabold text-sky-300 leading-tight">Shut Up!</span>
+        <span class="text-[9px] sm:text-[10px] text-slate-300/90">12 DMG</span>
+        <div class="skill-cooldown-overlay" style="height: 0%;"></div>
+        <span class="cd-label hidden absolute inset-0 flex items-center justify-center text-base font-black text-white drop-shadow"></span>
+      </button>
+
+      <!-- 3: Eye Catching -->
+      <button id="skill-2" data-skill="2" class="skill-btn relative flex-1 h-[68px] sm:h-[76px] bg-slate-900/85 hover:bg-slate-800/90 border-2 border-slate-400/80 hover:border-amber-300 rounded-xl overflow-hidden shadow-xl flex flex-col items-center justify-center px-1">
+        <span class="absolute top-1 left-1.5 text-[10px] font-black text-slate-300">3</span>
+        <span class="text-xs sm:text-sm font-extrabold text-amber-200 leading-tight text-center">Eye Catching</span>
+        <span class="text-[9px] sm:text-[10px] text-slate-300/90">10 DMG</span>
+        <div class="skill-cooldown-overlay" style="height: 0%;"></div>
+        <span class="cd-label hidden absolute inset-0 flex items-center justify-center text-base font-black text-white drop-shadow"></span>
+      </button>
+
+      <!-- 4: Sacrilege -->
+      <button id="skill-3" data-skill="3" class="skill-btn relative flex-1 h-[68px] sm:h-[76px] bg-slate-900/85 hover:bg-slate-800/90 border-2 border-slate-400/80 hover:border-rose-400 rounded-xl overflow-hidden shadow-xl flex flex-col items-center justify-center px-1">
+        <span class="absolute top-1 left-1.5 text-[10px] font-black text-slate-300">4</span>
+        <span class="text-xs sm:text-sm font-extrabold text-rose-300 leading-tight">Sacrilege</span>
+        <span class="text-[9px] sm:text-[10px] text-slate-300/90">32 DMG</span>
+        <div class="skill-cooldown-overlay" style="height: 0%;"></div>
+        <span class="cd-label hidden absolute inset-0 flex items-center justify-center text-base font-black text-white drop-shadow"></span>
+      </button>
+
+      <!-- Botão M1 para mobile/toque -->
+      <button id="btn-m1" class="sm:hidden flex-none w-14 h-[68px] bg-slate-800/90 active:bg-slate-700 border-2 border-slate-300/80 rounded-xl shadow-xl flex flex-col items-center justify-center">
+        <span class="text-xs font-black text-white">M1</span>
+        <span class="text-[9px] text-slate-300">Combo</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- Canvas 3D -->
+  <canvas id="game-canvas"></canvas>
+
+  <script>
+    // =========================================================================
+    // CONFIGURAÇÃO DE HABILIDADES & ESTADO DO JOGO
+    // =========================================================================
+    const SKILLS = [
+      { id: 0, name: 'Despair',      cooldown: 6,  damage: 18, foresight: 20, color: 0x9333ea },
+      { id: 1, name: 'Shut Up!',     cooldown: 8,  damage: 12, foresight: 15, color: 0x38bdf8 },
+      { id: 2, name: 'Eye Catching', cooldown: 10, damage: 10, foresight: 25, color: 0xfde047 },
+      { id: 3, name: 'Sacrilege',    cooldown: 14, damage: 32, foresight: 30, color: 0xf43f5e },
+    ];
+
+    const state = {
+      foresight: 0,
+      awakened: false,
+      awakenedTimer: 0,
+      cooldowns: [0, 0, 0, 0],
+      comboCount: 0,
+      comboTimer: 0,
+      m1Step: 0,
+      m1Cooldown: 0,
+      attackAnimTimer: 0,
+      attackAnimType: 'm1',
+      screenShake: 0,
+      dashVelocity: new THREE.Vector3(),
+      dashTimer: 0,
+      keys: {},
+      camYaw: 0,
+      camPitch: 0.35,
+      camDist: 13.5,
+      isDragging: false,
+      lastPointerX: 0,
+      lastPointerY: 0,
+      dragMoved: false,
+    };
+
+    // Referências DOM
+    const canvas = document.getElementById('game-canvas');
+    const worldUI = document.getElementById('world-ui');
+    const foresightFill = document.getElementById('foresight-fill');
+    const foresightText = document.getElementById('foresight-text');
+    const foresightBarBg = document.getElementById('foresight-bar-bg');
+    const foresightPrompt = document.getElementById('foresight-prompt');
+    const awakenedVignette = document.getElementById('awakened-vignette');
+    const comboBadge = document.getElementById('combo-badge');
+    const bannerMsg = document.getElementById('banner-msg');
+
+    // =========================================================================
+    // CENA THREE.JS, ILUMINAÇÃO E ARENA
+    // =========================================================================
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0xdce7f3);
+    scene.fog = new THREE.Fog(0xdce7f3, 45, 110);
+
+    const camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.1, 200);
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+    // Luz ambiente e direcional (estilo dia limpo parisiense)
+    const hemiLight = new THREE.HemisphereLight(0xffffff, 0x94a3b8, 0.85);
+    scene.add(hemiLight);
+
+    const dirLight = new THREE.DirectionalLight(0xfffbeb, 1.0);
+    dirLight.position.set(22, 36, 18);
+    dirLight.castShadow = true;
+    dirLight.shadow.mapSize.width = 2048;
+    dirLight.shadow.mapSize.height = 2048;
+    dirLight.shadow.camera.near = 5;
+    dirLight.shadow.camera.far = 90;
+    const d = 30;
+    dirLight.shadow.camera.left = -d;
+    dirLight.shadow.camera.right = d;
+    dirLight.shadow.camera.top = d;
+    dirLight.shadow.camera.bottom = -d;
+    dirLight.shadow.bias = -0.0005;
+    scene.add(dirLight);
+
+    // Chão com textura procedural em canvas (grelha + cimento urbano)
+    function createArenaTexture() {
+      const c = document.createElement('canvas');
+      c.width = 512; c.height = 512;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#cbd5e1';
+      ctx.fillRect(0, 0, 512, 512);
+      // Subtiles
+      ctx.fillStyle = '#c1ccd9';
+      ctx.fillRect(0, 0, 256, 256);
+      ctx.fillRect(256, 256, 256, 256);
+      // Linhas de grelha
+      ctx.strokeStyle = '#94a3b8';
+      ctx.lineWidth = 4;
+      ctx.strokeRect(0, 0, 512, 512);
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(256, 0); ctx.lineTo(256, 512);
+      ctx.moveTo(0, 256); ctx.lineTo(512, 256);
+      ctx.stroke();
+      const tex = new THREE.CanvasTexture(c);
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(16, 16);
+      return tex;
+    }
+
+    const arenaSize = 60;
+    const floor = new THREE.Mesh(
+      new THREE.PlaneGeometry(arenaSize, arenaSize),
+      new THREE.MeshStandardMaterial({ map: createArenaTexture(), roughness: 0.85 })
+    );
+    floor.rotation.x = -Math.PI / 2;
+    floor.receiveShadow = true;
+    scene.add(floor);
+
+    // Faixa amarela central de estação (inspirada no vídeo)
+    const platformStrip = new THREE.Mesh(
+      new THREE.BoxGeometry(2.2, 0.06, arenaSize),
+      new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.7 })
+    );
+    platformStrip.position.set(-7, 0.03, 0);
+    platformStrip.receiveShadow = true;
+    scene.add(platformStrip);
+
+    // Obstáculos / Pilares para referência espacial
+    const pillars = [];
+    const pillarMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.6 });
+    const pillarTrimMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.5 });
+    const pillarCoords = [
+      [-16, -14], [16, -14], [-16, 14], [16, 14],
+      [-22, 0], [22, 0]
+    ];
+    pillarCoords.forEach(([x, z]) => {
+      const group = new THREE.Group();
+      const base = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.8, 2.6), pillarTrimMat);
+      base.position.y = 0.4;
+      base.castShadow = true; base.receiveShadow = true;
+      const body = new THREE.Mesh(new THREE.BoxGeometry(1.9, 6.5, 1.9), pillarMat);
+      body.position.y = 3.65;
+      body.castShadow = true; body.receiveShadow = true;
+      const top = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.6, 2.5), pillarTrimMat);
+      top.position.y = 7.0;
+      top.castShadow = true;
+      group.add(base, body, top);
+      group.position.set(x, 0, z);
+      scene.add(group);
+      pillars.push({ x, z, r: 1.5 });
+    });
+
+    // Bancos estilizados de estação
+    function createBench(x, z, rotY = 0) {
+      const g = new THREE.Group();
+      const seat = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.25, 0.9), new THREE.MeshStandardMaterial({ color: 0x2563eb }));
+      seat.position.y = 0.7; seat.castShadow = true; seat.receiveShadow = true;
+      const back = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.8, 0.18), new THREE.MeshStandardMaterial({ color: 0x1d4ed8 }));
+      back.position.set(0, 1.15, -0.35); back.castShadow = true;
+      g.add(seat, back);
+      g.position.set(x, 0, z);
+      g.rotation.y = rotY;
+      scene.add(g);
+    }
+    createBench(-11, -6, Math.PI / 2);
+    createBench(-11, 6, Math.PI / 2);
+
+    // Muro baixo perimetral
+    const wallMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.75 });
+    [
+      [0, -arenaSize/2, arenaSize, 1.4],
+      [0,  arenaSize/2, arenaSize, 1.4],
+      [-arenaSize/2, 0, 1.4, arenaSize],
+      [ arenaSize/2, 0, 1.4, arenaSize],
+    ].forEach(([x, z, w, d]) => {
+      const wall = new THREE.Mesh(new THREE.BoxGeometry(w, 1.8, d), wallMat);
+      wall.position.set(x, 0.9, z);
+      wall.castShadow = true; wall.receiveShadow = true;
+      scene.add(wall);
+    });
+
+    // =========================================================================
+    // CRIAÇÃO DE PERSONAGEM ESTILO ROBLOX (BLOCKY)
+    // =========================================================================
+    function createRobloxCharacter(options) {
+      const root = new THREE.Group();
+      const matHead  = new THREE.MeshStandardMaterial({ color: options.skin || 0xf1c27d });
+      const matTorso = new THREE.MeshStandardMaterial({ color: options.torso || 0x1e293b });
+      const matLegs  = new THREE.MeshStandardMaterial({ color: options.legs || 0x0f172a });
+      const matHair  = new THREE.MeshStandardMaterial({ color: options.hair || 0x4a2e19 });
+
+      // Pernas
+      const legGeo = new THREE.BoxGeometry(0.46, 1.1, 0.46);
+      const leftLeg = new THREE.Mesh(legGeo, matLegs);
+      leftLeg.position.set(-0.26, 0.55, 0); leftLeg.castShadow = true;
+      const rightLeg = new THREE.Mesh(legGeo, matLegs);
+      rightLeg.position.set(0.26, 0.55, 0); rightLeg.castShadow = true;
+
+      // Tronco
+      const torso = new THREE.Mesh(new THREE.BoxGeometry(1.05, 1.15, 0.55), matTorso);
+      torso.position.set(0, 1.675, 0); torso.castShadow = true;
+
+      // Braços (com pivô no ombro)
+      const armGeo = new THREE.BoxGeometry(0.44, 1.1, 0.44);
+      const leftArmPivot = new THREE.Group();
+      leftArmPivot.position.set(-0.76, 2.15, 0);
+      const leftArm = new THREE.Mesh(armGeo, matTorso);
+      leftArm.position.set(0, -0.45, 0); leftArm.castShadow = true;
+      leftArmPivot.add(leftArm);
+
+      const rightArmPivot = new THREE.Group();
+      rightArmPivot.position.set(0.76, 2.15, 0);
+      const rightArm = new THREE.Mesh(armGeo, matTorso);
+      rightArm.position.set(0, -0.45, 0); rightArm.castShadow = true;
+      rightArmPivot.add(rightArm);
+
+      // Cabeça + cabelo
+      const head = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.72, 0.72), matHead);
+      head.position.set(0, 2.65, 0); head.castShadow = true;
+
+      const hair = new THREE.Mesh(new THREE.BoxGeometry(0.78, 0.34, 0.78), matHair);
+      hair.position.set(0, 2.92, -0.02); hair.castShadow = true;
+
+      // Detalhe opcional (auscultadores / aura para o jogador)
+      if (options.isPlayer) {
+        const band = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.12, 0.22), new THREE.MeshStandardMaterial({ color: 0x38bdf8 }));
+        band.position.set(0, 3.05, 0);
+        const earL = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.32, 0.32), new THREE.MeshStandardMaterial({ color: 0x0f172a }));
+        earL.position.set(-0.4, 2.68, 0);
+        const earR = earL.clone();
+        earR.position.x = 0.4;
+        root.add(band, earL, earR);
+      }
+
+      root.add(leftLeg, rightLeg, torso, leftArmPivot, rightArmPivot, head, hair);
+
+      return {
+        root, leftLeg, rightLeg, torso, leftArmPivot, rightArmPivot, head,
+        materials: [matHead, matTorso, matLegs, matHair],
+        origColors: [matHead.color.getHex(), matTorso.color.getHex(), matLegs.color.getHex(), matHair.color.getHex()]
+      };
+    }
+
+    // Jogador
+    const player = createRobloxCharacter({
+      isPlayer: true, skin: 0xf5d0a9, torso: 0x334155, legs: 0x1e293b, hair: 0xd6c7a9
+    });
+    player.root.position.set(0, 0, 6);
+    scene.add(player.root);
+
+    // Aura Awakened no jogador
+    const playerAura = new THREE.Mesh(
+      new THREE.RingGeometry(0.9, 1.35, 32),
+      new THREE.MeshBasicMaterial({ color: 0xc084fc, side: THREE.DoubleSide, transparent: true, opacity: 0 })
+    );
+    playerAura.rotation.x = -Math.PI / 2;
+    playerAura.position.y = 0.08;
+    player.root.add(playerAura);
+
+    // =========================================================================
+    // DUMMIES / INIMIGOS DE TREINO
+    // =========================================================================
+    const dummies = [];
+
+    function spawnDummy(name, x, z, maxHp = 100) {
+      const char = createRobloxCharacter({
+        isPlayer: false, skin: 0xf1c27d, torso: 0x111827, legs: 0x090d16, hair: 0x5c2c16
+      });
+      char.root.position.set(x, 0, z);
+      scene.add(char.root);
+
+      // Elemento DOM para barra de vida flutuante
+      const hpDiv = document.createElement('div');
+      hpDiv.className = 'enemy-hp-container';
+      hpDiv.innerHTML = `
+        <div class="text-[11px] font-bold text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)] mb-0.5 truncate">${name}</div>
+        <div class="w-full h-2.5 bg-slate-950/90 border border-slate-500 rounded-full overflow-hidden shadow">
+          <div class="hp-bar-fill h-full bg-gradient-to-r from-emerald-400 to-lime-400 transition-all duration-150" style="width:100%"></div>
+        </div>
+      `;
+      worldUI.appendChild(hpDiv);
+
+      const dummy = {
+        name,
+        char,
+        homeX: x,
+        homeZ: z,
+        hp: maxHp,
+        maxHp,
+        hitFlash: 0,
+        shakeTimer: 0,
+        knockback: new THREE.Vector3(),
+        respawnTimer: 0,
+        alive: true,
+        hpDiv,
+        hpFill: hpDiv.querySelector('.hp-bar-fill'),
+      };
+      dummies.push(dummy);
+      return dummy;
+    }
+
+    spawnDummy('Ibrahim_1234667', 0, -4, 120);
+    spawnDummy('Training Dummy', 8, -7, 100);
+
+    function resetAllDummies() {
+      dummies.forEach(d => {
+        d.hp = d.maxHp;
+        d.alive = true;
+        d.respawnTimer = 0;
+        d.knockback.set(0, 0, 0);
+        d.char.root.visible = true;
+        d.char.root.position.set(d.homeX, 0, d.homeZ);
+        d.char.root.rotation.set(0, 0, 0);
+        d.hpDiv.style.display = 'block';
+        updateDummyHpBar(d);
+      });
+      showBanner('DUMMIES REINICIADOS');
+    }
+
+    function updateDummyHpBar(d) {
+      const pct = Math.max(0, (d.hp / d.maxHp) * 100);
+      d.hpFill.style.width = `${pct}%`;
+      if (pct > 55) d.hpFill.className = 'hp-bar-fill h-full bg-gradient-to-r from-emerald-400 to-lime-400 transition-all duration-150';
+      else if (pct > 25) d.hpFill.className = 'hp-bar-fill h-full bg-gradient-to-r from-amber-400 to-yellow-300 transition-all duration-150';
+      else d.hpFill.className = 'hp-bar-fill h-full bg-gradient-to-r from-rose-500 to-red-500 transition-all duration-150';
+    }
+
+    // =========================================================================
+    // EFEITOS VISUAIS 3D (PARTÍCULAS, ONDAS, PILARES)
+    // =========================================================================
+    const vfxList = [];
+
+    function spawnParticles(pos, colorHex, count = 14, speed = 8, size = 0.22, life = 0.55) {
+      const geo = new THREE.BoxGeometry(size, size, size);
+      const mat = new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 1 });
+      for (let i = 0; i < count; i++) {
+        const m = new THREE.Mesh(geo, mat.clone());
+        m.position.copy(pos);
+        const angle = Math.random() * Math.PI * 2;
+        const elev = (Math.random() - 0.15) * 1.4;
+        const spd = speed * (0.4 + Math.random() * 0.8);
+        const vel = new THREE.Vector3(Math.cos(angle) * spd, Math.abs(elev) * spd * 0.8 + 2, Math.sin(angle) * spd);
+        scene.add(m);
+        vfxList.push({ mesh: m, vel, life, maxLife: life, type: 'particle' });
+      }
+    }
+
+    function spawnShockwave(pos, colorHex, maxRadius = 6, life = 0.38, y = 0.25) {
+      const mesh = new THREE.Mesh(
+        new THREE.RingGeometry(0.4, 0.95, 32),
+        new THREE.MeshBasicMaterial({ color: colorHex, side: THREE.DoubleSide, transparent: true, opacity: 0.9 })
+      );
+      mesh.rotation.x = -Math.PI / 2;
+      mesh.position.set(pos.x, y, pos.z);
+      scene.add(mesh);
+      vfxList.push({ mesh, maxRadius, life, maxLife: life, type: 'ring' });
+    }
+
+    function spawnSlashWave(pos, yaw, colorHex) {
+      const mesh = new THREE.Mesh(
+        new THREE.TorusGeometry(2.1, 0.22, 8, 24, Math.PI * 0.9),
+        new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 0.95 })
+      );
+      mesh.position.set(pos.x, 1.5, pos.z);
+      mesh.rotation.x = Math.PI / 2;
+      mesh.rotation.z = -yaw + Math.PI * 0.55;
+      scene.add(mesh);
+      const dir = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw));
+      vfxList.push({ mesh, vel: dir.multiplyScalar(22), life: 0.35, maxLife: 0.35, type: 'wave' });
+    }
+
+    function spawnSacrilegePillars(centerPos) {
+      for (let i = 0; i < 6; i++) {
+        const angle = (i / 6) * Math.PI * 2;
+        const r = 3.2;
+        const pillar = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.35, 0.9, 10, 8),
+          new THREE.MeshBasicMaterial({ color: i % 2 === 0 ? 0xf43f5e : 0x9333ea, transparent: true, opacity: 0.85 })
+        );
+        pillar.position.set(centerPos.x + Math.cos(angle) * r, 5, centerPos.z + Math.sin(angle) * r);
+        scene.add(pillar);
+        vfxList.push({ mesh: pillar, life: 0.65, maxLife: 0.65, type: 'pillar' });
+      }
+      const core = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.8, 2.2, 13, 12),
+        new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.85 })
+      );
+      core.position.set(centerPos.x, 6.5, centerPos.z);
+      scene.add(core);
+      vfxList.push({ mesh: core, life: 0.5, maxLife: 0.5, type: 'pillar' });
+    }
+
+    // Números de dano flutuantes projetados no ecrã
+    function spawnDamageText(worldPos, dmg, color = '#f87171', label = '') {
+      const p = worldPos.clone();
+      p.y += 3.3;
+      p.project(camera);
+      if (p.z > 1) return;
+      const sx = (p.x * 0.5 + 0.5) * window.innerWidth + (Math.random() - 0.5) * 34;
+      const sy = (-p.y * 0.5 + 0.5) * window.innerHeight + (Math.random() - 0.5) * 18;
+
+      const el = document.createElement('div');
+      el.className = 'dmg-popup';
+      el.style.left = `${sx}px`;
+      el.style.top = `${sy}px`;
+      el.style.color = color;
+      el.style.fontSize = dmg >= 25 ? '26px' : dmg >= 15 ? '22px' : '18px';
+      el.textContent = label ? `${dmg} DMG ${label}` : `${dmg} DMG`;
+      worldUI.appendChild(el);
+      setTimeout(() => el.remove(), 860);
+    }
+
+    function showBanner(text) {
+      const inner = bannerMsg.querySelector('div');
+      inner.textContent = text;
+      bannerMsg.style.opacity = '1';
+      clearTimeout(bannerMsg._t);
+      bannerMsg._t = setTimeout(() => { bannerMsg.style.opacity = '0'; }, 1800);
+    }
+
+    // =========================================================================
+    // SISTEMA DE COMBATE, DANO E HABILIDADES
+    // =========================================================================
+    function addForesight(amount) {
+      if (state.awakened) return;
+      state.foresight = Math.min(100, state.foresight + amount);
+      updateForesightUI();
+    }
+
+    function updateForesightUI() {
+      foresightFill.style.width = `${state.foresight}%`;
+      foresightText.textContent = state.awakened
+        ? `AWAKENED (${Math.ceil(state.awakenedTimer)}s)`
+        : `${Math.round(state.foresight)}%`;
+
+      if (!state.awakened && state.foresight >= 100) {
+        foresightBarBg.classList.add('foresight-ready');
+        foresightPrompt.classList.remove('hidden');
+      } else {
+        foresightBarBg.classList.remove('foresight-ready');
+        foresightPrompt.classList.add('hidden');
+      }
+    }
+
+    function activateAwakened() {
+      if (state.awakened || state.foresight < 100) return;
+      state.awakened = true;
+      state.awakenedTimer = 14;
+      state.cooldowns = state.cooldowns.map(c => c * 0.4);
+      awakenedVignette.classList.add('active');
+      playerAura.material.opacity = 0.85;
+      state.screenShake = 0.45;
+      spawnShockwave(player.root.position, 0xc084fc, 10, 0.55);
+      spawnParticles(player.root.position.clone().add(new THREE.Vector3(0, 1.5, 0)), 0xc084fc, 28, 12, 0.28, 0.7);
+      showBanner('AWAKENED ATIVADO! +DANO & -COOLDOWN');
+      updateForesightUI();
+    }
+
+    function applyDamageToDummy(dummy, baseDamage, knockDir, knockStrength, colorHex, foresightGain = 0, label = '') {
+      if (!dummy.alive) return;
+      const dmg = Math.round(baseDamage * (state.awakened ? 1.4 : 1));
+      dummy.hp = Math.max(0, dummy.hp - dmg);
+      dummy.hitFlash = 0.16;
+      dummy.shakeTimer = 0.22;
+      if (knockDir) {
+        dummy.knockback.add(knockDir.clone().normalize().multiplyScalar(knockStrength));
+      }
+      updateDummyHpBar(dummy);
+      spawnDamageText(dummy.char.root.position, dmg, state.awakened ? '#e879f9' : '#f87171', label);
+      spawnParticles(dummy.char.root.position.clone().add(new THREE.Vector3(0, 1.6, 0)), colorHex, 10, 7, 0.2, 0.45);
+
+      state.comboCount++;
+      state.comboTimer = 2.6;
+      comboBadge.textContent = `${state.comboCount} HIT COMBO`;
+      comboBadge.classList.remove('hidden');
+
+      if (foresightGain > 0) addForesight(foresightGain);
+
+      if (dummy.hp <= 0) {
+        dummy.alive = false;
+        dummy.respawnTimer = 3.5;
+        dummy.char.root.visible = false;
+        dummy.hpDiv.style.display = 'none';
+        spawnParticles(dummy.char.root.position.clone().add(new THREE.Vector3(0, 1.5, 0)), 0xffffff, 22, 10, 0.26, 0.65);
+      }
+    }
+
+    function getNearestDummy(maxDist = 25) {
+      let best = null;
+      let bestDist = maxDist;
+      dummies.forEach(d => {
+        if (!d.alive) return;
+        const dist = player.root.position.distanceTo(d.char.root.position);
+        if (dist < bestDist) {
+          bestDist = dist;
+          best = d;
+        }
+      });
+      return best;
+    }
+
+    // Ataque Básico (M1 / Clique / F)
+    function triggerM1() {
+      if (state.m1Cooldown > 0) return;
+      state.m1Cooldown = state.awakened ? 0.22 : 0.32;
+      state.m1Step = (state.m1Step + 1) % 4;
+      state.attackAnimTimer = 0.2;
+      state.attackAnimType = state.m1Step % 2 === 0 ? 'm1-right' : 'm1-left';
+
+      const forward = new THREE.Vector3(Math.sin(player.root.rotation.y), 0, Math.cos(player.root.rotation.y));
+      let hitAny = false;
+      dummies.forEach(d => {
+        if (!d.alive) return;
+        const diff = d.char.root.position.clone().sub(player.root.position);
+        if (diff.length() <= 4.6) {
+          hitAny = true;
+          const isFinisher = state.m1Step === 3;
+          applyDamageToDummy(d, isFinisher ? 9 : 6, diff, isFinisher ? 14 : 4, 0xffffff, 3, isFinisher ? '!' : '');
+        }
+      });
+      if (hitAny) state.screenShake = Math.max(state.screenShake, state.m1Step === 3 ? 0.28 : 0.12);
+    }
+
+    // Ativar Habilidades 1–4
+    function useSkill(index) {
+      if (state.cooldowns[index] > 0) return;
+      const skill = SKILLS[index];
+      const cdScale = state.awakened ? 0.55 : 1;
+      state.cooldowns[index] = skill.cooldown * cdScale;
+      state.attackAnimTimer = 0.35;
+      state.attackAnimType = `skill-${index}`;
+
+      const pos = player.root.position.clone();
+      const yaw = player.root.rotation.y;
+      const forward = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw));
+
+      if (index === 0) {
+        // 1: Despair — onda roxa escura à frente
+        spawnSlashWave(pos, yaw, skill.color);
+        spawnShockwave(pos.clone().addScaledVector(forward, 3), skill.color, 5, 0.35);
+        state.screenShake = 0.25;
+        let hit = false;
+        dummies.forEach(d => {
+          if (!d.alive) return;
+          const diff = d.char.root.position.clone().sub(pos);
+          if (diff.length() <= 11 && diff.clone().normalize().dot(forward) > 0.25) {
+            hit = true;
+            applyDamageToDummy(d, skill.damage, diff, 16, skill.color, skill.foresight);
+          }
+        });
+        if (!hit) addForesight(4);
+      } else if (index === 1) {
+        // 2: Shut Up! — explosão de impacto / onda de choque sónica curta
+        spawnShockwave(pos, skill.color, 7.5, 0.38);
+        spawnShockwave(pos, 0xffffff, 5.5, 0.28, 1.3);
+        spawnParticles(pos.clone().add(new THREE.Vector3(0, 1.4, 0)), skill.color, 18, 11, 0.22, 0.5);
+        state.screenShake = 0.32;
+        let hit = false;
+        dummies.forEach(d => {
+          if (!d.alive) return;
+          const diff = d.char.root.position.clone().sub(pos);
+          if (diff.length() <= 7.8) {
+            hit = true;
+            applyDamageToDummy(d, skill.damage, diff, 20, skill.color, skill.foresight);
+          }
+        });
+        if (!hit) addForesight(3);
+      } else if (index === 2) {
+        // 3: Eye Catching — dash/teleporte rápido na direção do inimigo ou olhar
+        const target = getNearestDummy(18);
+        let dashDir = forward.clone();
+        if (target) {
+          const toTarget = target.char.root.position.clone().sub(pos);
+          toTarget.y = 0;
+          if (toTarget.length() > 0.1) {
+            dashDir = toTarget.normalize();
+            player.root.rotation.y = Math.atan2(dashDir.x, dashDir.z);
+          }
+        }
+        spawnParticles(pos.clone().add(new THREE.Vector3(0, 1.5, 0)), skill.color, 14, 6, 0.25, 0.45);
+        state.dashVelocity.copy(dashDir.multiplyScalar(38));
+        state.dashTimer = 0.18;
+        state.screenShake = 0.2;
+        let hit = false;
+        setTimeout(() => {
+          spawnShockwave(player.root.position, skill.color, 5.5, 0.32);
+          dummies.forEach(d => {
+            if (!d.alive) return;
+            const diff = d.char.root.position.clone().sub(player.root.position);
+            if (diff.length() <= 6.2) {
+              hit = true;
+              applyDamageToDummy(d, skill.damage, diff, 12, skill.color, skill.foresight);
+            }
+          });
+          if (!hit) addForesight(5);
+        }, 160);
+      } else if (index === 3) {
+        // 4: Sacrilege — ataque pesado em área (AoE) com pilares dramáticos
+        spawnSacrilegePillars(pos);
+        spawnShockwave(pos, skill.color, 10.5, 0.55);
+        spawnParticles(pos.clone().add(new THREE.Vector3(0, 1.5, 0)), skill.color, 26, 13, 0.28, 0.65);
+        state.screenShake = 0.52;
+        let hit = false;
+        dummies.forEach(d => {
+          if (!d.alive) return;
+          const diff = d.char.root.position.clone().sub(pos);
+          if (diff.length() <= 10.2) {
+            hit = true;
+            applyDamageToDummy(d, skill.damage, diff, 24, skill.color, skill.foresight, 'CRIT');
+          }
+        });
+        if (!hit) addForesight(6);
+      }
+    }
+
+    // =========================================================================
+    // CONTROLOS (TECLADO, RATO E TOQUE)
+    // =========================================================================
+    window.addEventListener('keydown', (e) => {
+      const k = e.key.toLowerCase();
+      state.keys[k] = true;
+      if (k === '1') useSkill(0);
+      if (k === '2') useSkill(1);
+      if (k === '3') useSkill(2);
+      if (k === '4') useSkill(3);
+      if (k === 'f') triggerM1();
+      if (k === 'g') activateAwakened();
+    });
+    window.addEventListener('keyup', (e) => { state.keys[e.key.toLowerCase()] = false; });
+
+    // Botões HUD
+    document.querySelectorAll('.skill-btn').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        useSkill(parseInt(btn.dataset.skill, 10));
+      });
+    });
+    document.getElementById('btn-m1').addEventListener('click', (e) => {
+      e.stopPropagation();
+      triggerM1();
+    });
+    foresightBarBg.addEventListener('click', activateAwakened);
+    document.getElementById('btn-reset-dummies').addEventListener('click', resetAllDummies);
+    document.getElementById('btn-reset-cam').addEventListener('click', () => {
+      state.camYaw = 0; state.camPitch = 0.35;
+    });
+
+    // Arrastar câmara + clique esquerdo para M1
+    canvas.addEventListener('pointerdown', (e) => {
+      state.isDragging = true;
+      state.dragMoved = false;
+      state.lastPointerX = e.clientX;
+      state.lastPointerY = e.clientY;
+    });
+    window.addEventListener('pointermove', (e) => {
+      if (!state.isDragging) return;
+      const dx = e.clientX - state.lastPointerX;
+      const dy = e.clientY - state.lastPointerY;
+      if (Math.abs(dx) > 3 || Math.abs(dy) > 3) state.dragMoved = true;
+      state.camYaw -= dx * 0.0065;
+      state.camPitch = Math.max(0.12, Math.min(1.05, state.camPitch + dy * 0.0055));
+      state.lastPointerX = e.clientX;
+      state.lastPointerY = e.clientY;
+    });
+    window.addEventListener('pointerup', (e) => {
+      if (state.isDragging && !state.dragMoved && e.target === canvas && e.button === 0) {
+        triggerM1();
+      }
+      state.isDragging = false;
+    });
+
+    // Resize responsivo
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    // =========================================================================
+    // LOOP PRINCIPAL DE ANIMAÇÃO
+    // =========================================================================
+    const clock = new THREE.Clock();
+
+    function animate() {
+      requestAnimationFrame(animate);
+      const dt = Math.min(clock.getDelta(), 0.05);
+      const t = clock.getElapsedTime();
+
+      // Cooldowns das habilidades & UI
+      for (let i = 0; i < 4; i++) {
+        const btn = document.getElementById(`skill-${i}`);
+        const overlay = btn.querySelector('.skill-cooldown-overlay');
+        const label = btn.querySelector('.cd-label');
+        if (state.cooldowns[i] > 0) {
+          state.cooldowns[i] = Math.max(0, state.cooldowns[i] - dt);
+          const pct = (state.cooldowns[i] / SKILLS[i].cooldown) * 100;
+          overlay.style.height = `${pct}%`;
+          label.textContent = state.cooldowns[i].toFixed(1);
+          label.classList.remove('hidden');
+        } else {
+          overlay.style.height = '0%';
+          label.classList.add('hidden');
+        }
+      }
+
+      if (state.m1Cooldown > 0) state.m1Cooldown = Math.max(0, state.m1Cooldown - dt);
+
+      // Modo Awakened
+      if (state.awakened) {
+        state.awakenedTimer -= dt;
+        state.foresight = Math.max(0, (state.awakenedTimer / 14) * 100);
+        playerAura.rotation.z += dt * 2.5;
+        updateForesightUI();
+        if (state.awakenedTimer <= 0) {
+          state.awakened = false;
+          state.foresight = 0;
+          awakenedVignette.classList.remove('active');
+          playerAura.material.opacity = 0;
+          updateForesightUI();
+        }
+      }
+
+      // Combo timer
+      if (state.comboTimer > 0) {
+        state.comboTimer -= dt;
+        if (state.comboTimer <= 0) {
+          state.comboCount = 0;
+          comboBadge.classList.add('hidden');
+        }
+      }
+
+      // Movimento do jogador relativo à câmara
+      let moveForward = 0, moveRight = 0;
+      if (state.keys['w'] || state.keys['arrowup']) moveForward += 1;
+      if (state.keys['s'] || state.keys['arrowdown']) moveForward -= 1;
+      if (state.keys['d'] || state.keys['arrowright']) moveRight += 1;
+      if (state.keys['a'] || state.keys['arrowleft']) moveRight -= 1;
+
+      const camForward = new THREE.Vector3(-Math.sin(state.camYaw), 0, -Math.cos(state.camYaw));
+      const camRight = new THREE.Vector3(Math.cos(state.camYaw), 0, -Math.sin(state.camYaw));
+      const moveDir = new THREE.Vector3()
+        .addScaledVector(camForward, moveForward)
+        .addScaledVector(camRight, moveRight);
+
+      const isMoving = moveDir.lengthSq() > 0.001;
+      if (isMoving) {
+        moveDir.normalize();
+        const speed = state.awakened ? 14.5 : 11.2;
+        player.root.position.addScaledVector(moveDir, speed * dt);
+        const targetYaw = Math.atan2(moveDir.x, moveDir.z);
+        let diff = targetYaw - player.root.rotation.y;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        player.root.rotation.y += diff * Math.min(1, dt * 14);
+      }
+
+      // Dash (Eye Catching)
+      if (state.dashTimer > 0) {
+        state.dashTimer -= dt;
+        player.root.position.addScaledVector(state.dashVelocity, dt);
+      }
+
+      // Limites da arena
+      const lim = arenaSize / 2 - 1.5;
+      player.root.position.x = Math.max(-lim, Math.min(lim, player.root.position.x));
+      player.root.position.z = Math.max(-lim, Math.min(lim, player.root.position.z));
+
+      // Animação procedural do jogador (andar / atacar)
+      if (isMoving) {
+        const swing = Math.sin(t * 14) * 0.65;
+        player.leftLeg.rotation.x = swing;
+        player.rightLeg.rotation.x = -swing;
+        player.leftArmPivot.rotation.x = -swing * 0.7;
+        player.rightArmPivot.rotation.x = swing * 0.7;
+      } else {
+        player.leftLeg.rotation.x *= 0.85;
+        player.rightLeg.rotation.x *= 0.85;
+        player.leftArmPivot.rotation.x *= 0.85;
+        player.rightArmPivot.rotation.x *= 0.85;
+      }
+
+      if (state.attackAnimTimer > 0) {
+        state.attackAnimTimer -= dt;
+        if (state.attackAnimType === 'm1-right' || state.attackAnimType === 'skill-0') {
+          player.rightArmPivot.rotation.x = -1.55;
+        } else if (state.attackAnimType === 'm1-left') {
+          player.leftArmPivot.rotation.x = -1.55;
+        } else {
+          player.rightArmPivot.rotation.x = -1.9;
+          player.leftArmPivot.rotation.x = -1.9;
+        }
+      }
+
+      // Atualizar dummies
+      dummies.forEach(d => {
+        if (!d.alive) {
+          d.respawnTimer -= dt;
+          if (d.respawnTimer <= 0) {
+            d.hp = d.maxHp;
+            d.alive = true;
+            d.char.root.visible = true;
+            d.char.root.position.set(d.homeX, 0, d.homeZ);
+            d.hpDiv.style.display = 'block';
+            updateDummyHpBar(d);
+          }
+          return;
+        }
+
+        // Knockback & fricção
+        d.char.root.position.addScaledVector(d.knockback, dt);
+        d.knockback.multiplyScalar(Math.pow(0.06, dt));
+        d.char.root.position.x = Math.max(-lim, Math.min(lim, d.char.root.position.x));
+        d.char.root.position.z = Math.max(-lim, Math.min(lim, d.char.root.position.z));
+
+        // Flash de dano
+        if (d.hitFlash > 0) {
+          d.hitFlash -= dt;
+          d.char.materials.forEach(m => m.color.setHex(0xffffff));
+        } else {
+          d.char.materials.forEach((m, idx) => m.color.setHex(d.char.origColors[idx]));
+        }
+
+        // Shake ao sofrer golpe
+        if (d.shakeTimer > 0) {
+          d.shakeTimer -= dt;
+          d.char.torso.rotation.z = Math.sin(t * 60) * 0.14;
+        } else {
+          d.char.torso.rotation.z = 0;
+        }
+
+        // Projetar barra de vida 2D
+        const headWorld = d.char.root.position.clone().add(new THREE.Vector3(0, 3.65, 0));
+        headWorld.project(camera);
+        if (headWorld.z < 1) {
+          const sx = (headWorld.x * 0.5 + 0.5) * window.innerWidth;
+          const sy = (-headWorld.y * 0.5 + 0.5) * window.innerHeight;
+          d.hpDiv.style.left = `${sx}px`;
+          d.hpDiv.style.top = `${sy}px`;
+          d.hpDiv.style.display = 'block';
+        } else {
+          d.hpDiv.style.display = 'none';
+        }
+      });
+
+      // Atualizar VFX 3D
+      for (let i = vfxList.length - 1; i >= 0; i--) {
+        const v = vfxList[i];
+        v.life -= dt;
+        const progress = 1 - Math.max(0, v.life / v.maxLife);
+        if (v.life <= 0) {
+          scene.remove(v.mesh);
+          vfxList.splice(i, 1);
+          continue;
+        }
+        if (v.type === 'particle') {
+          v.vel.y -= 18 * dt;
+          v.mesh.position.addScaledVector(v.vel, dt);
+          v.mesh.rotation.x += dt * 5;
+          v.mesh.rotation.y += dt * 5;
+          v.mesh.material.opacity = 1 - progress;
+        } else if (v.type === 'ring') {
+          const s = 1 + progress * v.maxRadius;
+          v.mesh.scale.set(s, s, 1);
+          v.mesh.material.opacity = (1 - progress) * 0.9;
+        } else if (v.type === 'wave') {
+          v.mesh.position.addScaledVector(v.vel, dt);
+          v.mesh.scale.setScalar(1 + progress * 0.9);
+          v.mesh.material.opacity = 1 - progress;
+        } else if (v.type === 'pillar') {
+          v.mesh.scale.set(1 - progress * 0.4, 1 + progress * 0.5, 1 - progress * 0.4);
+          v.mesh.material.opacity = (1 - progress) * 0.9;
+        }
+      }
+
+      // Câmara em 3ª pessoa com screen shake
+      const targetPos = player.root.position.clone().add(new THREE.Vector3(0, 2.2, 0));
+      const camOffset = new THREE.Vector3(
+        Math.sin(state.camYaw) * Math.cos(state.camPitch) * state.camDist,
+        Math.sin(state.camPitch) * state.camDist,
+        Math.cos(state.camYaw) * Math.cos(state.camPitch) * state.camDist
+      );
+      camera.position.lerp(targetPos.clone().add(camOffset), Math.min(1, dt * 10));
+      if (state.screenShake > 0) {
+        camera.position.x += (Math.random() - 0.5) * state.screenShake;
+        camera.position.y += (Math.random() - 0.5) * state.screenShake;
+        state.screenShake = Math.max(0, state.screenShake - dt * 1.8);
+      }
+      camera.lookAt(targetPos);
+
+      renderer.render(scene, camera);
+    }
+
+    window.onload = function () {
+      updateForesightUI();
+      animate();
+    };
+  </script>
+</body>
+</html>

@@ -1,0 +1,959 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Simulador 3D de Show de Drones — Victoria Harbour (Hard)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #04060d;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      color: #f8fafc;
+      user-select: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+    #canvas-wrap {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+    .glass {
+      background: rgba(8, 13, 26, 0.68);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      box-shadow: 0 12px 36px rgba(0, 0, 0, 0.55);
+    }
+    .hud-hidden {
+      opacity: 0;
+      pointer-events: none;
+      transform: translateY(10px);
+    }
+    input[type="range"] {
+      accent-color: #38bdf8;
+    }
+  </style>
+</head>
+<body>
+  <div id="canvas-wrap"></div>
+
+  <!-- Fallback / Erro WebGL -->
+  <div id="error-box" class="hidden fixed inset-0 z-50 flex items-center justify-center p-6 bg-slate-950/95">
+    <div class="glass rounded-2xl max-w-md w-full p-6 text-center space-y-3">
+      <div class="text-lg font-semibold text-rose-400">Falha ao iniciar WebGL2 / Three.js</div>
+      <p id="error-msg" class="text-sm text-slate-300"></p>
+    </div>
+  </div>
+
+  <!-- Botão flutuante para reabrir HUD -->
+  <button id="btn-show-hud" title="Mostrar HUD (H)"
+    class="hidden fixed top-4 right-4 z-30 glass rounded-xl px-3.5 py-2 text-xs font-medium text-slate-100 hover:bg-slate-800/80 transition cursor-pointer">
+    HUD (H)
+  </button>
+
+  <!-- HUD Principal -->
+  <div id="hud" class="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between p-3 sm:p-5 transition-all duration-300">
+    <!-- Topo -->
+    <div class="flex flex-wrap items-start justify-between gap-3">
+      <div class="glass rounded-2xl px-4 py-3 pointer-events-auto max-w-md">
+        <div class="flex items-center gap-2.5">
+          <span class="inline-block w-2.5 h-2.5 rounded-full bg-emerald-400 shadow-[0_0_10px_#34d399]"></span>
+          <h1 class="text-sm sm:text-base font-semibold tracking-tight">Victoria Harbour Drone Show 3D</h1>
+        </div>
+        <p class="text-[11px] sm:text-xs text-slate-300 mt-1">
+          Arraste para orbitar • Scroll para zoom • Tecla <kbd class="px-1.5 py-0.5 rounded bg-white/10 text-[10px]">H</kbd> oculta o HUD
+        </p>
+      </div>
+
+      <div class="flex items-center gap-2 pointer-events-auto">
+        <div class="glass rounded-xl px-3 py-2 text-xs font-mono flex items-center gap-3">
+          <span id="fps-readout" class="text-emerald-300 font-semibold">-- FPS</span>
+          <span class="text-slate-500">|</span>
+          <span id="drone-readout" class="text-sky-300">18.000 drones</span>
+          <span class="text-slate-500">|</span>
+          <span id="quality-badge" class="text-amber-300">HARD</span>
+        </div>
+        <button id="btn-hide-hud" title="Ocultar HUD (H)"
+          class="glass rounded-xl px-3 py-2 text-xs font-medium hover:bg-white/10 transition cursor-pointer">
+          Ocultar
+        </button>
+      </div>
+    </div>
+
+    <!-- Base: Cenas + Controles -->
+    <div class="flex flex-col gap-2.5 max-w-5xl w-full mx-auto">
+      <!-- Seletor de Cenas -->
+      <div class="glass rounded-2xl p-2 pointer-events-auto flex flex-wrap items-center justify-between gap-2">
+        <div id="scene-buttons" class="flex flex-wrap items-center gap-1.5"></div>
+        <div class="flex items-center gap-1.5">
+          <button id="btn-autoplay" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-sky-500/90 hover:bg-sky-400 text-slate-950 transition cursor-pointer">
+            Autoplay: ON
+          </button>
+          <button id="btn-morph" class="px-3 py-1.5 rounded-xl text-xs font-medium bg-white/10 hover:bg-white/20 transition cursor-pointer">
+            Transição
+          </button>
+        </div>
+      </div>
+
+      <!-- Controles & Câmeras -->
+      <div class="glass rounded-2xl p-3 pointer-events-auto grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
+        <div class="md:col-span-5 flex flex-wrap items-center gap-1.5">
+          <span class="text-[11px] uppercase tracking-wider text-slate-400 mr-1">Câmera:</span>
+          <button data-cam="waterfront" class="cam-btn px-2.5 py-1.5 rounded-lg text-xs bg-sky-500/25 border border-sky-400/50 text-sky-200 cursor-pointer">Orla</button>
+          <button data-cam="aerial" class="cam-btn px-2.5 py-1.5 rounded-lg text-xs bg-white/5 border border-white/10 text-slate-300 hover:bg-white/10 cursor-pointer">Aéreo</button>
+          <button data-cam="closeup" class="cam-btn px-2.5 py-1.5 rounded-lg text-xs bg-white/5 border border-white/10 text-slate-300 hover:bg-white/10 cursor-pointer">Close</button>
+          <button data-cam="free" class="cam-btn px-2.5 py-1.5 rounded-lg text-xs bg-white/5 border border-white/10 text-slate-300 hover:bg-white/10 cursor-pointer">Livre</button>
+        </div>
+
+        <div class="md:col-span-7 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+          <label class="flex flex-col gap-1">
+            <div class="flex justify-between text-slate-300">
+              <span>Drones</span>
+              <span id="val-count" class="font-mono text-sky-300">18k</span>
+            </div>
+            <input id="slider-count" type="range" min="10000" max="24000" step="1000" value="18000" class="w-full" />
+          </label>
+          <label class="flex flex-col gap-1">
+            <div class="flex justify-between text-slate-300">
+              <span>Transição</span>
+              <span id="val-speed" class="font-mono text-sky-300">1.0x</span>
+            </div>
+            <input id="slider-speed" type="range" min="0.4" max="2.5" step="0.1" value="1.0" class="w-full" />
+          </label>
+          <label class="flex flex-col gap-1">
+            <div class="flex justify-between text-slate-300">
+              <span>Brilho HDR</span>
+              <span id="val-bloom" class="font-mono text-sky-300">1.35</span>
+            </div>
+            <input id="slider-bloom" type="range" min="0.6" max="2.4" step="0.05" value="1.35" class="w-full" />
+          </label>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Three.js + OrbitControls via ES Module / ImportMap seguro -->
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/"
+    }
+  }
+  </script>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+    // =========================================================================
+    // CONFIGURAÇÃO & ESTADO
+    // =========================================================================
+    const MAX_DRONES = 24000;
+    const SCENE_NAMES = [
+      '1. Dançarina',
+      '2. Máscara Ópera',
+      '3. Dragão Dourado',
+      '4. Bauhinia',
+      '5. Pavão',
+      '6. Borboleta'
+    ];
+
+    const state = {
+      activeScene: 0,
+      targetScene: 0,
+      morphProgress: 1.0,
+      morphSpeed: 1.0,
+      autoplay: true,
+      autoplayTimer: 0,
+      autoplayDuration: 9.0,
+      droneCount: 18000,
+      bloomIntensity: 1.35,
+      cameraPreset: 'waterfront',
+      hudVisible: true,
+      autoFallbackTriggered: false
+    };
+
+    const wrap = document.getElementById('canvas-wrap');
+    const errorBox = document.getElementById('error-box');
+    const errorMsg = document.getElementById('error-msg');
+
+    function showError(msg) {
+      errorMsg.textContent = msg;
+      errorBox.classList.remove('hidden');
+    }
+
+    // =========================================================================
+    // GERADOR DETERMINÍSTICO (PRNG)
+    // =========================================================================
+    function mulberry32(seed) {
+      let a = seed >>> 0;
+      return function () {
+        a |= 0;
+        a = (a + 0x6d2b79f5) | 0;
+        let t = Math.imul(a ^ (a >>> 15), 1 | a);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+    }
+
+    // =========================================================================
+    // FORMAÇÕES 3D (6 CENAS INSPIRADAS NO VÍDEO)
+    // =========================================================================
+    function buildFormation(sceneIdx, count) {
+      const pos = new Float32Array(count * 3);
+      const col = new Float32Array(count * 3);
+      const rnd = mulberry32(104729 + sceneIdx * 7919);
+
+      const cGold = new THREE.Color('#ffcf40');
+      const cAmber = new THREE.Color('#ff7b1c');
+      const cCrimson = new THREE.Color('#ff2a55');
+      const cRoyalBlue = new THREE.Color('#1d6bff');
+      const cCyan = new THREE.Color('#19e6ff');
+      const cEmerald = new THREE.Color('#00d68f');
+      const cMagenta = new THREE.Color('#ff3ca6');
+      const cPink = new THREE.Color('#ff9ad5');
+      const cPurple = new THREE.Color('#7c3aed');
+      const cWhite = new THREE.Color('#fff7eb');
+      const tmp = new THREE.Color();
+
+      const centerY = 34;
+
+      for (let i = 0; i < count; i++) {
+        const u = rnd();
+        const v = rnd();
+        const w = rnd();
+        let x = 0, y = 0, z = 0;
+
+        if (sceneIdx === 0) {
+          // 1) DANÇARINA (mangas fluidas, vestido azul/vermelho/dourado, movimento ondulado)
+          const part = rnd();
+          if (part < 0.42) {
+            // Vestido cônico com pregas em espiral
+            const h = Math.pow(u, 0.85);
+            const radius = 2.4 + h * 11.5 + Math.sin(h * 18.0) * 0.7;
+            const ang = v * Math.PI * 2.0 + h * 2.2;
+            x = Math.cos(ang) * radius;
+            y = centerY - 19.0 + h * 17.5;
+            z = Math.sin(ang) * radius * 0.65;
+            if (h > 0.62) tmp.copy(cCrimson).lerp(cGold, (h - 0.62) * 2.2);
+            else if (Math.sin(ang * 5.0) > 0.25) tmp.copy(cRoyalBlue).lerp(cCyan, 0.45);
+            else tmp.copy(cRoyalBlue).lerp(cCrimson, 0.35);
+          } else if (part < 0.62) {
+            // Tronco + cabeça + adorno
+            const isHead = u > 0.76;
+            if (!isHead) {
+              const t = u / 0.76;
+              const ang = v * Math.PI * 2.0;
+              const r = 3.2 - t * 1.1;
+              x = Math.cos(ang) * r;
+              y = centerY - 1.5 + t * 8.0;
+              z = Math.sin(ang) * r * 0.7;
+              tmp.copy(cCrimson).lerp(cGold, t * 0.65);
+            } else {
+              const theta = v * Math.PI * 2.0;
+              const phi = Math.acos(2.0 * w - 1.0);
+              const r = 2.5;
+              x = r * Math.sin(phi) * Math.cos(theta) + 1.2;
+              y = centerY + 9.2 + r * Math.cos(phi);
+              z = r * Math.sin(phi) * Math.sin(theta);
+              tmp.copy(cGold).lerp(cWhite, 0.55);
+            }
+          } else {
+            // Mangas longas fluidas em arco
+            const side = rnd() < 0.5 ? -1 : 1;
+            const t = u;
+            const wave = Math.sin(t * 9.0 - side * 1.2) * 3.2;
+            const spread = 2.5 + t * 22.0;
+            x = side * spread;
+            y = centerY + (side > 0 ? 5.5 - t * 11.0 : 12.5 + Math.sin(t * 4.0) * 6.0) + wave * 0.45;
+            z = (v - 0.5) * (2.2 + t * 4.5) + Math.cos(t * 6.0) * 1.6;
+            tmp.copy(t > 0.8 ? cWhite : cGold).lerp(cCrimson, (1.0 - t) * 0.55);
+          }
+          // Borda brilhante
+          if (rnd() < 0.14) tmp.lerp(cWhite, 0.85);
+        } else if (sceneIdx === 1) {
+          // 2) MÁSCARA DE ÓPERA (contorno facial, olhos/sobrancelhas/lábios, cocar dourado)
+          const part = rnd();
+          if (part < 0.44) {
+            // Rosto oval 3D
+            const ang = u * Math.PI * 2.0;
+            const rad = Math.sqrt(v);
+            const rx = 12.5;
+            const ry = 16.5;
+            x = Math.cos(ang) * rx * rad;
+            y = centerY - 2.0 + Math.sin(ang) * ry * rad * (Math.sin(ang) < 0 ? 1.08 : 0.92);
+            z = (1.0 - rad * rad) * 5.2;
+            tmp.copy(cWhite).lerp(cPink, 0.16);
+
+            // Olhos vibrantes
+            const eyeX = Math.abs(x) - 5.2;
+            const eyeY = y - (centerY + 1.5);
+            if (eyeX * eyeX * 0.8 + eyeY * eyeY * 3.2 < 5.2) {
+              tmp.copy(cCrimson);
+            }
+            // Sobrancelhas arqueadas
+            if (Math.abs(x) > 2.2 && Math.abs(x) < 10.5 && Math.abs(y - (centerY + 5.6 + Math.sin(Math.abs(x) * 0.35) * 1.8)) < 0.9) {
+              tmp.copy(cCrimson).lerp(cGold, 0.35);
+            }
+            // Lábios
+            const lipY = y - (centerY - 9.8);
+            if (Math.abs(x) < 4.5 && Math.abs(lipY + Math.cos(x * 0.7) * 0.6) < 1.3) {
+              tmp.copy(cCrimson);
+            }
+          } else if (part < 0.82) {
+            // Cocar dourado e detalhes coloridos (fênix / leque)
+            const ang = -Math.PI * 0.92 + u * Math.PI * 0.84;
+            const r = 13.0 + v * 13.0;
+            x = Math.cos(ang) * r * 1.25;
+            y = centerY + 6.0 - Math.sin(ang) * r * 0.92;
+            z = (w - 0.5) * 4.5 + Math.cos(ang * 3.0) * 1.6;
+            const band = Math.floor(v * 5.0);
+            if (band === 0 || band === 3) tmp.copy(cGold);
+            else if (band === 1) tmp.copy(cCyan);
+            else if (band === 2) tmp.copy(cMagenta);
+            else tmp.copy(cAmber);
+          } else {
+            // Pingentes / franjas laterais
+            const side = rnd() < 0.5 ? -1 : 1;
+            const strand = Math.floor(u * 6.0);
+            const t = v;
+            x = side * (12.8 + strand * 1.45) + Math.sin(t * 7.0 + strand) * 0.6;
+            y = centerY - 2.0 - t * 19.5;
+            z = (w - 0.5) * 1.4;
+            tmp.copy(t > 0.78 ? cCrimson : cGold);
+          }
+        } else if (sceneIdx === 2) {
+          // 3) DRAGÃO DOURADO (corpo sinuoso articulado, escamas vermelho/ouro, garras e bigodes)
+          const t = u;
+          const spineX = (t - 0.5) * 62.0;
+          const spineY = centerY + Math.sin(t * Math.PI * 2.6) * 8.5 + (t - 0.5) * 5.5;
+          const spineZ = Math.cos(t * Math.PI * 2.2) * 8.0;
+
+          const taper = t > 0.82 ? (1.0 - (t - 0.82) * 4.2) * 4.2 : 1.4 + Math.sin(t * Math.PI) * 3.4;
+          const ang = v * Math.PI * 2.0;
+          const r = Math.max(0.5, taper) * (0.65 + 0.35 * w);
+
+          x = spineX + Math.cos(ang) * r * 0.45;
+          y = spineY + Math.sin(ang) * r;
+          z = spineZ + Math.cos(ang) * r;
+
+          // Escamas vermelho/ouro
+          const scalePattern = Math.sin(t * 95.0) * Math.cos(ang * 4.0);
+          tmp.copy(scalePattern > 0.15 ? cCrimson : cGold);
+
+          // Crista dorsal & chifres na cabeça (t > 0.86)
+          if (rnd() < 0.12) {
+            y += 2.6 + rnd() * 2.2;
+            tmp.copy(cAmber).lerp(cWhite, 0.5);
+          }
+          // Garras
+          if (rnd() < 0.06 && t > 0.25 && t < 0.78) {
+            const clawSide = rnd() < 0.5 ? -1 : 1;
+            y -= 5.5 + rnd() * 3.0;
+            z += clawSide * 3.5;
+            tmp.copy(cWhite);
+          }
+        } else if (sceneIdx === 3) {
+          // 4) FLOR / BAUHINIA (5 pétalas magenta/rosa, estames amarelos, folhas verdes)
+          const part = rnd();
+          if (part < 0.76) {
+            const petal = Math.floor(u * 5.0);
+            const pU = (u * 5.0) % 1.0;
+            const baseAng = (petal / 5.0) * Math.PI * 2.0 + 0.35;
+            const len = 3.0 + Math.pow(pU, 0.75) * 19.5;
+            const width = Math.sin(pU * Math.PI) * 8.2 * (0.55 + 0.45 * v);
+            const localAng = (v - 0.5) * width;
+            const cupZ = Math.pow(pU, 1.4) * 5.5 - Math.abs(v - 0.5) * 3.2;
+
+            const ca = Math.cos(baseAng), sa = Math.sin(baseAng);
+            x = ca * len - sa * localAng;
+            y = centerY + sa * len + ca * localAng;
+            z = cupZ + (w - 0.5) * 1.3;
+
+            // Gradiente rosa/magenta com borda brilhante
+            const edge = Math.abs(v - 0.5) * 2.0;
+            tmp.copy(cMagenta).lerp(cPink, 1.0 - pU * 0.65);
+            if (edge > 0.82 || pU > 0.94) tmp.lerp(cWhite, 0.78);
+          } else if (part < 0.88) {
+            // Estames amarelos
+            const ang = u * Math.PI * 2.0 * 3.0;
+            const r = 1.5 + v * 9.5;
+            x = Math.cos(ang) * r;
+            y = centerY + Math.sin(ang) * r;
+            z = 2.2 + v * 6.5;
+            tmp.copy(cGold).lerp(cAmber, v * 0.4);
+          } else {
+            // Folhas verdes na base
+            const side = rnd() < 0.5 ? -1 : 1;
+            x = side * (6.0 + u * 10.0);
+            y = centerY - 14.0 - v * 8.5;
+            z = (w - 0.5) * 2.0;
+            tmp.copy(cEmerald).lerp(cCyan, 0.2);
+          }
+        } else if (sceneIdx === 4) {
+          // 5) PAVÃO (cauda radial com ocelos azul/turquesa/ouro, corpo esmeralda)
+          const part = rnd();
+          if (part < 0.75) {
+            // Leque radial de penas
+            const ang = -Math.PI * 0.88 + u * Math.PI * 0.76;
+            const r = 5.0 + Math.pow(v, 0.75) * 24.5;
+            x = Math.cos(ang) * r * 1.15;
+            y = centerY + 3.0 - Math.sin(ang) * r;
+            z = -2.5 + Math.cos(ang * 6.0) * 1.4 + (w - 0.5) * 1.2;
+
+            // Ocelos (olhos da cauda)
+            const eyeRing = Math.abs(v - 0.84);
+            const eyeAng = Math.abs(Math.sin(u * Math.PI * 14.0));
+            if (eyeRing < 0.08 && eyeAng > 0.65) {
+              tmp.copy(eyeAng > 0.88 ? cRoyalBlue : cGold);
+            } else {
+              tmp.copy(cEmerald).lerp(cCyan, u * 0.75);
+            }
+          } else {
+            // Corpo e pescoço esmeralda + crista dourada
+            const t = u;
+            x = (v - 0.5) * 4.5 * (1.0 - t * 0.55);
+            y = centerY - 13.0 + t * 23.0;
+            z = 1.8 + (w - 0.5) * 2.2;
+            tmp.copy(t > 0.88 ? cGold : cEmerald).lerp(cCyan, 0.35);
+          }
+        } else {
+          // 6) BORBOLETA (asas simétricas roxo/azul/ouro, manchas laranja, bater de asas)
+          const side = rnd() < 0.5 ? -1 : 1;
+          const isUpper = rnd() < 0.62;
+          const t = u;
+          const s = v;
+          const span = isUpper
+            ? (2.0 + Math.sin(t * Math.PI) * 24.5)
+            : (1.5 + Math.sin(t * Math.PI) * 17.5);
+          const wingY = isUpper
+            ? centerY + 1.0 + Math.sin(t * Math.PI) * 17.5
+            : centerY - 1.5 - Math.sin(t * Math.PI) * 15.0;
+
+          x = side * (1.4 + s * span);
+          y = wingY + (s - 0.5) * (isUpper ? 10.0 : 7.5);
+          z = Math.abs(x) * 0.14 + (w - 0.5) * 1.4;
+
+          // Corpo central dourado/âmbar
+          if (Math.abs(x) < 2.1 && Math.abs(y - centerY) < 13.5) {
+            x = (v - 0.5) * 2.2;
+            y = centerY + (u - 0.5) * 25.0;
+            z = 1.5 + (w - 0.5) * 1.6;
+            tmp.copy(cGold).lerp(cAmber, 0.5);
+          } else {
+            tmp.copy(cPurple).lerp(cRoyalBlue, s * 0.75);
+            if (s > 0.88 || t > 0.92) tmp.lerp(cWhite, 0.65);
+            // Manchas laranja/ouro
+            const spot = Math.sin(s * 14.0) * Math.cos(t * 10.0);
+            if (spot > 0.68) tmp.copy(cAmber).lerp(cGold, 0.45);
+          }
+        }
+
+        const i3 = i * 3;
+        pos[i3] = x;
+        pos[i3 + 1] = y;
+        pos[i3 + 2] = z;
+        col[i3] = tmp.r;
+        col[i3 + 1] = tmp.g;
+        col[i3 + 2] = tmp.b;
+      }
+
+      return { pos, col };
+    }
+
+    // =========================================================================
+    // INICIALIZAÇÃO THREE.JS + WEBGL2
+    // =========================================================================
+    let renderer, scene, camera, controls;
+    let dronePoints, droneMaterial, droneGeometry;
+    let waterMesh, waterUniforms;
+    let cityGroup, crowdGroup;
+
+    try {
+      renderer = new THREE.WebGLRenderer({
+        antialias: true,
+        powerPreference: 'high-performance'
+      });
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.12;
+      wrap.appendChild(renderer.domElement);
+
+      scene = new THREE.Scene();
+      scene.background = new THREE.Color('#040712');
+      scene.fog = new THREE.FogExp2('#060b1c', 0.0042);
+
+      camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.5, 900);
+      camera.position.set(0, 20, 96);
+
+      controls = new OrbitControls(camera, renderer.domElement);
+      controls.target.set(0, 28, 0);
+      controls.enableDamping = true;
+      controls.dampingFactor = 0.06;
+      controls.maxPolarAngle = Math.PI * 0.495;
+      controls.minDistance = 26;
+      controls.maxDistance = 210;
+    } catch (err) {
+      showError('Não foi possível inicializar o contexto WebGL: ' + err.message);
+      throw err;
+    }
+
+    // =========================================================================
+    // SKYLINE DE VICTORIA HARBOUR (PRÉDIOS + JANELAS PROCEDURAIS)
+    // =========================================================================
+    function createWindowTexture() {
+      const canvas = document.createElement('canvas');
+      canvas.width = 128;
+      canvas.height = 256;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#090e1c';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      const rnd = mulberry32(424242);
+      const palette = ['#ffe8a3', '#8be9fd', '#ff79c6', '#f8fafc', '#ffd166'];
+      for (let y = 6; y < canvas.height - 4; y += 8) {
+        const litRow = rnd() > 0.25;
+        for (let x = 4; x < canvas.width - 4; x += 8) {
+          if (litRow && rnd() > 0.48) {
+            ctx.fillStyle = palette[Math.floor(rnd() * palette.length)];
+            ctx.globalAlpha = 0.35 + rnd() * 0.65;
+            ctx.fillRect(x, y, 4, 4);
+          }
+        }
+      }
+      ctx.globalAlpha = 1.0;
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      tex.colorSpace = THREE.SRGBColorSpace;
+      return tex;
+    }
+
+    function buildSkyline() {
+      cityGroup = new THREE.Group();
+      const winTex = createWindowTexture();
+      const rnd = mulberry32(99123);
+      const boxGeo = new THREE.BoxGeometry(1, 1, 1);
+
+      const count = 95;
+      for (let i = 0; i < count; i++) {
+        const w = 5 + rnd() * 9;
+        const d = 5 + rnd() * 8;
+        const h = 14 + Math.pow(rnd(), 1.35) * 44;
+        const x = (i / (count - 1) - 0.5) * 260 + (rnd() - 0.5) * 2.5;
+        const z = -55 - rnd() * 28;
+
+        const mat = new THREE.MeshBasicMaterial({
+          map: winTex,
+          color: new THREE.Color().setHSL(0.58 + (rnd() - 0.5) * 0.22, 0.35, 0.72)
+        });
+        const mesh = new THREE.Mesh(boxGeo, mat);
+        mesh.scale.set(w, h, d);
+        mesh.position.set(x, h * 0.5 - 2, z);
+        cityGroup.add(mesh);
+      }
+      scene.add(cityGroup);
+    }
+
+    // =========================================================================
+    // ÁGUA COM SHADER DE REFLEXO ANIMADO
+    // =========================================================================
+    function buildWater() {
+      waterUniforms = {
+        uTime: { value: 0 },
+        uColorDeep: { value: new THREE.Color('#040a1a') },
+        uColorGlow: { value: new THREE.Color('#1d4ed8') }
+      };
+
+      const geo = new THREE.PlaneGeometry(420, 260, 64, 64);
+      geo.rotateX(-Math.PI * 0.5);
+
+      const mat = new THREE.ShaderMaterial({
+        uniforms: waterUniforms,
+        vertexShader: `
+          uniform float uTime;
+          varying vec3 vWorldPos;
+          void main() {
+            vec3 p = position;
+            p.y += sin(p.x * 0.14 + uTime * 1.4) * 0.35 + cos(p.z * 0.22 + uTime * 1.1) * 0.25;
+            vec4 wp = modelMatrix * vec4(p, 1.0);
+            vWorldPos = wp.xyz;
+            gl_Position = projectionMatrix * viewMatrix * wp;
+          }
+        `,
+        fragmentShader: `
+          uniform float uTime;
+          uniform vec3 uColorDeep;
+          uniform vec3 uColorGlow;
+          varying vec3 vWorldPos;
+          void main() {
+            float ripple = sin(vWorldPos.z * 0.65 - uTime * 3.2 + sin(vWorldPos.x * 0.25) * 2.0) * 0.5 + 0.5;
+            float band = exp(-pow((vWorldPos.x) * 0.032, 2.0));
+            float shimmer = pow(ripple, 3.0) * (0.35 + 0.65 * band);
+            vec3 col = mix(uColorDeep, uColorGlow, shimmer * 0.72);
+            gl_FragColor = vec4(col, 0.96);
+          }
+        `
+      });
+
+      waterMesh = new THREE.Mesh(geo, mat);
+      waterMesh.position.set(0, -1.5, 20);
+      scene.add(waterMesh);
+    }
+
+    // =========================================================================
+    // SILHUETA DO PÚBLICO NA ORLA (PRIMEIRO PLANO)
+    // =========================================================================
+    function buildCrowd() {
+      crowdGroup = new THREE.Group();
+      const rnd = mulberry32(777333);
+      const bodyGeo = new THREE.CapsuleGeometry(0.65, 1.4, 4, 8);
+      const mat = new THREE.MeshBasicMaterial({ color: '#03050a' });
+
+      for (let i = 0; i < 64; i++) {
+        const m = new THREE.Mesh(bodyGeo, mat);
+        const x = (i / 63 - 0.5) * 115 + (rnd() - 0.5) * 1.4;
+        const z = 74 + (rnd() - 0.5) * 5.0;
+        const scale = 0.85 + rnd() * 0.35;
+        m.scale.set(scale, scale, scale);
+        m.position.set(x, 0.8, z);
+        crowdGroup.add(m);
+      }
+      scene.add(crowdGroup);
+    }
+
+    // =========================================================================
+    // ENXAME DE DRONES (SHADER GPU + INTERPOLAÇÃO SUAVE)
+    // =========================================================================
+    const formations = SCENE_NAMES.map((_, idx) => buildFormation(idx, MAX_DRONES));
+
+    function buildDroneSwarm() {
+      droneGeometry = new THREE.BufferGeometry();
+      const basePos = new Float32Array(MAX_DRONES * 3);
+      const seedArr = new Float32Array(MAX_DRONES);
+      const rnd = mulberry32(20261231);
+
+      for (let i = 0; i < MAX_DRONES; i++) {
+        seedArr[i] = rnd();
+      }
+
+      droneGeometry.setAttribute('position', new THREE.BufferAttribute(basePos, 3));
+      droneGeometry.setAttribute('aPosA', new THREE.BufferAttribute(new Float32Array(formations[0].pos), 3));
+      droneGeometry.setAttribute('aPosB', new THREE.BufferAttribute(new Float32Array(formations[1].pos), 3));
+      droneGeometry.setAttribute('aColA', new THREE.BufferAttribute(new Float32Array(formations[0].col), 3));
+      droneGeometry.setAttribute('aColB', new THREE.BufferAttribute(new Float32Array(formations[1].col), 3));
+      droneGeometry.setAttribute('aSeed', new THREE.BufferAttribute(seedArr, 1));
+      droneGeometry.setDrawRange(0, state.droneCount);
+
+      droneMaterial = new THREE.ShaderMaterial({
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        uniforms: {
+          uTime: { value: 0 },
+          uMorph: { value: 0 },
+          uBloom: { value: state.bloomIntensity },
+          uSceneIdx: { value: 0 },
+          uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) }
+        },
+        vertexShader: `
+          attribute vec3 aPosA;
+          attribute vec3 aPosB;
+          attribute vec3 aColA;
+          attribute vec3 aColB;
+          attribute float aSeed;
+
+          uniform float uTime;
+          uniform float uMorph;
+          uniform float uSceneIdx;
+          uniform float uPixelRatio;
+
+          varying vec3 vColor;
+          varying float vTwinkle;
+
+          void main() {
+            float t = smoothstep(0.0, 1.0, uMorph);
+            // Arco orbital sutil durante transição de enxame
+            float arc = sin(t * 3.14159265) * (4.0 + aSeed * 8.0);
+            vec3 p = mix(aPosA, aPosB, t);
+            p.y += arc * 0.55;
+            p.z += sin(aSeed * 6.2831 + uTime * 1.3) * 0.55;
+
+            // Animações específicas por cena
+            if (abs(uSceneIdx - 0.0) < 0.5) {
+              p.x += sin(uTime * 2.2 + p.y * 0.18) * 0.75;
+            } else if (abs(uSceneIdx - 2.0) < 0.5) {
+              p.y += sin(uTime * 2.8 + p.x * 0.14) * 1.4;
+            } else if (abs(uSceneIdx - 4.0) < 0.5) {
+              float breathe = 1.0 + sin(uTime * 1.7) * 0.04;
+              p.xy = vec2(0.0, 37.0) + (p.xy - vec2(0.0, 37.0)) * breathe;
+            } else if (abs(uSceneIdx - 5.0) < 0.5) {
+              float flap = cos(uTime * 4.2) * 0.35;
+              p.z += abs(p.x) * flap;
+            }
+
+            vec4 mvPos = modelViewMatrix * vec4(p, 1.0);
+            gl_Position = projectionMatrix * mvPos;
+
+            float twinkle = 0.78 + 0.22 * sin(uTime * 5.0 + aSeed * 62.83);
+            vTwinkle = twinkle;
+            vColor = mix(aColA, aColB, t);
+
+            float size = (210.0 / max(12.0, -mvPos.z)) * uPixelRatio;
+            gl_PointSize = clamp(size, 1.4, 7.5);
+          }
+        `,
+        fragmentShader: `
+          uniform float uBloom;
+          varying vec3 vColor;
+          varying float vTwinkle;
+
+          void main() {
+            vec2 uv = gl_PointCoord * 2.0 - 1.0;
+            float d2 = dot(uv, uv);
+            if (d2 > 1.0) discard;
+
+            float core = exp(-d2 * 7.5);
+            float halo = exp(-d2 * 2.1) * 0.55;
+            vec3 finalCol = vColor * (core * 1.65 + halo) * uBloom * vTwinkle;
+            gl_FragColor = vec4(finalCol, clamp(core + halo, 0.0, 1.0));
+          }
+        `
+      });
+
+      dronePoints = new THREE.Points(droneGeometry, droneMaterial);
+      scene.add(dronePoints);
+    }
+
+    function setFormationBuffers(fromIdx, toIdx) {
+      droneGeometry.attributes.aPosA.array.set(formations[fromIdx].pos);
+      droneGeometry.attributes.aPosB.array.set(formations[toIdx].pos);
+      droneGeometry.attributes.aColA.array.set(formations[fromIdx].col);
+      droneGeometry.attributes.aColB.array.set(formations[toIdx].col);
+      droneGeometry.attributes.aPosA.needsUpdate = true;
+      droneGeometry.attributes.aPosB.needsUpdate = true;
+      droneGeometry.attributes.aColA.needsUpdate = true;
+      droneGeometry.attributes.aColB.needsUpdate = true;
+    }
+
+    function triggerScene(idx) {
+      if (idx === state.targetScene && state.morphProgress >= 0.99) return;
+      const fromIdx = state.morphProgress >= 0.99 ? state.activeScene : state.targetScene;
+      state.activeScene = fromIdx;
+      state.targetScene = idx;
+      state.morphProgress = 0.0;
+      state.autoplayTimer = 0.0;
+      setFormationBuffers(fromIdx, idx);
+      droneMaterial.uniforms.uSceneIdx.value = idx;
+      updateSceneButtons();
+    }
+
+    // =========================================================================
+    // CÂMERA PRESETS
+    // =========================================================================
+    const CAM_PRESETS = {
+      waterfront: { pos: [0, 20, 96], target: [0, 28, 0] },
+      aerial:     { pos: [38, 68, 118], target: [0, 24, -10] },
+      closeup:    { pos: [0, 34, 56], target: [0, 34, 0] },
+      free:       null
+    };
+
+    function applyCameraPreset(name) {
+      state.cameraPreset = name;
+      document.querySelectorAll('.cam-btn').forEach(btn => {
+        const active = btn.dataset.cam === name;
+        btn.className = active
+          ? 'cam-btn px-2.5 py-1.5 rounded-lg text-xs bg-sky-500/25 border border-sky-400/50 text-sky-200 cursor-pointer'
+          : 'cam-btn px-2.5 py-1.5 rounded-lg text-xs bg-white/5 border border-white/10 text-slate-300 hover:bg-white/10 cursor-pointer';
+      });
+    }
+
+    // =========================================================================
+    // UI & CONTROLES
+    // =========================================================================
+    const sceneButtonsWrap = document.getElementById('scene-buttons');
+    SCENE_NAMES.forEach((name, idx) => {
+      const btn = document.createElement('button');
+      btn.textContent = name;
+      btn.dataset.idx = idx;
+      btn.className = 'scene-btn px-2.5 py-1.5 rounded-xl text-xs font-medium transition cursor-pointer';
+      btn.addEventListener('click', () => triggerScene(idx));
+      sceneButtonsWrap.appendChild(btn);
+    });
+
+    function updateSceneButtons() {
+      document.querySelectorAll('.scene-btn').forEach(btn => {
+        const idx = Number(btn.dataset.idx);
+        const active = idx === state.targetScene;
+        btn.className = active
+          ? 'scene-btn px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-amber-400/90 text-slate-950 transition cursor-pointer'
+          : 'scene-btn px-2.5 py-1.5 rounded-xl text-xs font-medium bg-white/5 text-slate-200 hover:bg-white/15 transition cursor-pointer';
+      });
+    }
+
+    const hudEl = document.getElementById('hud');
+    const btnShowHud = document.getElementById('btn-show-hud');
+    function setHudVisible(v) {
+      state.hudVisible = v;
+      hudEl.classList.toggle('hud-hidden', !v);
+      btnShowHud.classList.toggle('hidden', v);
+    }
+
+    document.getElementById('btn-hide-hud').addEventListener('click', () => setHudVisible(false));
+    btnShowHud.addEventListener('click', () => setHudVisible(true));
+    window.addEventListener('keydown', e => {
+      if (e.key.toLowerCase() === 'h') setHudVisible(!state.hudVisible);
+    });
+
+    const btnAutoplay = document.getElementById('btn-autoplay');
+    btnAutoplay.addEventListener('click', () => {
+      state.autoplay = !state.autoplay;
+      btnAutoplay.textContent = `Autoplay: ${state.autoplay ? 'ON' : 'OFF'}`;
+    });
+
+    document.getElementById('btn-morph').addEventListener('click', () => {
+      triggerScene((state.targetScene + 1) % SCENE_NAMES.length);
+    });
+
+    document.querySelectorAll('.cam-btn').forEach(btn => {
+      btn.addEventListener('click', () => applyCameraPreset(btn.dataset.cam));
+    });
+
+    const sliderCount = document.getElementById('slider-count');
+    const valCount = document.getElementById('val-count');
+    const droneReadout = document.getElementById('drone-readout');
+    function syncDroneCount(val) {
+      state.droneCount = val;
+      sliderCount.value = String(val);
+      valCount.textContent = `${Math.round(val / 1000)}k`;
+      droneReadout.textContent = `${val.toLocaleString('pt-BR')} drones`;
+      droneGeometry.setDrawRange(0, val);
+    }
+    sliderCount.addEventListener('input', e => syncDroneCount(Number(e.target.value)));
+
+    const sliderSpeed = document.getElementById('slider-speed');
+    const valSpeed = document.getElementById('val-speed');
+    sliderSpeed.addEventListener('input', e => {
+      state.morphSpeed = Number(e.target.value);
+      valSpeed.textContent = `${state.morphSpeed.toFixed(1)}x`;
+    });
+
+    const sliderBloom = document.getElementById('slider-bloom');
+    const valBloom = document.getElementById('val-bloom');
+    sliderBloom.addEventListener('input', e => {
+      state.bloomIntensity = Number(e.target.value);
+      valBloom.textContent = state.bloomIntensity.toFixed(2);
+      droneMaterial.uniforms.uBloom.value = state.bloomIntensity;
+    });
+
+    // =========================================================================
+    // CONSTRUÇÃO & LOOP PRINCIPAL
+    // =========================================================================
+    buildSkyline();
+    buildWater();
+    buildCrowd();
+    buildDroneSwarm();
+    updateSceneButtons();
+    syncDroneCount(state.droneCount);
+
+    window.addEventListener('resize', () => {
+      const pr = Math.min(window.devicePixelRatio || 1, 2);
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setPixelRatio(pr);
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      droneMaterial.uniforms.uPixelRatio.value = pr;
+    });
+
+    const fpsReadout = document.getElementById('fps-readout');
+    const qualityBadge = document.getElementById('quality-badge');
+    let lastTime = performance.now();
+    let fpsFrames = 0;
+    let fpsAccum = 0;
+    let lowFpsAccum = 0;
+
+    function animate(now) {
+      requestAnimationFrame(animate);
+      const dt = Math.min(0.05, (now - lastTime) * 0.001);
+      lastTime = now;
+
+      // FPS & fallback automático para 60fps
+      fpsFrames++;
+      fpsAccum += dt;
+      if (fpsAccum >= 0.5) {
+        const fps = Math.round(fpsFrames / fpsAccum);
+        fpsReadout.textContent = `${fps} FPS`;
+        fpsFrames = 0;
+        fpsAccum = 0;
+
+        if (fps < 36 && !state.autoFallbackTriggered && state.droneCount > 12000) {
+          lowFpsAccum += 0.5;
+          if (lowFpsAccum >= 2.0) {
+            state.autoFallbackTriggered = true;
+            syncDroneCount(12000);
+            qualityBadge.textContent = 'AUTO-60FPS';
+            qualityBadge.className = 'text-emerald-300';
+          }
+        } else {
+          lowFpsAccum = 0;
+        }
+      }
+
+      // Transição de enxame
+      if (state.morphProgress < 1.0) {
+        state.morphProgress = Math.min(1.0, state.morphProgress + dt * 0.42 * state.morphSpeed);
+        if (state.morphProgress >= 1.0) {
+          state.activeScene = state.targetScene;
+        }
+      } else if (state.autoplay) {
+        state.autoplayTimer += dt;
+        if (state.autoplayTimer >= state.autoplayDuration) {
+          triggerScene((state.targetScene + 1) % SCENE_NAMES.length);
+        }
+      }
+
+      // Câmera orbital suave
+      const preset = CAM_PRESETS[state.cameraPreset];
+      if (preset) {
+        const swayX = Math.sin(now * 0.00022) * 5.0;
+        camera.position.lerp(new THREE.Vector3(preset.pos[0] + swayX, preset.pos[1], preset.pos[2]), 0.03);
+        controls.target.lerp(new THREE.Vector3(...preset.target), 0.04);
+      }
+      controls.update();
+
+      // Uniforms
+      const elapsed = now * 0.001;
+      droneMaterial.uniforms.uTime.value = elapsed;
+      droneMaterial.uniforms.uMorph.value = state.morphProgress;
+      waterUniforms.uTime.value = elapsed;
+
+      // Cor do reflexo na água acompanha a cena ativa
+      const activeCol = formations[state.targetScene].col;
+      const sampleIdx = Math.floor(state.droneCount * 0.35) * 3;
+      waterUniforms.uColorGlow.value.lerp(
+        new THREE.Color(activeCol[sampleIdx], activeCol[sampleIdx + 1], activeCol[sampleIdx + 2]),
+        0.03
+      );
+
+      renderer.render(scene, camera);
+    }
+
+    requestAnimationFrame(animate);
+  </script>
+</body>
+</html>

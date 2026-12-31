@@ -1,0 +1,732 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>F-22 Raptor — Simulador 3D de Montagem e Decolagem</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+  <style>
+    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+      font-family: 'Inter', sans-serif;
+      background: #070b14;
+      color: #e2e8f0;
+    }
+    #webgl-canvas {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+      outline: none;
+    }
+    .glass-panel {
+      background: rgba(10, 16, 30, 0.78);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid rgba(56, 189, 248, 0.25);
+      box-shadow: 0 12px 40px rgba(0, 0, 0, 0.55);
+    }
+    input[type="range"].studio-slider {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 6px;
+      border-radius: 9999px;
+      background: rgba(51, 65, 85, 0.85);
+      outline: none;
+    }
+    input[type="range"].studio-slider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: #38bdf8;
+      border: 2px solid #0f172a;
+      box-shadow: 0 0 10px rgba(56, 189, 248, 0.8);
+      cursor: pointer;
+    }
+    #menu-drawer {
+      transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s ease;
+    }
+    #menu-drawer.closed {
+      transform: translateX(115%);
+      opacity: 0;
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body class="relative overflow-hidden">
+
+  <!-- Canvas 3D -->
+  <canvas id="webgl-canvas"></canvas>
+
+  <!-- Botão compacto no canto superior direito (Menu minimizado por padrão) -->
+  <div class="fixed top-4 right-4 z-30 flex items-center gap-2">
+    <button id="btn-toggle-menu" class="glass-panel hover:border-sky-400/70 active:scale-95 text-sky-100 px-4 py-2 rounded-xl text-xs font-bold tracking-wider uppercase flex items-center gap-2 transition">
+      <svg class="w-4 h-4 text-sky-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16"/>
+      </svg>
+      <span id="btn-toggle-label">Menu</span>
+    </button>
+  </div>
+
+  <!-- Menu Lateral Recolhível -->
+  <aside id="menu-drawer" class="closed fixed top-16 right-4 z-30 w-[300px] max-w-[calc(100vw-2rem)] glass-panel rounded-2xl p-4 space-y-4">
+    <div class="flex items-center justify-between border-b border-slate-700/70 pb-2.5">
+      <div>
+        <h2 class="text-sm font-extrabold tracking-wide text-white">F-22 Raptor</h2>
+        <p class="text-[11px] text-sky-300/80">Controle de Montagem 3D</p>
+      </div>
+      <span id="progress-badge" class="text-xs font-mono font-bold text-sky-300 bg-sky-500/15 border border-sky-400/30 px-2 py-0.5 rounded-lg">100%</span>
+    </div>
+
+    <!-- Play / Pause Montagem -->
+    <div class="space-y-2">
+      <button id="btn-play-pause" class="w-full py-2.5 px-3 rounded-xl bg-sky-500 hover:bg-sky-400 active:scale-[0.98] text-slate-950 font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition shadow-lg shadow-sky-500/20">
+        <span id="play-icon">▶</span>
+        <span id="play-label">Reproduzir Montagem (0→100%)</span>
+      </button>
+    </div>
+
+    <!-- Slider Manual de Progresso -->
+    <div class="space-y-1.5">
+      <div class="flex items-center justify-between text-[11px] text-slate-300">
+        <span class="font-semibold">Progresso da Montagem</span>
+        <span id="progress-text" class="font-mono text-sky-300">100%</span>
+      </div>
+      <input id="assembly-slider" class="studio-slider" type="range" min="0" max="100" step="0.1" value="100" />
+      <div class="flex justify-between text-[10px] text-slate-500">
+        <span>0% (Início)</span>
+        <span>50%</span>
+        <span>100% (Pronto)</span>
+      </div>
+    </div>
+
+    <!-- Toggles de Simulação -->
+    <div class="grid grid-cols-1 gap-2 pt-1 border-t border-slate-700/60">
+      <button id="btn-exploded" class="w-full py-2 px-3 rounded-xl border border-slate-600/80 bg-slate-800/70 hover:bg-slate-700/80 active:scale-[0.98] text-xs font-semibold text-slate-200 flex items-center justify-between transition">
+        <span>Vista Explodida</span>
+        <span id="exploded-status" class="text-[10px] px-2 py-0.5 rounded bg-slate-700 text-slate-300 font-bold">OFF</span>
+      </button>
+
+      <button id="btn-afterburner" class="w-full py-2 px-3 rounded-xl border border-slate-600/80 bg-slate-800/70 hover:bg-slate-700/80 active:scale-[0.98] text-xs font-semibold text-slate-200 flex items-center justify-between transition">
+        <span>Pós-Combustor / Decolagem</span>
+        <span id="afterburner-status" class="text-[10px] px-2 py-0.5 rounded bg-slate-700 text-slate-300 font-bold">OFF</span>
+      </button>
+
+      <button id="btn-reset-cam" class="w-full py-2 px-3 rounded-xl border border-slate-600/80 bg-slate-800/50 hover:bg-slate-700/70 active:scale-[0.98] text-xs font-semibold text-sky-300 flex items-center justify-center gap-1.5 transition">
+        ↺ Resetar Câmera
+      </button>
+    </div>
+  </aside>
+
+  <!-- Indicador Discreto da Etapa Atual (Canto Inferior Esquerdo) -->
+  <div class="fixed bottom-4 left-4 z-20 glass-panel rounded-xl px-3.5 py-2 pointer-events-none">
+    <div class="flex items-center gap-2.5">
+      <span id="stage-dot" class="w-2 h-2 rounded-full bg-sky-400 shadow-[0_0_8px_#38bdf8]"></span>
+      <div>
+        <div class="text-[10px] uppercase tracking-widest text-sky-300/80 font-semibold">Etapa da Montagem</div>
+        <div id="stage-label" class="text-xs sm:text-sm font-bold text-white">6/6 Pronto para Decolagem</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Dica discreta de navegação -->
+  <div class="hidden sm:block fixed bottom-4 right-4 z-10 text-[11px] text-slate-400/80 pointer-events-none">
+    Arraste para girar • Scroll para zoom • Clique direito para mover
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // =====================================================================
+      // CENA, CÂMERA, RENDERER E ORBIT CONTROLS
+      // =====================================================================
+      const canvas = document.getElementById('webgl-canvas');
+      const scene = new THREE.Scene();
+      scene.background = new THREE.Color(0x070b14);
+      scene.fog = new THREE.FogExp2(0x070b14, 0.016);
+
+      const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 200);
+      const DEFAULT_CAM_POS = new THREE.Vector3(11.5, 6.2, 12.5);
+      const DEFAULT_TARGET = new THREE.Vector3(0, 1.4, 0);
+      camera.position.copy(DEFAULT_CAM_POS);
+
+      const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.15;
+
+      const controls = new THREE.OrbitControls(camera, renderer.domElement);
+      controls.target.copy(DEFAULT_TARGET);
+      controls.enableDamping = true;
+      controls.dampingFactor = 0.06;
+      controls.minDistance = 4.5;
+      controls.maxDistance = 32;
+      controls.maxPolarAngle = Math.PI * 0.485;
+      controls.update();
+
+      // =====================================================================
+      // ILUMINAÇÃO DE ESTÚDIO + PÓS-COMBUSTOR
+      // =====================================================================
+      const ambientLight = new THREE.AmbientLight(0xb8d4f5, 0.45);
+      scene.add(ambientLight);
+
+      const hemiLight = new THREE.HemisphereLight(0x93c5fd, 0x0f172a, 0.5);
+      scene.add(hemiLight);
+
+      const keyLight = new THREE.DirectionalLight(0xffffff, 1.25);
+      keyLight.position.set(12, 18, 10);
+      keyLight.castShadow = true;
+      keyLight.shadow.mapSize.width = 2048;
+      keyLight.shadow.mapSize.height = 2048;
+      keyLight.shadow.camera.near = 2;
+      keyLight.shadow.camera.far = 50;
+      const sBound = 14;
+      keyLight.shadow.camera.left = -sBound;
+      keyLight.shadow.camera.right = sBound;
+      keyLight.shadow.camera.top = sBound;
+      keyLight.shadow.camera.bottom = -sBound;
+      keyLight.shadow.bias = -0.0005;
+      scene.add(keyLight);
+
+      const rimLight = new THREE.DirectionalLight(0x38bdf8, 0.7);
+      rimLight.position.set(-14, 7, -12);
+      scene.add(rimLight);
+
+      const afterburnerLight = new THREE.PointLight(0xff7b29, 0, 18, 1.6);
+      afterburnerLight.position.set(0, 1.5, -7.8);
+      scene.add(afterburnerLight);
+
+      // =====================================================================
+      // CHÃO BLUEPRINT / ESTÚDIO E PISTA DE DECOLAGEM
+      // =====================================================================
+      const floorGeo = new THREE.PlaneGeometry(180, 180);
+      const floorMat = new THREE.MeshStandardMaterial({
+        color: 0x0b1222,
+        roughness: 0.42,
+        metalness: 0.25,
+      });
+      const floor = new THREE.Mesh(floorGeo, floorMat);
+      floor.rotation.x = -Math.PI / 2;
+      floor.receiveShadow = true;
+      scene.add(floor);
+
+      // Grade neon azul-ciano suave
+      const gridHelper = new THREE.GridHelper(120, 60, 0x0ea5e9, 0x164e63);
+      gridHelper.position.y = 0.01;
+      gridHelper.material.transparent = true;
+      gridHelper.material.opacity = 0.35;
+      scene.add(gridHelper);
+
+      // Marcações de pista (movimentam-se durante decolagem)
+      const runwayGroup = new THREE.Group();
+      const dashGeo = new THREE.PlaneGeometry(0.35, 3.2);
+      const dashMat = new THREE.MeshBasicMaterial({ color: 0xe2e8f0, transparent: true, opacity: 0.7 });
+      const sideLineGeo = new THREE.PlaneGeometry(0.18, 140);
+      const sideLineMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.35 });
+
+      const leftLine = new THREE.Mesh(sideLineGeo, sideLineMat);
+      leftLine.rotation.x = -Math.PI / 2;
+      leftLine.position.set(-7.5, 0.02, 0);
+      const rightLine = leftLine.clone();
+      rightLine.position.x = 7.5;
+      runwayGroup.add(leftLine, rightLine);
+
+      const runwayDashes = [];
+      for (let i = -8; i <= 8; i++) {
+        const dash = new THREE.Mesh(dashGeo, dashMat);
+        dash.rotation.x = -Math.PI / 2;
+        dash.position.set(0, 0.02, i * 8);
+        runwayGroup.add(dash);
+        runwayDashes.push(dash);
+      }
+      scene.add(runwayGroup);
+
+      // =====================================================================
+      // MATERIAIS PROCEDURAIS DO F-22 RAPTOR
+      // =====================================================================
+      const matStealth = new THREE.MeshStandardMaterial({
+        color: 0x64748b,
+        roughness: 0.62,
+        metalness: 0.35,
+        flatShading: true,
+      });
+      const matStealthDark = new THREE.MeshStandardMaterial({
+        color: 0x475569,
+        roughness: 0.65,
+        metalness: 0.38,
+        flatShading: true,
+      });
+      const matFrame = new THREE.MeshStandardMaterial({
+        color: 0xcbd5e1,
+        roughness: 0.32,
+        metalness: 0.85,
+      });
+      const matCopper = new THREE.MeshStandardMaterial({
+        color: 0xd97706,
+        roughness: 0.28,
+        metalness: 0.85,
+      });
+      const matTire = new THREE.MeshStandardMaterial({
+        color: 0x1e293b,
+        roughness: 0.9,
+        metalness: 0.1,
+      });
+      const matNozzle = new THREE.MeshStandardMaterial({
+        color: 0x334155,
+        roughness: 0.35,
+        metalness: 0.88,
+      });
+      const matCanopy = new THREE.MeshPhysicalMaterial({
+        color: 0xf59e0b,
+        emissive: 0x451a03,
+        emissiveIntensity: 0.25,
+        roughness: 0.08,
+        metalness: 0.25,
+        transparent: true,
+        opacity: 0.68,
+        reflectivity: 1.0,
+      });
+
+      function enableShadows(obj) {
+        obj.traverse(child => {
+          if (child.isMesh) {
+            child.castShadow = true;
+            child.receiveShadow = true;
+          }
+        });
+      }
+
+      // =====================================================================
+      // MODELO 3D MODULAR DO F-22 RAPTOR
+      // =====================================================================
+      const jetRoot = new THREE.Group();
+      scene.add(jetRoot);
+
+      const modules = [];
+      function registerModule(group, startOffset, explodeOffset, rangeStart, rangeEnd) {
+        jetRoot.add(group);
+        modules.push({
+          group,
+          homePos: new THREE.Vector3(0, 0, 0),
+          startOffset: startOffset.clone(),
+          explodeOffset: explodeOffset.clone(),
+          rangeStart,
+          rangeEnd,
+        });
+      }
+
+      // ----- MÓDULO 1: Estrutura Base / Chassi e Trem de Pouso -----
+      const modChassis = new THREE.Group();
+      const baseDeck = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.22, 7.6), matFrame);
+      baseDeck.position.set(0, 1.15, -0.4);
+      modChassis.add(baseDeck);
+
+      // Longarinas estruturais
+      for (let z = -3.6; z <= 3.0; z += 0.9) {
+        const rib = new THREE.Mesh(new THREE.BoxGeometry(2.75, 0.14, 0.12), matFrame);
+        rib.position.set(0, 1.28, z);
+        modChassis.add(rib);
+      }
+      // Trem de pouso dianteiro + principais
+      function createWheel(x, z, r = 0.34) {
+        const g = new THREE.Group();
+        const strut = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 1.1, 10), matFrame);
+        strut.position.set(0, 0.55, 0);
+        const tire = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 0.18, 18), matTire);
+        tire.rotation.z = Math.PI / 2;
+        tire.position.set(0, r, 0);
+        const rim = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.55, r * 0.55, 0.2, 12), matFrame);
+        rim.rotation.z = Math.PI / 2;
+        rim.position.set(0, r, 0);
+        g.add(strut, tire, rim);
+        g.position.set(x, 0, z);
+        return g;
+      }
+      modChassis.add(createWheel(0, 3.2, 0.28));
+      modChassis.add(createWheel(-1.65, -0.8, 0.36));
+      modChassis.add(createWheel(1.65, -0.8, 0.36));
+      enableShadows(modChassis);
+      registerModule(modChassis, new THREE.Vector3(0, -4.5, 0), new THREE.Vector3(0, -2.4, 0), 0.0, 0.18);
+
+      // ----- MÓDULO 2: Motores Turbofan Duplos -----
+      const modEngines = new THREE.Group();
+      function createEngine(xOffset) {
+        const eGroup = new THREE.Group();
+        const body = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.58, 4.8, 20), matNozzle);
+        body.rotation.x = Math.PI / 2;
+        body.position.set(0, 1.55, -1.7);
+        eGroup.add(body);
+
+        // Anéis do compressor / turbina
+        for (let z = -3.4; z <= 0.2; z += 0.45) {
+          const ring = new THREE.Mesh(new THREE.TorusGeometry(0.59, 0.045, 8, 20), matFrame);
+          ring.position.set(0, 1.55, z);
+          eGroup.add(ring);
+        }
+        // Dutos de cobre/laranja
+        const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 4.2, 8), matCopper);
+        pipe.rotation.x = Math.PI / 2;
+        pipe.position.set(xOffset > 0 ? 0.52 : -0.52, 1.9, -1.6);
+        eGroup.add(pipe);
+
+        // Bocal de exaustão 2D retangular (característico do F-22)
+        const nozzle = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.68, 1.15), matNozzle);
+        nozzle.position.set(0, 1.55, -4.55);
+        eGroup.add(nozzle);
+
+        eGroup.position.x = xOffset;
+        return eGroup;
+      }
+      modEngines.add(createEngine(-0.74), createEngine(0.74));
+      enableShadows(modEngines);
+      registerModule(modEngines, new THREE.Vector3(0, 5.5, -5.5), new THREE.Vector3(0, 1.8, -2.5), 0.16, 0.36);
+
+      // ----- MÓDULO 3: Fuselagem Dianteira e Entradas de Ar -----
+      const modFuselage = new THREE.Group();
+      const noseGeo = new THREE.ConeGeometry(1.18, 4.8, 4);
+      noseGeo.rotateY(Math.PI / 4);
+      noseGeo.rotateX(Math.PI / 2);
+      const nose = new THREE.Mesh(noseGeo, matStealth);
+      nose.scale.set(1.25, 0.62, 1.0);
+      nose.position.set(0, 1.55, 4.65);
+      modFuselage.add(nose);
+
+      const centerBody = new THREE.Mesh(new THREE.BoxGeometry(2.9, 0.92, 4.5), matStealth);
+      centerBody.position.set(0, 1.58, 0.8);
+      modFuselage.add(centerBody);
+
+      // Entradas de ar laterais chanfradas
+      [-1.55, 1.55].forEach(side => {
+        const intake = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.72, 2.8), matStealthDark);
+        intake.position.set(side, 1.48, 1.45);
+        intake.rotation.y = side < 0 ? 0.18 : -0.18;
+        modFuselage.add(intake);
+      });
+      enableShadows(modFuselage);
+      registerModule(modFuselage, new THREE.Vector3(0, 6.0, 6.0), new THREE.Vector3(0, 1.6, 2.2), 0.34, 0.54);
+
+      // ----- MÓDULO 4: Cockpit e Canopy Dourado -----
+      const modCockpit = new THREE.Group();
+      const tub = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.45, 2.2), matTire);
+      tub.position.set(0, 1.98, 2.55);
+      modCockpit.add(tub);
+
+      const seat = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.75, 0.42), matStealthDark);
+      seat.position.set(0, 2.28, 2.05);
+      seat.rotation.x = -0.2;
+      modCockpit.add(seat);
+
+      const hudPanel = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.32, 0.25), new THREE.MeshBasicMaterial({ color: 0x38bdf8 }));
+      hudPanel.position.set(0, 2.22, 3.2);
+      modCockpit.add(hudPanel);
+
+      const canopyGeo = new THREE.SphereGeometry(0.66, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.55);
+      const canopy = new THREE.Mesh(canopyGeo, matCanopy);
+      canopy.scale.set(0.88, 0.92, 2.25);
+      canopy.position.set(0, 2.05, 2.5);
+      modCockpit.add(canopy);
+      enableShadows(modCockpit);
+      registerModule(modCockpit, new THREE.Vector3(0, 7.5, 0), new THREE.Vector3(0, 3.2, 0.5), 0.52, 0.68);
+
+      // ----- MÓDULO 5: Asas Stealth e Nervuras -----
+      const modWings = new THREE.Group();
+      function createWing(sideSign) {
+        const wingShape = new THREE.Shape();
+        wingShape.moveTo(0, 1.8);
+        wingShape.lineTo(sideSign * 5.2, -1.6);
+        wingShape.lineTo(sideSign * 5.2, -2.55);
+        wingShape.lineTo(0, -2.6);
+        wingShape.closePath();
+
+        const extrude = new THREE.ExtrudeGeometry(wingShape, {
+          depth: 0.16,
+          bevelEnabled: true,
+          bevelThickness: 0.04,
+          bevelSize: 0.04,
+          bevelSegments: 2,
+        });
+        extrude.rotateX(-Math.PI / 2);
+
+        const wingMesh = new THREE.Mesh(extrude, matStealth);
+        wingMesh.position.set(sideSign * 1.15, 1.48, -0.3);
+        return wingMesh;
+      }
+      modWings.add(createWing(-1), createWing(1));
+
+      // Nervuras internas discretas
+      [-1, 1].forEach(s => {
+        for (let i = 1; i <= 4; i++) {
+          const rib = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.22, 2.2 - i * 0.35), matFrame);
+          rib.position.set(s * (1.8 + i * 0.85), 1.44, -0.9 - i * 0.15);
+          modWings.add(rib);
+        }
+      });
+      enableShadows(modWings);
+      registerModule(modWings, new THREE.Vector3(0, 4.5, 0), new THREE.Vector3(0, 0.9, -0.2), 0.66, 0.84);
+
+      // ----- MÓDULO 6: Estabilizadores Horizontais e Derivas Verticais -----
+      const modTail = new THREE.Group();
+      // Derivas verticais inclinadas
+      function createVerticalFin(sideSign) {
+        const finShape = new THREE.Shape();
+        finShape.moveTo(0, 0);
+        finShape.lineTo(-1.35, 2.1);
+        finShape.lineTo(-2.35, 2.05);
+        finShape.lineTo(-1.95, 0);
+        finShape.closePath();
+        const geo = new THREE.ExtrudeGeometry(finShape, { depth: 0.12, bevelEnabled: false });
+        geo.rotateY(Math.PI / 2);
+        const fin = new THREE.Mesh(geo, matStealthDark);
+        fin.position.set(sideSign * 1.15, 1.8, -2.5);
+        fin.rotation.z = sideSign * -0.42;
+        return fin;
+      }
+      modTail.add(createVerticalFin(-1), createVerticalFin(1));
+
+      // Estabilizadores horizontais traseiros
+      function createHorizStab(sideSign) {
+        const stShape = new THREE.Shape();
+        stShape.moveTo(0, 0.9);
+        stShape.lineTo(sideSign * 2.45, -0.45);
+        stShape.lineTo(sideSign * 2.45, -1.25);
+        stShape.lineTo(0, -1.35);
+        stShape.closePath();
+        const geo = new THREE.ExtrudeGeometry(stShape, { depth: 0.12, bevelEnabled: false });
+        geo.rotateX(-Math.PI / 2);
+        const mesh = new THREE.Mesh(geo, matStealth);
+        mesh.position.set(sideSign * 1.05, 1.5, -3.55);
+        return mesh;
+      }
+      modTail.add(createHorizStab(-1), createHorizStab(1));
+      enableShadows(modTail);
+      registerModule(modTail, new THREE.Vector3(0, 6.0, -7.0), new THREE.Vector3(0, 2.4, -3.2), 0.82, 1.0);
+
+      // =====================================================================
+      // PÓS-COMBUSTORES DUPLOS (CHAMAS ANIMADAS)
+      // =====================================================================
+      const afterburnerGroup = new THREE.Group();
+      const flames = [];
+      [-0.74, 0.74].forEach(x => {
+        const outer = new THREE.Mesh(
+          new THREE.ConeGeometry(0.46, 3.6, 16),
+          new THREE.MeshBasicMaterial({ color: 0xff6a00, transparent: true, opacity: 0.82 })
+        );
+        outer.rotation.x = -Math.PI / 2;
+        outer.position.set(x, 1.55, -6.9);
+
+        const inner = new THREE.Mesh(
+          new THREE.ConeGeometry(0.28, 2.4, 16),
+          new THREE.MeshBasicMaterial({ color: 0x93c5fd, transparent: true, opacity: 0.92 })
+        );
+        inner.rotation.x = -Math.PI / 2;
+        inner.position.set(x, 1.55, -6.3);
+
+        afterburnerGroup.add(outer, inner);
+        flames.push({ outer, inner });
+      });
+      afterburnerGroup.visible = false;
+      jetRoot.add(afterburnerGroup);
+
+      // =====================================================================
+      // ESTADO E UI
+      // =====================================================================
+      const state = {
+        menuOpen: false,
+        playing: false,
+        progress: 100, // 0..100
+        exploded: false,
+        explodedBlend: 0,
+        afterburner: false,
+        camResetting: false,
+      };
+
+      const el = id => document.getElementById(id);
+      const menuDrawer = el('menu-drawer');
+      const btnToggleMenu = el('btn-toggle-menu');
+      const btnPlayPause = el('btn-play-pause');
+      const playIcon = el('play-icon');
+      const playLabel = el('play-label');
+      const assemblySlider = el('assembly-slider');
+      const progressText = el('progress-text');
+      const progressBadge = el('progress-badge');
+      const btnExploded = el('btn-exploded');
+      const explodedStatus = el('exploded-status');
+      const btnAfterburner = el('btn-afterburner');
+      const afterburnerStatus = el('afterburner-status');
+      const btnResetCam = el('btn-reset-cam');
+      const stageLabel = el('stage-label');
+      const stageDot = el('stage-dot');
+
+      function updateStageIndicator(p) {
+        if (state.afterburner) {
+          stageLabel.textContent = '6/6 Pós-Combustor Ativo / Decolagem';
+          stageDot.className = 'w-2 h-2 rounded-full bg-orange-400 shadow-[0_0_10px_#fb923c] animate-pulse';
+          return;
+        }
+        stageDot.className = 'w-2 h-2 rounded-full bg-sky-400 shadow-[0_0_8px_#38bdf8]';
+        if (p < 18) stageLabel.textContent = '1/6 Estrutura e Trem de Pouso';
+        else if (p < 36) stageLabel.textContent = '2/6 Motores Turbofan Duplos';
+        else if (p < 54) stageLabel.textContent = '3/6 Fuselagem e Entradas de Ar';
+        else if (p < 68) stageLabel.textContent = '4/6 Cockpit e Canopy Dourado';
+        else if (p < 84) stageLabel.textContent = '5/6 Asas Stealth e Nervuras';
+        else stageLabel.textContent = '6/6 Empenagem e Pronto para Decolagem';
+      }
+
+      function setProgress(val) {
+        state.progress = Math.max(0, Math.min(100, val));
+        assemblySlider.value = state.progress.toFixed(1);
+        const pct = `${Math.round(state.progress)}%`;
+        progressText.textContent = pct;
+        progressBadge.textContent = pct;
+        updateStageIndicator(state.progress);
+      }
+
+      function easeOutCubic(t) {
+        return 1 - Math.pow(1 - t, 3);
+      }
+
+      // Eventos de UI
+      btnToggleMenu.addEventListener('click', () => {
+        state.menuOpen = !state.menuOpen;
+        menuDrawer.classList.toggle('closed', !state.menuOpen);
+        el('btn-toggle-label').textContent = state.menuOpen ? 'Fechar' : 'Menu';
+      });
+
+      btnPlayPause.addEventListener('click', () => {
+        if (!state.playing && state.progress >= 99.5) setProgress(0);
+        state.playing = !state.playing;
+        playIcon.textContent = state.playing ? '⏸' : '▶';
+        playLabel.textContent = state.playing ? 'Pausar Montagem' : 'Reproduzir Montagem (0→100%)';
+      });
+
+      assemblySlider.addEventListener('input', (e) => {
+        state.playing = false;
+        playIcon.textContent = '▶';
+        playLabel.textContent = 'Reproduzir Montagem (0→100%)';
+        setProgress(parseFloat(e.target.value));
+      });
+
+      btnExploded.addEventListener('click', () => {
+        state.exploded = !state.exploded;
+        explodedStatus.textContent = state.exploded ? 'ON' : 'OFF';
+        explodedStatus.className = state.exploded
+          ? 'text-[10px] px-2 py-0.5 rounded bg-sky-500 text-slate-950 font-bold'
+          : 'text-[10px] px-2 py-0.5 rounded bg-slate-700 text-slate-300 font-bold';
+      });
+
+      btnAfterburner.addEventListener('click', () => {
+        state.afterburner = !state.afterburner;
+        afterburnerGroup.visible = state.afterburner;
+        afterburnerStatus.textContent = state.afterburner ? 'ON' : 'OFF';
+        afterburnerStatus.className = state.afterburner
+          ? 'text-[10px] px-2 py-0.5 rounded bg-orange-500 text-slate-950 font-bold'
+          : 'text-[10px] px-2 py-0.5 rounded bg-slate-700 text-slate-300 font-bold';
+        updateStageIndicator(state.progress);
+      });
+
+      btnResetCam.addEventListener('click', () => {
+        state.camResetting = true;
+      });
+
+      controls.addEventListener('start', () => {
+        state.camResetting = false;
+      });
+
+      window.addEventListener('resize', () => {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+      });
+
+      // =====================================================================
+      // LOOP PRINCIPAL DE ANIMAÇÃO
+      // =====================================================================
+      const clock = new THREE.Clock();
+
+      function animate() {
+        requestAnimationFrame(animate);
+        const dt = Math.min(clock.getDelta(), 0.05);
+        const elapsed = clock.getElapsedTime();
+
+        // Montagem automática
+        if (state.playing) {
+          setProgress(state.progress + dt * 16);
+          if (state.progress >= 100) {
+            state.playing = false;
+            playIcon.textContent = '▶';
+            playLabel.textContent = 'Reproduzir Montagem (0→100%)';
+          }
+        }
+
+        // Interpolação suave da Vista Explodida
+        const targetExplode = state.exploded ? 1 : 0;
+        state.explodedBlend += (targetExplode - state.explodedBlend) * Math.min(1, dt * 6);
+
+        // Posicionar cada módulo conforme progresso + vista explodida
+        const pNorm = state.progress / 100;
+        modules.forEach(m => {
+          const localRaw = (pNorm - m.rangeStart) / (m.rangeEnd - m.rangeStart);
+          const localT = Math.max(0, Math.min(1, localRaw));
+          const eased = easeOutCubic(localT);
+          const inv = 1 - eased;
+
+          m.group.visible = localT > 0.001;
+          m.group.position.set(
+            m.startOffset.x * inv + m.explodeOffset.x * state.explodedBlend,
+            m.startOffset.y * inv + m.explodeOffset.y * state.explodedBlend,
+            m.startOffset.z * inv + m.explodeOffset.z * state.explodedBlend
+          );
+        });
+
+        // Animação de Pós-Combustor e Pista
+        if (state.afterburner) {
+          const flicker = 0.88 + Math.sin(elapsed * 45) * 0.12 + Math.random() * 0.1;
+          flames.forEach(f => {
+            f.outer.scale.set(0.95 + Math.random() * 0.1, flicker * 1.15, 0.95 + Math.random() * 0.1);
+            f.inner.scale.set(0.95 + Math.random() * 0.1, flicker, 0.95 + Math.random() * 0.1);
+          });
+          afterburnerLight.intensity = 2.6 + Math.random() * 1.1;
+
+          // Mover marcações da pista para simular velocidade
+          runwayDashes.forEach(d => {
+            d.position.z -= dt * 36;
+            if (d.position.z < -68) d.position.z += 136;
+          });
+          // Leve vibração/elevação
+          jetRoot.position.y = Math.sin(elapsed * 18) * 0.025 + 0.05;
+        } else {
+          afterburnerLight.intensity = 0;
+          jetRoot.position.y *= 0.85;
+        }
+
+        // Reset suave de câmera
+        if (state.camResetting) {
+          camera.position.lerp(DEFAULT_CAM_POS, dt * 5);
+          controls.target.lerp(DEFAULT_TARGET, dt * 5);
+          if (camera.position.distanceTo(DEFAULT_CAM_POS) < 0.05) {
+            state.camResetting = false;
+          }
+        }
+
+        controls.update();
+        renderer.render(scene, camera);
+      }
+
+      setProgress(100);
+      window.onload = function () {
+        animate();
+      };
+    })();
+  </script>
+</body>
+</html>

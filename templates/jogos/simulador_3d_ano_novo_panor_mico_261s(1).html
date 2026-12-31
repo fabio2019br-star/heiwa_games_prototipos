@@ -1,0 +1,825 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Ano Novo Panorâmico 3D (261s) — Simulador HDR</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #060609;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      color: #f8fafc;
+      user-select: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    #canvas-container {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 1;
+    }
+
+    /* Overlay de janela / caixilhos / reflexo de vidro */
+    #window-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 12;
+      pointer-events: none;
+      opacity: 1;
+      transition: opacity 0.35s ease;
+    }
+    #window-overlay.hidden-overlay {
+      opacity: 0;
+    }
+    .glass-sheen {
+      position: absolute;
+      inset: 0;
+      background:
+        linear-gradient(115deg, rgba(255, 210, 175, 0.08) 0%, rgba(255, 255, 255, 0.01) 24%, rgba(255, 140, 120, 0.06) 52%, rgba(0, 0, 0, 0.25) 100%),
+        radial-gradient(circle at 75% 22%, rgba(255, 190, 150, 0.09), transparent 48%);
+      mix-blend-mode: screen;
+    }
+    .mullion-vert {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      width: clamp(22px, 4.2vw, 66px);
+      background: linear-gradient(90deg, #040406 0%, #141216 45%, #050507 100%);
+      box-shadow: 0 0 28px rgba(0, 0, 0, 0.92), inset 0 0 10px rgba(255, 170, 140, 0.08);
+      transform: translateX(var(--mullion-x, 0px));
+    }
+    .mullion-handle {
+      position: absolute;
+      top: 48%;
+      right: -12px;
+      width: 24px;
+      height: 82px;
+      border-radius: 10px;
+      background: linear-gradient(180deg, #27272a, #09090b);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.85);
+    }
+
+    .glass {
+      background: rgba(10, 11, 16, 0.62);
+      backdrop-filter: blur(16px) saturate(140%);
+      -webkit-backdrop-filter: blur(16px) saturate(140%);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      box-shadow: 0 16px 42px rgba(0, 0, 0, 0.62);
+    }
+
+    .glass-btn {
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      transition: all 0.16s ease;
+    }
+    .glass-btn:hover {
+      background: rgba(255, 255, 255, 0.14);
+      border-color: rgba(255, 255, 255, 0.25);
+    }
+    .glass-btn.active {
+      background: linear-gradient(135deg, rgba(251, 113, 133, 0.26), rgba(251, 191, 36, 0.18));
+      border-color: rgba(251, 191, 36, 0.65);
+      color: #fde68a;
+    }
+
+    input[type="range"].hud-slider {
+      -webkit-appearance: none;
+      appearance: none;
+      height: 5px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.18);
+      outline: none;
+      cursor: pointer;
+    }
+    input[type="range"].hud-slider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 14px;
+      height: 14px;
+      border-radius: 999px;
+      background: #fb7185;
+      border: 2px solid #0b0c10;
+      box-shadow: 0 0 12px rgba(251, 113, 133, 0.9);
+      cursor: pointer;
+    }
+
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+  </style>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.162.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.162.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="canvas-container"></div>
+
+  <!-- Caixilho / Vidro da Janela -->
+  <div id="window-overlay">
+    <div class="glass-sheen"></div>
+    <div id="mullion-1" class="mullion-vert" style="left: 16%;">
+      <div class="mullion-handle"></div>
+    </div>
+    <div id="mullion-2" class="mullion-vert" style="left: 82%;"></div>
+  </div>
+
+  <!-- Toast -->
+  <div id="toast" class="fixed top-20 left-1/2 -translate-x-1/2 z-50 pointer-events-none opacity-0 transition-opacity duration-300 glass px-4 py-2 rounded-full text-xs text-rose-200"></div>
+
+  <!-- Top HUD -->
+  <header class="fixed top-3 left-3 right-3 z-20 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+    <div class="glass rounded-2xl px-3.5 py-2 flex items-center gap-3 pointer-events-auto">
+      <div class="w-2.5 h-2.5 rounded-full bg-rose-400 shadow-[0_0_12px_#fb7185] animate-pulse"></div>
+      <div>
+        <div class="flex items-center gap-2">
+          <span class="text-xs sm:text-sm font-semibold tracking-wide text-white">SKYLINE 261s</span>
+          <span class="text-[10px] px-1.5 py-0.5 rounded-md bg-rose-400/15 text-rose-200 border border-rose-400/30 font-medium">HDR 3D</span>
+        </div>
+        <p id="scene-subtitle" class="text-[10px] sm:text-[11px] text-slate-300/85 truncate max-w-[210px] sm:max-w-[360px]">
+          Abertura · Rajadas Distantes & Névoa Sob Nuvens
+        </p>
+      </div>
+    </div>
+
+    <div class="glass rounded-2xl px-2.5 py-1.5 flex items-center gap-1.5 pointer-events-auto text-[11px]">
+      <div id="fps-badge" class="px-2 py-1 rounded-xl bg-white/5 text-emerald-300 font-mono tabular-nums">-- FPS</div>
+      <button id="btn-audio" class="glass-btn px-2.5 py-1.5 rounded-xl flex items-center gap-1" title="Áudio sintético Web Audio">
+        <span>🔊</span><span class="hidden sm:inline">Áudio</span>
+      </button>
+      <button id="btn-window" class="glass-btn active px-2.5 py-1.5 rounded-xl flex items-center gap-1" title="Caixilhos e reflexo de vidro">
+        <span>🪟</span><span class="hidden sm:inline">Janela</span>
+      </button>
+      <button id="btn-hud" class="glass-btn px-2.5 py-1.5 rounded-xl" title="Ocultar/Mostrar HUD">
+        <span>⛶</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Câmeras -->
+  <aside id="cam-panel" class="fixed left-3 top-20 z-20 flex sm:flex-col gap-1.5 overflow-x-auto no-scrollbar max-w-[calc(100vw-24px)] pointer-events-auto">
+    <button data-cam="window" class="cam-btn glass glass-btn active px-3 py-1.5 rounded-xl text-[11px] font-medium whitespace-nowrap text-left">
+      🪟 Panorâmica Janela
+    </button>
+    <button data-cam="rooftop" class="cam-btn glass glass-btn px-3 py-1.5 rounded-xl text-[11px] font-medium whitespace-nowrap text-left">
+      🚁 Drone Cobertura
+    </button>
+    <button data-cam="avenue" class="cam-btn glass glass-btn px-3 py-1.5 rounded-xl text-[11px] font-medium whitespace-nowrap text-left">
+      🛣️ Avenida Baixa
+    </button>
+    <button data-cam="overview" class="cam-btn glass glass-btn px-3 py-1.5 rounded-xl text-[11px] font-medium whitespace-nowrap text-left">
+      🌃 Visão Geral
+    </button>
+  </aside>
+
+  <!-- Painel de Parâmetros Retrátil (Direita) -->
+  <aside id="tune-panel" class="fixed right-3 top-20 z-20 glass rounded-2xl p-3 w-52 sm:w-56 pointer-events-auto space-y-2.5 text-[11px] hidden sm:block">
+    <div class="flex items-center justify-between border-b border-white/10 pb-1.5">
+      <span class="font-semibold text-slate-200">Controles HDR</span>
+      <button id="btn-reset-tune" class="text-[10px] text-rose-300 hover:underline">Reset</button>
+    </div>
+    <div>
+      <div class="flex justify-between text-slate-300 mb-1"><span>Densidade Fogos</span><span id="val-density">100%</span></div>
+      <input id="sl-density" type="range" min="0.2" max="1.8" step="0.05" value="1" class="hud-slider w-full" />
+    </div>
+    <div>
+      <div class="flex justify-between text-slate-300 mb-1"><span>Fumaça / Nuvens</span><span id="val-smoke">100%</span></div>
+      <input id="sl-smoke" type="range" min="0" max="1.8" step="0.05" value="1" class="hud-slider w-full" />
+    </div>
+    <div>
+      <div class="flex justify-between text-slate-300 mb-1"><span>Bloom HDR</span><span id="val-bloom">1.05</span></div>
+      <input id="sl-bloom" type="range" min="0" max="2.2" step="0.05" value="1.05" class="hud-slider w-full" />
+    </div>
+    <div>
+      <div class="flex justify-between text-slate-300 mb-1"><span>Exposição</span><span id="val-exposure">1.10</span></div>
+      <input id="sl-exposure" type="range" min="0.6" max="1.8" step="0.05" value="1.10" class="hud-slider w-full" />
+    </div>
+    <div>
+      <div class="flex justify-between text-slate-300 mb-1"><span>Velocidade Pan</span><span id="val-pan">1.0x</span></div>
+      <input id="sl-pan" type="range" min="0" max="2.5" step="0.1" value="1" class="hud-slider w-full" />
+    </div>
+  </aside>
+
+  <!-- Timeline Inferior (261s) -->
+  <footer id="controls-panel" class="fixed bottom-3 left-3 right-3 z-20 flex justify-center pointer-events-none">
+    <div class="glass rounded-3xl p-3 sm:p-4 w-full max-w-4xl pointer-events-auto space-y-2">
+      <div class="flex items-center gap-3">
+        <button id="btn-play" class="glass-btn active w-9 h-9 rounded-full flex items-center justify-center text-sm shrink-0" title="Play / Pause">⏸</button>
+        <button id="btn-restart" class="glass-btn w-9 h-9 rounded-full flex items-center justify-center text-sm shrink-0" title="Reiniciar">↺</button>
+
+        <div class="flex-1 flex flex-col gap-1">
+          <input id="timeline" type="range" min="0" max="261" step="0.2" value="0" class="hud-slider w-full" />
+          <div class="flex justify-between text-[10px] font-mono text-slate-400 tabular-nums">
+            <span id="time-current">00:00</span>
+            <span>01:05</span>
+            <span>02:10</span>
+            <span>03:15</span>
+            <span>04:21</span>
+          </div>
+        </div>
+
+        <div class="flex items-center gap-1 shrink-0">
+          <button data-speed="1" class="speed-btn glass-btn active px-2 py-1 rounded-lg text-[10px] font-mono">1x</button>
+          <button data-speed="2" class="speed-btn glass-btn px-2 py-1 rounded-lg text-[10px] font-mono">2x</button>
+          <button data-speed="4" class="speed-btn glass-btn px-2 py-1 rounded-lg text-[10px] font-mono">4x</button>
+        </div>
+      </div>
+    </div>
+  </footer>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+    import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+    import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+
+    // =========================================================================
+    // 1. CONSTANTES & ÁUDIO WEB AUDIO
+    // =========================================================================
+    const TOTAL_DURATION = 261.0;
+    const SPARK_COUNT = 13000;
+    const SMOKE_COUNT = 220;
+    const CITY_COUNT = 340;
+    const STREET_LAMP_COUNT = 260;
+
+    class NocturnalAudio {
+      constructor() {
+        this.ctx = null;
+        this.enabled = false;
+        this.noiseBuf = null;
+      }
+      toggle() {
+        if (!this.ctx) {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          if (!AC) return false;
+          this.ctx = new AC();
+          const len = this.ctx.sampleRate * 2;
+          this.noiseBuf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+          const ch = this.noiseBuf.getChannelData(0);
+          for (let i = 0; i < len; i++) ch[i] = Math.random() * 2 - 1;
+        }
+        if (this.ctx.state === 'suspended') this.ctx.resume();
+        this.enabled = !this.enabled;
+        return this.enabled;
+      }
+      rumble(distFactor = 1.0, vol = 0.22) {
+        if (!this.enabled || !this.ctx) return;
+        const now = this.ctx.currentTime;
+        const delay = Math.min(0.9, 0.12 + distFactor * 0.55);
+
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(52 + Math.random() * 24, now + delay);
+        osc.frequency.exponentialRampToValueAtTime(19, now + delay + 1.15);
+        gain.gain.setValueAtTime(0.001, now + delay);
+        gain.gain.linearRampToValueAtTime(vol * (1.1 - distFactor * 0.5), now + delay + 0.08);
+        gain.gain.exponentialRampToValueAtTime(0.0008, now + delay + 1.25);
+        osc.connect(gain).connect(this.ctx.destination);
+        osc.start(now + delay);
+        osc.stop(now + delay + 1.3);
+
+        const src = this.ctx.createBufferSource();
+        src.buffer = this.noiseBuf;
+        const lp = this.ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.setValueAtTime(1800, now + delay);
+        lp.frequency.exponentialRampToValueAtTime(240, now + delay + 1.0);
+        const ng = this.ctx.createGain();
+        ng.gain.setValueAtTime(vol * 0.35, now + delay);
+        ng.gain.exponentialRampToValueAtTime(0.001, now + delay + 1.05);
+        src.connect(lp).connect(ng).connect(this.ctx.destination);
+        src.start(now + delay);
+        src.stop(now + delay + 1.1);
+      }
+      pop() {
+        if (!this.enabled || !this.ctx) return;
+        const now = this.ctx.currentTime;
+        const src = this.ctx.createBufferSource();
+        src.buffer = this.noiseBuf;
+        const hp = this.ctx.createBiquadFilter();
+        hp.type = 'highpass';
+        hp.frequency.value = 2600;
+        const g = this.ctx.createGain();
+        g.gain.setValueAtTime(0.045, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+        src.connect(hp).connect(g).connect(this.ctx.destination);
+        src.start(now);
+        src.stop(now + 0.1);
+      }
+    }
+    const audio = new NocturnalAudio();
+
+    const toastEl = document.getElementById('toast');
+    let toastTimer = null;
+    function showToast(msg) {
+      toastEl.textContent = msg;
+      toastEl.style.opacity = '1';
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => { toastEl.style.opacity = '0'; }, 2000);
+    }
+
+    // =========================================================================
+    // 2. CENA, CÂMERA, RENDERER & COMPOSER
+    // =========================================================================
+    const container = document.getElementById('canvas-container');
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x09080c);
+    scene.fog = new THREE.FogExp2(0x161116, 0.0023);
+
+    const camera = new THREE.PerspectiveCamera(48, window.innerWidth / window.innerHeight, 0.5, 1400);
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.1;
+    container.appendChild(renderer.domElement);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.06;
+    controls.maxPolarAngle = Math.PI * 0.49;
+
+    const composer = new EffectComposer(renderer);
+    composer.addPass(new RenderPass(scene, camera));
+    const bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(window.innerWidth, window.innerHeight),
+      1.05,
+      0.62,
+      0.24
+    );
+    composer.addPass(bloomPass);
+
+    scene.add(new THREE.HemisphereLight(0x4a3b47, 0x09080b, 0.72));
+    const flashLight = new THREE.PointLight(0xff7a66, 0, 260, 1.4);
+    flashLight.position.set(-22, 58, -95);
+    scene.add(flashLight);
+
+    // =========================================================================
+    // 3. TEXTURAS PROCEDURAIS PBR (FACHADAS & AVENIDA DIAGONAL)
+    // =========================================================================
+    function createFacadeTextures() {
+      const c = document.createElement('canvas');
+      c.width = 256;
+      c.height = 512;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#0d0e14';
+      ctx.fillRect(0, 0, 256, 512);
+
+      const em = document.createElement('canvas');
+      em.width = 256;
+      em.height = 512;
+      const ectx = em.getContext('2d');
+      ectx.fillStyle = '#000000';
+      ectx.fillRect(0, 0, 256, 512);
+
+      for (let y = 6; y < 506; y += 12) {
+        const floorLit = Math.random() > 0.76;
+        for (let x = 6; x < 250; x += 14) {
+          if (Math.random() > 0.52 || floorLit) {
+            const warm = Math.random();
+            const col = warm > 0.85 ? '#fff3d6' : (warm > 0.35 ? '#ffbe73' : '#93c5fd');
+            ctx.fillStyle = col;
+            ctx.fillRect(x, y, 8, 7);
+            ectx.fillStyle = col;
+            ectx.fillRect(x, y, 8, 7);
+          }
+        }
+      }
+      const diff = new THREE.CanvasTexture(c);
+      const emissive = new THREE.CanvasTexture(em);
+      [diff, emissive].forEach(t => {
+        t.wrapS = THREE.RepeatWrapping;
+        t.wrapT = THREE.RepeatWrapping;
+        t.repeat.set(2, 4);
+      });
+      return { diff, emissive };
+    }
+
+    function createAvenueTexture() {
+      const c = document.createElement('canvas');
+      c.width = 256;
+      c.height = 1024;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#14151a';
+      ctx.fillRect(0, 0, 256, 1024);
+
+      // Faixas centrais âmbar quentes
+      ctx.fillStyle = '#f59e0b';
+      ctx.fillRect(118, 0, 6, 1024);
+      ctx.fillRect(132, 0, 6, 1024);
+
+      // Tráfego pontilhado luminoso
+      for (let y = 0; y < 1024; y += 18) {
+        ctx.fillStyle = Math.random() > 0.45 ? '#fde68a' : '#fb7185';
+        ctx.fillRect(72, y, 5, 10);
+        ctx.fillStyle = Math.random() > 0.35 ? '#fff7ed' : '#f97316';
+        ctx.fillRect(176, y, 5, 11);
+      }
+      const tex = new THREE.CanvasTexture(c);
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(1, 5);
+      return tex;
+    }
+
+    const facadeTex = createFacadeTextures();
+    const avenueTex = createAvenueTexture();
+
+    // Solo urbano
+    const ground = new THREE.Mesh(
+      new THREE.PlaneGeometry(1100, 1100),
+      new THREE.MeshStandardMaterial({ color: 0x0a0b0f, roughness: 0.85, metalness: 0.15 })
+    );
+    ground.rotation.x = -Math.PI / 2;
+    scene.add(ground);
+
+    // Avenida diagonal cortando em direção ao horizonte
+    const avenue = new THREE.Mesh(
+      new THREE.PlaneGeometry(24, 520),
+      new THREE.MeshBasicMaterial({ map: avenueTex })
+    );
+    avenue.rotation.x = -Math.PI / 2;
+    avenue.rotation.z = -0.34;
+    avenue.position.set(22, 0.25, -135);
+    scene.add(avenue);
+
+    // =========================================================================
+    // 4. TRÊS TORRES RESIDENCIAIS HERÓI + SKYLINE INSTANCED
+    // =========================================================================
+    const towerMat = new THREE.MeshStandardMaterial({
+      color: 0x161821,
+      map: facadeTex.diff,
+      emissiveMap: facadeTex.emissive,
+      emissive: new THREE.Color(0xffb56b),
+      emissiveIntensity: 0.65,
+      roughness: 0.55,
+      metalness: 0.35
+    });
+
+    const heroTowers = [
+      { x: -58, z: -135, w: 20, d: 18, h: 112 },
+      { x: -32, z: -145, w: 21, d: 19, h: 124 },
+      { x: -6,  z: -138, w: 20, d: 18, h: 110 }
+    ];
+    heroTowers.forEach(t => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(t.w, t.h, t.d), towerMat);
+      m.position.set(t.x, t.h * 0.5, t.z);
+      scene.add(m);
+      // Topo iluminado
+      const crown = new THREE.Mesh(
+        new THREE.BoxGeometry(t.w * 0.92, 2.2, t.d * 0.92),
+        new THREE.MeshBasicMaterial({ color: 0xfde68a })
+      );
+      crown.position.set(t.x, t.h + 1.1, t.z);
+      scene.add(crown);
+    });
+
+    // Blocos urbanos instanciados
+    const dummy = new THREE.Object3D();
+    const cityMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), towerMat, CITY_COUNT);
+    for (let i = 0; i < CITY_COUNT; i++) {
+      const x = (Math.random() - 0.5) * 460;
+      const z = -20 - Math.random() * 340;
+      // Evitar sobrepor totalmente o corredor da avenida diagonal
+      const roadX = 22 + (z + 135) * 0.34;
+      if (Math.abs(x - roadX) < 16) {
+        dummy.scale.set(0, 0, 0);
+      } else {
+        const w = 10 + Math.random() * 24;
+        const d = 10 + Math.random() * 24;
+        const distFade = Math.max(0.25, 1 - Math.abs(z + 160) / 360);
+        const h = (10 + Math.random() * 58) * distFade;
+        dummy.position.set(x, h * 0.5, z);
+        dummy.scale.set(w, h, d);
+        dummy.rotation.y = (Math.random() - 0.5) * 0.12;
+      }
+      dummy.updateMatrix();
+      cityMesh.setMatrixAt(i, dummy.matrix);
+    }
+    scene.add(cityMesh);
+
+    // Luzes pontuais de ruas / cruzamentos
+    const lampGeo = new THREE.BufferGeometry();
+    const lampPos = new Float32Array(STREET_LAMP_COUNT * 3);
+    const lampCol = new Float32Array(STREET_LAMP_COUNT * 3);
+    const cTmp = new THREE.Color();
+    for (let i = 0; i < STREET_LAMP_COUNT; i++) {
+      const z = -15 - Math.random() * 320;
+      const roadX = 22 + (z + 135) * 0.34;
+      const x = i % 3 === 0 ? roadX + (Math.random() - 0.5) * 20 : (Math.random() - 0.5) * 380;
+      lampPos[i * 3] = x;
+      lampPos[i * 3 + 1] = 1.2 + Math.random() * 14;
+      lampPos[i * 3 + 2] = z;
+      cTmp.setHSL(0.08 + Math.random() * 0.06, 0.9, 0.65);
+      lampCol[i * 3] = cTmp.r; lampCol[i * 3 + 1] = cTmp.g; lampCol[i * 3 + 2] = cTmp.b;
+    }
+    lampGeo.setAttribute('position', new THREE.BufferAttribute(lampPos, 3));
+    lampGeo.setAttribute('color', new THREE.BufferAttribute(lampCol, 3));
+    scene.add(new THREE.Points(lampGeo, new THREE.PointsMaterial({
+      size: 2.2, vertexColors: true, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending
+    })));
+
+    // =========================================================================
+    // 5. FUMAÇA PIROTÉCNICA & NUVENS BAIXAS
+    // =========================================================================
+    function createCloudTexture() {
+      const c = document.createElement('canvas');
+      c.width = 128; c.height = 128;
+      const ctx = c.getContext('2d');
+      const g = ctx.createRadialGradient(64, 64, 6, 64, 64, 62);
+      g.addColorStop(0, 'rgba(92, 68, 74, 0.45)');
+      g.addColorStop(0.55, 'rgba(54, 41, 48, 0.20)');
+      g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, 128, 128);
+      return new THREE.CanvasTexture(c);
+    }
+    const cloudTex = createCloudTexture();
+    const smokeItems = [];
+    const smokeGroup = new THREE.Group();
+    for (let i = 0; i < SMOKE_COUNT; i++) {
+      const mat = new THREE.SpriteMaterial({ map: cloudTex, transparent: true, opacity: 0.34, depthWrite: false });
+      const sp = new THREE.Sprite(mat);
+      const s = 42 + Math.random() * 88;
+      sp.scale.set(s, s * 0.58, 1);
+      sp.position.set(
+        (Math.random() - 0.5) * 440,
+        28 + Math.random() * 115,
+        -75 - Math.random() * 270
+      );
+      smokeGroup.add(sp);
+      smokeItems.push({ sp, vx: 1.4 + Math.random() * 2.8, baseOp: 0.16 + Math.random() * 0.28 });
+    }
+    scene.add(smokeGroup);
+
+    // =========================================================================
+    // 6. SISTEMA MULTI-CAMADA DE FOGOS (SHELLS, SPARKS & CRACKLE)
+    // =========================================================================
+    const sparkGeo = new THREE.BufferGeometry();
+    const sparkPos = new Float32Array(SPARK_COUNT * 3);
+    const sparkVel = new Float32Array(SPARK_COUNT * 3);
+    const sparkCol = new Float32Array(SPARK_COUNT * 3);
+    const sparkLife = new Float32Array(SPARK_COUNT);
+    const sparkMax = new Float32Array(SPARK_COUNT);
+    for (let i = 0; i < SPARK_COUNT; i++) sparkPos[i * 3 + 1] = -999;
+    sparkGeo.setAttribute('position', new THREE.BufferAttribute(sparkPos, 3));
+    sparkGeo.setAttribute('color', new THREE.BufferAttribute(sparkCol, 3));
+    const sparkPoints = new THREE.Points(sparkGeo, new THREE.PointsMaterial({
+      size: 2.1, vertexColors: true, transparent: true, opacity: 0.96,
+      blending: THREE.AdditiveBlending, depthWrite: false
+    }));
+    sparkPoints.frustumCulled = false;
+    scene.add(sparkPoints);
+
+    let sparkCursor = 0;
+    const PALETTE = [0xff2a55, 0xffbe0b, 0xfff5e4, 0xff006e, 0xff6b35, 0x38bdf8];
+
+    function burstFirework(x, y, z, count, speed, colorHex, ring = false) {
+      cTmp.setHex(colorHex);
+      for (let i = 0; i < count; i++) {
+        const idx = (sparkCursor++) % SPARK_COUNT;
+        const i3 = idx * 3;
+        sparkPos[i3] = x; sparkPos[i3 + 1] = y; sparkPos[i3 + 2] = z;
+        const theta = Math.random() * Math.PI * 2;
+        const phi = ring ? Math.PI * 0.5 + (Math.random() - 0.5) * 0.14 : Math.acos(2 * Math.random() - 1);
+        const spd = speed * (0.45 + Math.random() * 0.75);
+        sparkVel[i3] = Math.sin(phi) * Math.cos(theta) * spd;
+        sparkVel[i3 + 1] = Math.cos(phi) * spd;
+        sparkVel[i3 + 2] = Math.sin(phi) * Math.sin(theta) * spd;
+        sparkCol[i3] = cTmp.r; sparkCol[i3 + 1] = cTmp.g; sparkCol[i3 + 2] = cTmp.b;
+        sparkMax[idx] = 1.1 + Math.random() * 1.6;
+        sparkLife[idx] = sparkMax[idx];
+      }
+      flashLight.position.set(x, y, z);
+      flashLight.color.copy(cTmp);
+      flashLight.intensity = 5.5;
+    }
+
+    // =========================================================================
+    // 7. CÂMERAS, PARÂMETROS & HUD
+    // =========================================================================
+    const CAMS = {
+      window:   { pos: new THREE.Vector3(6, 48, 34),   target: new THREE.Vector3(-12, 58, -165) },
+      rooftop:  { pos: new THREE.Vector3(0, 148, 55),  target: new THREE.Vector3(0, 48, -155) },
+      avenue:   { pos: new THREE.Vector3(24, 14, -15),  target: new THREE.Vector3(14, 42, -210) },
+      overview: { pos: new THREE.Vector3(135, 115, 95), target: new THREE.Vector3(-15, 42, -145) }
+    };
+
+    let activeCam = 'window';
+    let manualCam = false;
+    let simTime = 0;
+    let isPlaying = true;
+    let speedMult = 1;
+
+    const params = { density: 1.0, smoke: 1.0, bloom: 1.05, exposure: 1.1, pan: 1.0 };
+
+    camera.position.copy(CAMS.window.pos);
+    controls.target.copy(CAMS.window.target);
+    controls.addEventListener('start', () => { manualCam = true; });
+
+    document.querySelectorAll('.cam-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        activeCam = btn.dataset.cam;
+        manualCam = false;
+        document.querySelectorAll('.cam-btn').forEach(b => b.classList.toggle('active', b === btn));
+        showToast(`Câmera: ${btn.textContent.trim()}`);
+      });
+    });
+
+    const bindSlider = (id, key, valId, fmt) => {
+      const el = document.getElementById(id);
+      const vEl = document.getElementById(valId);
+      el.addEventListener('input', () => {
+        params[key] = Number(el.value);
+        vEl.textContent = fmt(params[key]);
+        bloomPass.strength = params.bloom;
+        renderer.toneMappingExposure = params.exposure;
+      });
+    };
+    bindSlider('sl-density', 'density', 'val-density', v => `${Math.round(v * 100)}%`);
+    bindSlider('sl-smoke', 'smoke', 'val-smoke', v => `${Math.round(v * 100)}%`);
+    bindSlider('sl-bloom', 'bloom', 'val-bloom', v => v.toFixed(2));
+    bindSlider('sl-exposure', 'exposure', 'val-exposure', v => v.toFixed(2));
+    bindSlider('sl-pan', 'pan', 'val-pan', v => `${v.toFixed(1)}x`);
+
+    document.getElementById('btn-reset-tune').addEventListener('click', () => {
+      Object.assign(params, { density: 1.0, smoke: 1.0, bloom: 1.05, exposure: 1.1, pan: 1.0 });
+      document.getElementById('sl-density').value = 1; document.getElementById('val-density').textContent = '100%';
+      document.getElementById('sl-smoke').value = 1; document.getElementById('val-smoke').textContent = '100%';
+      document.getElementById('sl-bloom').value = 1.05; document.getElementById('val-bloom').textContent = '1.05';
+      document.getElementById('sl-exposure').value = 1.1; document.getElementById('val-exposure').textContent = '1.10';
+      document.getElementById('sl-pan').value = 1; document.getElementById('val-pan').textContent = '1.0x';
+      bloomPass.strength = params.bloom;
+      renderer.toneMappingExposure = params.exposure;
+    });
+
+    const playBtn = document.getElementById('btn-play');
+    playBtn.addEventListener('click', () => {
+      isPlaying = !isPlaying;
+      playBtn.textContent = isPlaying ? '⏸' : '▶';
+    });
+
+    document.getElementById('btn-restart').addEventListener('click', () => { simTime = 0; });
+    const timelineEl = document.getElementById('timeline');
+    timelineEl.addEventListener('input', e => { simTime = Number(e.target.value); });
+
+    document.querySelectorAll('.speed-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        speedMult = Number(btn.dataset.speed);
+        document.querySelectorAll('.speed-btn').forEach(b => b.classList.toggle('active', b === btn));
+      });
+    });
+
+    document.getElementById('btn-audio').addEventListener('click', e => {
+      const on = audio.toggle();
+      e.currentTarget.classList.toggle('active', on);
+      showToast(on ? 'Áudio sintético ligado' : 'Áudio mutado');
+    });
+
+    const winOverlay = document.getElementById('window-overlay');
+    document.getElementById('btn-window').addEventListener('click', e => {
+      const hidden = winOverlay.classList.toggle('hidden-overlay');
+      e.currentTarget.classList.toggle('active', !hidden);
+    });
+
+    let hudHidden = false;
+    document.getElementById('btn-hud').addEventListener('click', () => {
+      hudHidden = !hudHidden;
+      const disp = hudHidden ? 'none' : '';
+      document.getElementById('cam-panel').style.display = disp;
+      document.getElementById('tune-panel').style.display = disp;
+      document.getElementById('controls-panel').style.display = disp;
+    });
+
+    // =========================================================================
+    // 8. LOOP PRINCIPAL (261s COREOGRAFADOS)
+    // =========================================================================
+    let lastNow = performance.now();
+    let fpsFrames = 0, fpsAccum = 0;
+    let spawnAccum = 0;
+    const subtitleEl = document.getElementById('scene-subtitle');
+    const timeEl = document.getElementById('time-current');
+    const fpsBadge = document.getElementById('fps-badge');
+    const m1 = document.getElementById('mullion-1');
+    const m2 = document.getElementById('mullion-2');
+
+    function formatMMSS(sec) {
+      const m = Math.floor(sec / 60);
+      const s = Math.floor(sec % 60);
+      return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+    }
+
+    function animate(now) {
+      requestAnimationFrame(animate);
+      const dt = Math.min(0.05, (now - lastNow) / 1000);
+      lastNow = now;
+
+      fpsFrames++; fpsAccum += dt;
+      if (fpsAccum >= 0.5) {
+        fpsBadge.textContent = `${Math.round(fpsFrames / fpsAccum)} FPS`;
+        fpsFrames = 0; fpsAccum = 0;
+      }
+
+      if (isPlaying) simTime = (simTime + dt * speedMult) % TOTAL_DURATION;
+
+      // Intensidade ao longo dos 261s (clímax no meio e finale)
+      const climax = 0.65 + 0.35 * Math.sin((simTime / TOTAL_DURATION) * Math.PI * 3.0);
+      const finale = simTime > 225 ? 1.45 : 1.0;
+      const rate = Math.max(0.06, 0.24 / (params.density * climax * finale));
+
+      subtitleEl.textContent =
+        simTime < 45 ? 'Abertura · Rajadas Distantes & Névoa Sob Nuvens' :
+        simTime < 135 ? 'Escalada · Ondas Vermelhas & Douradas no Horizonte' :
+        simTime < 225 ? 'Pico Urbano · Centenas de Explosões Simultâneas' :
+        'Gran Finale · Chuva de Ouro, Crackle & Reflexos';
+
+      spawnAccum += dt * speedMult;
+      while (spawnAccum >= rate) {
+        spawnAccum -= rate;
+        const bx = (Math.random() - 0.5) * 340;
+        const by = 52 + Math.random() * 88;
+        const bz = -105 - Math.random() * 210;
+        const col = PALETTE[Math.floor(Math.random() * PALETTE.length)];
+        const isRing = Math.random() > 0.82;
+        burstFirework(bx, by, bz, isRing ? 260 : 185, isRing ? 34 : 26, col, isRing);
+        if (Math.random() > 0.55) audio.rumble(Math.min(1, Math.abs(bz) / 300), 0.16 * climax);
+        if (Math.random() > 0.72) audio.pop();
+      }
+
+      // Física das faíscas
+      for (let i = 0; i < SPARK_COUNT; i++) {
+        if (sparkLife[i] > 0) {
+          sparkLife[i] -= dt;
+          const i3 = i * 3;
+          sparkVel[i3 + 1] -= 8.8 * dt;
+          sparkVel[i3] *= 0.986;
+          sparkVel[i3 + 2] *= 0.986;
+          sparkPos[i3] += sparkVel[i3] * dt;
+          sparkPos[i3 + 1] += sparkVel[i3 + 1] * dt;
+          sparkPos[i3 + 2] += sparkVel[i3 + 2] * dt;
+          if (sparkLife[i] <= 0) sparkPos[i3 + 1] = -999;
+        }
+      }
+      sparkGeo.attributes.position.needsUpdate = true;
+      flashLight.intensity *= Math.pow(0.08, dt);
+
+      // Fumaça à deriva
+      smokeGroup.visible = params.smoke > 0.02;
+      for (const s of smokeItems) {
+        s.sp.position.x += s.vx * dt * params.smoke;
+        if (s.sp.position.x > 240) s.sp.position.x = -240;
+        s.sp.material.opacity = Math.min(0.62, s.baseOp * params.smoke);
+      }
+
+      // Panorâmica suave da câmera + paralaxe dos caixilhos da janela
+      const panAngle = Math.sin(simTime * 0.045 * params.pan) * 0.55;
+      if (!manualCam) {
+        const preset = CAMS[activeCam];
+        const offset = preset.pos.clone().sub(preset.target);
+        offset.applyAxisAngle(new THREE.Vector3(0, 1, 0), activeCam === 'window' ? panAngle * 0.32 : panAngle * 0.12);
+        camera.position.lerp(preset.target.clone().add(offset), Math.min(1, dt * 1.6));
+        controls.target.lerp(preset.target, Math.min(1, dt * 2.0));
+      }
+
+      const mullionShift = -panAngle * 140;
+      m1.style.setProperty('--mullion-x', `${mullionShift}px`);
+      m2.style.setProperty('--mullion-x', `${mullionShift}px`);
+
+      timeEl.textContent = formatMMSS(simTime);
+      timelineEl.value = simTime;
+      controls.update();
+      composer.render();
+    }
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      composer.setSize(window.innerWidth, window.innerHeight);
+      bloomPass.resolution.set(window.innerWidth, window.innerHeight);
+    });
+
+    showToast('Simulador 261s pronto — arraste para orbitar');
+    requestAnimationFrame(animate);
+  </script>
+</body>
+</html>

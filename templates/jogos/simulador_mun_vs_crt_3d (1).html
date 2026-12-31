@@ -1,0 +1,386 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Simulador 3D — MUN vs CRT</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
+    body {
+      background: #0b0f14;
+      color: #f3f6fa;
+      overflow: hidden;
+      height: 100vh;
+      width: 100vw;
+      user-select: none;
+    }
+    #scene { width: 100%; height: 100%; display: block; }
+    .hud-top {
+      position: fixed; top: 14px; left: 14px;
+      display: flex; align-items: center; gap: 6px;
+      background: rgba(15,20,28,.85); padding: 7px 12px; border-radius: 8px;
+      font-weight: 700; font-size: 14px; letter-spacing: .5px;
+      border: 1px solid rgba(255,255,255,.12);
+      z-index: 10;
+    }
+    .badge-mun { background: #b91c1c; padding: 2px 7px; border-radius: 4px; }
+    .badge-crt { background: #e5e7eb; color: #111827; padding: 2px 7px; border-radius: 4px; }
+    .hint {
+      position: fixed; top: 14px; right: 14px;
+      background: rgba(15,20,28,.75); padding: 7px 12px; border-radius: 8px;
+      font-size: 12px; color: #cbd5e1; z-index: 10;
+    }
+    .controls {
+      position: fixed; inset: 0; pointer-events: none; z-index: 10;
+    }
+    .btns {
+      position: fixed; right: 24px; bottom: 24px;
+      display: grid; grid-template-columns: repeat(2, 72px); gap: 10px;
+      pointer-events: auto;
+    }
+    .pad-btn {
+      width: 72px; height: 72px; border-radius: 50%;
+      border: 2px solid rgba(255,255,255,.55);
+      background: rgba(15,23,42,.55); color: #fff;
+      font-weight: 700; font-size: 12px; cursor: pointer;
+      backdrop-filter: blur(4px);
+    }
+    .pad-btn:active { background: rgba(34,197,94,.8); transform: scale(.95); }
+    .bar {
+      position: fixed; left: 24px; bottom: 24px;
+      display: flex; gap: 8px; z-index: 10;
+    }
+    .bar button {
+      background: rgba(31,41,55,.88); color: #fff; border: 1px solid #475569;
+      padding: 10px 14px; border-radius: 8px; cursor: pointer; font-weight: 600;
+      font-size: 13px;
+    }
+    .replay-menu {
+      position: fixed; right: 24px; top: 50%; transform: translateY(-50%);
+      display: none; flex-direction: column; gap: 10px; z-index: 20;
+    }
+    .replay-menu.show { display: flex; }
+    .replay-menu button {
+      background: rgba(255,255,255,.94); color: #111827; border: none;
+      padding: 11px 20px; border-radius: 8px; font-weight: 700; cursor: pointer;
+    }
+    .goal-banner {
+      position: fixed; left: 50%; top: 20%; transform: translateX(-50%);
+      font-size: 42px; font-weight: 900; letter-spacing: 2px;
+      color: #facc15; text-shadow: 0 4px 20px rgba(0,0,0,.8);
+      display: none; z-index: 20;
+    }
+    .goal-banner.show { display: block; }
+  </style>
+</head>
+<body>
+  <canvas id="scene"></canvas>
+
+  <div class="hud-top">
+    <span class="badge-mun">MUN</span>
+    <span id="score">0 - 0</span>
+    <span class="badge-crt">CRT</span>
+    <span id="clock">13:40</span>
+  </div>
+
+  <div class="hint">WASD / Setas: Mover • Shift: Dash • Espaço: Rematar</div>
+  <div class="goal-banner" id="goalBanner">GOLO!</div>
+
+  <div class="controls" id="pad">
+    <div class="btns">
+      <button class="pad-btn" id="btnThrough">Through</button>
+      <button class="pad-btn" id="btnShoot">Shoot</button>
+      <button class="pad-btn" id="btnPass">Pass</button>
+      <button class="pad-btn" id="btnDash">Dash</button>
+    </div>
+  </div>
+
+  <div class="bar">
+    <button id="simShot">Simular Lance</button>
+    <button id="camToggle">Câmara: Jogo / Celebração</button>
+    <button id="resetBtn">Reiniciar</button>
+  </div>
+
+  <div class="replay-menu" id="replayMenu">
+    <button id="btnSkip">Skip (Celebração)</button>
+    <button id="btnReplay">Live Broadcast</button>
+    <button id="btnReset2">Reiniciar</button>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'https://unpkg.com/three@0.160.0/build/three.module.js';
+
+    const canvas = document.getElementById('scene');
+    const scoreEl = document.getElementById('score');
+    const clockEl = document.getElementById('clock');
+    const replayMenu = document.getElementById('replayMenu');
+    const goalBanner = document.getElementById('goalBanner');
+    const pad = document.getElementById('pad');
+
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.shadowMap.enabled = true;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0d1520);
+    scene.fog = new THREE.Fog(0x0d1520, 45, 110);
+
+    const camera = new THREE.PerspectiveCamera(48, 16 / 9, 0.1, 200);
+    camera.position.set(6, 16, 26);
+
+    function resize() {
+      const w = window.innerWidth, h = window.innerHeight;
+      renderer.setSize(w, h, false);
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+    }
+    window.addEventListener('resize', resize);
+    resize();
+
+    // Luzes
+    const hemi = new THREE.HemisphereLight(0xdbeafe, 0x14532d, 0.85);
+    scene.add(hemi);
+    const sun = new THREE.DirectionalLight(0xffffff, 1.3);
+    sun.position.set(18, 30, 14);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(1024, 1024);
+    scene.add(sun);
+
+    // Relvado com faixas
+    const pitchW = 48, pitchH = 30;
+    const stripeCount = 12;
+    for (let i = 0; i < stripeCount; i++) {
+      const sw = pitchW / stripeCount;
+      const mat = new THREE.MeshStandardMaterial({
+        color: i % 2 === 0 ? 0x2e7d32 : 0x388e3c,
+        roughness: 0.9
+      });
+      const tile = new THREE.Mesh(new THREE.PlaneGeometry(sw, pitchH), mat);
+      tile.rotation.x = -Math.PI / 2;
+      tile.position.x = -pitchW / 2 + sw / 2 + i * sw;
+      tile.receiveShadow = true;
+      scene.add(tile);
+    }
+
+    // Linhas do campo
+    function addLine(w, h, x, z) {
+      const m = new THREE.Mesh(
+        new THREE.PlaneGeometry(w, h),
+        new THREE.MeshBasicMaterial({ color: 0xffffff })
+      );
+      m.rotation.x = -Math.PI / 2;
+      m.position.set(x, 0.02, z);
+      scene.add(m);
+    }
+    addLine(pitchW, 0.18, 0, -pitchH / 2);
+    addLine(pitchW, 0.18, 0, pitchH / 2);
+    addLine(0.18, pitchH, -pitchW / 2, 0);
+    addLine(0.18, pitchH, pitchW / 2, 0);
+    addLine(0.18, pitchH, 0, 0);
+    // Grande área esquerda
+    addLine(8, 0.18, -pitchW / 2 + 4, -8);
+    addLine(8, 0.18, -pitchW / 2 + 4, 8);
+    addLine(0.18, 16, -pitchW / 2 + 8, 0);
+
+    // Baliza esquerda 3D
+    const postMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, metalness: 0.3, roughness: 0.4 });
+    const goalX = -pitchW / 2;
+    const goalW = 7.4, goalH = 2.6, goalD = 2.2;
+    const postL = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, goalH), postMat);
+    postL.position.set(goalX, goalH / 2, -goalW / 2);
+    const postR = postL.clone();
+    postR.position.z = goalW / 2;
+    const crossbar = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, goalW), postMat);
+    crossbar.rotation.x = Math.PI / 2;
+    crossbar.position.set(goalX, goalH, 0);
+    const net = new THREE.Mesh(
+      new THREE.BoxGeometry(goalD, goalH, goalW),
+      new THREE.MeshBasicMaterial({ color: 0xffffff, wireframe: true, transparent: true, opacity: 0.35 })
+    );
+    net.position.set(goalX - goalD / 2, goalH / 2, 0);
+    scene.add(postL, postR, crossbar, net);
+
+    // Criar jogador 3D
+    function createPlayer(jerseyColor, hairColor = 0x1e1b18, mask = false) {
+      const g = new THREE.Group();
+      const torso = new THREE.Mesh(
+        new THREE.CapsuleGeometry(0.45, 0.85, 6, 12),
+        new THREE.MeshStandardMaterial({ color: jerseyColor, roughness: 0.6 })
+      );
+      torso.position.y = 1.15;
+      torso.castShadow = true;
+      g.add(torso);
+
+      const head = new THREE.Mesh(
+        new THREE.SphereGeometry(0.32, 16, 16),
+        new THREE.MeshStandardMaterial({ color: 0x3b261d, roughness: 0.7 })
+      );
+      head.position.y = 2.05;
+      head.castShadow = true;
+      g.add(head);
+
+      const hair = new THREE.Mesh(
+        new THREE.SphereGeometry(0.33, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.52),
+        new THREE.MeshStandardMaterial({ color: hairColor, roughness: 0.8 })
+      );
+      hair.position.y = 2.08;
+      g.add(hair);
+
+      if (mask) {
+        const m = new THREE.Mesh(
+          new THREE.BoxGeometry(0.46, 0.16, 0.36),
+          new THREE.MeshStandardMaterial({ color: 0x111827 })
+        );
+        m.position.set(0.14, 2.05, 0);
+        g.add(m);
+      }
+
+      const armGeo = new THREE.BoxGeometry(0.22, 0.75, 0.22);
+      const armMat = new THREE.MeshStandardMaterial({ color: jerseyColor });
+      const armL = new THREE.Mesh(armGeo, armMat);
+      armL.position.set(0, 1.35, -0.62);
+      const armR = armL.clone();
+      armR.position.z = 0.62;
+      g.add(armL, armR);
+      g.userData = { armL, armR };
+      return g;
+    }
+
+    const striker = createPlayer(0xb91c1c, 0xd8c38a, true);
+    const gk = createPlayer(0x16a34a, 0x111827, false);
+    const def1 = createPlayer(0xe5e7eb, 0x1f2937, false);
+    const def2 = createPlayer(0xe5e7eb, 0x3f2e21, false);
+    scene.add(striker, gk, def1, def2);
+
+    // Bola
+    const ball = new THREE.Mesh(
+      new THREE.SphereGeometry(0.28, 20, 20),
+      new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.35 })
+    );
+    ball.castShadow = true;
+    scene.add(ball);
+
+    let state;
+    const keys = {};
+
+    function resetState() {
+      state = {
+        phase: 'play', // play | replayMenu | celebration
+        camMode: 'game',
+        gameSec: 13 * 60 + 40,
+        ballMoving: false,
+        scored: false,
+        bv: new THREE.Vector3()
+      };
+      striker.position.set(-4, 0, 5.5);
+      striker.rotation.y = Math.PI;
+      striker.userData.armL.rotation.x = 0;
+      striker.userData.armR.rotation.x = 0;
+
+      gk.position.set(-22.8, 0, 0);
+      def1.position.set(-14, 0, 2.2);
+      def2.position.set(-11, 0, -3.5);
+      ball.position.set(-4.8, 0.28, 5.5);
+
+      scoreEl.textContent = '0 - 0';
+      goalBanner.classList.remove('show');
+      replayMenu.classList.remove('show');
+      pad.style.display = 'block';
+    }
+
+    function shoot() {
+      if (state.phase !== 'play' || state.ballMoving) return;
+      const target = new THREE.Vector3(goalX - 0.5, 1.35, -1.6);
+      const dir = target.clone().sub(ball.position).normalize();
+      state.bv.copy(dir.multiplyScalar(0.55));
+      state.bv.y = 0.14;
+      state.ballMoving = true;
+    }
+
+    document.getElementById('btnShoot').onclick = shoot;
+    document.getElementById('simShot').onclick = () => { resetState(); setTimeout(shoot, 350); };
+    document.getElementById('resetBtn').onclick = resetState;
+    document.getElementById('btnReset2').onclick = resetState;
+    document.getElementById('btnReplay').onclick = () => { resetState(); setTimeout(shoot, 300); };
+    document.getElementById('btnSkip').onclick = () => {
+      state.phase = 'celebration';
+      state.camMode = 'celebration';
+      replayMenu.classList.remove('show');
+    };
+    document.getElementById('camToggle').onclick = () => {
+      state.camMode = state.camMode === 'game' ? 'celebration' : 'game';
+    };
+
+    window.addEventListener('keydown', e => {
+      keys[e.key.toLowerCase()] = true;
+      if (e.code === 'Space') shoot();
+    });
+    window.addEventListener('keyup', e => keys[e.key.toLowerCase()] = false);
+
+    resetState();
+
+    function animate() {
+      requestAnimationFrame(animate);
+
+      if (state.phase === 'play') {
+        state.gameSec = Math.min(15 * 60 + 14, state.gameSec + 0.04);
+        const m = String(Math.floor(state.gameSec / 60)).padStart(2, '0');
+        const s = String(Math.floor(state.gameSec % 60)).padStart(2, '0');
+        clockEl.textContent = `${m}:${s}`;
+
+        const speed = keys['shift'] ? 0.22 : 0.13;
+        const dx = (keys['d'] || keys['arrowright'] ? 1 : 0) - (keys['a'] || keys['arrowleft'] ? 1 : 0);
+        const dz = (keys['s'] || keys['arrowdown'] ? 1 : 0) - (keys['w'] || keys['arrowup'] ? 1 : 0);
+        striker.position.x = THREE.MathUtils.clamp(striker.position.x + dx * speed, -22, 20);
+        striker.position.z = THREE.MathUtils.clamp(striker.position.z + dz * speed, -13, 13);
+
+        if (!state.ballMoving) {
+          ball.position.set(striker.position.x - 0.85, 0.28, striker.position.z);
+        } else {
+          ball.position.add(state.bv);
+          state.bv.y -= 0.005;
+          if (ball.position.y < 0.28) {
+            ball.position.y = 0.28;
+            state.bv.y *= -0.35;
+          }
+          ball.rotation.z += 0.22;
+
+          // Guarda-redes tenta defender
+          gk.position.z = THREE.MathUtils.lerp(gk.position.z, ball.position.z * 0.4, 0.03);
+
+          // Verifica golo
+          if (ball.position.x < goalX && Math.abs(ball.position.z) < goalW / 2 && !state.scored) {
+            state.scored = true;
+            state.bv.multiplyScalar(0.2);
+            scoreEl.textContent = '1 - 0';
+            goalBanner.classList.add('show');
+            setTimeout(() => {
+              state.phase = 'replayMenu';
+              pad.style.display = 'none';
+              replayMenu.classList.add('show');
+            }, 600);
+          }
+        }
+      } else if (state.phase === 'celebration') {
+        striker.userData.armL.rotation.x = THREE.MathUtils.lerp(striker.userData.armL.rotation.x, -1.35, 0.08);
+        striker.userData.armR.rotation.x = THREE.MathUtils.lerp(striker.userData.armR.rotation.x, 1.35, 0.08);
+      }
+
+      // Câmara
+      if (state.camMode === 'celebration') {
+        const targetPos = striker.position.clone().add(new THREE.Vector3(4.2, 2.5, 4.2));
+        camera.position.lerp(targetPos, 0.06);
+        camera.lookAt(striker.position.x, 1.6, striker.position.z);
+      } else {
+        const targetPos = new THREE.Vector3(striker.position.x + 8, 12, striker.position.z + 17);
+        camera.position.lerp(targetPos, 0.06);
+        camera.lookAt(striker.position.x - 6, 0.8, striker.position.z * 0.4);
+      }
+
+      renderer.render(scene, camera);
+    }
+
+    animate();
+  </script>
+</body>
+</html>

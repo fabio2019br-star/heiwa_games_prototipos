@@ -1,0 +1,1423 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Marina Bay Sands 3D Drone Show Simulator</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/EffectComposer.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/RenderPass.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/ShaderPass.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/shaders/CopyShader.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/shaders/LuminosityHighPassShader.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/UnrealBloomPass.js"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+
+    * {
+      box-sizing: border-box;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #05070e;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      color: #f1f5f9;
+    }
+
+    #canvas-container {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      cursor: grab;
+    }
+
+    canvas:active {
+      cursor: grabbing;
+    }
+
+    /* Custom range sliders */
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      background: rgba(148, 163, 184, 0.25);
+      height: 5px;
+      border-radius: 999px;
+      outline: none;
+    }
+
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: #f59e0b;
+      border: 2px solid #fffbeb;
+      box-shadow: 0 0 10px rgba(245, 158, 11, 0.85);
+      cursor: pointer;
+    }
+
+    input[type="range"]::-moz-range-thumb {
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: #f59e0b;
+      border: 2px solid #fffbeb;
+      box-shadow: 0 0 10px rgba(245, 158, 11, 0.85);
+      cursor: pointer;
+    }
+
+    .glass-panel {
+      background: rgba(8, 12, 24, 0.72);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      box-shadow: 0 12px 40px rgba(0, 0, 0, 0.55);
+    }
+  </style>
+</head>
+<body>
+  <div id="canvas-container"></div>
+
+  <!-- Top Header & Camera Presets -->
+  <header class="fixed top-3 left-3 right-3 z-20 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+    <div class="glass-panel rounded-2xl px-4 py-2.5 pointer-events-auto flex items-center gap-3">
+      <div class="w-2.5 h-2.5 rounded-full bg-amber-400 shadow-[0_0_12px_#fbbf24] animate-pulse"></div>
+      <div>
+        <h1 class="text-xs sm:text-sm font-semibold tracking-wide text-white">
+          Marina Bay Drone Show 3D
+        </h1>
+        <p class="text-[10px] text-slate-400 hidden sm:block">
+          Drag to orbit · Scroll to zoom · 10.8s Show Loop
+        </p>
+      </div>
+    </div>
+
+    <div class="glass-panel rounded-2xl p-1.5 pointer-events-auto flex items-center gap-1 overflow-x-auto max-w-full">
+      <button data-preset="establishing" class="cam-btn px-3 py-1.5 rounded-xl text-xs font-medium bg-amber-500/20 text-amber-300 border border-amber-400/40 transition">
+        Establishing
+      </button>
+      <button data-preset="low" class="cam-btn px-3 py-1.5 rounded-xl text-xs font-medium text-slate-300 hover:bg-white/10 transition">
+        Low Angle
+      </button>
+      <button data-preset="halo" class="cam-btn px-3 py-1.5 rounded-xl text-xs font-medium text-slate-300 hover:bg-white/10 transition">
+        Top Halo
+      </button>
+      <button data-preset="dragon" class="cam-btn px-3 py-1.5 rounded-xl text-xs font-medium text-slate-300 hover:bg-white/10 transition">
+        Dragon Close-Up
+      </button>
+      <button data-preset="pan" class="cam-btn px-3 py-1.5 rounded-xl text-xs font-medium text-slate-300 hover:bg-white/10 transition">
+        Waterfront Pan
+      </button>
+      <button id="hud-toggle-btn" class="px-2.5 py-1.5 rounded-xl text-xs font-medium text-slate-200 bg-white/10 hover:bg-white/20 transition">
+        HUD
+      </button>
+    </div>
+  </header>
+
+  <!-- Bottom HUD Controls -->
+  <section id="bottom-hud" class="fixed bottom-3 left-3 right-3 z-20 flex justify-center pointer-events-none transition-all duration-300">
+    <div class="glass-panel rounded-2xl p-3 sm:p-4 w-full max-w-5xl pointer-events-auto space-y-3">
+      <!-- Timeline & Play/Pause -->
+      <div class="flex flex-wrap sm:flex-nowrap items-center gap-3">
+        <button id="play-pause-btn" class="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold text-xs flex items-center gap-1.5 transition shrink-0">
+          <span id="play-icon">❚❚</span>
+          <span id="play-label">Pause</span>
+        </button>
+
+        <div class="flex items-center gap-1 shrink-0">
+          <button data-speed="0.5" class="speed-btn px-2 py-1.5 rounded-lg text-[11px] font-mono bg-white/5 text-slate-300 hover:bg-white/15">0.5x</button>
+          <button data-speed="1" class="speed-btn px-2 py-1.5 rounded-lg text-[11px] font-mono bg-amber-500/25 text-amber-300 border border-amber-400/40">1x</button>
+          <button data-speed="1.5" class="speed-btn px-2 py-1.5 rounded-lg text-[11px] font-mono bg-white/5 text-slate-300 hover:bg-white/15">1.5x</button>
+        </div>
+
+        <div class="flex-1 min-w-[180px] space-y-1">
+          <div class="flex items-center gap-3">
+            <span id="time-display" class="text-xs font-mono text-amber-300 w-12 shrink-0">00.0s</span>
+            <input id="timeline-scrubber" type="range" min="0" max="10.8" step="0.05" value="0" class="w-full" />
+            <span class="text-xs font-mono text-slate-400 shrink-0">10.8s</span>
+          </div>
+          <div class="flex justify-between text-[10px] text-slate-400 px-12">
+            <button data-seek="0" class="hover:text-amber-300 transition">0s Emergence</button>
+            <button data-seek="3" class="hover:text-amber-300 transition">3s Unfolding & Smoke</button>
+            <button data-seek="7" class="hover:text-amber-300 transition">7s Full Pose & Tail</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Detail Sliders & Toggles -->
+      <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 items-center text-xs">
+        <div class="bg-white/5 rounded-xl px-2.5 py-2 border border-white/5">
+          <div class="flex justify-between text-slate-300 mb-1">
+            <span>Drones</span>
+            <span id="drone-count-val" class="font-mono text-amber-300">4200</span>
+          </div>
+          <input id="drone-count-slider" type="range" min="2500" max="5000" step="100" value="4200" class="w-full" />
+        </div>
+
+        <div class="bg-white/5 rounded-xl px-2.5 py-2 border border-white/5">
+          <div class="flex justify-between text-slate-300 mb-1">
+            <span>Sparklers</span>
+            <span id="sparkler-val" class="font-mono text-amber-300">1.20</span>
+          </div>
+          <input id="sparkler-slider" type="range" min="0" max="2.2" step="0.05" value="1.20" class="w-full" />
+        </div>
+
+        <div class="bg-white/5 rounded-xl px-2.5 py-2 border border-white/5">
+          <div class="flex justify-between text-slate-300 mb-1">
+            <span>Smoke</span>
+            <span id="smoke-val" class="font-mono text-sky-300">1.15</span>
+          </div>
+          <input id="smoke-slider" type="range" min="0" max="2.2" step="0.05" value="1.15" class="w-full" />
+        </div>
+
+        <div class="bg-white/5 rounded-xl px-2.5 py-2 border border-white/5">
+          <div class="flex justify-between text-slate-300 mb-1">
+            <span>Reflection</span>
+            <span id="reflection-val" class="font-mono text-sky-300">1.15</span>
+          </div>
+          <input id="reflection-slider" type="range" min="0.2" max="2.2" step="0.05" value="1.15" class="w-full" />
+        </div>
+
+        <div class="bg-white/5 rounded-xl px-2.5 py-2 border border-white/5">
+          <div class="flex justify-between text-slate-300 mb-1">
+            <span>Bloom/Exp</span>
+            <span id="bloom-val" class="font-mono text-amber-300">1.20</span>
+          </div>
+          <input id="bloom-slider" type="range" min="0.5" max="2.2" step="0.05" value="1.20" class="w-full" />
+        </div>
+
+        <button id="autoorbit-toggle" class="px-3 py-2.5 rounded-xl bg-white/5 border border-white/10 text-slate-300 font-medium flex items-center justify-between transition hover:bg-white/10 h-full">
+          <span>Auto-Orbit</span>
+          <span id="autoorbit-status" class="text-[11px] font-mono uppercase">OFF</span>
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Toast / Status Message -->
+  <div id="toast-msg" class="fixed top-20 left-1/2 -translate-x-1/2 z-30 glass-panel px-4 py-2 rounded-full text-xs text-amber-200 opacity-0 pointer-events-none transition-opacity duration-300"></div>
+
+  <script>
+    (function () {
+      const LOOP_DURATION = 10.8;
+      const MAX_DRONES = 5000;
+      const state = {
+        isPlaying: true,
+        speed: 1.0,
+        elapsed: 0,
+        droneCount: 4200,
+        sparklerIntensity: 1.2,
+        smokeDensity: 1.15,
+        reflectionStrength: 1.15,
+        bloomExposure: 1.2,
+        autoOrbit: false,
+        activePreset: 'establishing',
+        hudVisible: true
+      };
+
+      const CAMERA_PRESETS = {
+        establishing: { pos: new THREE.Vector3(0, 14, 78), target: new THREE.Vector3(0, 18, 0) },
+        low:          { pos: new THREE.Vector3(-30, 3.8, 56), target: new THREE.Vector3(0, 24, 0) },
+        halo:         { pos: new THREE.Vector3(0, 74, 20), target: new THREE.Vector3(0, 32, -1) },
+        dragon:       { pos: new THREE.Vector3(-12, 28, 36), target: new THREE.Vector3(-2.5, 29, 2) },
+        pan:          { pos: new THREE.Vector3(58, 17, 68), target: new THREE.Vector3(-2, 18, 0) }
+      };
+
+      const orbit = {
+        target: new THREE.Vector3(0, 18, 0),
+        desiredTarget: new THREE.Vector3(0, 18, 0),
+        desiredPos: new THREE.Vector3(0, 14, 78),
+        spherical: new THREE.Spherical(80, Math.PI * 0.43, 0),
+        isDragging: false,
+        lastX: 0,
+        lastY: 0,
+        presetTransition: false
+      };
+
+      function syncSphericalFromCamera(cam) {
+        const offset = cam.position.clone().sub(orbit.target);
+        orbit.spherical.setFromVector3(offset);
+      }
+
+      function smoothstep(edge0, edge1, x) {
+        const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+        return t * t * (3 - 2 * t);
+      }
+
+      function showToast(msg) {
+        const el = document.getElementById('toast-msg');
+        el.textContent = msg;
+        el.style.opacity = '1';
+        clearTimeout(showToast._timer);
+        showToast._timer = setTimeout(() => {
+          el.style.opacity = '0';
+        }, 1800);
+      }
+
+      // =========================================================
+      // 2. PROCEDURAL TEXTURES (NO EXTERNAL IMAGE URLS)
+      // =========================================================
+      function createGlowSpriteTexture() {
+        const canvas = document.createElement('canvas');
+        canvas.width = 128;
+        canvas.height = 128;
+        const ctx = canvas.getContext('2d');
+        const grad = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
+        grad.addColorStop(0.0, 'rgba(255, 255, 255, 1.0)');
+        grad.addColorStop(0.22, 'rgba(255, 245, 220, 0.92)');
+        grad.addColorStop(0.5, 'rgba(255, 195, 110, 0.35)');
+        grad.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, 128, 128);
+        return new THREE.CanvasTexture(canvas);
+      }
+
+      function createSmokeTexture() {
+        const canvas = document.createElement('canvas');
+        canvas.width = 128;
+        canvas.height = 128;
+        const ctx = canvas.getContext('2d');
+        const grad = ctx.createRadialGradient(64, 64, 6, 64, 64, 64);
+        grad.addColorStop(0.0, 'rgba(110, 210, 255, 0.42)');
+        grad.addColorStop(0.45, 'rgba(60, 130, 220, 0.16)');
+        grad.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, 128, 128);
+        return new THREE.CanvasTexture(canvas);
+      }
+
+      function createWindowTexture(cols, rows, seed) {
+        const canvas = document.createElement('canvas');
+        canvas.width = 256;
+        canvas.height = 512;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#090d16';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        let s = seed * 9301 + 49297;
+        const rand = () => {
+          s = (s * 9301 + 49297) % 233280;
+          return s / 233280;
+        };
+
+        const padX = 4;
+        const padY = 3;
+        const cellW = canvas.width / cols;
+        const cellH = canvas.height / rows;
+
+        for (let r = 0; r < rows; r++) {
+          const floorLit = rand() > 0.35;
+          for (let c = 0; c < cols; c++) {
+            if (floorLit && rand() > 0.48) {
+              const warm = rand() > 0.22;
+              ctx.fillStyle = warm
+                ? `rgba(255, ${205 + Math.floor(rand() * 45)}, ${130 + Math.floor(rand() * 60)}, ${0.55 + rand() * 0.45})`
+                : `rgba(150, 210, 255, ${0.35 + rand() * 0.35})`;
+              ctx.fillRect(
+                c * cellW + padX,
+                r * cellH + padY,
+                cellW - padX * 2,
+                cellH - padY * 2
+              );
+            }
+          }
+        }
+        const tex = new THREE.CanvasTexture(canvas);
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.RepeatWrapping;
+        return tex;
+      }
+
+      // =========================================================
+      // 3. THREE.JS SCENE SETUP
+      // =========================================================
+      const container = document.getElementById('canvas-container');
+      const scene = new THREE.Scene();
+      scene.background = new THREE.Color(0x05070f);
+      scene.fog = new THREE.FogExp2(0x070b17, 0.0042);
+
+      const camera = new THREE.PerspectiveCamera(
+        48,
+        window.innerWidth / window.innerHeight,
+        0.5,
+        450
+      );
+      camera.position.copy(CAMERA_PRESETS.establishing.pos);
+      syncSphericalFromCamera(camera);
+
+      const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = state.bloomExposure;
+      container.appendChild(renderer.domElement);
+
+      // Post-processing with graceful fallback
+      let composer = null;
+      let bloomPass = null;
+      try {
+        if (THREE.EffectComposer && THREE.RenderPass && THREE.UnrealBloomPass) {
+          composer = new THREE.EffectComposer(renderer);
+          const renderPass = new THREE.RenderPass(scene, camera);
+          composer.addPass(renderPass);
+          bloomPass = new THREE.UnrealBloomPass(
+            new THREE.Vector2(window.innerWidth, window.innerHeight),
+            0.55,
+            0.65,
+            0.22
+          );
+          composer.addPass(bloomPass);
+        }
+      } catch (err) {
+        composer = null;
+        bloomPass = null;
+      }
+
+      const ambientLight = new THREE.AmbientLight(0x243354, 1.2);
+      scene.add(ambientLight);
+
+      const dirLight = new THREE.DirectionalLight(0x9ec5ff, 0.8);
+      dirLight.position.set(30, 50, 40);
+      scene.add(dirLight);
+
+      // =========================================================
+      // 4. MARINA BAY SANDS SKYLINE & REFLECTIVE WATER
+      // =========================================================
+      const skylineGroup = new THREE.Group();
+      scene.add(skylineGroup);
+
+      // Curved architectural tower profile builder
+      function createCurvedTowerGeometry(width, height, depth, curveAmount) {
+        const shape = new THREE.Shape();
+        const hw = width * 0.5;
+        const hd = depth * 0.5;
+        shape.moveTo(-hw, -hd);
+        shape.lineTo(hw, -hd);
+        shape.quadraticCurveTo(hw + curveAmount, 0, hw, hd);
+        shape.lineTo(-hw, hd);
+        shape.quadraticCurveTo(-hw - curveAmount, 0, -hw, -hd);
+
+        const geo = new THREE.ExtrudeGeometry(shape, {
+          depth: height,
+          bevelEnabled: true,
+          bevelThickness: 0.25,
+          bevelSize: 0.15,
+          bevelSegments: 2,
+          curveSegments: 14
+        });
+        geo.rotateX(-Math.PI * 0.5);
+        return geo;
+      }
+
+      const towerPositions = [-13.5, 0, 13.5];
+      const towerHeight = 25;
+      const towerWidth = 7.2;
+      const towerDepth = 5.2;
+
+      const winInstances = [];
+      const winGeo = new THREE.BoxGeometry(0.36, 0.34, 0.12);
+      const winMat = new THREE.MeshBasicMaterial({ color: 0xffe4ad });
+
+      towerPositions.forEach((xPos, idx) => {
+        const towerGeo = createCurvedTowerGeometry(towerWidth, towerHeight, towerDepth, 1.05);
+        const towerMat = new THREE.MeshStandardMaterial({
+          color: 0x0b1120,
+          roughness: 0.55,
+          metalness: 0.55
+        });
+        const towerMesh = new THREE.Mesh(towerGeo, towerMat);
+        towerMesh.position.set(xPos, 0, -2);
+        skylineGroup.add(towerMesh);
+
+        // Instanced glowing window grid on front & back faces
+        const cols = 11;
+        const rows = 26;
+        const count = cols * rows * 2;
+        const inst = new THREE.InstancedMesh(winGeo, winMat, count);
+        const dummy = new THREE.Object3D();
+        const col = new THREE.Color();
+        let ptr = 0;
+
+        for (let f = 0; f < 2; f++) {
+          const zFace = f === 0 ? -2 + towerDepth * 0.5 + 0.18 : -2 - towerDepth * 0.5 - 0.18;
+          for (let r = 0; r < rows; r++) {
+            const y = 1.2 + (r / (rows - 1)) * (towerHeight - 2.4);
+            for (let c = 0; c < cols; c++) {
+              const u = c / (cols - 1) - 0.5;
+              const x = xPos + u * (towerWidth - 1.0);
+              const curveZ = (1 - (u * 2) * (u * 2)) * (f === 0 ? 0.95 : -0.95);
+              dummy.position.set(x, y, zFace + curveZ);
+              dummy.rotation.set(0, -u * 0.35, 0);
+              const lit = Math.sin((idx + 1) * 17.3 + r * 3.1 + c * 7.7) > -0.15;
+              dummy.scale.set(lit ? 1 : 0.001, lit ? 1 : 0.001, lit ? 1 : 0.001);
+              dummy.updateMatrix();
+              inst.setMatrixAt(ptr, dummy.matrix);
+
+              const warm = Math.cos(r * 1.9 + c * 2.3 + idx) > -0.35;
+              col.setHex(warm ? 0xffdfa2 : 0x9ad0ff);
+              inst.setColorAt(ptr, col);
+              ptr++;
+            }
+          }
+        }
+        inst.instanceMatrix.needsUpdate = true;
+        if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+        skylineGroup.add(inst);
+        winInstances.push(inst);
+      });
+
+      const glowTexture = createGlowSpriteTexture();
+
+      // Distant city skyline lights on the horizon
+      const horizonCount = 260;
+      const horizonPos = new Float32Array(horizonCount * 3);
+      const horizonCol = new Float32Array(horizonCount * 3);
+      for (let i = 0; i < horizonCount; i++) {
+        const angle = ((i / horizonCount) - 0.5) * Math.PI * 1.35;
+        const dist = 125 + (i % 5) * 12;
+        horizonPos[i * 3] = Math.sin(angle) * dist;
+        horizonPos[i * 3 + 1] = 1.2 + ((i * 7) % 19) * 0.85;
+        horizonPos[i * 3 + 2] = -Math.cos(angle) * dist + 15;
+
+        const warm = i % 4 !== 0;
+        horizonCol[i * 3] = warm ? 1.0 : 0.45;
+        horizonCol[i * 3 + 1] = warm ? 0.72 : 0.78;
+        horizonCol[i * 3 + 2] = warm ? 0.35 : 1.0;
+      }
+      const horizonGeo = new THREE.BufferGeometry();
+      horizonGeo.setAttribute('position', new THREE.BufferAttribute(horizonPos, 3));
+      horizonGeo.setAttribute('color', new THREE.BufferAttribute(horizonCol, 3));
+      const horizonPoints = new THREE.Points(
+        horizonGeo,
+        new THREE.PointsMaterial({
+          size: 1.5,
+          map: glowTexture,
+          vertexColors: true,
+          transparent: true,
+          opacity: 0.65,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false
+        })
+      );
+      scene.add(horizonPoints);
+      // Precompute deterministic layout roles for drones with phase-delayed morphing
+      function computeDroneTargets(count, time) {
+        const haloCount = Math.floor(count * 0.22);
+        const diamondCount = Math.floor(count * 0.20);
+        const dragonCount = count - haloCount - diamondCount;
+
+        const loopPhase = (time % LOOP_DURATION) / LOOP_DURATION;
+        const angleLoop = loopPhase * Math.PI * 2;
+        const smokeShift = smoothstep(3.2, 8.8, time);
+
+        const posAttr = droneGeo.attributes.position;
+        const colAttr = droneGeo.attributes.color;
+        const glow = state.bloomExposure;
+
+        // (a) Multi-ring aerial drone halo
+        const haloY = 47.5;
+        const haloRadiusX = 27.5;
+        const haloRadiusZ = 14.5;
+
+        for (let i = 0; i < haloCount; i++) {
+          const ringLayer = i % 3;
+          const t = (i / haloCount) * Math.PI * 2 + time * 0.55;
+          const rScale = ringLayer === 0 ? 1.0 : ringLayer === 1 ? 0.91 : 1.08;
+          const yOff = (ringLayer - 1) * 0.6 + Math.sin(t * 6 + time * 2) * 0.25;
+
+          const x = Math.cos(t) * haloRadiusX * rScale;
+          const z = Math.sin(t) * haloRadiusZ * rScale - 2;
+          const y = haloY + yOff;
+
+          posAttr.setXYZ(i, x, y, z);
+
+          const twinkle = 0.85 + 0.25 * Math.sin(i * 13.1 + time * 7.5);
+          const sparkle = Math.sin(i * 19.7 + time * 9) > 0.968;
+          if (sparkle) {
+            colAttr.setXYZ(i, 1.0 * glow, 1.0 * glow, 0.95 * glow);
+          } else {
+            const mix = 0.5 + 0.5 * Math.sin(t * 2);
+            colAttr.setXYZ(
+              i,
+              1.0 * glow * twinkle,
+              (0.56 + mix * 0.24) * glow * twinkle,
+              (0.12 + mix * 0.16) * glow * twinkle
+            );
+          }
+        }
+
+        // (b) Faceted inverted diamond/pyramid lattice base
+        const diamondCenter = new THREE.Vector3(-2.2, 16.5, 2.5);
+        for (let i = 0; i < diamondCount; i++) {
+          const idx = haloCount + i;
+          const u = ((i * 0.61803398875) % 1) * 2 - 1;
+          const theta = i * 2.39996323 + time * 0.25;
+          const rBase = Math.sqrt(Math.max(0, 1 - u * u));
+
+          // Inverted pyramid taper
+          const invTaper = u < 0 ? 0.35 + 0.65 * (u + 1) : 1.0 - 0.35 * u;
+          const rx = 11.2 * invTaper;
+          const ry = 6.6;
+          const rz = 5.8 * invTaper;
+
+          const shell = 0.78 + 0.22 * ((i % 7) / 6);
+          const x = diamondCenter.x + Math.cos(theta) * rBase * rx * shell;
+          const y = diamondCenter.y + u * ry * shell + Math.sin(time * 1.4 + i * 0.1) * 0.3;
+          const z = diamondCenter.z + Math.sin(theta) * rBase * rz * shell;
+
+          posAttr.setXYZ(idx, x, y, z);
+
+          const ratio = (u + 1) * 0.5;
+          const twinkle = 0.88 + 0.18 * Math.sin(i * 7.3 + time * 5.2);
+          const r = (0.76 + 0.24 * ratio) * glow * twinkle;
+          const g = (0.24 + 0.48 * ratio) * glow * twinkle;
+          const b = (0.90 - 0.35 * ratio) * glow * twinkle;
+          colAttr.setXYZ(idx, r, g, b);
+        }
+
+        // (c) Sculpted 3D Chinese dragon with tail descent toward SkyPark
+        const spineSegments = 72;
+        const spinePoints = [];
+        const spineTangents = [];
+        const tailDescend = smoothstep(6.2, 10.6, time);
+
+        for (let s = 0; s < spineSegments; s++) {
+          const p = s / (spineSegments - 1);
+          const wave = Math.sin(p * 7.8 - time * 3.1 + angleLoop * 0.15);
+          const tailDrop = (1 - p) * (1 - p) * 5.5 * tailDescend;
+          const headDip = p * p * 2.4 * smoothstep(7.2, 10.8, time);
+          const coilX = -2.2 + Math.sin(p * Math.PI * 1.65 - 0.6) * 11.8 + wave * 1.65 * p;
+          const coilY = 17.8 + Math.pow(p, 0.86) * 24.5 - tailDrop - headDip + Math.cos(p * 5.0 - time * 2.4) * 1.0;
+          const coilZ = 2.0 + Math.sin(p * Math.PI * 1.2) * 8.8 + wave * 1.25;
+          spinePoints.push(new THREE.Vector3(coilX, coilY, coilZ));
+        }
+
+        for (let s = 0; s < spineSegments; s++) {
+          const prev = spinePoints[Math.max(0, s - 1)];
+          const next = spinePoints[Math.min(spineSegments - 1, s + 1)];
+          spineTangents.push(next.clone().sub(prev).normalize());
+        }
+
+        const headPos = spinePoints[spineSegments - 1];
+        const headDir = spineTangents[spineSegments - 1];
+        const upVec = new THREE.Vector3(0, 1, 0);
+
+        // Diamond base fallback points for smooth phase-delayed emergence
+        const basePos = new THREE.Vector3();
+        const targetPos = new THREE.Vector3();
+
+        for (let i = 0; i < dragonCount; i++) {
+          const idx = haloCount + diamondCount + i;
+          const role = i % 100;
+          let r, g, b;
+          let segNorm = 0.5;
+
+          if (role < 64) {
+            const segFloat = ((i * 0.73) % 1) * (spineSegments - 1);
+            const segIdx = Math.floor(segFloat);
+            segNorm = segFloat / (spineSegments - 1);
+            const center = spinePoints[segIdx];
+            const tang = spineTangents[segIdx];
+            const right = new THREE.Vector3().crossVectors(tang, upVec).normalize();
+            const localUp = new THREE.Vector3().crossVectors(right, tang).normalize();
+
+            const radius = (0.72 + Math.sin(segNorm * Math.PI) * 2.35) * (segNorm > 0.84 ? 1.18 : 1.0);
+            const ang = i * 2.39996 + time * 0.6;
+            const px = Math.cos(ang) * radius;
+            const py = Math.sin(ang) * radius;
+
+            targetPos.set(
+              center.x + right.x * px + localUp.x * py,
+              center.y + right.y * px + localUp.y * py,
+              center.z + right.z * px + localUp.z * py
+            );
+
+            // Dorsal golden core, crimson outer rim, warm highlights
+            const rim = Math.abs(Math.sin(ang));
+            const scalePulse = 0.88 + 0.16 * Math.sin(segNorm * 24 - time * 5.5 + ang * 2);
+            if (rim > 0.78) {
+              r = 1.0 * glow * scalePulse;
+              g = 0.14 * glow * scalePulse;
+              b = 0.16 * glow * scalePulse;
+            } else if (segNorm > 0.88 && rim < 0.25) {
+              // Glowing eyes / snout highlights
+              r = 1.0 * glow;
+              g = 0.98 * glow;
+              b = 0.78 * glow;
+            } else {
+              r = 1.0 * glow * scalePulse;
+              g = 0.78 * glow * scalePulse;
+              b = 0.24 * glow * scalePulse;
+            }
+          } else if (role < 82) {
+            // Head horns, crest, snout & flowing whiskers
+            segNorm = 0.96;
+            const sub = (i % 18) / 18;
+            if (sub < 0.45) {
+              const side = i % 2 === 0 ? 1 : -1;
+              const tHorn = sub / 0.45;
+              targetPos.set(
+                headPos.x + side * (1.2 + tHorn * 3.1) - headDir.x * tHorn * 3.8,
+                headPos.y + 1.3 + tHorn * 3.8,
+                headPos.z - tHorn * 2.4
+              );
+              r = 1.0 * glow; g = 0.86 * glow; b = 0.42 * glow;
+            } else if (sub < 0.72) {
+              // Snout / crest
+              const tSnout = (sub - 0.45) / 0.27;
+              targetPos.set(
+                headPos.x - 1.5 - tSnout * 3.2,
+                headPos.y + 0.4 - tSnout * 0.8 + Math.sin(tSnout * 8) * 0.35,
+                headPos.z + 1.2 + tSnout * 1.4
+              );
+              r = 1.0 * glow; g = 0.28 * glow; b = 0.22 * glow;
+            } else {
+              const side = i % 2 === 0 ? 1 : -1;
+              const tWhisk = (sub - 0.72) / 0.28;
+              const wave = Math.sin(tWhisk * 6.5 - time * 6.5) * 1.55;
+              targetPos.set(
+                headPos.x + headDir.x * (1.4 + tWhisk * 4.0) + side * (1.8 + tWhisk * 2.8),
+                headPos.y + 0.2 - tWhisk * 2.9 + wave * 0.45,
+                headPos.z + headDir.z * 2.1 + wave
+              );
+              r = 1.0 * glow; g = 0.96 * glow; b = 0.98 * glow;
+            }
+          } else {
+            // Forelimbs & hind limbs with claws/paws
+            const isFront = i % 2 === 0;
+            const anchor = spinePoints[isFront ? 48 : 24];
+            segNorm = isFront ? 0.68 : 0.34;
+            const side = (i % 4 < 2) ? 1 : -1;
+            const clawPhase = (i % 6) / 5;
+            const swing = Math.sin(time * 3.2 + (isFront ? 0 : 1.5)) * 1.5;
+
+            targetPos.set(
+              anchor.x + side * (3.0 + clawPhase * 3.6) + swing * 0.5,
+              anchor.y - 2.1 - clawPhase * 4.3 + Math.abs(swing) * 0.3,
+              anchor.z + (isFront ? 2.6 : -1.6) + (clawPhase - 0.5) * 2.0
+            );
+            r = 1.0 * glow; g = 0.68 * glow; b = 0.22 * glow;
+          }
+
+          // Phase-delayed morph from inverted diamond/pyramid lattice at t=0s
+          const delay = (1 - segNorm) * 1.9 + ((i % 13) / 13) * 0.45;
+          const morphT = smoothstep(0.25 + delay, 2.85 + delay, time);
+
+          const du = ((i * 0.61803398875) % 1) * 2 - 1;
+          const dTheta = i * 2.39996323;
+          const dr = Math.sqrt(Math.max(0, 1 - du * du));
+          basePos.set(
+            diamondCenter.x + Math.cos(dTheta) * dr * 9.5,
+            diamondCenter.y + du * 5.8,
+            diamondCenter.z + Math.sin(dTheta) * dr * 5.2
+          );
+
+          const x = THREE.MathUtils.lerp(basePos.x, targetPos.x, morphT);
+          const y = THREE.MathUtils.lerp(basePos.y, targetPos.y, morphT);
+          const z = THREE.MathUtils.lerp(basePos.z, targetPos.z, morphT);
+
+          posAttr.setXYZ(idx, x, y, z);
+
+          // Subtle cool-blue smoke tint bleed late in the show
+          const coolBleed = smokeShift * 0.08;
+          colAttr.setXYZ(
+            idx,
+            Math.max(0, r * (1 - coolBleed * 0.5)),
+            g + coolBleed * 0.5,
+            b + coolBleed * 1.2
+          );
+        }
+
+        for (let i = count; i < MAX_DRONES; i++) {
+          posAttr.setXYZ(i, 0, -500, 0);
+          colAttr.setXYZ(i, 0, 0, 0);
+        }
+
+        posAttr.needsUpdate = true;
+        colAttr.needsUpdate = true;
+        droneGeo.setDrawRange(0, count);
+        droneMat.size = 1.28 + state.bloomExposure * 0.24;
+      }
+
+      const waterGeo = new THREE.PlaneGeometry(240, 140, 84, 56);
+      waterGeo.rotateX(-Math.PI * 0.5);
+      const waterBaseY = new Float32Array(waterGeo.attributes.position.count);
+      for (let i = 0; i < waterBaseY.length; i++) {
+        waterBaseY[i] = waterGeo.attributes.position.getY(i);
+      }
+
+      const waterMat = new THREE.MeshStandardMaterial({
+        color: 0x050d1c,
+        emissive: 0x0b1a36,
+        emissiveIntensity: 0.45,
+        roughness: 0.16,
+        metalness: 0.88,
+        flatShading: false
+      });
+      const waterMesh = new THREE.Mesh(waterGeo, waterMat);
+      waterMesh.position.set(0, 0, 74);
+      scene.add(waterMesh);
+
+      // Animated water reflection ribbons (tower lights + dragon/halo glow)
+      const reflectionGroup = new THREE.Group();
+      scene.add(reflectionGroup);
+
+      const reflectionStrips = [];
+      const stripGeo = new THREE.PlaneGeometry(1.1, 24);
+      stripGeo.rotateX(-Math.PI * 0.5);
+
+      const stripSpecs = [
+        { x: -13.5, z: 26, color: 0xffcf70 },
+        { x: 0, z: 26, color: 0xffcf70 },
+        { x: 13.5, z: 26, color: 0xffcf70 },
+        { x: -31, z: 22, color: 0x60a5fa },
+        { x: -4, z: 42, color: 0xff5964 },
+        { x: 5, z: 46, color: 0xffb703 },
+        { x: 13, z: 40, color: 0x38bdf8 }
+      ];
+
+      stripSpecs.forEach((spec, i) => {
+        const mat = new THREE.MeshBasicMaterial({
+          color: spec.color,
+          transparent: true,
+          opacity: 0.24,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false
+        });
+        const mesh = new THREE.Mesh(stripGeo, mat);
+        mesh.position.set(spec.x, 0.08, spec.z);
+        mesh.scale.set(spec.x === -31 ? 4.5 : 3.2, 1, 1.4);
+        reflectionGroup.add(mesh);
+        reflectionStrips.push({ mesh, baseX: spec.x, phase: i * 1.1 });
+      });
+
+      // =========================================================
+      // 5. DRONE SWARM: HALO RING + DIAMOND CLUSTER + 3D DRAGON
+      // =========================================================
+      // Using Points with vertexColors + additive blending for crisp bloom-like glow
+      const droneGeo = new THREE.BufferGeometry();
+      const dronePositions = new Float32Array(MAX_DRONES * 3);
+      const droneColors = new Float32Array(MAX_DRONES * 3);
+      droneGeo.setAttribute('position', new THREE.BufferAttribute(dronePositions, 3));
+      droneGeo.setAttribute('color', new THREE.BufferAttribute(droneColors, 3));
+
+      const droneMat = new THREE.PointsMaterial({
+        size: 1.55,
+        map: glowTexture,
+        vertexColors: true,
+        transparent: true,
+        opacity: 0.96,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        sizeAttenuation: true
+      });
+
+      const dronePoints = new THREE.Points(droneGeo, droneMat);
+      scene.add(dronePoints);
+
+      // Precompute deterministic layout roles for drones
+      function computeDroneTargets(count, time) {
+        const haloCount = Math.floor(count * 0.24);
+        const diamondCount = Math.floor(count * 0.22);
+        const dragonCount = count - haloCount - diamondCount;
+
+        const loopPhase = (time % LOOP_DURATION) / LOOP_DURATION;
+        const angleLoop = loopPhase * Math.PI * 2;
+
+        const posAttr = droneGeo.attributes.position;
+        const colAttr = droneGeo.attributes.color;
+        const glow = state.glowIntensity;
+
+        // (a) Rotating horizontal golden/amber halo ring above skyline
+        const haloY = 47.5;
+        const haloRadiusX = 27.5;
+        const haloRadiusZ = 14.5;
+
+        for (let i = 0; i < haloCount; i++) {
+          const ringLayer = i % 3;
+          const t = (i / haloCount) * Math.PI * 2 + time * 0.55;
+          const rScale = ringLayer === 0 ? 1.0 : ringLayer === 1 ? 0.92 : 1.07;
+          const yOff = (ringLayer - 1) * 0.55 + Math.sin(t * 6 + time * 2) * 0.25;
+
+          const x = Math.cos(t) * haloRadiusX * rScale;
+          const z = Math.sin(t) * haloRadiusZ * rScale - 2;
+          const y = haloY + yOff;
+
+          posAttr.setXYZ(i, x, y, z);
+
+          // Golden-amber gradient with occasional bright white/cyan sparkle
+          const sparkle = Math.sin(i * 19.7 + time * 9) > 0.965;
+          if (sparkle) {
+            colAttr.setXYZ(i, 1.0 * glow, 1.0 * glow, 0.92 * glow);
+          } else {
+            const mix = 0.5 + 0.5 * Math.sin(t * 2);
+            colAttr.setXYZ(
+              i,
+              (1.0) * glow,
+              (0.58 + mix * 0.22) * glow,
+              (0.12 + mix * 0.14) * glow
+            );
+          }
+        }
+
+        // (b) Diamond / faceted drone cluster at base of dragon
+        const diamondCenter = new THREE.Vector3(-2.2, 16.5, 2.5);
+        for (let i = 0; i < diamondCount; i++) {
+          const idx = haloCount + i;
+          // Golden-ratio spherical/octahedral distribution
+          const u = ((i * 0.61803398875) % 1) * 2 - 1;
+          const theta = i * 2.39996323 + time * 0.25;
+          const rBase = Math.sqrt(Math.max(0, 1 - u * u));
+
+          // Faceted diamond shape
+          const facetScale = 1.0 - 0.35 * Math.abs(u);
+          const rx = 10.5 * facetScale;
+          const ry = 6.2 * (0.6 + 0.4 * Math.abs(u));
+          const rz = 5.5 * facetScale;
+
+          const shell = 0.72 + 0.28 * ((i % 7) / 6);
+          const x = diamondCenter.x + Math.cos(theta) * rBase * rx * shell;
+          const y = diamondCenter.y + u * ry * shell + Math.sin(time * 1.4 + i * 0.1) * 0.35;
+          const z = diamondCenter.z + Math.sin(theta) * rBase * rz * shell;
+
+          posAttr.setXYZ(idx, x, y, z);
+
+          // Magenta / violet / warm gold LEDs matching the video base
+          const ratio = (u + 1) * 0.5;
+          const r = (0.78 + 0.22 * ratio) * glow;
+          const g = (0.28 + 0.45 * ratio) * glow;
+          const b = (0.88 - 0.35 * ratio) * glow;
+          colAttr.setXYZ(idx, r, g, b);
+        }
+
+        // (c) Articulated 3D Chinese/Eastern Dragon coiling upward & forward
+        const spineSegments = 64;
+        const spinePoints = [];
+        const spineTangents = [];
+
+        for (let s = 0; s < spineSegments; s++) {
+          const p = s / (spineSegments - 1); // 0 = tail/base, 1 = head
+          const wave = Math.sin(p * 7.5 - time * 3.1 + angleLoop * 0.15);
+          const coilX = -2.2 + Math.sin(p * Math.PI * 1.65 - 0.6) * 11.5 + wave * 1.6 * p;
+          const coilY = 17.5 + Math.pow(p, 0.88) * 24.5 + Math.cos(p * 5.0 - time * 2.4) * 1.1;
+          const coilZ = 2.0 + Math.sin(p * Math.PI * 1.2) * 8.5 + wave * 1.2;
+          spinePoints.push(new THREE.Vector3(coilX, coilY, coilZ));
+        }
+
+        for (let s = 0; s < spineSegments; s++) {
+          const prev = spinePoints[Math.max(0, s - 1)];
+          const next = spinePoints[Math.min(spineSegments - 1, s + 1)];
+          spineTangents.push(next.clone().sub(prev).normalize());
+        }
+
+        const headPos = spinePoints[spineSegments - 1];
+        const headDir = spineTangents[spineSegments - 1];
+        const upVec = new THREE.Vector3(0, 1, 0);
+        const sideVec = new THREE.Vector3().crossVectors(headDir, upVec).normalize();
+
+        for (let i = 0; i < dragonCount; i++) {
+          const idx = haloCount + diamondCount + i;
+          const role = i % 100;
+
+          let x, y, z, r, g, b;
+
+          if (role < 66) {
+            // Body & scales
+            const segFloat = ((i * 0.73) % 1) * (spineSegments - 1);
+            const segIdx = Math.floor(segFloat);
+            const p = segFloat / (spineSegments - 1);
+            const center = spinePoints[segIdx];
+            const tang = spineTangents[segIdx];
+            const right = new THREE.Vector3().crossVectors(tang, upVec).normalize();
+            const localUp = new THREE.Vector3().crossVectors(right, tang).normalize();
+
+            const radius = (0.85 + Math.sin(p * Math.PI) * 2.2) * (p > 0.85 ? 1.15 : 1.0);
+            const ang = i * 2.39996 + time * 0.6;
+            const px = Math.cos(ang) * radius;
+            const py = Math.sin(ang) * radius;
+
+            x = center.x + right.x * px + localUp.x * py;
+            y = center.y + right.y * px + localUp.y * py;
+            z = center.z + right.z * px + localUp.z * py;
+
+            // Red, gold, and white/magenta LEDs
+            const band = Math.sin(p * 18 - time * 5 + ang * 2);
+            if (band > 0.55) {
+              r = 1.0 * glow; g = 0.84 * glow; b = 0.28 * glow; // Gold
+            } else if (band < -0.55) {
+              r = 1.0 * glow; g = 0.28 * glow; b = 0.58 * glow; // Magenta/white accent
+            } else {
+              r = 1.0 * glow; g = 0.16 * glow; b = 0.18 * glow; // Crimson red
+            }
+          } else if (role < 82) {
+            // Head, horns & flowing whiskers
+            const sub = (i % 16) / 16;
+            if (sub < 0.5) {
+              // Horns
+              const side = i % 2 === 0 ? 1 : -1;
+              const tHorn = sub * 2;
+              x = headPos.x + side * (1.2 + tHorn * 2.8) - headDir.x * tHorn * 3.5;
+              y = headPos.y + 1.2 + tHorn * 3.4;
+              z = headPos.z - tHorn * 2.2;
+              r = 1.0 * glow; g = 0.92 * glow; b = 0.65 * glow;
+            } else {
+              // Flowing whiskers
+              const side = i % 2 === 0 ? 1 : -1;
+              const tWhisk = (sub - 0.5) * 2;
+              const wave = Math.sin(tWhisk * 6 - time * 6) * 1.4;
+              x = headPos.x + headDir.x * (1.6 + tWhisk * 3.6) + side * (1.8 + tWhisk * 2.5);
+              y = headPos.y + 0.3 - tWhisk * 2.4 + wave * 0.4;
+              z = headPos.z + headDir.z * 2.0 + wave;
+              r = 1.0 * glow; g = 0.96 * glow; b = 0.96 * glow;
+            }
+          } else {
+            // Articulated claws (front & rear)
+            const isFront = i % 2 === 0;
+            const anchor = spinePoints[isFront ? 44 : 24];
+            const side = (i % 4 < 2) ? 1 : -1;
+            const clawPhase = (i % 5) / 5;
+            const swing = Math.sin(time * 3.2 + (isFront ? 0 : 1.5)) * 1.4;
+
+            x = anchor.x + side * (3.2 + clawPhase * 3.2) + swing * 0.5;
+            y = anchor.y - 2.2 - clawPhase * 3.8 + Math.abs(swing) * 0.3;
+            z = anchor.z + (isFront ? 2.4 : -1.5) + (clawPhase - 0.5) * 1.8;
+
+            r = 1.0 * glow; g = 0.72 * glow; b = 0.25 * glow;
+          }
+
+          posAttr.setXYZ(idx, x, y, z);
+          colAttr.setXYZ(idx, r, g, b);
+        }
+
+        // Hide unused slots beyond active droneCount
+        for (let i = count; i < MAX_DRONES; i++) {
+          posAttr.setXYZ(i, 0, -500, 0);
+          colAttr.setXYZ(i, 0, 0, 0);
+        }
+
+        posAttr.needsUpdate = true;
+        colAttr.needsUpdate = true;
+        droneGeo.setDrawRange(0, count);
+        droneMat.size = 1.32 + state.glowIntensity * 0.25;
+      }
+
+      // =========================================================
+      // 6. VERTICAL FIREWORK / SPARKLER TRAILS & BLUE/CYAN SMOKE
+      // =========================================================
+      const TRAIL_COUNT = 26;
+      const SPARKS_PER_TRAIL = 18;
+      const totalSparks = TRAIL_COUNT * SPARKS_PER_TRAIL;
+
+      const sparkPositions = new Float32Array(totalSparks * 3);
+      const sparkColors = new Float32Array(totalSparks * 3);
+      const sparkGeo = new THREE.BufferGeometry();
+      sparkGeo.setAttribute('position', new THREE.BufferAttribute(sparkPositions, 3));
+      sparkGeo.setAttribute('color', new THREE.BufferAttribute(sparkColors, 3));
+
+      const sparkMat = new THREE.PointsMaterial({
+        size: 1.35,
+        map: glowTexture,
+        vertexColors: true,
+        transparent: true,
+        opacity: 0.9,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      });
+      const sparkPoints = new THREE.Points(sparkGeo, sparkMat);
+      scene.add(sparkPoints);
+
+      // Atmospheric blue/cyan smoke sprites beneath the halo ring
+      const smokeTexture = createSmokeTexture();
+      const smokeGroup = new THREE.Group();
+      scene.add(smokeGroup);
+
+      const smokeSprites = [];
+      for (let i = 0; i < 24; i++) {
+        const mat = new THREE.SpriteMaterial({
+          map: smokeTexture,
+          color: i % 3 === 0 ? 0x38bdf8 : 0x60a5fa,
+          transparent: true,
+          opacity: 0.22,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false
+        });
+        const sprite = new THREE.Sprite(mat);
+        const angle = (i / 24) * Math.PI * 2;
+        const rad = 6 + (i % 4) * 5.2;
+        sprite.position.set(
+          Math.cos(angle) * rad,
+          41.5 + (i % 3) * 2.2,
+          Math.sin(angle) * rad * 0.55 - 2
+        );
+        const scale = 14 + (i % 5) * 3.5;
+        sprite.scale.set(scale, scale * 0.65, 1);
+        smokeGroup.add(sprite);
+        smokeSprites.push({ sprite, angle, rad, baseY: sprite.position.y, phase: i * 0.7 });
+      }
+
+      function updateFireworksAndSmoke(time) {
+        const sparkMult = state.sparklerIntensity;
+        const smokeMult = state.smokeDensity;
+        sparkPoints.visible = sparkMult > 0.02;
+        smokeGroup.visible = smokeMult > 0.02;
+
+        const coolShift = smoothstep(3.8, 9.8, time);
+
+        if (sparkPoints.visible) {
+          const posAttr = sparkGeo.attributes.position;
+          const colAttr = sparkGeo.attributes.color;
+          const glow = state.bloomExposure * sparkMult;
+
+          for (let t = 0; t < TRAIL_COUNT; t++) {
+            const baseAngle = (t / TRAIL_COUNT) * Math.PI * 2 + time * 0.55;
+            const originX = Math.cos(baseAngle) * 25.5;
+            const originZ = Math.sin(baseAngle) * 13.2 - 2;
+            const cycle = (time * 0.52 + t * 0.19) % 1;
+
+            for (let s = 0; s < SPARKS_PER_TRAIL; s++) {
+              const idx = t * SPARKS_PER_TRAIL + s;
+              const frac = s / SPARKS_PER_TRAIL;
+              const drop = (cycle + frac * 0.45) % 1;
+              const gravityDrop = drop * drop * 4.5;
+              const y = 47.0 - drop * 19.5 - gravityDrop;
+              const sway = Math.sin(time * 3.5 + t * 1.7 + s * 0.4) * (0.4 + drop * 1.7);
+              const fade = Math.max(0, 1 - drop * 1.15);
+
+              posAttr.setXYZ(idx, originX + sway, y, originZ + sway * 0.4);
+
+              const isCyan = (t + s) % 3 === 0;
+              if (isCyan) {
+                colAttr.setXYZ(idx, 0.32 * fade * glow, 0.88 * fade * glow, 1.0 * fade * glow);
+              } else {
+                colAttr.setXYZ(idx, 1.0 * fade * glow, 0.86 * fade * glow, 0.56 * fade * glow);
+              }
+            }
+          }
+          posAttr.needsUpdate = true;
+          colAttr.needsUpdate = true;
+        }
+
+        if (smokeGroup.visible) {
+          const warmCol = new THREE.Color(0xdbeafe);
+          const coolCol = new THREE.Color(0x38bdf8);
+          const blended = warmCol.clone().lerp(coolCol, coolShift);
+
+          smokeSprites.forEach((item) => {
+            const a = item.angle + time * 0.16;
+            item.sprite.position.x = Math.cos(a) * item.rad;
+            item.sprite.position.z = Math.sin(a) * item.rad * 0.55 - 2;
+            item.sprite.position.y = item.baseY + Math.sin(time * 0.9 + item.phase) * 1.4;
+            item.sprite.material.color.copy(blended);
+            item.sprite.material.opacity =
+              (0.14 + 0.08 * Math.sin(time * 1.3 + item.phase)) * smokeMult * Math.min(1.5, state.bloomExposure);
+          });
+        }
+      }
+      // HUD visibility toggle
+      const hudToggleBtn = document.getElementById('hud-toggle-btn');
+      const bottomHud = document.getElementById('bottom-hud');
+      hudToggleBtn.addEventListener('click', () => {
+        state.hudVisible = !state.hudVisible;
+        bottomHud.style.opacity = state.hudVisible ? '1' : '0';
+        bottomHud.style.pointerEvents = state.hudVisible ? 'auto' : 'none';
+      });
+
+      // Playback speed buttons
+      document.querySelectorAll('.speed-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.speed = parseFloat(btn.dataset.speed) || 1;
+          document.querySelectorAll('.speed-btn').forEach((b) => {
+            b.className = 'speed-btn px-2 py-1.5 rounded-lg text-[11px] font-mono bg-white/5 text-slate-300 hover:bg-white/15';
+          });
+          btn.className = 'speed-btn px-2 py-1.5 rounded-lg text-[11px] font-mono bg-amber-500/25 text-amber-300 border border-amber-400/40';
+          showToast(`Speed: ${state.speed}x`);
+        });
+      });
+
+      // Phase marker seek buttons
+      document.querySelectorAll('[data-seek]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.elapsed = parseFloat(btn.dataset.seek) || 0;
+          scrubber.value = state.elapsed.toFixed(2);
+          timeDisplay.textContent = `${state.elapsed.toFixed(1).padStart(4, '0')}s`;
+        });
+      });
+
+      // Detail sliders
+      const sparklerSlider = document.getElementById('sparkler-slider');
+      const sparklerVal = document.getElementById('sparkler-val');
+      sparklerSlider.addEventListener('input', (e) => {
+        state.sparklerIntensity = parseFloat(e.target.value);
+        sparklerVal.textContent = state.sparklerIntensity.toFixed(2);
+      });
+
+      const smokeSlider = document.getElementById('smoke-slider');
+      const smokeVal = document.getElementById('smoke-val');
+      smokeSlider.addEventListener('input', (e) => {
+        state.smokeDensity = parseFloat(e.target.value);
+        smokeVal.textContent = state.smokeDensity.toFixed(2);
+      });
+
+      const reflectionSlider = document.getElementById('reflection-slider');
+      const reflectionVal = document.getElementById('reflection-val');
+      reflectionSlider.addEventListener('input', (e) => {
+        state.reflectionStrength = parseFloat(e.target.value);
+        reflectionVal.textContent = state.reflectionStrength.toFixed(2);
+      });
+
+      const bloomSlider = document.getElementById('bloom-slider');
+      const bloomVal = document.getElementById('bloom-val');
+      bloomSlider.addEventListener('input', (e) => {
+        state.bloomExposure = parseFloat(e.target.value);
+        bloomVal.textContent = state.bloomExposure.toFixed(2);
+        renderer.toneMappingExposure = state.bloomExposure;
+        if (bloomPass) {
+          bloomPass.strength = 0.25 + state.bloomExposure * 0.28;
+        }
+      });
+
+      // =========================================================
+      // 7. INPUT CONTROLS (MOUSE DRAG, TOUCH, WHEEL, HUD)
+      // =========================================================
+      const dom = renderer.domElement;
+
+      dom.addEventListener('mousedown', (e) => {
+        orbit.isDragging = true;
+        orbit.presetTransition = false;
+        orbit.lastX = e.clientX;
+        orbit.lastY = e.clientY;
+      });
+
+      window.addEventListener('mouseup', () => {
+        orbit.isDragging = false;
+      });
+
+      window.addEventListener('mousemove', (e) => {
+        if (!orbit.isDragging) return;
+        const dx = e.clientX - orbit.lastX;
+        const dy = e.clientY - orbit.lastY;
+        orbit.lastX = e.clientX;
+        orbit.lastY = e.clientY;
+
+        orbit.spherical.theta -= dx * 0.0065;
+        orbit.spherical.phi = Math.max(
+          0.18,
+          Math.min(Math.PI * 0.49, orbit.spherical.phi - dy * 0.0055)
+        );
+      });
+
+      dom.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        orbit.presetTransition = false;
+        orbit.spherical.radius = Math.max(
+          26,
+          Math.min(145, orbit.spherical.radius + e.deltaY * 0.05)
+        );
+      }, { passive: false });
+
+      let touchDist = 0;
+      dom.addEventListener('touchstart', (e) => {
+        orbit.presetTransition = false;
+        if (e.touches.length === 1) {
+          orbit.isDragging = true;
+          orbit.lastX = e.touches[0].clientX;
+          orbit.lastY = e.touches[0].clientY;
+        } else if (e.touches.length === 2) {
+          orbit.isDragging = false;
+          const dx = e.touches[0].clientX - e.touches[1].clientX;
+          const dy = e.touches[0].clientY - e.touches[1].clientY;
+          touchDist = Math.hypot(dx, dy);
+        }
+      }, { passive: true });
+
+      dom.addEventListener('touchmove', (e) => {
+        if (e.touches.length === 1 && orbit.isDragging) {
+          const dx = e.touches[0].clientX - orbit.lastX;
+          const dy = e.touches[0].clientY - orbit.lastY;
+          orbit.lastX = e.touches[0].clientX;
+          orbit.lastY = e.touches[0].clientY;
+          orbit.spherical.theta -= dx * 0.007;
+          orbit.spherical.phi = Math.max(0.18, Math.min(Math.PI * 0.49, orbit.spherical.phi - dy * 0.006));
+        } else if (e.touches.length === 2) {
+          const dx = e.touches[0].clientX - e.touches[1].clientX;
+          const dy = e.touches[0].clientY - e.touches[1].clientY;
+          const dist = Math.hypot(dx, dy);
+          orbit.spherical.radius = Math.max(26, Math.min(145, orbit.spherical.radius - (dist - touchDist) * 0.14));
+          touchDist = dist;
+        }
+      }, { passive: true });
+
+      dom.addEventListener('touchend', () => {
+        orbit.isDragging = false;
+      });
+
+      // HUD bindings
+      const playPauseBtn = document.getElementById('play-pause-btn');
+      const playIcon = document.getElementById('play-icon');
+      const playLabel = document.getElementById('play-label');
+      const scrubber = document.getElementById('timeline-scrubber');
+      const timeDisplay = document.getElementById('time-display');
+      const droneSlider = document.getElementById('drone-count-slider');
+      const droneVal = document.getElementById('drone-count-val');
+      const glowSlider = document.getElementById('glow-slider');
+      const glowVal = document.getElementById('glow-val');
+      const fwBtn = document.getElementById('fireworks-toggle');
+      const fwStatus = document.getElementById('fireworks-status');
+      const autoBtn = document.getElementById('autoorbit-toggle');
+      const autoStatus = document.getElementById('autoorbit-status');
+
+      playPauseBtn.addEventListener('click', () => {
+        state.isPlaying = !state.isPlaying;
+        playIcon.textContent = state.isPlaying ? '❚❚' : '▶';
+        playLabel.textContent = state.isPlaying ? 'Pause' : 'Play';
+        showToast(state.isPlaying ? 'Simulation resumed' : 'Simulation paused');
+      });
+
+      scrubber.addEventListener('input', (e) => {
+        state.elapsed = parseFloat(e.target.value) || 0;
+        timeDisplay.textContent = `${state.elapsed.toFixed(1)}s`;
+      });
+
+      droneSlider.addEventListener('input', (e) => {
+        state.droneCount = parseInt(e.target.value, 10);
+        droneVal.textContent = String(state.droneCount);
+      });
+
+      if (glowSlider && glowVal) {
+        glowSlider.addEventListener('input', (e) => {
+          state.glowIntensity = parseFloat(e.target.value);
+          glowVal.textContent = state.glowIntensity.toFixed(2);
+        });
+      }
+
+      if (fwBtn && fwStatus) {
+        fwBtn.addEventListener('click', () => {
+          state.fireworksEnabled = !state.fireworksEnabled;
+          fwStatus.textContent = state.fireworksEnabled ? 'ON' : 'OFF';
+          fwBtn.classList.toggle('opacity-50', !state.fireworksEnabled);
+        });
+      }
+
+      autoBtn.addEventListener('click', () => {
+        state.autoOrbit = !state.autoOrbit;
+        autoStatus.textContent = state.autoOrbit ? 'ON' : 'OFF';
+        autoBtn.classList.toggle('bg-amber-500/20', state.autoOrbit);
+        autoBtn.classList.toggle('border-amber-400/40', state.autoOrbit);
+        autoBtn.classList.toggle('text-amber-200', state.autoOrbit);
+      });
+
+      document.querySelectorAll('.cam-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const presetKey = btn.dataset.preset;
+          const preset = CAMERA_PRESETS[presetKey];
+          if (!preset) return;
+
+          state.activePreset = presetKey;
+          orbit.desiredPos.copy(preset.pos);
+          orbit.desiredTarget.copy(preset.target);
+          orbit.presetTransition = true;
+
+          document.querySelectorAll('.cam-btn').forEach((b) => {
+            b.className = 'cam-btn px-3 py-1.5 rounded-xl text-xs font-medium text-slate-300 hover:bg-white/10 transition';
+          });
+          btn.className = 'cam-btn px-3 py-1.5 rounded-xl text-xs font-medium bg-amber-500/20 text-amber-300 border border-amber-400/40 transition';
+          showToast(`Camera: ${btn.textContent.trim()}`);
+        });
+      });
+
+      window.addEventListener('resize', () => {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+      });
+
+      // =========================================================
+      // 8. ANIMATION LOOP
+      // =========================================================
+      let lastFrameTime = performance.now();
+
+      function animate(now) {
+        requestAnimationFrame(animate);
+        const dt = Math.min(0.05, (now - lastFrameTime) / 1000);
+        lastFrameTime = now;
+
+        if (state.isPlaying) {
+          state.elapsed = (state.elapsed + dt * state.speed) % LOOP_DURATION;
+          scrubber.value = state.elapsed.toFixed(2);
+          timeDisplay.textContent = `${state.elapsed.toFixed(1).padStart(4, '0')}s`;
+        }
+
+        // Update drone formations
+        computeDroneTargets(state.droneCount, state.elapsed);
+
+        // Update fireworks & atmospheric smoke
+        updateFireworksAndSmoke(state.elapsed);
+
+        // Animate water ripples
+        const wAttr = waterGeo.attributes.position;
+        for (let i = 0; i < wAttr.count; i++) {
+          const x = wAttr.getX(i);
+          const z = wAttr.getZ(i);
+          const ripple =
+            Math.sin(x * 0.25 + state.elapsed * 2.4) * 0.14 +
+            Math.cos(z * 0.32 - state.elapsed * 1.9) * 0.12;
+          wAttr.setY(i, waterBaseY[i] + ripple);
+        }
+        wAttr.needsUpdate = true;
+
+        // Animate light reflection strips
+        reflectionStrips.forEach((item) => {
+          item.mesh.position.x = item.baseX + Math.sin(state.elapsed * 1.8 + item.phase) * 0.9;
+          item.mesh.material.opacity =
+            (0.16 + 0.08 * Math.cos(state.elapsed * 2.6 + item.phase)) *
+            state.reflectionStrength *
+            Math.min(1.5, state.bloomExposure);
+        });
+
+        // Camera preset lerp or manual/auto orbit
+        if (orbit.presetTransition) {
+          camera.position.lerp(orbit.desiredPos, 1 - Math.exp(-dt * 4.5));
+          orbit.target.lerp(orbit.desiredTarget, 1 - Math.exp(-dt * 4.5));
+          camera.lookAt(orbit.target);
+        } else {
+          if (state.autoOrbit && !orbit.isDragging) {
+            orbit.spherical.theta += dt * 0.28;
+          }
+          const offset = new THREE.Vector3().setFromSpherical(orbit.spherical);
+          camera.position.copy(orbit.target).add(offset);
+          camera.lookAt(orbit.target);
+        }
+
+        if (composer) {
+          composer.render();
+        } else {
+          renderer.render(scene, camera);
+        }
+      }
+
+      window.onload = function () {
+        computeDroneTargets(state.droneCount, 0);
+        updateFireworksAndSmoke(0);
+        requestAnimationFrame(animate);
+      };
+    })();
+  </script>
+</body>
+</html>

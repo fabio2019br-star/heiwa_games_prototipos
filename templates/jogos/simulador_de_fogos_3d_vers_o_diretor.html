@@ -1,0 +1,1209 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Simulador 3D de Fogos & Fumaça Volumétrica — Versão Diretor</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #050507;
+      color: #f4f4f6;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      user-select: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+    #canvas-wrap {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 1;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+    }
+    /* Pós-processamento cinematográfico em overlay (grain, vinheta, leve aberração cromática) */
+    .cinema-vignette {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 2;
+      background: radial-gradient(circle at 50% 55%, rgba(0,0,0,0) 48%, rgba(2,2,5,0.55) 84%, rgba(0,0,0,0.92) 100%);
+    }
+    .cinema-grain {
+      position: fixed;
+      inset: -10%;
+      width: 120%;
+      height: 120%;
+      pointer-events: none;
+      z-index: 3;
+      opacity: 0.065;
+      mix-blend-mode: overlay;
+      background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+      animation: grainShift 0.22s steps(2) infinite;
+    }
+    @keyframes grainShift {
+      0% { transform: translate(0, 0); }
+      25% { transform: translate(-2%, 1%); }
+      50% { transform: translate(1%, -2%); }
+      75% { transform: translate(-1%, -1%); }
+      100% { transform: translate(2%, 1%); }
+    }
+    .glass-panel {
+      background: rgba(10, 11, 16, 0.72);
+      backdrop-filter: blur(16px) saturate(140%);
+      -webkit-backdrop-filter: blur(16px) saturate(140%);
+      border: 1px solid rgba(255, 255, 255, 0.11);
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    }
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      height: 5px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.14);
+      outline: none;
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 14px;
+      height: 14px;
+      border-radius: 999px;
+      background: #f59e0b;
+      border: 2px solid #fffbeb;
+      cursor: pointer;
+      box-shadow: 0 0 10px rgba(245, 158, 11, 0.7);
+    }
+    .toast-msg {
+      position: fixed;
+      bottom: 20px;
+      left: 50%;
+      transform: translateX(-50%) translateY(20px);
+      opacity: 0;
+      z-index: 40;
+      transition: all 0.28s ease;
+      pointer-events: none;
+    }
+    .toast-msg.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+  </style>
+</head>
+<body>
+  <!-- Container principal do WebGL / Three.js -->
+  <div id="canvas-wrap"></div>
+
+  <!-- Camadas cinematográficas de vinheta e granulação -->
+  <div class="cinema-vignette"></div>
+  <div class="cinema-grain"></div>
+
+  <!-- Toast de feedback (sem alert/confirm) -->
+  <div id="toast" class="toast-msg glass-panel rounded-full px-4 py-2 text-xs font-medium text-amber-100"></div>
+
+  <!-- Barra superior mínima de status & toggle do HUD -->
+  <header class="fixed top-3 left-3 right-3 z-20 flex items-center justify-between gap-2 pointer-events-none">
+    <div class="glass-panel rounded-2xl px-3.5 py-2 flex items-center gap-2.5 pointer-events-auto">
+      <span class="inline-block w-2.5 h-2.5 rounded-full bg-amber-400 shadow-[0_0_12px_#fbbf24]"></span>
+      <div class="leading-tight">
+        <div class="text-xs sm:text-sm font-semibold tracking-tight text-white">
+          Fogos 3D <span class="text-amber-400">Director’s Cut</span>
+        </div>
+        <div id="stats-line" class="text-[10px] text-zinc-400 hidden sm:block">
+          WebGL2 · Fumaça Volumétrica · 60 FPS
+        </div>
+      </div>
+    </div>
+
+    <div class="flex items-center gap-2 pointer-events-auto">
+      <button id="btn-audio" class="glass-panel rounded-xl px-3 py-2 text-xs font-medium text-zinc-200 hover:text-white hover:border-amber-400/50 transition flex items-center gap-1.5" title="Alternar Áudio Procedural">
+        <span id="audio-icon">🔇</span>
+        <span class="hidden sm:inline" id="audio-label">Áudio Off</span>
+      </button>
+      <button id="btn-finale" class="rounded-xl px-3.5 py-2 text-xs font-semibold text-zinc-950 bg-gradient-to-r from-amber-300 via-amber-400 to-rose-400 hover:brightness-110 active:scale-95 transition shadow-[0_0_24px_rgba(251,191,36,0.45)]">
+        🎆 Salva Ano Novo
+      </button>
+      <button id="btn-hud-toggle" class="glass-panel rounded-xl px-3 py-2 text-xs font-medium text-zinc-100 hover:border-amber-400/50 transition">
+        HUD
+      </button>
+    </div>
+  </header>
+
+  <!-- Painel HUD do Diretor (colapsável) -->
+  <aside id="director-hud" class="fixed top-16 right-3 z-20 w-[calc(100vw-1.5rem)] max-w-[330px] max-h-[calc(100vh-5.5rem)] overflow-y-auto glass-panel rounded-2xl p-4 space-y-4 transition-all duration-200">
+    <!-- Presets de Show -->
+    <div>
+      <div class="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 mb-2">Show / Cadência</div>
+      <div class="grid grid-cols-2 gap-1.5" id="preset-buttons">
+        <button data-preset="reference" class="preset-btn rounded-xl px-2.5 py-2 text-xs font-medium bg-amber-400/20 border border-amber-400/60 text-amber-200 text-left transition">
+          Vídeo Referência
+        </button>
+        <button data-preset="festival" class="preset-btn rounded-xl px-2.5 py-2 text-xs font-medium bg-white/5 border border-white/10 text-zinc-300 hover:bg-white/10 text-left transition">
+          Festival Real
+        </button>
+        <button data-preset="kamuro" class="preset-btn rounded-xl px-2.5 py-2 text-xs font-medium bg-white/5 border border-white/10 text-zinc-300 hover:bg-white/10 text-left transition">
+          Cascata Kamuro
+        </button>
+        <button data-preset="manual" class="preset-btn rounded-xl px-2.5 py-2 text-xs font-medium bg-white/5 border border-white/10 text-zinc-300 hover:bg-white/10 text-left transition">
+          Modo Diretor (Manual)
+        </button>
+      </div>
+    </div>
+
+    <!-- Disparar Tipos de Bomba -->
+    <div>
+      <div class="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 mb-2">Lançar Bomba (3D)</div>
+      <div class="grid grid-cols-2 gap-1.5">
+        <button data-shell="peony" class="shell-btn rounded-xl px-2.5 py-2 text-xs bg-white/5 hover:bg-amber-400/20 border border-white/10 hover:border-amber-400/50 text-zinc-100 transition">Crisântemo / Peônia</button>
+        <button data-shell="crossette" class="shell-btn rounded-xl px-2.5 py-2 text-xs bg-white/5 hover:bg-rose-400/20 border border-white/10 hover:border-rose-400/50 text-zinc-100 transition">Anel Duplo / Crossette</button>
+        <button data-shell="willow" class="shell-btn rounded-xl px-2.5 py-2 text-xs bg-white/5 hover:bg-yellow-400/20 border border-white/10 hover:border-yellow-400/50 text-zinc-100 transition">Salgueiro / Kamuro</button>
+        <button data-shell="strobe" class="shell-btn rounded-xl px-2.5 py-2 text-xs bg-white/5 hover:bg-emerald-400/20 border border-white/10 hover:border-emerald-400/50 text-zinc-100 transition">Estrobo / Crackle</button>
+      </div>
+    </div>
+
+    <!-- Câmera do Diretor -->
+    <div>
+      <div class="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 mb-2">Câmera do Diretor</div>
+      <div class="grid grid-cols-2 gap-1.5" id="camera-buttons">
+        <button data-cam="lowAngle" class="cam-btn rounded-xl px-2.5 py-1.5 text-xs bg-amber-400/20 border border-amber-400/60 text-amber-200 transition">Baixa Grande-Angular</button>
+        <button data-cam="crane" class="cam-btn rounded-xl px-2.5 py-1.5 text-xs bg-white/5 border border-white/10 text-zinc-300 hover:bg-white/10 transition">Grua de Finale</button>
+        <button data-cam="tracking" class="cam-btn rounded-xl px-2.5 py-1.5 text-xs bg-white/5 border border-white/10 text-zinc-300 hover:bg-white/10 transition">Rastreio de Brasas</button>
+        <button data-cam="tripod" class="cam-btn rounded-xl px-2.5 py-1.5 text-xs bg-white/5 border border-white/10 text-zinc-300 hover:bg-white/10 transition">Tripé Estático</button>
+      </div>
+    </div>
+
+    <!-- Parâmetros Físicos & Visuais -->
+    <div class="space-y-3 pt-1 border-t border-white/10">
+      <div>
+        <div class="flex justify-between text-[11px] text-zinc-300 mb-1">
+          <span>Vento & Turbulência</span>
+          <span id="val-wind" class="text-amber-300 font-mono">1.2</span>
+        </div>
+        <input id="slider-wind" type="range" min="0" max="3.5" step="0.1" value="1.2" class="w-full" />
+      </div>
+
+      <div>
+        <div class="flex justify-between text-[11px] text-zinc-300 mb-1">
+          <span>Densidade da Fumaça</span>
+          <span id="val-smoke" class="text-amber-300 font-mono">1.35</span>
+        </div>
+        <input id="slider-smoke" type="range" min="0.1" max="2.4" step="0.05" value="1.35" class="w-full" />
+      </div>
+
+      <div>
+        <div class="flex justify-between text-[11px] text-zinc-300 mb-1">
+          <span>Bloom / Exposição HDR</span>
+          <span id="val-exposure" class="text-amber-300 font-mono">1.25</span>
+        </div>
+        <input id="slider-exposure" type="range" min="0.6" max="2.2" step="0.05" value="1.25" class="w-full" />
+      </div>
+
+      <div>
+        <div class="flex justify-between text-[11px] text-zinc-300 mb-1">
+          <span>Escala de Tempo (Slow-Mo)</span>
+          <span id="val-time" class="text-amber-300 font-mono">1.00x</span>
+        </div>
+        <input id="slider-time" type="range" min="0.15" max="1.6" step="0.05" value="1.0" class="w-full" />
+      </div>
+    </div>
+
+    <div class="text-[10px] text-zinc-400 leading-relaxed pt-1 border-t border-white/10">
+      Dica: arraste para orbitar, pinça/scroll para zoom, clique duplo no céu para lançar uma bomba no ponto 3D.
+    </div>
+  </aside>
+
+  <!-- Three.js via CDN com fallback seguro -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script>
+    (function () {
+      'use strict';
+
+      // Verificação de disponibilidade do Three.js / WebGL
+      function showToast(msg) {
+        const el = document.getElementById('toast');
+        if (!el) return;
+        el.textContent = msg;
+        el.classList.add('show');
+        clearTimeout(showToast._t);
+        showToast._t = setTimeout(() => el.classList.remove('show'), 2600);
+      }
+
+      if (typeof THREE === 'undefined') {
+        showToast('Erro ao carregar Three.js via CDN.');
+        return;
+      }
+
+      const container = document.getElementById('canvas-wrap');
+      const renderer = new THREE.WebGLRenderer({
+        antialias: true,
+        powerPreference: 'high-performance',
+        alpha: false
+      });
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.25;
+      container.appendChild(renderer.domElement);
+
+      const scene = new THREE.Scene();
+      scene.fog = new THREE.FogExp2(0x060609, 0.0022);
+
+      // Câmera
+      const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.5, 1600);
+      const camTarget = new THREE.Vector3(0, 75, 0);
+      const orbit = {
+        theta: 0.0,
+        phi: 1.48,
+        radius: 175,
+        targetTheta: 0.0,
+        targetPhi: 1.48,
+        targetRadius: 175,
+        dragging: false,
+        lastX: 0,
+        lastY: 0,
+        lastPinchDist: 0
+      };
+
+      // Estado do Diretor
+      const state = {
+        preset: 'reference',
+        camMode: 'lowAngle',
+        wind: 1.2,
+        smokeDensity: 1.35,
+        exposure: 1.25,
+        timeScale: 1.0,
+        audioEnabled: false,
+        hudOpen: true,
+        spawnTimer: 0,
+        elapsed: 0,
+        lastBurstPos: new THREE.Vector3(0, 85, 0),
+        flashIntensity: 0,
+        flashColor: new THREE.Color(0xffd2a1)
+      };
+
+      // Luzes dinâmicas que iluminam a fumaça volumétrica e o horizonte
+      const ambientLight = new THREE.AmbientLight(0x161824, 0.7);
+      scene.add(ambientLight);
+
+      const burstPointLight = new THREE.PointLight(0xffb86c, 0, 420, 1.4);
+      burstPointLight.position.set(0, 85, 0);
+      scene.add(burstPointLight);
+
+      // Horizonte sutil / silhueta de cidade distante
+      const horizonGeo = new THREE.PlaneGeometry(1400, 1400);
+      const horizonMat = new THREE.MeshBasicMaterial({ color: 0x050508 });
+      const ground = new THREE.Mesh(horizonGeo, horizonMat);
+      ground.rotation.x = -Math.PI / 2;
+      ground.position.y = -2;
+      scene.add(ground);
+
+      // Silhuetas de prédios/árvores ao fundo
+      const cityGroup = new THREE.Group();
+      const bldgMat = new THREE.MeshBasicMaterial({ color: 0x090a0f });
+      for (let i = 0; i < 42; i++) {
+        const w = 10 + Math.random() * 22;
+        const h = 8 + Math.random() * 34;
+        const d = 10 + Math.random() * 18;
+        const angle = ((i / 42) - 0.5) * Math.PI * 1.45;
+        const dist = 210 + Math.random() * 55;
+        const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), bldgMat);
+        mesh.position.set(Math.sin(angle) * dist, h * 0.5 - 2, -Math.cos(angle) * dist + 140);
+        cityGroup.add(mesh);
+      }
+      scene.add(cityGroup);
+
+      // Textura procedural de fumaça suave com ruído tipo nuvem
+      function createSmokeTexture() {
+        const size = 256;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        const img = ctx.createImageData(size, size);
+
+        // Hash noise simples para fumaça orgânica
+        function hash(x, y) {
+          const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453123;
+          return s - Math.floor(s);
+        }
+        function valueNoise(x, y) {
+          const ix = Math.floor(x), iy = Math.floor(y);
+          const fx = x - ix, fy = y - iy;
+          const ux = fx * fx * (3 - 2 * fx);
+          const uy = fy * fy * (3 - 2 * fy);
+          const a = hash(ix, iy);
+          const b = hash(ix + 1, iy);
+          const c = hash(ix, iy + 1);
+          const d = hash(ix + 1, iy + 1);
+          return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy;
+        }
+        function fbm(x, y) {
+          let v = 0, amp = 0.5, freq = 1;
+          for (let i = 0; i < 4; i++) {
+            v += amp * valueNoise(x * freq, y * freq);
+            freq *= 2.02;
+            amp *= 0.5;
+          }
+          return v;
+        }
+
+        for (let y = 0; y < size; y++) {
+          for (let x = 0; x < size; x++) {
+            const nx = (x / size) * 2 - 1;
+            const ny = (y / size) * 2 - 1;
+            const dist = Math.sqrt(nx * nx + ny * ny);
+            const falloff = Math.max(0, 1 - Math.pow(dist, 1.55));
+            const n = fbm((x / size) * 5.2, (y / size) * 5.2);
+            const alpha = Math.pow(falloff * (0.45 + 0.75 * n), 1.35);
+            const idx = (y * size + x) * 4;
+            img.data[idx] = 225;
+            img.data[idx + 1] = 228;
+            img.data[idx + 2] = 236;
+            img.data[idx + 3] = Math.min(255, Math.floor(alpha * 255));
+          }
+        }
+        ctx.putImageData(img, 0, 0);
+        const tex = new THREE.CanvasTexture(canvas);
+        tex.needsUpdate = true;
+        return tex;
+      }
+
+      const smokeTexture = createSmokeTexture();
+
+      // Textura radial brilhante para faíscas / HDR glow
+      function createSparkTexture() {
+        const size = 64;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        const g = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+        g.addColorStop(0, 'rgba(255,255,255,1)');
+        g.addColorStop(0.25, 'rgba(255,245,220,0.95)');
+        g.addColorStop(0.6, 'rgba(255,180,90,0.35)');
+        g.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, size, size);
+        return new THREE.CanvasTexture(canvas);
+      }
+      const sparkTexture = createSparkTexture();
+
+      // --- SISTEMA DE FUMAÇA VOLUMÉTRICA COM SUBSURFACE SCATTERING ---
+      const MAX_SMOKE = 260;
+      const smokePuffs = [];
+      const smokeGroup = new THREE.Group();
+      scene.add(smokeGroup);
+
+      for (let i = 0; i < MAX_SMOKE; i++) {
+        const mat = new THREE.SpriteMaterial({
+          map: smokeTexture,
+          color: 0x2b2e3a,
+          transparent: true,
+          opacity: 0,
+          depthWrite: false,
+          blending: THREE.NormalBlending
+        });
+        const sprite = new THREE.Sprite(mat);
+        sprite.visible = false;
+        smokeGroup.add(sprite);
+        smokePuffs.push({
+          sprite,
+          mat,
+          active: false,
+          pos: new THREE.Vector3(),
+          vel: new THREE.Vector3(),
+          age: 0,
+          maxAge: 10,
+          baseScale: 24,
+          tint: new THREE.Color(0x2b2e3a),
+          litColor: new THREE.Color(0x2b2e3a),
+          litAmount: 0,
+          rotSpeed: (Math.random() - 0.5) * 0.25
+        });
+      }
+
+      let smokeCursor = 0;
+      function spawnSmoke(pos, vel, scale, maxAge, initialTint) {
+        const p = smokePuffs[smokeCursor];
+        smokeCursor = (smokeCursor + 1) % MAX_SMOKE;
+        p.active = true;
+        p.pos.copy(pos);
+        p.vel.copy(vel);
+        p.age = 0;
+        p.maxAge = maxAge;
+        p.baseScale = scale;
+        p.tint.set(0x262934);
+        p.litColor.copy(initialTint || new THREE.Color(0xffb870));
+        p.litAmount = initialTint ? 0.95 : 0.0;
+        p.sprite.position.copy(pos);
+        p.sprite.scale.set(scale * 0.4, scale * 0.4, 1);
+        p.sprite.material.rotation = Math.random() * Math.PI * 2;
+        p.sprite.visible = true;
+      }
+
+      function illuminateSmokeNear(center, colorHex, radius, strength) {
+        const c = new THREE.Color(colorHex);
+        const r2 = radius * radius;
+        for (let i = 0; i < MAX_SMOKE; i++) {
+          const p = smokePuffs[i];
+          if (!p.active) continue;
+          const d2 = p.pos.distanceToSquared(center);
+          if (d2 < r2) {
+            const atten = (1 - Math.sqrt(d2) / radius) * strength;
+            p.litColor.lerp(c, Math.min(1, atten * 0.85));
+            p.litAmount = Math.min(1.25, p.litAmount + atten);
+          }
+        }
+      }
+
+      // --- SISTEMA DE PARTÍCULAS (FAÍSCAS, RASTROS, BRASAS, CRACKLE) ---
+      const MAX_SPARKS = 5200;
+      const sparkPositions = new Float32Array(MAX_SPARKS * 3);
+      const sparkColors = new Float32Array(MAX_SPARKS * 3);
+      const sparkSizes = new Float32Array(MAX_SPARKS);
+
+      const sparkGeo = new THREE.BufferGeometry();
+      sparkGeo.setAttribute('position', new THREE.BufferAttribute(sparkPositions, 3));
+      sparkGeo.setAttribute('color', new THREE.BufferAttribute(sparkColors, 3));
+      sparkGeo.setAttribute('size', new THREE.BufferAttribute(sparkSizes, 1));
+
+      const sparkShaderMat = new THREE.ShaderMaterial({
+        uniforms: {
+          uMap: { value: sparkTexture },
+          uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) }
+        },
+        vertexShader: `
+          attribute float size;
+          attribute vec3 color;
+          varying vec3 vColor;
+          uniform float uPixelRatio;
+          void main() {
+            vColor = color;
+            vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+            gl_PointSize = size * uPixelRatio * (260.0 / max(1.0, -mvPosition.z));
+            gl_Position = projectionMatrix * mvPosition;
+          }
+        `,
+        fragmentShader: `
+          uniform sampler2D uMap;
+          varying vec3 vColor;
+          void main() {
+            vec4 tex = texture2D(uMap, gl_PointCoord);
+            gl_FragColor = vec4(vColor * tex.rgb * 1.45, tex.a);
+          }
+        `,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending
+      });
+
+      const sparkPoints = new THREE.Points(sparkGeo, sparkShaderMat);
+      sparkPoints.frustumCulled = false;
+      scene.add(sparkPoints);
+
+      const sparks = new Array(MAX_SPARKS);
+      for (let i = 0; i < MAX_SPARKS; i++) {
+        sparks[i] = {
+          active: false,
+          x: 0, y: 0, z: 0,
+          vx: 0, vy: 0, vz: 0,
+          age: 0,
+          life: 1,
+          drag: 0.985,
+          gravity: 16,
+          size: 1.5,
+          baseColor: new THREE.Color(1, 0.8, 0.5),
+          strobeRate: 0,
+          crackleOnEnd: false,
+          trailTimer: 0
+        };
+      }
+      let sparkCursor = 0;
+
+      function spawnSpark(opts) {
+        const s = sparks[sparkCursor];
+        sparkCursor = (sparkCursor + 1) % MAX_SPARKS;
+        s.active = true;
+        s.x = opts.x; s.y = opts.y; s.z = opts.z;
+        s.vx = opts.vx; s.vy = opts.vy; s.vz = opts.vz;
+        s.age = 0;
+        s.life = opts.life || 1.6;
+        s.drag = opts.drag !== undefined ? opts.drag : 0.984;
+        s.gravity = opts.gravity !== undefined ? opts.gravity : 16.5;
+        s.size = opts.size || 2.1;
+        s.baseColor.set(opts.color || 0xffcc66);
+        s.strobeRate = opts.strobeRate || 0;
+        s.crackleOnEnd = !!opts.crackleOnEnd;
+        s.trailTimer = 0;
+      }
+
+      // --- ÁUDIO PROCEDURAL WEB AUDIO API ---
+      const audioCtxHolder = { ctx: null, master: null, noiseBuffer: null };
+
+      function ensureAudio() {
+        if (!state.audioEnabled) return null;
+        if (!audioCtxHolder.ctx) {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          if (!AC) return null;
+          const ctx = new AC();
+          const master = ctx.createGain();
+          master.gain.value = 0.42;
+
+          // Buffer de ruído branco para crackle e eco
+          const len = ctx.sampleRate * 2;
+          const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+          const data = buf.getChannelData(0);
+          for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+
+          // Delay / Eco de distância
+          const delay = ctx.createDelay(1.2);
+          delay.delayTime.value = 0.36;
+          const fb = ctx.createGain();
+          fb.gain.value = 0.28;
+          const filter = ctx.createBiquadFilter();
+          filter.type = 'lowpass';
+          filter.frequency.value = 1100;
+
+          delay.connect(filter);
+          filter.connect(fb);
+          fb.connect(delay);
+          filter.connect(master);
+
+          master.connect(ctx.destination);
+          audioCtxHolder.ctx = ctx;
+          audioCtxHolder.master = master;
+          audioCtxHolder.delay = delay;
+          audioCtxHolder.noiseBuffer = buf;
+        }
+        if (audioCtxHolder.ctx.state === 'suspended') {
+          audioCtxHolder.ctx.resume().catch(() => {});
+        }
+        return audioCtxHolder;
+      }
+
+      function playMortarSound() {
+        const a = ensureAudio();
+        if (!a) return;
+        const now = a.ctx.currentTime;
+        const osc = a.ctx.createOscillator();
+        const gain = a.ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(140, now);
+        osc.frequency.exponentialRampToValueAtTime(38, now + 0.22);
+        gain.gain.setValueAtTime(0.32, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+        osc.connect(gain);
+        gain.connect(a.master);
+        osc.start(now);
+        osc.stop(now + 0.25);
+      }
+
+      function playExplosionSound(intensity = 1.0, distanceDelay = 0.12) {
+        const a = ensureAudio();
+        if (!a) return;
+        const t = a.ctx.currentTime + Math.min(0.65, distanceDelay);
+
+        // Sub-bass concussão
+        const sub = a.ctx.createOscillator();
+        const subGain = a.ctx.createGain();
+        sub.type = 'triangle';
+        sub.frequency.setValueAtTime(78, t);
+        sub.frequency.exponentialRampToValueAtTime(22, t + 0.75);
+        subGain.gain.setValueAtTime(0.75 * intensity, t);
+        subGain.gain.exponentialRampToValueAtTime(0.001, t + 0.85);
+        sub.connect(subGain);
+        subGain.connect(a.master);
+        sub.start(t);
+        sub.stop(t + 0.9);
+
+        // Ruído explosivo + eco
+        const noise = a.ctx.createBufferSource();
+        noise.buffer = a.noiseBuffer;
+        const lp = a.ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.setValueAtTime(2400, t);
+        lp.frequency.exponentialRampToValueAtTime(280, t + 1.1);
+        const nGain = a.ctx.createGain();
+        nGain.gain.setValueAtTime(0.55 * intensity, t);
+        nGain.gain.exponentialRampToValueAtTime(0.001, t + 1.2);
+        noise.connect(lp);
+        lp.connect(nGain);
+        nGain.connect(a.master);
+        nGain.connect(a.delay);
+        noise.start(t);
+        noise.stop(t + 1.25);
+      }
+
+      function playCrackleBurst() {
+        const a = ensureAudio();
+        if (!a) return;
+        const t = a.ctx.currentTime + 0.05;
+        const src = a.ctx.createBufferSource();
+        src.buffer = a.noiseBuffer;
+        const hp = a.ctx.createBiquadFilter();
+        hp.type = 'bandpass';
+        hp.frequency.value = 3800;
+        const g = a.ctx.createGain();
+        g.gain.setValueAtTime(0.22, t);
+        g.gain.exponentialRampToValueAtTime(0.001, t + 0.42);
+        src.connect(hp);
+        hp.connect(g);
+        g.connect(a.master);
+        src.start(t);
+        src.stop(t + 0.45);
+      }
+
+      // --- BOMBAS / SHELLS ---
+      const PALETTES = {
+        reference: [0xff2a3c, 0x22e57b, 0xffd066, 0xfff5e0, 0xff5e2b],
+        festival: [0xffbe3b, 0xff3366, 0x22d3ee, 0xa855f7, 0x4ade80],
+        kamuro: [0xffd269, 0xffb347, 0xfff0c2, 0xf59e0b],
+        crossette: [0x38bdf8, 0xf43f5e, 0xfacc15, 0x34d399]
+      };
+
+      const shells = [];
+
+      function launchShell(type = 'peony', customTargetPos = null) {
+        const palette = state.preset === 'kamuro' ? PALETTES.kamuro : PALETTES.reference;
+        const color = palette[Math.floor(Math.random() * palette.length)];
+
+        const startX = customTargetPos ? customTargetPos.x * 0.25 : (Math.random() - 0.5) * 95;
+        const startZ = customTargetPos ? customTargetPos.z * 0.25 : (Math.random() - 0.5) * 65;
+
+        const targetY = customTargetPos ? Math.max(48, Math.min(138, customTargetPos.y)) : 68 + Math.random() * 64;
+        const flightTime = 1.15 + Math.random() * 0.55;
+        const g = 18.0;
+        const vy = (targetY + 0.5 * g * flightTime * flightTime) / flightTime;
+        const vx = ((customTargetPos ? customTargetPos.x : (Math.random() - 0.5) * 110) - startX) / flightTime;
+        const vz = ((customTargetPos ? customTargetPos.z : (Math.random() - 0.5) * 70) - startZ) / flightTime;
+
+        shells.push({
+          type,
+          color,
+          pos: new THREE.Vector3(startX, 0, startZ),
+          vel: new THREE.Vector3(vx, vy, vz),
+          age: 0,
+          fuse: flightTime,
+          gravity: g,
+          smokeTimer: 0
+        });
+
+        playMortarSound();
+      }
+
+      function detonateShell(shell) {
+        const { x, y, z } = shell.pos;
+        const baseColor = new THREE.Color(shell.color);
+        const dist = camera.position.distanceTo(shell.pos);
+
+        // Flash HDR + iluminação volumétrica da fumaça
+        burstPointLight.position.set(x, y, z);
+        burstPointLight.color.copy(baseColor);
+        burstPointLight.intensity = 18;
+        state.flashIntensity = Math.max(state.flashIntensity, 0.32);
+        state.flashColor.copy(baseColor).lerp(new THREE.Color(0xffffff), 0.45);
+        state.lastBurstPos.set(x, y, z);
+
+        illuminateSmokeNear(shell.pos, shell.color, 95, 1.15);
+        illuminateSmokeNear(shell.pos, 0xfff5e0, 48, 0.75);
+
+        // Nuvens densas de fumaça da explosão (estilo vídeo de referência)
+        const puffCount = shell.type === 'willow' ? 6 : 9;
+        for (let i = 0; i < puffCount; i++) {
+          spawnSmoke(
+            new THREE.Vector3(
+              x + (Math.random() - 0.5) * 18,
+              y + (Math.random() - 0.5) * 14,
+              z + (Math.random() - 0.5) * 18
+            ),
+            new THREE.Vector3(
+              (Math.random() - 0.5) * 4.5,
+              1.6 + Math.random() * 3.5,
+              (Math.random() - 0.5) * 4.5
+            ),
+            26 + Math.random() * 24,
+            9 + Math.random() * 7,
+            baseColor
+          );
+        }
+
+        if (shell.type === 'peony') {
+          const count = 170;
+          for (let i = 0; i < count; i++) {
+            const theta = Math.random() * Math.PI * 2;
+            const phi = Math.acos(2 * Math.random() - 1);
+            const speed = 22 + Math.random() * 28;
+            spawnSpark({
+              x, y, z,
+              vx: Math.sin(phi) * Math.cos(theta) * speed,
+              vy: Math.cos(phi) * speed,
+              vz: Math.sin(phi) * Math.sin(theta) * speed,
+              life: 1.5 + Math.random() * 1.1,
+              gravity: 16.5,
+              drag: 0.978,
+              size: 2.2 + Math.random() * 1.8,
+              color: Math.random() < 0.25 ? 0xfff6dc : shell.color,
+              crackleOnEnd: Math.random() < 0.22
+            });
+          }
+          playExplosionSound(1.0, dist * 0.0018);
+        } else if (shell.type === 'crossette') {
+          // Anel duplo + pontas que dividem em crackle
+          const ringCount = 96;
+          for (let i = 0; i < ringCount; i++) {
+            const a = (i / ringCount) * Math.PI * 2;
+            const speed = 34;
+            spawnSpark({
+              x, y, z,
+              vx: Math.cos(a) * speed,
+              vy: Math.sin(a) * speed * 0.35 + 4,
+              vz: Math.sin(a) * speed,
+              life: 1.35,
+              gravity: 11,
+              drag: 0.982,
+              size: 2.5,
+              color: i % 2 === 0 ? 0xff3b5c : 0x38bdf8,
+              crackleOnEnd: true
+            });
+          }
+          playExplosionSound(1.1, dist * 0.0018);
+        } else if (shell.type === 'willow') {
+          // Cascata dourada longa tipo Kamuro
+          const count = 210;
+          for (let i = 0; i < count; i++) {
+            const theta = Math.random() * Math.PI * 2;
+            const phi = Math.acos(2 * Math.random() - 1);
+            const speed = 16 + Math.random() * 24;
+            spawnSpark({
+              x, y, z,
+              vx: Math.sin(phi) * Math.cos(theta) * speed,
+              vy: Math.cos(phi) * speed + 6,
+              vz: Math.sin(phi) * Math.sin(theta) * speed,
+              life: 2.8 + Math.random() * 1.4,
+              gravity: 12.5,
+              drag: 0.988,
+              size: 2.0 + Math.random() * 1.5,
+              color: Math.random() < 0.7 ? 0xffd269 : 0xfff3c4
+            });
+          }
+          playExplosionSound(1.25, dist * 0.0018);
+        } else if (shell.type === 'strobe') {
+          const count = 150;
+          for (let i = 0; i < count; i++) {
+            const theta = Math.random() * Math.PI * 2;
+            const phi = Math.acos(2 * Math.random() - 1);
+            const speed = 20 + Math.random() * 32;
+            spawnSpark({
+              x, y, z,
+              vx: Math.sin(phi) * Math.cos(theta) * speed,
+              vy: Math.cos(phi) * speed,
+              vz: Math.sin(phi) * Math.sin(theta) * speed,
+              life: 1.7 + Math.random() * 0.9,
+              gravity: 15.5,
+              drag: 0.979,
+              size: 2.4,
+              color: i % 3 === 0 ? 0x22e57b : (i % 3 === 1 ? 0xff2a3c : 0xffffff),
+              strobeRate: 18 + Math.random() * 14,
+              crackleOnEnd: true
+            });
+          }
+          playExplosionSound(1.05, dist * 0.0018);
+        }
+      }
+
+      function triggerFinaleSalvo() {
+        const types = ['peony', 'willow', 'strobe', 'crossette'];
+        for (let i = 0; i < 16; i++) {
+          setTimeout(() => {
+            const t = types[i % types.length];
+            launchShell(t, new THREE.Vector3(
+              (Math.random() - 0.5) * 145,
+              65 + Math.random() * 68,
+              (Math.random() - 0.5) * 85
+            ));
+          }, i * 135);
+        }
+        showToast('🎆 Salva Final de Ano Novo disparada!');
+      }
+
+      // --- CONTROLES DE CÂMERA (ÓRBITA, ZOOM, TOQUE E PRESETS) ---
+      const camPresets = {
+        lowAngle: { theta: 0.0, phi: 1.46, radius: 175, targetY: 74 },
+        crane: { theta: 0.25, phi: 1.24, radius: 220, targetY: 88 },
+        tracking: { theta: -0.15, phi: 1.54, radius: 125, targetY: 82 },
+        tripod: { theta: 0.0, phi: 1.50, radius: 185, targetY: 72 }
+      };
+
+      function applyCamPreset(mode) {
+        state.camMode = mode;
+        const p = camPresets[mode] || camPresets.lowAngle;
+        orbit.targetTheta = p.theta;
+        orbit.targetPhi = p.phi;
+        orbit.targetRadius = p.radius;
+        camTarget.y = p.targetY;
+      }
+
+      renderer.domElement.addEventListener('pointerdown', (e) => {
+        orbit.dragging = true;
+        orbit.lastX = e.clientX;
+        orbit.lastY = e.clientY;
+      });
+      window.addEventListener('pointerup', () => { orbit.dragging = false; });
+      window.addEventListener('pointermove', (e) => {
+        if (!orbit.dragging) return;
+        const dx = e.clientX - orbit.lastX;
+        const dy = e.clientY - orbit.lastY;
+        orbit.lastX = e.clientX;
+        orbit.lastY = e.clientY;
+        orbit.targetTheta -= dx * 0.0055;
+        orbit.targetPhi = Math.max(0.75, Math.min(1.85, orbit.targetPhi - dy * 0.0045));
+      });
+      renderer.domElement.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        orbit.targetRadius = Math.max(60, Math.min(340, orbit.targetRadius + e.deltaY * 0.14));
+      }, { passive: false });
+
+      // Clique duplo para lançar bomba no céu
+      renderer.domElement.addEventListener('dblclick', (e) => {
+        const rect = renderer.domElement.getBoundingClientRect();
+        const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+        const ny = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+        const ray = new THREE.Raycaster();
+        ray.setFromCamera(new THREE.Vector2(nx, ny), camera);
+        const pt = new THREE.Vector3();
+        ray.ray.at(155, pt);
+        pt.y = Math.max(52, Math.min(135, pt.y));
+        const types = ['peony', 'crossette', 'willow', 'strobe'];
+        launchShell(types[Math.floor(Math.random() * types.length)], pt);
+      });
+
+      // --- UI / HUD ---
+      const hudEl = document.getElementById('director-hud');
+      document.getElementById('btn-hud-toggle').addEventListener('click', () => {
+        state.hudOpen = !state.hudOpen;
+        hudEl.style.display = state.hudOpen ? 'block' : 'none';
+      });
+
+      document.getElementById('btn-finale').addEventListener('click', triggerFinaleSalvo);
+
+      document.getElementById('btn-audio').addEventListener('click', () => {
+        state.audioEnabled = !state.audioEnabled;
+        document.getElementById('audio-icon').textContent = state.audioEnabled ? '🔊' : '🔇';
+        document.getElementById('audio-label').textContent = state.audioEnabled ? 'Áudio On' : 'Áudio Off';
+        if (state.audioEnabled) {
+          ensureAudio();
+          showToast('Áudio procedural Web Audio ativado.');
+        }
+      });
+
+      document.querySelectorAll('.preset-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          document.querySelectorAll('.preset-btn').forEach((b) => {
+            b.className = 'preset-btn rounded-xl px-2.5 py-2 text-xs font-medium bg-white/5 border border-white/10 text-zinc-300 hover:bg-white/10 text-left transition';
+          });
+          btn.className = 'preset-btn rounded-xl px-2.5 py-2 text-xs font-medium bg-amber-400/20 border border-amber-400/60 text-amber-200 text-left transition';
+          state.preset = btn.dataset.preset;
+          if (state.preset === 'reference') {
+            state.smokeDensity = 1.65;
+            document.getElementById('slider-smoke').value = '1.65';
+            document.getElementById('val-smoke').textContent = '1.65';
+          }
+          showToast('Show: ' + btn.textContent.trim());
+        });
+      });
+
+      document.querySelectorAll('.shell-btn').forEach((btn) => {
+        btn.addEventListener('click', () => launchShell(btn.dataset.shell));
+      });
+
+      document.querySelectorAll('.cam-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          document.querySelectorAll('.cam-btn').forEach((b) => {
+            b.className = 'cam-btn rounded-xl px-2.5 py-1.5 text-xs bg-white/5 border border-white/10 text-zinc-300 hover:bg-white/10 transition';
+          });
+          btn.className = 'cam-btn rounded-xl px-2.5 py-1.5 text-xs bg-amber-400/20 border border-amber-400/60 text-amber-200 transition';
+          applyCamPreset(btn.dataset.cam);
+        });
+      });
+
+      function bindSlider(id, valId, key, suffix = '') {
+        const slider = document.getElementById(id);
+        const valEl = document.getElementById(valId);
+        slider.addEventListener('input', () => {
+          const v = parseFloat(slider.value);
+          state[key] = v;
+          valEl.textContent = v.toFixed(key === 'wind' ? 1 : 2) + suffix;
+          if (key === 'exposure') renderer.toneMappingExposure = v;
+        });
+      }
+      bindSlider('slider-wind', 'val-wind', 'wind');
+      bindSlider('slider-smoke', 'val-smoke', 'smokeDensity');
+      bindSlider('slider-exposure', 'val-exposure', 'exposure');
+      bindSlider('slider-time', 'val-time', 'timeScale', 'x');
+
+      // --- LOOP PRINCIPAL ---
+      let lastTime = performance.now();
+      let fpsAccum = 0, fpsFrames = 0;
+      const statsEl = document.getElementById('stats-line');
+
+      function updateShells(dt) {
+        for (let i = shells.length - 1; i >= 0; i--) {
+          const s = shells[i];
+          s.age += dt;
+          s.vel.y -= s.gravity * dt;
+          s.pos.addScaledVector(s.vel, dt);
+
+          // Rastro de subida + fumaça fina
+          spawnSpark({
+            x: s.pos.x + (Math.random() - 0.5) * 1.4,
+            y: s.pos.y,
+            z: s.pos.z + (Math.random() - 0.5) * 1.4,
+            vx: (Math.random() - 0.5) * 3,
+            vy: -4 - Math.random() * 4,
+            vz: (Math.random() - 0.5) * 3,
+            life: 0.45,
+            gravity: 4,
+            size: 1.9,
+            color: 0xffc46b
+          });
+
+          s.smokeTimer += dt;
+          if (s.smokeTimer > 0.065) {
+            s.smokeTimer = 0;
+            spawnSmoke(
+              s.pos.clone(),
+              new THREE.Vector3(state.wind * 1.5, 1.2, 0.4),
+              11 + Math.random() * 8,
+              6.5,
+              new THREE.Color(0xff9b54)
+            );
+          }
+
+          if (s.age >= s.fuse || s.vel.y < -18) {
+            detonateShell(s);
+            shells.splice(i, 1);
+          }
+        }
+      }
+
+      function updateSparks(dt) {
+        let crackleTriggered = false;
+        for (let i = 0; i < MAX_SPARKS; i++) {
+          const s = sparks[i];
+          if (!s.active) {
+            sparkSizes[i] = 0;
+            continue;
+          }
+          s.age += dt;
+          if (s.age >= s.life) {
+            if (s.crackleOnEnd && Math.random() < 0.25) {
+              crackleTriggered = true;
+              for (let k = 0; k < 4; k++) {
+                spawnSpark({
+                  x: s.x, y: s.y, z: s.z,
+                  vx: (Math.random() - 0.5) * 24,
+                  vy: (Math.random() - 0.5) * 24,
+                  vz: (Math.random() - 0.5) * 24,
+                  life: 0.25 + Math.random() * 0.2,
+                  gravity: 8,
+                  drag: 0.92,
+                  size: 1.8,
+                  color: 0xfff3c4
+                });
+              }
+            }
+            s.active = false;
+            sparkSizes[i] = 0;
+            continue;
+          }
+
+          const dragFactor = Math.pow(s.drag, dt * 60);
+          s.vx = s.vx * dragFactor + state.wind * 1.4 * dt;
+          s.vy = s.vy * dragFactor - s.gravity * dt;
+          s.vz *= dragFactor;
+          s.x += s.vx * dt;
+          s.y += s.vy * dt;
+          s.z += s.vz * dt;
+
+          const t = s.age / s.life;
+          // Resfriamento das brasas: branco-quente -> cor base -> vermelho/escuro
+          let r = s.baseColor.r;
+          let g = s.baseColor.g;
+          let b = s.baseColor.b;
+          if (t < 0.16) {
+            r = Math.min(1, r + 0.5);
+            g = Math.min(1, g + 0.5);
+            b = Math.min(1, b + 0.5);
+          } else if (t > 0.65) {
+            const cool = 1 - (t - 0.65) / 0.35;
+            r *= cool;
+            g *= cool * 0.55;
+            b *= cool * 0.35;
+          }
+
+          let strobe = 1.0;
+          if (s.strobeRate > 0) {
+            strobe = Math.sin(s.age * s.strobeRate * Math.PI * 2) > 0.1 ? 1.45 : 0.12;
+          }
+
+          const fade = Math.max(0, 1 - Math.pow(t, 1.8));
+          const idx3 = i * 3;
+          sparkPositions[idx3] = s.x;
+          sparkPositions[idx3 + 1] = s.y;
+          sparkPositions[idx3 + 2] = s.z;
+          sparkColors[idx3] = r * fade * strobe;
+          sparkColors[idx3 + 1] = g * fade * strobe;
+          sparkColors[idx3 + 2] = b * fade * strobe;
+          sparkSizes[i] = s.size * (0.45 + 0.65 * fade);
+        }
+
+        if (crackleTriggered && Math.random() < 0.15) {
+          playCrackleBurst();
+        }
+
+        sparkGeo.attributes.position.needsUpdate = true;
+        sparkGeo.attributes.color.needsUpdate = true;
+        sparkGeo.attributes.size.needsUpdate = true;
+      }
+
+      function updateSmoke(dt) {
+        const turbX = Math.sin(state.elapsed * 0.6) * state.wind * 2.2;
+        for (let i = 0; i < MAX_SMOKE; i++) {
+          const p = smokePuffs[i];
+          if (!p.active) continue;
+          p.age += dt;
+          if (p.age >= p.maxAge) {
+            p.active = false;
+            p.sprite.visible = false;
+            continue;
+          }
+
+          const t = p.age / p.maxAge;
+          p.pos.x += (p.vel.x + state.wind * 3.2 + turbX) * dt;
+          p.pos.y += (p.vel.y + 1.8) * dt;
+          p.pos.z += p.vel.z * dt;
+
+          p.sprite.position.copy(p.pos);
+          p.sprite.material.rotation += p.rotSpeed * dt;
+
+          const scale = p.baseScale * (0.55 + t * 1.45);
+          p.sprite.scale.set(scale, scale, 1);
+
+          // Subsurface scattering: mistura luz residual das explosões com fumaça escura
+          p.litAmount = Math.max(0, p.litAmount - dt * 0.55);
+          const finalColor = p.tint.clone().lerp(p.litColor, Math.min(1, p.litAmount));
+          p.mat.color.copy(finalColor);
+
+          const envIn = Math.min(1, t * 5.5);
+          const envOut = Math.pow(1 - t, 1.65);
+          p.mat.opacity = Math.min(0.42, envIn * envOut * 0.28 * state.smokeDensity);
+        }
+      }
+
+      function updateCamera(dt) {
+        // Movimento sutil de câmera do diretor
+        let extraTheta = 0;
+        let extraPhi = 0;
+        if (state.camMode === 'crane') {
+          extraTheta = Math.sin(state.elapsed * 0.18) * 0.22;
+        } else if (state.camMode === 'tracking') {
+          camTarget.lerp(state.lastBurstPos, dt * 1.6);
+          extraTheta = Math.cos(state.elapsed * 0.35) * 0.12;
+        } else if (state.camMode === 'lowAngle') {
+          extraPhi = Math.sin(state.elapsed * 0.5) * 0.025;
+        }
+
+        orbit.theta += (orbit.targetTheta - orbit.theta) * Math.min(1, dt * 4);
+        orbit.phi += (orbit.targetPhi - orbit.phi) * Math.min(1, dt * 4);
+        orbit.radius += (orbit.targetRadius - orbit.radius) * Math.min(1, dt * 4);
+
+        const theta = orbit.theta + extraTheta;
+        const phi = orbit.phi + extraPhi;
+        const r = orbit.radius;
+
+        camera.position.set(
+          camTarget.x + r * Math.sin(phi) * Math.sin(theta),
+          camTarget.y + r * Math.cos(phi),
+          camTarget.z + r * Math.sin(phi) * Math.cos(theta)
+        );
+        camera.lookAt(camTarget);
+      }
+
+      function animate(now) {
+        requestAnimationFrame(animate);
+        const rawDt = Math.min(0.05, (now - lastTime) / 1000);
+        lastTime = now;
+        const dt = rawDt * state.timeScale;
+        state.elapsed += dt;
+
+        // Cadência automática de show
+        if (state.preset !== 'manual') {
+          state.spawnTimer -= dt;
+          if (state.spawnTimer <= 0) {
+            const types = state.preset === 'kamuro'
+              ? ['willow', 'willow', 'peony']
+              : ['peony', 'crossette', 'strobe', 'willow'];
+            const count = state.preset === 'reference' ? (Math.random() < 0.45 ? 3 : 2) : 2;
+            for (let c = 0; c < count; c++) {
+              launchShell(types[Math.floor(Math.random() * types.length)]);
+            }
+            state.spawnTimer = state.preset === 'reference'
+              ? 0.55 + Math.random() * 0.65
+              : 0.95 + Math.random() * 1.1;
+          }
+        }
+
+        // Decaimento do flash HDR e luz pontual
+        burstPointLight.intensity = Math.max(0, burstPointLight.intensity - rawDt * 24);
+        state.flashIntensity = Math.max(0, state.flashIntensity - rawDt * 1.15);
+        const bg = new THREE.Color(0x050508).lerp(state.flashColor, state.flashIntensity * 0.25);
+        renderer.setClearColor(bg, 1);
+
+        updateShells(dt);
+        updateSparks(dt);
+        updateSmoke(dt);
+        updateCamera(rawDt);
+
+        renderer.render(scene, camera);
+
+        fpsAccum += rawDt;
+        fpsFrames++;
+        if (fpsAccum >= 0.75) {
+          const fps = Math.round(fpsFrames / fpsAccum);
+          if (statsEl) statsEl.textContent = `WebGL2 · Fumaça Volumétrica · ${fps} FPS`;
+          fpsAccum = 0;
+          fpsFrames = 0;
+        }
+      }
+
+      window.addEventListener('resize', () => {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        sparkShaderMat.uniforms.uPixelRatio.value = Math.min(window.devicePixelRatio || 1, 2);
+      });
+
+      // Salva inicial para já abrir em ação
+      launchShell('peony');
+      setTimeout(() => launchShell('willow'), 350);
+      setTimeout(() => launchShell('strobe'), 750);
+
+      requestAnimationFrame(animate);
+    })();
+  </script>
+</body>
+</html>
