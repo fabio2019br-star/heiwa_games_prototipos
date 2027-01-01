@@ -1,0 +1,1269 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Duelo no Telhado 3D — Simulador Matrix</title>
+  <style>
+    :root {
+      --bg: #030709;
+      --panel: rgba(7, 17, 20, 0.78);
+      --border: rgba(57, 242, 181, 0.28);
+      --neon: #39f2b5;
+      --rival: #ff4d6d;
+      --focus: #4cc9f0;
+      --stamina: #f4d35e;
+      --text: #e7f6f0;
+      --muted: #8fb4a8;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-tap-highlight-color: transparent; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: var(--bg); color: var(--text); font-family: Inter, system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+
+    #app { position: relative; width: 100vw; height: 100vh; }
+    #sceneCanvas { display: block; width: 100%; height: 100%; touch-action: none; }
+
+    /* Camada de velocidade radial no Bullet Time */
+    #speedLines {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.22s ease;
+      background:
+        radial-gradient(circle at center, transparent 42%, rgba(76, 201, 240, 0.14) 76%, rgba(16, 110, 165, 0.42) 100%),
+        repeating-conic-gradient(from 0deg, rgba(220, 252, 255, 0.12) 0deg 1.2deg, transparent 1.2deg 6deg);
+      mix-blend-mode: screen;
+      z-index: 4;
+    }
+    #speedLines.active { opacity: 1; }
+
+    /* Flash de relâmpago */
+    #lightningFlash {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      background: radial-gradient(circle at 50% 15%, rgba(210, 252, 255, 0.55), rgba(70, 175, 195, 0.12) 65%, transparent 100%);
+      opacity: 0;
+      z-index: 3;
+    }
+
+    /* HUD Superior */
+    .hud-top {
+      position: absolute;
+      top: 12px; left: 12px; right: 12px;
+      display: grid;
+      grid-template-columns: 1fr auto 1fr;
+      gap: 12px;
+      align-items: start;
+      pointer-events: none;
+      z-index: 10;
+    }
+
+    .fighter-card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px 12px;
+      backdrop-filter: blur(10px);
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
+    }
+    .fighter-card.rival { border-color: rgba(255, 77, 109, 0.36); }
+
+    .card-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      font-size: 12px;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      margin-bottom: 6px;
+    }
+    .tag-player { color: var(--neon); }
+    .tag-rival { color: var(--rival); }
+    .hp-num { color: var(--muted); font-variant-numeric: tabular-nums; }
+
+    .bars { display: flex; flex-direction: column; gap: 5px; }
+    .bar { height: 9px; border-radius: 999px; background: rgba(255, 255, 255, 0.09); overflow: hidden; }
+    .bar.thin { height: 6px; }
+    .fill { height: 100%; width: 100%; border-radius: 999px; transition: width 0.08s linear; }
+    .hp-p { background: linear-gradient(90deg, #129972, var(--neon)); }
+    .hp-r { background: linear-gradient(90deg, #a61134, var(--rival)); }
+    .stam { background: linear-gradient(90deg, #c79a16, var(--stamina)); }
+    .foc  { background: linear-gradient(90deg, #2563eb, var(--focus)); }
+
+    .center-hud {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+      pointer-events: auto;
+    }
+
+    .btn-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
+
+    .btn {
+      background: var(--panel);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 7px 11px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      cursor: pointer;
+      backdrop-filter: blur(8px);
+      transition: transform 0.12s ease, border-color 0.15s ease, background 0.15s ease;
+    }
+    .btn:hover { border-color: var(--neon); background: rgba(57, 242, 181, 0.16); }
+    .btn:active { transform: scale(0.96); }
+    .btn.on { border-color: var(--focus); color: #a9e9ff; box-shadow: 0 0 16px rgba(76, 201, 240, 0.45); }
+    .btn.muted { opacity: 0.65; }
+
+    .combo-box {
+      background: rgba(5, 16, 20, 0.85);
+      border: 1px solid rgba(57, 242, 181, 0.45);
+      border-radius: 10px;
+      padding: 4px 12px;
+      font-size: 12px;
+      font-weight: 800;
+      letter-spacing: 0.1em;
+      color: var(--neon);
+      opacity: 0;
+      transform: translateY(-4px);
+      transition: opacity 0.16s ease, transform 0.16s ease;
+    }
+    .combo-box.show { opacity: 1; transform: translateY(0); }
+
+    /* HUD Inferior */
+    .hud-bottom {
+      position: absolute;
+      bottom: 12px; left: 12px; right: 12px;
+      display: flex;
+      justify-content: center;
+      pointer-events: none;
+      z-index: 10;
+    }
+
+    .controls-bar {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 8px 14px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 8px 14px;
+      font-size: 12px;
+      color: var(--muted);
+      backdrop-filter: blur(10px);
+    }
+    .controls-bar kbd {
+      background: rgba(255, 255, 255, 0.09);
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      border-bottom-width: 2px;
+      border-radius: 6px;
+      padding: 1px 6px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px;
+      color: var(--text);
+    }
+
+    /* Overlay Final */
+    .overlay {
+      position: absolute;
+      inset: 0;
+      background: rgba(3, 8, 11, 0.76);
+      backdrop-filter: blur(7px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 25;
+      padding: 16px;
+    }
+    .overlay.show { display: flex; }
+
+    .overlay-card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 28px 32px;
+      text-align: center;
+      max-width: 390px;
+      width: 100%;
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.8);
+    }
+    .overlay-card h2 { font-size: 26px; letter-spacing: 0.08em; text-transform: uppercase; margin-bottom: 8px; }
+    .overlay-card p { color: var(--muted); font-size: 14px; margin-bottom: 20px; }
+
+    @media (max-width: 780px) {
+      .hud-top { grid-template-columns: 1fr auto 1fr; gap: 6px; }
+      .fighter-card { padding: 8px; }
+      .card-head { font-size: 10px; }
+      .controls-bar { font-size: 11px; gap: 5px 9px; padding: 6px 10px; }
+    }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <canvas id="sceneCanvas"></canvas>
+    <div id="lightningFlash"></div>
+    <div id="speedLines"></div>
+
+    <!-- HUD Superior -->
+    <div class="hud-top">
+      <div class="fighter-card">
+        <div class="card-head">
+          <span class="tag-player">Neo (Jogador)</span>
+          <span class="hp-num" id="pHpTxt">100</span>
+        </div>
+        <div class="bars">
+          <div class="bar"><div class="fill hp-p" id="pHpBar"></div></div>
+          <div class="bar thin"><div class="fill stam" id="pStamBar"></div></div>
+          <div class="bar thin"><div class="fill foc" id="pFocBar"></div></div>
+        </div>
+      </div>
+
+      <div class="center-hud">
+        <div class="btn-row">
+          <button class="btn" id="bulletBtn" type="button">Bullet Time (Shift)</button>
+          <button class="btn" id="camBtn" type="button">Câmera: Dinâmica</button>
+          <button class="btn" id="rainBtn" type="button">Chuva: Alta</button>
+          <button class="btn" id="audioBtn" type="button">Áudio: ON</button>
+          <button class="btn" id="restartBtn" type="button">Reiniciar</button>
+        </div>
+        <div class="combo-box" id="comboBox">COMBO 0x</div>
+      </div>
+
+      <div class="fighter-card rival">
+        <div class="card-head">
+          <span class="hp-num" id="rHpTxt">100</span>
+          <span class="tag-rival">Agente (IA)</span>
+        </div>
+        <div class="bars">
+          <div class="bar"><div class="fill hp-r" id="rHpBar"></div></div>
+          <div class="bar thin"><div class="fill stam" id="rStamBar"></div></div>
+          <div class="bar thin"><div class="fill foc" id="rFocBar"></div></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- HUD Inferior -->
+    <div class="hud-bottom">
+      <div class="controls-bar">
+        <span><kbd>WASD</kbd> Mover / Voar</span>
+        <span><kbd>J</kbd> / <kbd>Clique Esq.</kbd> Soco</span>
+        <span><kbd>K</kbd> / <kbd>Clique Dir.</kbd> Chute</span>
+        <span><kbd>U</kbd> Onda de Choque</span>
+        <span><kbd>Espaço</kbd> Dash</span>
+        <span><kbd>Shift</kbd> Bullet Time</span>
+        <span><kbd>Arrastar</kbd> Orbitar Câmera</span>
+      </div>
+    </div>
+
+    <!-- Tela Final -->
+    <div class="overlay" id="endOverlay">
+      <div class="overlay-card">
+        <h2 id="endTitle">Vitória</h2>
+        <p id="endDesc">O telhado foi dominado.</p>
+        <button class="btn" id="endRestartBtn" type="button">Jogar Novamente</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js"
+      }
+    }
+  </script>
+
+  <script type="module">
+    import * as THREE from 'three';
+
+    // ================================================================
+    // 1. Síntese de Áudio (Web Audio API: Chuva, Trovão, Impacto, Vidro)
+    // ================================================================
+    class SoundEngine {
+      constructor() {
+        this.ctx = null;
+        this.enabled = true;
+        this.rainGain = null;
+      }
+
+      unlock() {
+        if (!this.ctx) {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          if (!AudioCtx) return;
+          this.ctx = new AudioCtx();
+          this.setupRainLoop();
+        }
+        if (this.ctx.state === 'suspended') {
+          this.ctx.resume().catch(() => {});
+        }
+      }
+
+      setupRainLoop() {
+        const bufferSize = this.ctx.sampleRate * 2;
+        const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+        const data = buffer.getChannelData(0);
+        for (let i = 0; i < bufferSize; i++) data[i] = Math.random() * 2 - 1;
+
+        const noise = this.ctx.createBufferSource();
+        noise.buffer = buffer;
+        noise.loop = true;
+
+        const filter = this.ctx.createBiquadFilter();
+        filter.type = 'bandpass';
+        filter.frequency.value = 1450;
+        filter.Q.value = 0.65;
+
+        this.rainGain = this.ctx.createGain();
+        this.rainGain.gain.value = this.enabled ? 0.08 : 0;
+
+        noise.connect(filter);
+        filter.connect(this.rainGain);
+        this.rainGain.connect(this.ctx.destination);
+        noise.start();
+      }
+
+      setEnabled(val) {
+        this.enabled = val;
+        if (this.rainGain && this.ctx) {
+          this.rainGain.gain.setTargetAtTime(val ? 0.08 : 0, this.ctx.currentTime, 0.08);
+        }
+      }
+
+      setRainDensity(multiplier) {
+        if (this.rainGain && this.ctx && this.enabled) {
+          this.rainGain.gain.setTargetAtTime(0.08 * multiplier, this.ctx.currentTime, 0.2);
+        }
+      }
+
+      playImpact(heavy = false) {
+        if (!this.enabled || !this.ctx) return;
+        const now = this.ctx.currentTime;
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = heavy ? 'sawtooth' : 'triangle';
+        osc.frequency.setValueAtTime(heavy ? 140 : 210, now);
+        osc.frequency.exponentialRampToValueAtTime(34, now + (heavy ? 0.24 : 0.12));
+
+        gain.gain.setValueAtTime(heavy ? 0.28 : 0.16, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + (heavy ? 0.26 : 0.13));
+
+        osc.connect(gain);
+        gain.connect(this.ctx.destination);
+        osc.start(now);
+        osc.stop(now + (heavy ? 0.27 : 0.14));
+      }
+
+      playGlassShatter() {
+        if (!this.enabled || !this.ctx) return;
+        const now = this.ctx.currentTime;
+        for (let i = 0; i < 4; i++) {
+          const osc = this.ctx.createOscillator();
+          const gain = this.ctx.createGain();
+          osc.type = 'sine';
+          const f = 1900 + Math.random() * 2800;
+          osc.frequency.setValueAtTime(f, now + i * 0.02);
+          osc.frequency.exponentialRampToValueAtTime(f * 0.45, now + i * 0.02 + 0.14);
+          gain.gain.setValueAtTime(0.06, now + i * 0.02);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.02 + 0.15);
+          osc.connect(gain);
+          gain.connect(this.ctx.destination);
+          osc.start(now + i * 0.02);
+          osc.stop(now + i * 0.02 + 0.16);
+        }
+      }
+
+      playThunder() {
+        if (!this.enabled || !this.ctx) return;
+        const now = this.ctx.currentTime;
+        const len = Math.floor(this.ctx.sampleRate * 1.4);
+        const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+        const ch = buf.getChannelData(0);
+        for (let i = 0; i < len; i++) ch[i] = (Math.random() * 2 - 1) * Math.exp(-i / (this.ctx.sampleRate * 0.55));
+
+        const src = this.ctx.createBufferSource();
+        src.buffer = buf;
+
+        const lp = this.ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.value = 220;
+
+        const g = this.ctx.createGain();
+        g.gain.setValueAtTime(0.24, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 1.35);
+
+        src.connect(lp);
+        lp.connect(g);
+        g.connect(this.ctx.destination);
+        src.start(now);
+      }
+    }
+
+    const sfx = new SoundEngine();
+
+    // ================================================================
+    // 2. Cena Three.js, Iluminação, Névoa e Câmera
+    // ================================================================
+    const canvas = document.getElementById('sceneCanvas');
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.15;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x050c10);
+    scene.fog = new THREE.FogExp2(0x07151a, 0.0115);
+
+    const camera = new THREE.PerspectiveCamera(52, window.innerWidth / window.innerHeight, 0.1, 420);
+    camera.position.set(0, 6.2, 18.5);
+
+    // Luzes
+    const hemiLight = new THREE.HemisphereLight(0x52a8b8, 0x060d10, 0.85);
+    scene.add(hemiLight);
+
+    const dirLight = new THREE.DirectionalLight(0x9be9f2, 1.5);
+    dirLight.position.set(14, 28, 12);
+    dirLight.castShadow = true;
+    dirLight.shadow.mapSize.set(1024, 1024);
+    dirLight.shadow.camera.near = 2;
+    dirLight.shadow.camera.far = 90;
+    const d = 26;
+    dirLight.shadow.camera.left = -d;
+    dirLight.shadow.camera.right = d;
+    dirLight.shadow.camera.top = d;
+    dirLight.shadow.camera.bottom = -d;
+    scene.add(dirLight);
+
+    const lightningLight = new THREE.PointLight(0xc8f7ff, 0, 180);
+    lightningLight.position.set(0, 42, -18);
+    scene.add(lightningLight);
+
+    // ================================================================
+    // 3. Cenário 3D: Telhado Molhado, Heliporto, Props e Skyline
+    // ================================================================
+    const FLOOR_Y = 0;
+    const ARENA_X = 12.5;
+    const ARENA_Z = 5.2;
+
+    const deckGroup = new THREE.Group();
+    scene.add(deckGroup);
+
+    // Piso do telhado molhado com poças reflexivas
+    const deckGeo = new THREE.BoxGeometry(30, 1.6, 15);
+    const deckMat = new THREE.MeshStandardMaterial({
+      color: 0x0d191d,
+      roughness: 0.18,
+      metalness: 0.72,
+    });
+    const deck = new THREE.Mesh(deckGeo, deckMat);
+    deck.position.set(0, -0.8, 0);
+    deck.receiveShadow = true;
+    deckGroup.add(deck);
+
+    // Marcação de heliporto / anel luminoso
+    const ringGeo = new THREE.RingGeometry(4.4, 4.75, 48);
+    const ringMat = new THREE.MeshBasicMaterial({ color: 0x39f2b5, side: THREE.DoubleSide, transparent: true, opacity: 0.45 });
+    const ring = new THREE.Mesh(ringGeo, ringMat);
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.02;
+    deckGroup.add(ring);
+
+    // Guarda-corpos laterais e traseiros
+    const railMat = new THREE.MeshStandardMaterial({ color: 0x1a2c32, metalness: 0.8, roughness: 0.35 });
+    const backRail = new THREE.Mesh(new THREE.BoxGeometry(29.6, 0.12, 0.12), railMat);
+    backRail.position.set(0, 1.15, -7.2);
+    deckGroup.add(backRail);
+
+    for (let x = -14; x <= 14; x += 2.8) {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 1.2, 8), railMat);
+      post.position.set(x, 0.6, -7.2);
+      deckGroup.add(post);
+    }
+
+    // Props HVAC / Antenas
+    const hvac = new THREE.Mesh(new THREE.BoxGeometry(3.2, 1.9, 2.4), new THREE.MeshStandardMaterial({ color: 0x142226, roughness: 0.5, metalness: 0.6 }));
+    hvac.position.set(-11.2, 0.95, -4.6);
+    hvac.castShadow = true;
+    deckGroup.add(hvac);
+
+    const antenna = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.14, 9.5, 8), railMat);
+    antenna.position.set(11.6, 4.75, -5.2);
+    deckGroup.add(antenna);
+
+    // Skyline de arranha-céus com janelas iluminadas
+    const windowCanvas = document.createElement('canvas');
+    windowCanvas.width = 64;
+    windowCanvas.height = 128;
+    const wCtx = windowCanvas.getContext('2d');
+    wCtx.fillStyle = '#061014';
+    wCtx.fillRect(0, 0, 64, 128);
+    for (let y = 6; y < 124; y += 10) {
+      for (let x = 6; x < 60; x += 10) {
+        if (Math.random() < 0.34) {
+          wCtx.fillStyle = Math.random() < 0.72 ? '#59e3c4' : '#9ed8f2';
+          wCtx.globalAlpha = 0.25 + Math.random() * 0.55;
+          wCtx.fillRect(x, y, 5, 6);
+        }
+      }
+    }
+    const winTex = new THREE.CanvasTexture(windowCanvas);
+    winTex.wrapS = THREE.RepeatWrapping;
+    winTex.wrapT = THREE.RepeatWrapping;
+
+    const skylineGroup = new THREE.Group();
+    scene.add(skylineGroup);
+    for (let i = 0; i < 46; i++) {
+      const w = 7 + Math.random() * 12;
+      const dB = 7 + Math.random() * 12;
+      const h = 26 + Math.random() * 68;
+      const angle = (i / 46) * Math.PI * 2;
+      const dist = 36 + Math.random() * 62;
+      const mat = new THREE.MeshStandardMaterial({
+        color: 0x09161b,
+        emissiveMap: winTex,
+        emissive: new THREE.Color(0x28b89a),
+        emissiveIntensity: 0.45,
+        roughness: 0.65,
+      });
+      const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, dB), mat);
+      b.position.set(Math.cos(angle) * dist, h * 0.5 - 32, Math.sin(angle) * dist - 14);
+      skylineGroup.add(b);
+    }
+
+    // ================================================================
+    // 4. Painéis de Vidro Destrutíveis & Cacos 3D
+    // ================================================================
+    const glassPanels = [];
+    const glassShards = [];
+    const glassMat = new THREE.MeshPhysicalMaterial({
+      color: 0x9ef6ff,
+      transparent: true,
+      opacity: 0.32,
+      roughness: 0.08,
+      metalness: 0.15,
+      reflectivity: 0.9,
+    });
+
+    function buildGlassWall() {
+      for (const p of glassPanels) scene.remove(p.mesh);
+      glassPanels.length = 0;
+
+      const cols = 8;
+      const rows = 2;
+      const pw = 2.6;
+      const ph = 2.1;
+      const startX = -((cols - 1) * pw) * 0.5;
+
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          const mesh = new THREE.Mesh(new THREE.BoxGeometry(pw - 0.14, ph - 0.14, 0.14), glassMat);
+          mesh.position.set(startX + c * pw, 1.35 + r * ph, -5.6);
+          scene.add(mesh);
+          glassPanels.push({ mesh, intact: true });
+        }
+      }
+    }
+
+    function shatterGlassNear(pos, radius, dirVec) {
+      let brokeAny = false;
+      for (const p of glassPanels) {
+        if (!p.intact) continue;
+        if (p.mesh.position.distanceTo(pos) <= radius) {
+          p.intact = false;
+          p.mesh.visible = false;
+          brokeAny = true;
+
+          for (let i = 0; i < 10; i++) {
+            const shard = new THREE.Mesh(
+              new THREE.TetrahedronGeometry(0.28 + Math.random() * 0.32, 0),
+              glassMat
+            );
+            shard.position.copy(p.mesh.position).add(
+              new THREE.Vector3((Math.random() - 0.5) * 1.4, (Math.random() - 0.5) * 1.2, (Math.random() - 0.5) * 0.4)
+            );
+            const vel = new THREE.Vector3(
+              dirVec.x * 5 + (Math.random() - 0.5) * 9,
+              2.5 + Math.random() * 6.5,
+              dirVec.z * 5 + (Math.random() - 0.5) * 9
+            );
+            const rotVel = new THREE.Vector3((Math.random() - 0.5) * 12, (Math.random() - 0.5) * 12, (Math.random() - 0.5) * 12);
+            scene.add(shard);
+            glassShards.push({ mesh: shard, vel, rotVel, life: 1.8 });
+          }
+        }
+      }
+      if (brokeAny) sfx.playGlassShatter();
+    }
+
+    // ================================================================
+    // 5. Chuva 3D, Faíscas e Ondas de Choque
+    // ================================================================
+    let rainCount = 2600;
+    const rainGeo = new THREE.BufferGeometry();
+    const rainPositions = new Float32Array(rainCount * 3);
+    for (let i = 0; i < rainCount; i++) {
+      rainPositions[i * 3] = (Math.random() - 0.5) * 65;
+      rainPositions[i * 3 + 1] = Math.random() * 36;
+      rainPositions[i * 3 + 2] = (Math.random() - 0.5) * 45;
+    }
+    rainGeo.setAttribute('position', new THREE.BufferAttribute(rainPositions, 3));
+    const rainPoints = new THREE.Points(
+      rainGeo,
+      new THREE.PointsMaterial({ color: 0xb7f2f7, size: 0.16, transparent: true, opacity: 0.65 })
+    );
+    scene.add(rainPoints);
+
+    const sparks = [];
+    const shockwaves = [];
+    const afterimages = [];
+
+    function spawnSparks(pos, colorHex, count = 18, speed = 8) {
+      const geo = new THREE.BoxGeometry(0.14, 0.14, 0.14);
+      const mat = new THREE.MeshBasicMaterial({ color: colorHex });
+      for (let i = 0; i < count; i++) {
+        const m = new THREE.Mesh(geo, mat);
+        m.position.copy(pos);
+        const vel = new THREE.Vector3(
+          (Math.random() - 0.5) * speed * 2,
+          Math.random() * speed * 1.4,
+          (Math.random() - 0.5) * speed * 2
+        );
+        scene.add(m);
+        sparks.push({ mesh: m, vel, life: 0.45 + Math.random() * 0.35 });
+      }
+    }
+
+    function spawnShockwave(pos, colorHex) {
+      const ringMesh = new THREE.Mesh(
+        new THREE.RingGeometry(0.35, 0.62, 32),
+        new THREE.MeshBasicMaterial({ color: colorHex, side: THREE.DoubleSide, transparent: true, opacity: 0.9 })
+      );
+      ringMesh.position.copy(pos);
+      ringMesh.lookAt(camera.position);
+      scene.add(ringMesh);
+      shockwaves.push({ mesh: ringMesh, scale: 1, life: 0.32, maxLife: 0.32 });
+    }
+
+    // ================================================================
+    // 6. Lutadores 3D Articulados com Sobretudo e Rim Light
+    // ================================================================
+    class Fighter3D {
+      constructor(cfg) {
+        this.isPlayer = cfg.isPlayer;
+        this.rimHex = cfg.rimHex;
+        this.root = new THREE.Group();
+        scene.add(this.root);
+
+        const bodyMat = new THREE.MeshStandardMaterial({ color: cfg.coatHex, roughness: 0.35, metalness: 0.45 });
+        const rimMat = new THREE.MeshStandardMaterial({
+          color: 0x111e22,
+          emissive: new THREE.Color(cfg.rimHex),
+          emissiveIntensity: 0.85,
+          roughness: 0.25,
+        });
+
+        // Torso
+        this.torso = new THREE.Mesh(new THREE.BoxGeometry(0.92, 1.35, 0.52), bodyMat);
+        this.torso.position.y = 1.95;
+        this.torso.castShadow = true;
+        this.root.add(this.torso);
+
+        // Sobretudo articulado
+        this.coatPivot = new THREE.Group();
+        this.coatPivot.position.set(0, 2.55, -0.26);
+        const coatMesh = new THREE.Mesh(new THREE.BoxGeometry(1.06, 1.78, 0.14), bodyMat);
+        coatMesh.position.set(0, -0.88, -0.18);
+        coatMesh.castShadow = true;
+        this.coatPivot.add(coatMesh);
+        this.root.add(this.coatPivot);
+
+        // Cabeça + óculos
+        this.head = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.62, 0.56), bodyMat);
+        this.head.position.set(0, 2.98, 0.04);
+        this.head.castShadow = true;
+        this.root.add(this.head);
+
+        const glasses = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.14, 0.12), rimMat);
+        glasses.position.set(0, 3.01, 0.31);
+        this.root.add(glasses);
+
+        // Braços
+        const armGeo = new THREE.BoxGeometry(0.28, 1.05, 0.28);
+        this.armL = new THREE.Group();
+        this.armL.position.set(-0.65, 2.48, 0);
+        const armLMesh = new THREE.Mesh(armGeo, bodyMat);
+        armLMesh.position.y = -0.45;
+        this.armL.add(armLMesh);
+        this.root.add(this.armL);
+
+        this.armR = new THREE.Group();
+        this.armR.position.set(0.65, 2.48, 0);
+        const armRMesh = new THREE.Mesh(armGeo, bodyMat);
+        armRMesh.position.y = -0.45;
+        this.armR.add(armRMesh);
+        this.root.add(this.armR);
+
+        // Pernas
+        const legGeo = new THREE.BoxGeometry(0.34, 1.25, 0.36);
+        this.legL = new THREE.Group();
+        this.legL.position.set(-0.26, 1.26, 0);
+        const legLMesh = new THREE.Mesh(legGeo, bodyMat);
+        legLMesh.position.y = -0.62;
+        this.legL.add(legLMesh);
+        this.root.add(this.legL);
+
+        this.legR = new THREE.Group();
+        this.legR.position.set(0.26, 1.26, 0);
+        const legRMesh = new THREE.Mesh(legGeo, bodyMat);
+        legRMesh.position.y = -0.62;
+        this.legR.add(legRMesh);
+        this.root.add(this.legR);
+
+        // Rim light individual
+        this.rimLight = new THREE.PointLight(cfg.rimHex, 2.2, 6.5);
+        this.rimLight.position.set(0, 2.2, 0.8);
+        this.root.add(this.rimLight);
+
+        this.reset(cfg.startX);
+      }
+
+      reset(x) {
+        this.pos = new THREE.Vector3(x, FLOOR_Y, 0);
+        this.vel = new THREE.Vector3();
+        this.facing = this.isPlayer ? 1 : -1;
+        this.hp = 100;
+        this.stamina = 100;
+        this.focus = 100;
+        this.grounded = true;
+        this.attackTimer = 0;
+        this.attackDuration = 0.25;
+        this.attackType = null;
+        this.attackHitDone = false;
+        this.cooldown = 0;
+        this.hurtTimer = 0;
+        this.dashTimer = 0;
+        this.invulnTimer = 0;
+        this.combo = 0;
+        this.comboTimer = 0;
+        this.aiTimer = 0.35;
+        this.aiState = 'approach';
+        this.animTime = 0;
+        this.root.position.copy(this.pos);
+      }
+
+      startAttack(type) {
+        if (this.cooldown > 0 || this.hurtTimer > 0 || this.hp <= 0) return;
+
+        if (type === 'wave') {
+          if (this.focus < 35) return;
+          this.focus -= 35;
+          this.attackType = 'wave';
+          this.attackDuration = 0.42;
+          this.attackTimer = 0.42;
+          this.cooldown = 0.72;
+          this.attackHitDone = false;
+          spawnShockwave(this.pos.clone().add(new THREE.Vector3(this.facing * 1.4, 1.8, 0)), this.rimHex);
+          sfx.playImpact(true);
+          return;
+        }
+
+        const cost = type === 'kick' ? 15 : 9;
+        if (this.stamina < cost) return;
+        this.stamina -= cost;
+
+        this.attackType = type;
+        this.attackDuration = type === 'kick' ? 0.34 : 0.24;
+        this.attackTimer = this.attackDuration;
+        this.cooldown = type === 'kick' ? 0.38 : 0.24;
+        this.attackHitDone = false;
+        this.vel.x += this.facing * (type === 'kick' ? 9.5 : 6.2);
+      }
+
+      startDash() {
+        if (this.dashTimer > 0 || this.stamina < 22 || this.hurtTimer > 0 || this.hp <= 0) return;
+        this.stamina -= 22;
+        this.dashTimer = 0.22;
+        this.invulnTimer = 0.28;
+        this.cooldown = 0.3;
+        this.vel.x = this.facing * 24;
+        this.vel.y *= 0.2;
+        spawnShockwave(this.pos.clone().add(new THREE.Vector3(0, 1.5, 0)), this.rimHex);
+      }
+
+      takeDamage(dmg, knockVec, heavy, attacker) {
+        if (this.invulnTimer > 0 || this.hp <= 0) return;
+        this.hp = Math.max(0, this.hp - dmg);
+        this.vel.copy(knockVec);
+        this.grounded = false;
+        this.hurtTimer = heavy ? 0.34 : 0.2;
+        this.invulnTimer = 0.14;
+        this.attackTimer = 0;
+
+        if (attacker && attacker.isPlayer) {
+          comboCount += 1;
+          comboDecayTimer = 2.8;
+        }
+
+        sfx.playImpact(heavy);
+        spawnSparks(this.pos.clone().add(new THREE.Vector3(0, 1.9, 0)), this.rimHex, heavy ? 28 : 14, heavy ? 11 : 6.5);
+        shatterGlassNear(this.pos.clone().add(new THREE.Vector3(0, 2.1, -3.2)), heavy ? 5.2 : 3.2, knockVec.clone().normalize());
+
+        hitstop = heavy ? 0.075 : 0.035;
+        shake = Math.max(shake, heavy ? 0.75 : 0.35);
+
+        if (this.hp <= 0 && !gameEnded) {
+          gameEnded = true;
+          bulletTime = false;
+          showEnd(
+            !this.isPlayer,
+            !this.isPlayer ? 'Vitória' : 'Derrota',
+            !this.isPlayer
+              ? 'Você derrubou o Agente no telhado molhado.'
+              : 'O Agente venceu o duelo em Bullet Time.'
+          );
+        }
+      }
+
+      update(dt, opponent, input) {
+        this.animTime += dt * (4.5 + Math.hypot(this.vel.x, this.vel.z) * 0.45);
+        this.cooldown = Math.max(0, this.cooldown - dt);
+        this.invulnTimer = Math.max(0, this.invulnTimer - dt);
+        this.hurtTimer = Math.max(0, this.hurtTimer - dt);
+        this.stamina = Math.min(100, this.stamina + 20 * dt);
+        this.focus = Math.min(100, this.focus + 7 * dt);
+
+        if (this.hp > 0 && this.hurtTimer <= 0) {
+          if (this.isPlayer) {
+            const mx = (input['KeyD'] || input['ArrowRight'] ? 1 : 0) - (input['KeyA'] || input['ArrowLeft'] ? 1 : 0);
+            const mz = (input['KeyS'] || input['ArrowDown'] ? 1 : 0) - (input['KeyW'] || input['ArrowUp'] ? 1 : 0);
+            if (mx !== 0 || mz !== 0) {
+              this.vel.x += mx * 46 * dt;
+              this.vel.z += mz * 34 * dt;
+              if (this.attackTimer <= 0) this.facing = mx >= 0 ? 1 : -1;
+            } else if (this.attackTimer <= 0 && opponent) {
+              this.facing = opponent.pos.x >= this.pos.x ? 1 : -1;
+            }
+            if (input['KeyQ'] && this.stamina > 2) {
+              this.grounded = false;
+              this.vel.y += 58 * dt;
+              this.stamina = Math.max(0, this.stamina - 14 * dt);
+            }
+          } else if (opponent && opponent.hp > 0) {
+            const dx = opponent.pos.x - this.pos.x;
+            const dz = opponent.pos.z - this.pos.z;
+            const dist = Math.hypot(dx, dz);
+            if (this.attackTimer <= 0) this.facing = dx >= 0 ? 1 : -1;
+
+            this.aiTimer -= dt;
+            if (this.aiTimer <= 0) {
+              this.aiTimer = 0.28 + Math.random() * 0.35;
+              if (dist > 7.8 && this.focus >= 35 && Math.random() < 0.4) {
+                this.startAttack('wave');
+                this.aiState = 'hold';
+              } else if (dist > 3.1) {
+                this.aiState = Math.random() < 0.2 ? 'dash' : 'approach';
+              } else {
+                const r = Math.random();
+                if (r < 0.38) this.startAttack('punch');
+                else if (r < 0.68) this.startAttack('kick');
+                else if (r < 0.84) this.startDash();
+                else this.aiState = 'retreat';
+              }
+            }
+            if (this.aiState === 'approach') {
+              this.vel.x += Math.sign(dx) * 32 * dt;
+              this.vel.z += Math.sign(dz) * 20 * dt;
+            } else if (this.aiState === 'retreat') {
+              this.vel.x -= Math.sign(dx) * 26 * dt;
+            } else if (this.aiState === 'dash') {
+              this.startDash();
+              this.aiState = 'approach';
+            }
+          }
+        }
+
+        if (this.dashTimer > 0) {
+          this.dashTimer = Math.max(0, this.dashTimer - dt);
+          this.spawnAfterimage();
+        } else if (this.hurtTimer <= 0) {
+          this.vel.x *= Math.pow(0.02, dt);
+          this.vel.z *= Math.pow(0.02, dt);
+        }
+
+        if (!this.grounded || this.vel.y > 0) {
+          this.vel.y -= 28 * dt;
+        }
+
+        this.pos.addScaledVector(this.vel, dt);
+        this.pos.x = THREE.MathUtils.clamp(this.pos.x, -ARENA_X, ARENA_X);
+        this.pos.z = THREE.MathUtils.clamp(this.pos.z, -ARENA_Z, ARENA_Z);
+        this.pos.y = Math.min(11, Math.max(FLOOR_Y, this.pos.y));
+        if (this.pos.y <= FLOOR_Y) {
+          this.pos.y = FLOOR_Y;
+          this.vel.y = 0;
+          this.grounded = true;
+        }
+
+        // Hitbox de ataques
+        if (this.attackTimer > 0 && opponent && opponent.hp > 0) {
+          this.attackTimer = Math.max(0, this.attackTimer - dt);
+          const prog = 1 - this.attackTimer / this.attackDuration;
+
+          if (!this.attackHitDone && prog >= 0.25 && prog <= 0.75) {
+            if (this.attackType === 'wave') {
+              const inFront = (opponent.pos.x - this.pos.x) * this.facing > 0;
+              if (inFront && Math.abs(opponent.pos.x - this.pos.x) < 12 && Math.abs(opponent.pos.y - this.pos.y) < 3.2) {
+                this.attackHitDone = true;
+                opponent.takeDamage(23, new THREE.Vector3(this.facing * 16, 6.5, (Math.random() - 0.5) * 4), true, this);
+              }
+            } else {
+              const reach = this.attackType === 'kick' ? 3.2 : 2.6;
+              const hitPos = this.pos.clone().add(new THREE.Vector3(this.facing * reach * 0.65, 1.8, 0));
+              if (opponent.pos.clone().add(new THREE.Vector3(0, 1.8, 0)).distanceTo(hitPos) < 2.15) {
+                this.attackHitDone = true;
+                const heavy = this.attackType === 'kick';
+                opponent.takeDamage(
+                  heavy ? 15 : 10,
+                  new THREE.Vector3(this.facing * (heavy ? 13 : 7.5), heavy ? 5.8 : 2.6, (Math.random() - 0.5) * 2.5),
+                  heavy,
+                  this
+                );
+                this.focus = Math.min(100, this.focus + 12);
+              }
+            }
+          }
+        }
+
+        // Poses procedurais
+        this.root.position.copy(this.pos);
+        this.root.rotation.y = this.facing === 1 ? Math.PI * 0.5 : -Math.PI * 0.5;
+
+        const stride = Math.sin(this.animTime) * Math.min(0.85, Math.hypot(this.vel.x, this.vel.z) * 0.08);
+        this.legL.rotation.x = stride;
+        this.legR.rotation.x = -stride;
+        this.armL.rotation.x = -stride * 0.7;
+        this.armR.rotation.x = stride * 0.7;
+
+        const atkProg = this.attackTimer > 0 ? Math.sin((1 - this.attackTimer / this.attackDuration) * Math.PI) : 0;
+        if (this.attackType === 'punch') {
+          this.armR.rotation.x = -Math.PI * 0.55 * atkProg;
+        } else if (this.attackType === 'kick') {
+          this.legR.rotation.x = -Math.PI * 0.65 * atkProg;
+        } else if (this.attackType === 'wave') {
+          this.armL.rotation.x = -Math.PI * 0.5 * atkProg;
+          this.armR.rotation.x = -Math.PI * 0.5 * atkProg;
+        }
+
+        this.coatPivot.rotation.x = -0.22 - Math.abs(this.vel.x) * 0.04 + Math.sin(this.animTime * 1.4) * 0.14;
+        this.torso.rotation.x = this.hurtTimer > 0 ? -0.35 : 0.06;
+      }
+
+      spawnAfterimage() {
+        const ghost = new THREE.Mesh(
+          new THREE.BoxGeometry(0.88, 2.2, 0.48),
+          new THREE.MeshBasicMaterial({ color: this.rimHex, transparent: true, opacity: 0.34, wireframe: true })
+        );
+        ghost.position.copy(this.pos).add(new THREE.Vector3(0, 1.4, 0));
+        ghost.rotation.copy(this.root.rotation);
+        scene.add(ghost);
+        afterimages.push({ mesh: ghost, life: 0.24 });
+      }
+    }
+
+    const player = new Fighter3D({ isPlayer: true, rimHex: 0x39f2b5, coatHex: 0x091616, startX: -4.8 });
+    const rival = new Fighter3D({ isPlayer: false, rimHex: 0xff4d6d, coatHex: 0x1b0b12, startX: 4.8 });
+
+    buildGlassWall();
+
+    // ================================================================
+    // 7. HUD, Controles e Loop Principal
+    // ================================================================
+    const hud = {
+      pHpBar: document.getElementById('pHpBar'),
+      pStamBar: document.getElementById('pStamBar'),
+      pFocBar: document.getElementById('pFocBar'),
+      pHpTxt: document.getElementById('pHpTxt'),
+      rHpBar: document.getElementById('rHpBar'),
+      rStamBar: document.getElementById('rStamBar'),
+      rFocBar: document.getElementById('rFocBar'),
+      rHpTxt: document.getElementById('rHpTxt'),
+      comboBox: document.getElementById('comboBox'),
+      bulletBtn: document.getElementById('bulletBtn'),
+      camBtn: document.getElementById('camBtn'),
+      rainBtn: document.getElementById('rainBtn'),
+      audioBtn: document.getElementById('audioBtn'),
+      restartBtn: document.getElementById('restartBtn'),
+      endOverlay: document.getElementById('endOverlay'),
+      endTitle: document.getElementById('endTitle'),
+      endDesc: document.getElementById('endDesc'),
+      endRestartBtn: document.getElementById('endRestartBtn'),
+      speedLines: document.getElementById('speedLines'),
+      lightningFlash: document.getElementById('lightningFlash'),
+    };
+
+    const keys = Object.create(null);
+    let bulletTime = false;
+    let dynamicCam = true;
+    let rainLevel = 2; // 0: Baixa, 1: Média, 2: Alta
+    let hitstop = 0;
+    let shake = 0;
+    let comboCount = 0;
+    let comboDecayTimer = 0;
+    let gameEnded = false;
+    let lightningTimer = 3.2;
+    let lightningFlashVal = 0;
+
+    // Órbita manual da câmera
+    let orbitYaw = 0;
+    let orbitPitch = 0.24;
+    let isDraggingCam = false;
+    let lastPointer = { x: 0, y: 0 };
+
+    function showEnd(won, title, desc) {
+      hud.endTitle.textContent = title;
+      hud.endTitle.style.color = won ? 'var(--neon)' : 'var(--rival)';
+      hud.endDesc.textContent = desc;
+      hud.endOverlay.classList.add('show');
+    }
+
+    function restartMatch() {
+      gameEnded = false;
+      bulletTime = false;
+      comboCount = 0;
+      comboDecayTimer = 0;
+      hitstop = 0;
+      shake = 0;
+      player.reset(-4.8);
+      rival.reset(4.8);
+      buildGlassWall();
+      hud.endOverlay.classList.remove('show');
+    }
+
+    function toggleBulletTime() {
+      if (gameEnded) return;
+      if (!bulletTime && player.focus < 10) return;
+      bulletTime = !bulletTime;
+      hud.bulletBtn.classList.toggle('on', bulletTime);
+      hud.speedLines.classList.toggle('active', bulletTime);
+    }
+
+    function triggerLightning() {
+      lightningFlashVal = 0.9;
+      lightningLight.intensity = 16;
+      shake = Math.max(shake, 0.28);
+      sfx.playThunder();
+    }
+
+    function updateHUD() {
+      hud.pHpBar.style.width = `${player.hp}%`;
+      hud.pStamBar.style.width = `${player.stamina}%`;
+      hud.pFocBar.style.width = `${player.focus}%`;
+      hud.pHpTxt.textContent = Math.ceil(player.hp);
+
+      hud.rHpBar.style.width = `${rival.hp}%`;
+      hud.rStamBar.style.width = `${rival.stamina}%`;
+      hud.rFocBar.style.width = `${rival.focus}%`;
+      hud.rHpTxt.textContent = Math.ceil(rival.hp);
+
+      hud.comboBox.textContent = `COMBO ${comboCount}x`;
+      hud.comboBox.classList.toggle('show', comboCount >= 2);
+      hud.bulletBtn.classList.toggle('on', bulletTime);
+      hud.speedLines.classList.toggle('active', bulletTime);
+    }
+
+    // Eventos de teclado e mouse
+    window.addEventListener('keydown', (e) => {
+      sfx.unlock();
+      if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
+      const first = !keys[e.code];
+      keys[e.code] = true;
+      if (!first || gameEnded) return;
+      if (e.code === 'KeyJ') player.startAttack('punch');
+      else if (e.code === 'KeyK') player.startAttack('kick');
+      else if (e.code === 'KeyU') player.startAttack('wave');
+      else if (e.code === 'Space') player.startDash();
+      else if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') toggleBulletTime();
+    });
+    window.addEventListener('keyup', (e) => { keys[e.code] = false; });
+
+    canvas.addEventListener('mousedown', (e) => {
+      sfx.unlock();
+      if (e.button === 1 || e.altKey) {
+        isDraggingCam = true;
+        lastPointer = { x: e.clientX, y: e.clientY };
+        return;
+      }
+      if (gameEnded) return;
+      if (e.button === 0) player.startAttack('punch');
+      else if (e.button === 2) player.startAttack('kick');
+    });
+    window.addEventListener('mousemove', (e) => {
+      if (!isDraggingCam) return;
+      orbitYaw -= (e.clientX - lastPointer.x) * 0.006;
+      orbitPitch = THREE.MathUtils.clamp(orbitPitch + (e.clientY - lastPointer.y) * 0.005, 0.06, 0.72);
+      lastPointer = { x: e.clientX, y: e.clientY };
+    });
+    window.addEventListener('mouseup', () => { isDraggingCam = false; });
+    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
+    // Botões HUD
+    hud.bulletBtn.addEventListener('click', () => { sfx.unlock(); toggleBulletTime(); });
+    hud.camBtn.addEventListener('click', () => {
+      dynamicCam = !dynamicCam;
+      hud.camBtn.textContent = `Câmera: ${dynamicCam ? 'Dinâmica' : 'Livre'}`;
+    });
+    hud.rainBtn.addEventListener('click', () => {
+      rainLevel = (rainLevel + 1) % 3;
+      const labels = ['Baixa', 'Média', 'Alta'];
+      const scales = [0.35, 0.68, 1.0];
+      hud.rainBtn.textContent = `Chuva: ${labels[rainLevel]}`;
+      rainGeo.setDrawRange(0, Math.floor(rainCount * scales[rainLevel]));
+      sfx.setRainDensity(scales[rainLevel]);
+    });
+    hud.audioBtn.addEventListener('click', () => {
+      sfx.unlock();
+      const next = !sfx.enabled;
+      sfx.setEnabled(next);
+      hud.audioBtn.textContent = `Áudio: ${next ? 'ON' : 'OFF'}`;
+      hud.audioBtn.classList.toggle('muted', !next);
+    });
+    hud.restartBtn.addEventListener('click', restartMatch);
+    hud.endRestartBtn.addEventListener('click', restartMatch);
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    // Loop de animação
+    let prevTime = performance.now();
+    function animate(now) {
+      requestAnimationFrame(animate);
+      const rawDt = Math.min(0.05, (now - prevTime) / 1000);
+      prevTime = now;
+
+      if (hitstop > 0) {
+        hitstop = Math.max(0, hitstop - rawDt);
+        renderer.render(scene, camera);
+        return;
+      }
+
+      if (bulletTime) {
+        player.focus = Math.max(0, player.focus - 18 * rawDt);
+        if (player.focus <= 0) bulletTime = false;
+      }
+
+      const dt = rawDt * (bulletTime ? 0.25 : 1.0);
+
+      // Combo decay
+      if (comboCount > 0) {
+        comboDecayTimer -= rawDt;
+        if (comboDecayTimer <= 0) comboCount = 0;
+      }
+
+      // Relâmpagos
+      lightningTimer -= rawDt;
+      if (lightningTimer <= 0) {
+        triggerLightning();
+        lightningTimer = 5 + Math.random() * 7;
+      }
+      lightningFlashVal = Math.max(0, lightningFlashVal - rawDt * 2.4);
+      lightningLight.intensity = lightningFlashVal * 18;
+      hud.lightningFlash.style.opacity = String(lightningFlashVal * 0.55);
+
+      // Mood de cor no Bullet Time
+      scene.fog.color.setHex(bulletTime ? 0x0b2538 : 0x07151a);
+
+      // Atualizar lutadores
+      player.update(dt, rival, keys);
+      rival.update(dt, player, keys);
+
+      // Chuva
+      const posAttr = rainGeo.getAttribute('position');
+      const activeRain = Math.floor(rainCount * [0.35, 0.68, 1.0][rainLevel]);
+      for (let i = 0; i < activeRain; i++) {
+        let x = posAttr.getX(i) - 3.2 * dt;
+        let y = posAttr.getY(i) - 34 * dt;
+        if (y < -2) {
+          x = (Math.random() - 0.5) * 65;
+          y = 34 + Math.random() * 8;
+        }
+        posAttr.setXYZ(i, x, y, posAttr.getZ(i));
+      }
+      posAttr.needsUpdate = true;
+
+      // Faíscas
+      for (let i = sparks.length - 1; i >= 0; i--) {
+        const s = sparks[i];
+        s.life -= dt;
+        s.vel.y -= 22 * dt;
+        s.mesh.position.addScaledVector(s.vel, dt);
+        if (s.life <= 0) { scene.remove(s.mesh); sparks.splice(i, 1); }
+      }
+
+      // Cacos de vidro
+      for (let i = glassShards.length - 1; i >= 0; i--) {
+        const sh = glassShards[i];
+        sh.life -= dt;
+        sh.vel.y -= 24 * dt;
+        sh.mesh.position.addScaledVector(sh.vel, dt);
+        sh.mesh.rotation.x += sh.rotVel.x * dt;
+        sh.mesh.rotation.y += sh.rotVel.y * dt;
+        if (sh.life <= 0) { scene.remove(sh.mesh); glassShards.splice(i, 1); }
+      }
+
+      // Ondas de choque
+      for (let i = shockwaves.length - 1; i >= 0; i--) {
+        const sw = shockwaves[i];
+        sw.life -= dt;
+        sw.scale += dt * 26;
+        sw.mesh.scale.setScalar(sw.scale);
+        sw.mesh.material.opacity = Math.max(0, sw.life / sw.maxLife);
+        if (sw.life <= 0) { scene.remove(sw.mesh); shockwaves.splice(i, 1); }
+      }
+
+      // Pós-imagens
+      for (let i = afterimages.length - 1; i >= 0; i--) {
+        const a = afterimages[i];
+        a.life -= rawDt;
+        a.mesh.material.opacity = Math.max(0, a.life * 1.2);
+        if (a.life <= 0) { scene.remove(a.mesh); afterimages.splice(i, 1); }
+      }
+
+      // Câmera dinâmica + shake
+      const midX = (player.pos.x + rival.pos.x) * 0.5;
+      const midY = (player.pos.y + rival.pos.y) * 0.5 + 2.0;
+      const dist = Math.max(9.5, Math.min(22, Math.abs(player.pos.x - rival.pos.x) * 0.9 + 11));
+
+      const targetCamPos = dynamicCam
+        ? new THREE.Vector3(midX + Math.sin(orbitYaw) * dist, midY + Math.sin(orbitPitch) * dist * 0.48, Math.cos(orbitYaw) * dist)
+        : new THREE.Vector3(Math.sin(orbitYaw) * 20, 6 + orbitPitch * 14, Math.cos(orbitYaw) * 20);
+
+      camera.position.lerp(targetCamPos, Math.min(1, rawDt * 6.5));
+      shake = Math.max(0, shake - rawDt * 2.4);
+      if (shake > 0.01) {
+        camera.position.x += (Math.random() - 0.5) * shake;
+        camera.position.y += (Math.random() - 0.5) * shake;
+      }
+      camera.lookAt(midX, midY, 0);
+
+      updateHUD();
+      renderer.render(scene, camera);
+    }
+
+    updateHUD();
+    requestAnimationFrame(animate);
+  </script>
+</body>
+</html>

@@ -1,0 +1,1232 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Simulador Polar 3D — Navio Quebra-Gelo</title>
+    <!-- Tailwind CSS para HUD responsivo e elegante -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Fonte Inter -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <!-- Three.js e OrbitControls via CDN confiável -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            font-family: 'Inter', sans-serif;
+            background-color: #9ab0c4;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        #canvas-container {
+            width: 100vw;
+            height: 100vh;
+            display: block;
+        }
+        /* Estilo Glassmorphism (Vidro Fosco) */
+        .glass {
+            background: rgba(15, 23, 42, 0.55);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.14);
+            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.25);
+        }
+        .glass-btn {
+            background: rgba(255, 255, 255, 0.08);
+            border: 1px solid rgba(255, 255, 255, 0.12);
+            transition: all 0.2s ease;
+        }
+        .glass-btn:hover {
+            background: rgba(255, 255, 255, 0.2);
+        }
+        .glass-btn.active {
+            background: rgba(56, 189, 248, 0.35);
+            border-color: rgba(125, 211, 252, 0.8);
+            color: #fff;
+            font-weight: 600;
+        }
+        /* Customização dos sliders */
+        input[type=range] {
+            -webkit-appearance: none;
+            background: rgba(255, 255, 255, 0.2);
+            height: 6px;
+            border-radius: 999px;
+            outline: none;
+        }
+        input[type=range]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            width: 16px;
+            height: 16px;
+            border-radius: 50%;
+            background: #38bdf8;
+            border: 2px solid #ffffff;
+            cursor: pointer;
+            box-shadow: 0 0 8px rgba(56, 189, 248, 0.8);
+        }
+        /* Animação sutil para indicadores */
+        @keyframes pulse-dot {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.4; }
+        }
+        .dot-live {
+            animation: pulse-dot 2s infinite;
+        }
+    </style>
+</head>
+<body class="text-white antialiased">
+
+    <!-- Container do Canvas 3D -->
+    <div id="canvas-container"></div>
+
+    <!-- Cabeçalho Elegante (Topo Esquerdo) -->
+    <header class="fixed top-4 left-4 z-10 glass rounded-2xl px-4 py-3 max-w-sm pointer-events-auto">
+        <div class="flex items-center gap-2.5">
+            <span class="w-2.5 h-2.5 rounded-full bg-red-500 dot-live shadow-[0_0_8px_#ef4444]"></span>
+            <h1 class="text-sm sm:text-base font-bold tracking-tight leading-tight">
+                Simulador Polar 3D — Navio Quebra-Gelo
+            </h1>
+        </div>
+        <p class="text-[11px] sm:text-xs text-slate-300 mt-1">
+            Baseado no relatório USNI News (Ártico e Antártica)
+        </p>
+        <!-- Alerta de Colisão com Iceberg -->
+        <div id="collision-alert" class="hidden mt-2 px-2.5 py-1 rounded-lg bg-red-500/80 border border-red-300 text-[11px] font-bold text-white uppercase tracking-wide text-center animate-pulse">
+            ⚠️ Impacto com Iceberg!
+        </div>
+    </header>
+
+    <!-- Painel de Telemetria (Topo Direito) -->
+    <aside class="fixed top-4 right-4 z-10 glass rounded-2xl px-4 py-3 text-xs pointer-events-auto min-w-[180px] sm:min-w-[210px]">
+        <div class="text-[10px] uppercase tracking-wider text-sky-300 font-semibold mb-2 flex justify-between items-center">
+            <span>Telemetria</span>
+            <span class="text-slate-400">AO VIVO</span>
+        </div>
+        <div class="grid grid-cols-2 gap-x-4 gap-y-2">
+            <div>
+                <div class="text-slate-400 text-[10px]">Velocidade</div>
+                <div id="tel-speed" class="text-sm font-semibold tabular-nums">0.0 nós</div>
+            </div>
+            <div>
+                <div class="text-slate-400 text-[10px]">Rumo</div>
+                <div id="tel-heading" class="text-sm font-semibold tabular-nums">000° N</div>
+            </div>
+            <div>
+                <div class="text-slate-400 text-[10px]">Gelo Quebrado</div>
+                <div id="tel-ice" class="text-sm font-semibold text-sky-300 tabular-nums">0</div>
+            </div>
+            <div>
+                <div class="text-slate-400 text-[10px]">Posição</div>
+                <div id="tel-coords" class="text-[11px] font-medium tabular-nums leading-tight">78°14'N 15°38'E</div>
+            </div>
+        </div>
+    </aside>
+
+    <!-- Botão de Alternar Controles no Mobile -->
+    <button id="toggle-hud-btn" class="fixed bottom-4 right-4 z-20 sm:hidden glass rounded-full p-3 text-xs font-semibold">
+        ⚙️ Painel
+    </button>
+
+    <!-- Painel Inferior de Controles (HUD) -->
+    <div id="hud-panel" class="fixed bottom-4 left-4 right-4 z-10 flex flex-col lg:flex-row gap-3 items-stretch lg:items-end justify-between pointer-events-none">
+        
+        <!-- Bloco 1: Navegação (Acelerador, Leme, Gelo) -->
+        <div class="glass rounded-2xl p-3.5 sm:p-4 pointer-events-auto w-full lg:w-[340px]">
+            <div class="flex justify-between items-center mb-2">
+                <span class="text-[10px] uppercase tracking-wider text-sky-300 font-semibold">Controles de Navegação</span>
+                <span class="text-[10px] text-slate-300">W/S • A/D ou Setas</span>
+            </div>
+
+            <!-- Acelerador -->
+            <div class="mb-3">
+                <div class="flex justify-between text-xs mb-1">
+                    <span>Acelerador</span>
+                    <span id="lbl-throttle" class="font-semibold text-sky-300">Avante 30%</span>
+                </div>
+                <input type="range" id="ctrl-throttle" min="-50" max="100" value="30" class="w-full">
+                <div class="flex justify-between text-[9px] text-slate-400 mt-0.5">
+                    <span>Ré Máx</span>
+                    <span>Parado</span>
+                    <span>Avante Máx</span>
+                </div>
+            </div>
+
+            <!-- Leme -->
+            <div class="mb-3">
+                <div class="flex justify-between text-xs mb-1">
+                    <span>Leme (Direção)</span>
+                    <span id="lbl-rudder" class="font-semibold text-sky-300">0° (Centro)</span>
+                </div>
+                <input type="range" id="ctrl-rudder" min="-35" max="35" value="0" class="w-full">
+                <div class="flex justify-between text-[9px] text-slate-400 mt-0.5">
+                    <span>Bombordo (Esq)</span>
+                    <button id="btn-center-rudder" class="text-sky-300 hover:underline">Centralizar</button>
+                    <span>Boreste (Dir)</span>
+                </div>
+            </div>
+
+            <!-- Densidade do Gelo -->
+            <div>
+                <div class="flex justify-between text-xs mb-1">
+                    <span>Densidade do Gelo</span>
+                    <span id="lbl-ice-density" class="font-semibold text-sky-300">Média</span>
+                </div>
+                <input type="range" id="ctrl-ice-density" min="15" max="100" value="60" class="w-full">
+            </div>
+        </div>
+
+        <!-- Bloco 2: Câmera e Clima -->
+        <div class="flex flex-col sm:flex-row gap-3 pointer-events-auto">
+            <!-- Câmeras -->
+            <div class="glass rounded-2xl p-3.5">
+                <div class="text-[10px] uppercase tracking-wider text-sky-300 font-semibold mb-2">Câmera</div>
+                <div class="grid grid-cols-2 gap-1.5">
+                    <button class="glass-btn active rounded-xl px-2.5 py-1.5 text-[11px]" data-cam="orbit">Orbitar Livre</button>
+                    <button class="glass-btn rounded-xl px-2.5 py-1.5 text-[11px]" data-cam="bridge">Ponte (1ª P.)</button>
+                    <button class="glass-btn rounded-xl px-2.5 py-1.5 text-[11px]" data-cam="chase">Popa (3ª P.)</button>
+                    <button class="glass-btn rounded-xl px-2.5 py-1.5 text-[11px]" data-cam="drone">Aérea (Drone)</button>
+                </div>
+            </div>
+
+            <!-- Clima / Iluminação -->
+            <div class="glass rounded-2xl p-3.5">
+                <div class="text-[10px] uppercase tracking-wider text-sky-300 font-semibold mb-2">Clima / Iluminação</div>
+                <div class="flex flex-row sm:flex-col gap-1.5">
+                    <button class="glass-btn active rounded-xl px-2.5 py-1.5 text-[11px] flex-1 text-center sm:text-left" data-weather="overcast">☁️ Dia Polar Nublado</button>
+                    <button class="glass-btn rounded-xl px-2.5 py-1.5 text-[11px] flex-1 text-center sm:text-left" data-weather="sunset">🌅 Pôr do Sol Ártico</button>
+                    <button class="glass-btn rounded-xl px-2.5 py-1.5 text-[11px] flex-1 text-center sm:text-left" data-weather="night">🌙 Noite Polar</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // ==========================================
+        // VARIÁVEIS GLOBAIS E ESTADO DA SIMULAÇÃO
+        // ==========================================
+        let scene, camera, renderer, controls;
+        let shipGroup, radarDish, navLights = [], searchlight, searchlightTarget;
+        let oceanMesh, oceanGeo, oceanBaseY;
+        let iceFloes = [];
+        let icebergs = [];
+        let snowParticles, wakeParticles = [], smokeParticles = [];
+        let ambientLight, hemiLight, sunLight;
+        let screenShake = 0;
+        let collisionAlertTimer = 0;
+
+        // Física e navegação do navio
+        const shipState = {
+            throttle: 0.30,      // -0.5 a 1.0
+            rudder: 0,           // -35 a 35 graus
+            speed: 4.5,          // unidades/s (~nós)
+            heading: 0,          // radianos (0 = +Z? Vamos usar -Z como frente padrão)
+            brokenIceCount: 0,
+            lat: 78.233,         // Svalbard / Ártico
+            lon: 15.633,
+            cameraMode: 'orbit',
+            weatherMode: 'overcast',
+            iceDensity: 0.60
+        };
+
+        const keys = {
+            w: false, s: false, a: false, d: false,
+            ArrowUp: false, ArrowDown: false, ArrowLeft: false, ArrowRight: false
+        };
+
+        const clock = new THREE.Clock();
+
+        // Configurações de clima
+        const WEATHER_PRESETS = {
+            overcast: {
+                bg: 0xa6b9cb,
+                fogColor: 0xa6b9cb,
+                fogDensity: 0.0042,
+                sunColor: 0xeef5fc,
+                sunIntensity: 1.0,
+                sunPos: [60, 90, 40],
+                hemiSky: 0xd9e6f2,
+                hemiGround: 0x3b536b,
+                hemiIntensity: 0.9,
+                ambientIntensity: 0.45,
+                waterColor: 0x1d3f58,
+                searchlight: 0
+            },
+            sunset: {
+                bg: 0x8f5b58,
+                fogColor: 0x9c675d,
+                fogDensity: 0.0048,
+                sunColor: 0xffa066,
+                sunIntensity: 1.5,
+                sunPos: [-90, 22, -60],
+                hemiSky: 0xf4a582,
+                hemiGround: 0x2a3548,
+                hemiIntensity: 0.75,
+                ambientIntensity: 0.35,
+                waterColor: 0x1f2f46,
+                searchlight: 0.8
+            },
+            night: {
+                bg: 0x0b1526,
+                fogColor: 0x0b1526,
+                fogDensity: 0.0065,
+                sunColor: 0x88aadd,
+                sunIntensity: 0.35,
+                sunPos: [40, 70, -50],
+                hemiSky: 0x1e3a5f,
+                hemiGround: 0x070d17,
+                hemiIntensity: 0.45,
+                ambientIntensity: 0.25,
+                waterColor: 0x091a2a,
+                searchlight: 4.5
+            }
+        };
+
+        // ==========================================
+        // TEXTURA CANVAS PARA O CASCO (INSCRIÇÃO "JI DI" / "极地")
+        // ==========================================
+        function createBowTextTexture() {
+            const canvas = document.createElement('canvas');
+            canvas.width = 512;
+            canvas.height = 128;
+            const ctx = canvas.getContext('2d');
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // Texto em branco estilizado como no navio da foto
+            ctx.fillStyle = '#f8fafc';
+            ctx.font = 'bold 48px Inter, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText('极地', 256, 44);
+            ctx.font = 'bold 28px Inter, sans-serif';
+            ctx.fillText('JI DI  •  POLAR', 256, 92);
+
+            const tex = new THREE.CanvasTexture(canvas);
+            tex.needsUpdate = true;
+            return tex;
+        }
+
+        // ==========================================
+        // INICIALIZAÇÃO DA CENA 3D
+        // ==========================================
+        function init() {
+            const container = document.getElementById('canvas-container');
+
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(WEATHER_PRESETS.overcast.bg);
+            scene.fog = new THREE.FogExp2(WEATHER_PRESETS.overcast.fogColor, WEATHER_PRESETS.overcast.fogDensity);
+
+            camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.5, 900);
+            camera.position.set(28, 16, 36);
+
+            renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            renderer.shadowMap.enabled = true;
+            renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+            container.appendChild(renderer.domElement);
+
+            // OrbitControls
+            controls = new THREE.OrbitControls(camera, renderer.domElement);
+            controls.enableDamping = true;
+            controls.dampingFactor = 0.06;
+            controls.maxPolarAngle = Math.PI / 2 - 0.03; // Impede câmera de ir abaixo da água
+            controls.minDistance = 12;
+            controls.maxDistance = 160;
+            controls.target.set(0, 3, 0);
+
+            // Iluminação
+            ambientLight = new THREE.AmbientLight(0xffffff, WEATHER_PRESETS.overcast.ambientIntensity);
+            scene.add(ambientLight);
+
+            hemiLight = new THREE.HemisphereLight(
+                WEATHER_PRESETS.overcast.hemiSky,
+                WEATHER_PRESETS.overcast.hemiGround,
+                WEATHER_PRESETS.overcast.hemiIntensity
+            );
+            scene.add(hemiLight);
+
+            sunLight = new THREE.DirectionalLight(WEATHER_PRESETS.overcast.sunColor, WEATHER_PRESETS.overcast.sunIntensity);
+            sunLight.position.set(...WEATHER_PRESETS.overcast.sunPos);
+            sunLight.castShadow = true;
+            sunLight.shadow.mapSize.width = 2048;
+            sunLight.shadow.mapSize.height = 2048;
+            sunLight.shadow.camera.near = 10;
+            sunLight.shadow.camera.far = 250;
+            const d = 55;
+            sunLight.shadow.camera.left = -d;
+            sunLight.shadow.camera.right = d;
+            sunLight.shadow.camera.top = d;
+            sunLight.shadow.camera.bottom = -d;
+            scene.add(sunLight);
+
+            // Construção dos elementos 3D
+            buildOcean();
+            buildIcebreakerShip();
+            buildIceFloes();
+            buildIcebergs();
+            buildSnowSystem();
+
+            // Eventos
+            setupEvents();
+            updateHudLabels();
+
+            // Iniciar loop de animação
+            animate();
+        }
+
+        // ==========================================
+        // CONSTRUÇÃO DO OCEANO POLAR
+        // ==========================================
+        function buildOcean() {
+            oceanGeo = new THREE.PlaneGeometry(700, 700, 64, 64);
+            oceanGeo.rotateX(-Math.PI / 2);
+
+            const pos = oceanGeo.attributes.position;
+            oceanBaseY = new Float32Array(pos.count);
+            for (let i = 0; i < pos.count; i++) {
+                oceanBaseY[i] = pos.getY(i);
+            }
+
+            const oceanMat = new THREE.MeshStandardMaterial({
+                color: WEATHER_PRESETS.overcast.waterColor,
+                roughness: 0.25,
+                metalness: 0.15,
+                flatShading: true
+            });
+
+            oceanMesh = new THREE.Mesh(oceanGeo, oceanMat);
+            oceanMesh.receiveShadow = true;
+            scene.add(oceanMesh);
+        }
+
+        // ==========================================
+        // CONSTRUÇÃO DO NAVIO QUEBRA-GELO (ESTILO XUE LONG)
+        // Frente do navio aponta para -Z
+        // ==========================================
+        function buildIcebreakerShip() {
+            shipGroup = new THREE.Group();
+
+            // Materiais
+            const hullRedMat = new THREE.MeshStandardMaterial({ color: 0xc92228, roughness: 0.4, metalness: 0.15 });
+            const waterlineMat = new THREE.MeshStandardMaterial({ color: 0x1e242b, roughness: 0.5, metalness: 0.2 });
+            const deckMat = new THREE.MeshStandardMaterial({ color: 0x5c6670, roughness: 0.8 });
+            const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.35, metalness: 0.05 });
+            const grayMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.5, metalness: 0.25 });
+            const darkBlueMat = new THREE.MeshStandardMaterial({ color: 0x162b49, roughness: 0.4, metalness: 0.2 });
+            const windowMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.1, metalness: 0.9 });
+            const yellowMat = new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.4, metalness: 0.2 });
+            const orangeMat = new THREE.MeshStandardMaterial({ color: 0xea580c, roughness: 0.4 });
+
+            // 1. Casco principal (formato de navio usando ExtrudeGeometry)
+            const hullShape = new THREE.Shape();
+            hullShape.moveTo(0, -16.5);          // Ponta da proa (-Z após rotação)
+            hullShape.quadraticCurveTo(4.2, -11, 4.6, -4);
+            hullShape.lineTo(4.6, 12.5);         // Lateral boreste
+            hullShape.quadraticCurveTo(4.5, 14.8, 3.2, 15.2); // Popa arredondada
+            hullShape.lineTo(-3.2, 15.2);
+            hullShape.quadraticCurveTo(-4.5, 14.8, -4.6, 12.5);
+            hullShape.lineTo(-4.6, -4);
+            hullShape.quadraticCurveTo(-4.2, -11, 0, -16.5);
+
+            // Parte inferior (linha d'água escura)
+            const lowerHullGeo = new THREE.ExtrudeGeometry(hullShape, {
+                depth: 2.2, bevelEnabled: true, bevelThickness: 0.2, bevelSize: 0.15, bevelSegments: 2
+            });
+            lowerHullGeo.rotateX(Math.PI / 2);
+            const lowerHull = new THREE.Mesh(lowerHullGeo, waterlineMat);
+            lowerHull.position.y = 1.0;
+            lowerHull.castShadow = true;
+            lowerHull.receiveShadow = true;
+            shipGroup.add(lowerHull);
+
+            // Parte principal vermelha do casco
+            const upperHullGeo = new THREE.ExtrudeGeometry(hullShape, {
+                depth: 4.2, bevelEnabled: true, bevelThickness: 0.25, bevelSize: 0.1, bevelSegments: 2
+            });
+            upperHullGeo.rotateX(Math.PI / 2);
+            const upperHull = new THREE.Mesh(upperHullGeo, hullRedMat);
+            upperHull.position.y = 5.0;
+            upperHull.castShadow = true;
+            upperHull.receiveShadow = true;
+            shipGroup.add(upperHull);
+
+            // Inscrições "极地 / JI DI" nas laterais da proa
+            const bowTex = createBowTextTexture();
+            const bowTextMat = new THREE.MeshBasicMaterial({ map: bowTex, transparent: true, side: THREE.DoubleSide });
+            const bowTextLeft = new THREE.Mesh(new THREE.PlaneGeometry(5.5, 1.4), bowTextMat);
+            bowTextLeft.position.set(-4.35, 3.4, -7.8);
+            bowTextLeft.rotation.y = -Math.PI / 2 + 0.18;
+            shipGroup.add(bowTextLeft);
+
+            const bowTextRight = new THREE.Mesh(new THREE.PlaneGeometry(5.5, 1.4), bowTextMat);
+            bowTextRight.position.set(4.35, 3.4, -7.8);
+            bowTextRight.rotation.y = Math.PI / 2 - 0.18;
+            shipGroup.add(bowTextRight);
+
+            // Convés principal cinza
+            const deckGeo = new THREE.ExtrudeGeometry(hullShape, { depth: 0.2, bevelEnabled: false });
+            deckGeo.rotateX(Math.PI / 2);
+            const mainDeck = new THREE.Mesh(deckGeo, deckMat);
+            mainDeck.position.y = 5.25;
+            mainDeck.receiveShadow = true;
+            shipGroup.add(mainDeck);
+
+            // 2. Superestrutura branca em múltiplos andares
+            // Nível 1
+            const super1 = new THREE.Mesh(new THREE.BoxGeometry(7.6, 2.4, 12.5), whiteMat);
+            super1.position.set(0, 6.4, -1.5);
+            super1.castShadow = true;
+            super1.receiveShadow = true;
+            shipGroup.add(super1);
+
+            // Nível 2
+            const super2 = new THREE.Mesh(new THREE.BoxGeometry(6.8, 2.2, 9.8), whiteMat);
+            super2.position.set(0, 8.7, -2.2);
+            super2.castShadow = true;
+            super2.receiveShadow = true;
+            shipGroup.add(super2);
+
+            // Nível 3 (Ponte de Comando)
+            const bridge = new THREE.Mesh(new THREE.BoxGeometry(8.8, 2.0, 4.4), whiteMat);
+            bridge.position.set(0, 10.8, -4.5);
+            bridge.castShadow = true;
+            shipGroup.add(bridge);
+
+            // Faixa vermelha sob a ponte (detalhe característico)
+            const bridgeTrim = new THREE.Mesh(new THREE.BoxGeometry(8.95, 0.35, 4.55), hullRedMat);
+            bridgeTrim.position.set(0, 9.85, -4.5);
+            shipGroup.add(bridgeTrim);
+
+            // Janelas panorâmicas escuras da ponte
+            const winFront = new THREE.Mesh(new THREE.BoxGeometry(8.2, 0.9, 0.2), windowMat);
+            winFront.position.set(0, 10.95, -6.68);
+            shipGroup.add(winFront);
+
+            const winSideL = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.9, 3.6), windowMat);
+            winSideL.position.set(-4.4, 10.95, -4.5);
+            shipGroup.add(winSideL);
+
+            const winSideR = winSideL.clone();
+            winSideR.position.x = 4.4;
+            shipGroup.add(winSideR);
+
+            // 3. Chaminé azul-escura/preta atrás da ponte
+            const funnel = new THREE.Mesh(new THREE.BoxGeometry(3.2, 4.5, 4.2), darkBlueMat);
+            funnel.position.set(0, 11.4, 1.5);
+            funnel.rotation.x = 0.08;
+            funnel.castShadow = true;
+            shipGroup.add(funnel);
+
+            const funnelTop = new THREE.Mesh(new THREE.BoxGeometry(3.3, 0.6, 4.3), waterlineMat);
+            funnelTop.position.set(0, 13.7, 1.68);
+            funnelTop.rotation.x = 0.08;
+            shipGroup.add(funnelTop);
+
+            // 4. Mastro e Radar giratório no teto da ponte
+            const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.45, 5.2, 8), grayMat);
+            mast.position.set(0, 14.2, -4.5);
+            mast.castShadow = true;
+            shipGroup.add(mast);
+
+            const crossArm = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.2, 0.25), grayMat);
+            crossArm.position.set(0, 14.8, -4.5);
+            shipGroup.add(crossArm);
+
+            // Antena de radar giratória
+            radarDish = new THREE.Group();
+            radarDish.position.set(0, 13.2, -4.5);
+            const radarBar = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.25, 0.45), whiteMat);
+            radarDish.add(radarBar);
+            shipGroup.add(radarDish);
+
+            // 5. Guindaste amarelo articulado no convés de popa
+            const craneGroup = new THREE.Group();
+            craneGroup.position.set(1.8, 5.3, 10.5);
+
+            const craneBase = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.85, 2.2, 10), yellowMat);
+            craneBase.position.y = 1.1;
+            craneBase.castShadow = true;
+            craneGroup.add(craneBase);
+
+            const craneBoom = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.7, 7.5), yellowMat);
+            craneBoom.position.set(0, 3.3, 2.8);
+            craneBoom.rotation.x = -0.35;
+            craneBoom.castShadow = true;
+            craneGroup.add(craneBoom);
+
+            const craneHook = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 2.5, 6), waterlineMat);
+            craneHook.position.set(0, 3.2, 6.2);
+            craneGroup.add(craneHook);
+
+            shipGroup.add(craneGroup);
+
+            // Contêineres / Equipamentos de pesquisa na popa
+            const labBox1 = new THREE.Mesh(new THREE.BoxGeometry(2.4, 2.1, 4.0), yellowMat);
+            labBox1.position.set(-2.2, 6.3, 8.2);
+            labBox1.castShadow = true;
+            shipGroup.add(labBox1);
+
+            const labBox2 = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.9, 3.2), whiteMat);
+            labBox2.position.set(-2.2, 6.2, 12.2);
+            labBox2.castShadow = true;
+            shipGroup.add(labBox2);
+
+            // 6. Botes salva-vidas laterais (laranja vibrante)
+            const boatL = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.85, 3.2), orangeMat);
+            boatL.position.set(-4.1, 7.3, 1.8);
+            boatL.castShadow = true;
+            shipGroup.add(boatL);
+
+            const boatR = boatL.clone();
+            boatR.position.x = 4.1;
+            shipGroup.add(boatR);
+
+            // 7. Luzes de navegação (Bombordo Vermelha, Boreste Verde, Mastro Branca)
+            const redLightMat = new THREE.MeshBasicMaterial({ color: 0xff2222 });
+            const greenLightMat = new THREE.MeshBasicMaterial({ color: 0x22ff44 });
+            const whiteLightMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+
+            const portLight = new THREE.Mesh(new THREE.SphereGeometry(0.22, 8, 8), redLightMat);
+            portLight.position.set(-4.5, 11.4, -5.2);
+            shipGroup.add(portLight);
+            navLights.push(portLight);
+
+            const stbdLight = new THREE.Mesh(new THREE.SphereGeometry(0.22, 8, 8), greenLightMat);
+            stbdLight.position.set(4.5, 11.4, -5.2);
+            shipGroup.add(stbdLight);
+            navLights.push(stbdLight);
+
+            const mastLight = new THREE.Mesh(new THREE.SphereGeometry(0.25, 8, 8), whiteLightMat);
+            mastLight.position.set(0, 16.8, -4.5);
+            shipGroup.add(mastLight);
+            navLights.push(mastLight);
+
+            // 8. Holofote frontal (Spotlight para o modo Noite Polar)
+            searchlight = new THREE.SpotLight(0xeef6ff, 0, 140, Math.PI / 6, 0.5, 1.2);
+            searchlight.position.set(0, 11.5, -6.8);
+            searchlightTarget = new THREE.Object3D();
+            searchlightTarget.position.set(0, 0, -48);
+            shipGroup.add(searchlightTarget);
+            searchlight.target = searchlightTarget;
+            shipGroup.add(searchlight);
+
+            // 9. Detalhes Nível Hard: Domos de satélite (Radomes) no teto
+            const radomeMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.2, metalness: 0.1 });
+            const radome1 = new THREE.Mesh(new THREE.SphereGeometry(0.65, 16, 16), radomeMat);
+            radome1.position.set(-2.6, 12.2, -3.5);
+            shipGroup.add(radome1);
+            const radome2 = new THREE.Mesh(new THREE.SphereGeometry(0.55, 16, 16), radomeMat);
+            radome2.position.set(2.6, 12.1, -3.5);
+            shipGroup.add(radome2);
+
+            // 10. Âncoras e guincho na proa
+            const anchorMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.6, metalness: 0.5 });
+            const winch = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 2.2, 10), anchorMat);
+            winch.rotation.z = Math.PI / 2;
+            winch.position.set(0, 5.7, -11.5);
+            shipGroup.add(winch);
+
+            // 11. Heliponto na popa (círculo com H estilizado)
+            const helipadGeo = new THREE.CylinderGeometry(3.1, 3.1, 0.12, 24);
+            const helipadMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.85 });
+            const helipad = new THREE.Mesh(helipadGeo, helipadMat);
+            helipad.position.set(0, 5.32, 12.6);
+            shipGroup.add(helipad);
+
+            const ringGeo = new THREE.RingGeometry(2.5, 2.8, 24);
+            ringGeo.rotateX(-Math.PI / 2);
+            const ringMat = new THREE.MeshBasicMaterial({ color: 0xfacc15 });
+            const ring = new THREE.Mesh(ringGeo, ringMat);
+            ring.position.set(0, 5.4, 12.6);
+            shipGroup.add(ring);
+
+            const hMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
+            const hLeft = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.05, 2.2), hMat);
+            hLeft.position.set(-0.7, 5.4, 12.6);
+            const hRight = hLeft.clone();
+            hRight.position.x = 0.7;
+            const hMid = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.05, 0.35), hMat);
+            hMid.position.set(0, 5.4, 12.6);
+            shipGroup.add(hLeft, hRight, hMid);
+
+            // 12. Guarda-corpos laterais do convés
+            const railMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.5 });
+            const railL = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.7, 16), railMat);
+            railL.position.set(-4.5, 5.65, 2.0);
+            const railR = railL.clone();
+            railR.position.x = 4.5;
+            shipGroup.add(railL, railR);
+
+            // 13. Escapamentos duplos na chaminé
+            const pipeGeo = new THREE.CylinderGeometry(0.32, 0.35, 1.2, 8);
+            const pipeL = new THREE.Mesh(pipeGeo, anchorMat);
+            pipeL.position.set(-0.75, 14.3, 1.8);
+            const pipeR = pipeL.clone();
+            pipeR.position.x = 0.75;
+            shipGroup.add(pipeL, pipeR);
+
+            scene.add(shipGroup);
+        }
+
+        // ==========================================
+        // PLACAS DE GELO MARINHO (ICE FLOES)
+        // ==========================================
+        function createIceFloe(radius = 220) {
+            const sides = 5 + Math.floor(Math.random() * 4);
+            const size = 2.0 + Math.random() * 4.8;
+            const height = 0.65 + Math.random() * 0.7;
+
+            const geo = new THREE.CylinderGeometry(size * 0.9, size, height, sides);
+            // Irregularidade nas bordas
+            const pos = geo.attributes.position;
+            for (let i = 0; i < pos.count; i++) {
+                const vx = pos.getX(i);
+                const vz = pos.getZ(i);
+                if (Math.abs(vx) > 0.1 || Math.abs(vz) > 0.1) {
+                    const noise = 0.82 + Math.random() * 0.36;
+                    pos.setX(i, vx * noise);
+                    pos.setZ(i, vz * noise);
+                }
+            }
+            geo.computeVertexNormals();
+
+            const shade = Math.random() > 0.35 ? 0xf1f7fd : 0xcce4f5;
+            const mat = new THREE.MeshStandardMaterial({
+                color: shade,
+                roughness: 0.55,
+                metalness: 0.05,
+                flatShading: true
+            });
+
+            const mesh = new THREE.Mesh(geo, mat);
+            mesh.castShadow = true;
+            mesh.receiveShadow = true;
+
+            // Posição aleatória evitando nascer dentro do navio
+            let x, z;
+            do {
+                x = (Math.random() - 0.5) * radius * 2;
+                z = (Math.random() - 0.5) * radius * 2;
+            } while (Math.hypot(x - shipGroup.position.x, z - shipGroup.position.z) < 22);
+
+            mesh.position.set(x, 0.1, z);
+            mesh.rotation.y = Math.random() * Math.PI * 2;
+
+            scene.add(mesh);
+
+            return {
+                mesh,
+                vx: 0,
+                vz: 0,
+                vr: 0,
+                sinkOffset: 0,
+                size,
+                hitCooldown: 0,
+                bobPhase: Math.random() * Math.PI * 2
+            };
+        }
+
+        function buildIceFloes() {
+            const count = 130;
+            for (let i = 0; i < count; i++) {
+                iceFloes.push(createIceFloe(190));
+            }
+        }
+
+        // ==========================================
+        // ICEBERGS MAIORES NO HORIZONTE
+        // ==========================================
+        function buildIcebergs() {
+            const icebergMat = new THREE.MeshStandardMaterial({
+                color: 0xe6f2fc,
+                roughness: 0.6,
+                metalness: 0.05,
+                flatShading: true
+            });
+
+            for (let i = 0; i < 18; i++) {
+                const angle = (i / 18) * Math.PI * 2 + (Math.random() - 0.5) * 0.25;
+                const dist = 140 + Math.random() * 140;
+                const w = 14 + Math.random() * 24;
+                const h = 10 + Math.random() * 26;
+
+                const geo = new THREE.ConeGeometry(w, h, 5 + Math.floor(Math.random() * 3));
+                const mesh = new THREE.Mesh(geo, icebergMat);
+                mesh.position.set(Math.cos(angle) * dist, h * 0.35 - 2, Math.sin(angle) * dist);
+                mesh.rotation.y = Math.random() * Math.PI;
+                mesh.scale.set(1.2, 1, 0.8 + Math.random() * 0.6);
+                mesh.castShadow = true;
+                mesh.receiveShadow = true;
+                scene.add(mesh);
+                // Guarda também o raio físico para colisão real
+                icebergs.push({ mesh, radius: w * 0.72 });
+            }
+        }
+
+        // ==========================================
+        // SISTEMA DE PARTÍCULAS DE NEVE
+        // ==========================================
+        function buildSnowSystem() {
+            const count = 1600;
+            const geo = new THREE.BufferGeometry();
+            const positions = new Float32Array(count * 3);
+
+            for (let i = 0; i < count; i++) {
+                positions[i * 3] = (Math.random() - 0.5) * 180;
+                positions[i * 3 + 1] = Math.random() * 75;
+                positions[i * 3 + 2] = (Math.random() - 0.5) * 180;
+            }
+
+            geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+            const mat = new THREE.PointsMaterial({
+                color: 0xffffff,
+                size: 0.35,
+                transparent: true,
+                opacity: 0.75
+            });
+
+            snowParticles = new THREE.Points(geo, mat);
+            scene.add(snowParticles);
+        }
+
+        // ==========================================
+        // PARTÍCULAS DE ESPUMA / GELO QUEBRADO (WAKE)
+        // ==========================================
+        const wakeGeo = new THREE.BoxGeometry(0.45, 0.45, 0.45);
+        const wakeMat = new THREE.MeshBasicMaterial({ color: 0xeef7ff, transparent: true, opacity: 0.85 });
+
+        function spawnWakeParticle(x, y, z, vx, vy, vz, life = 1.6) {
+            if (wakeParticles.length > 260) return;
+            const mesh = new THREE.Mesh(wakeGeo, wakeMat.clone());
+            mesh.position.set(x, y, z);
+            const s = 0.6 + Math.random() * 1.4;
+            mesh.scale.set(s, s * 0.5, s);
+            scene.add(mesh);
+            wakeParticles.push({ mesh, vx, vy, vz, life, maxLife: life });
+        }
+
+        // Partículas de fumaça da chaminé
+        const smokeGeo = new THREE.SphereGeometry(0.65, 8, 8);
+        function spawnSmokeParticle(x, y, z) {
+            if (smokeParticles.length > 90) return;
+            const mat = new THREE.MeshBasicMaterial({ color: 0x334155, transparent: true, opacity: 0.45 });
+            const mesh = new THREE.Mesh(smokeGeo, mat);
+            mesh.position.set(x, y, z);
+            scene.add(mesh);
+            smokeParticles.push({
+                mesh,
+                vx: (Math.random() - 0.5) * 1.2,
+                vy: 2.2 + Math.random() * 1.8,
+                vz: (Math.random() - 0.5) * 1.2,
+                life: 3.2,
+                maxLife: 3.2
+            });
+        }
+
+        // ==========================================
+        // LOOP PRINCIPAL DE ANIMAÇÃO
+        // ==========================================
+        function animate() {
+            requestAnimationFrame(animate);
+
+            const dt = Math.min(clock.getDelta(), 0.05);
+            const time = clock.getElapsedTime();
+
+            // 1. Entrada por teclado (ajusta suavemente sliders)
+            let uiChanged = false;
+            if (keys.w || keys.ArrowUp) {
+                shipState.throttle = Math.min(1.0, shipState.throttle + dt * 0.65);
+                document.getElementById('ctrl-throttle').value = Math.round(shipState.throttle * 100);
+                uiChanged = true;
+            }
+            if (keys.s || keys.ArrowDown) {
+                shipState.throttle = Math.max(-0.5, shipState.throttle - dt * 0.65);
+                document.getElementById('ctrl-throttle').value = Math.round(shipState.throttle * 100);
+                uiChanged = true;
+            }
+            if (keys.a || keys.ArrowLeft) {
+                shipState.rudder = Math.max(-35, shipState.rudder - dt * 45);
+                document.getElementById('ctrl-rudder').value = Math.round(shipState.rudder);
+                uiChanged = true;
+            }
+            if (keys.d || keys.ArrowRight) {
+                shipState.rudder = Math.min(35, shipState.rudder + dt * 45);
+                document.getElementById('ctrl-rudder').value = Math.round(shipState.rudder);
+                uiChanged = true;
+            }
+            if (uiChanged) updateHudLabels();
+
+            // 2. Movimento e física do navio
+            const targetSpeed = shipState.throttle * 14.0;
+            shipState.speed += (targetSpeed - shipState.speed) * dt * 1.4;
+
+            // Rotação proporcional à velocidade e ângulo do leme
+            const turnRate = (shipState.rudder / 35) * 0.55 * (Math.abs(shipState.speed) / 10);
+            shipState.heading -= turnRate * dt * Math.sign(shipState.speed || 1);
+
+            const forwardX = -Math.sin(shipState.heading);
+            const forwardZ = -Math.cos(shipState.heading);
+
+            shipGroup.position.x += forwardX * shipState.speed * dt;
+            shipGroup.position.z += forwardZ * shipState.speed * dt;
+            shipGroup.rotation.y = shipState.heading;
+
+            // Arfagem e balanço (Pitch & Roll)
+            shipGroup.rotation.z = Math.sin(time * 1.1) * 0.025 + (shipState.rudder / 35) * 0.02 * (shipState.speed / 14);
+            shipGroup.rotation.x = Math.cos(time * 0.85) * 0.018;
+            shipGroup.position.y = Math.sin(time * 1.0) * 0.14;
+
+            // Radar giratório e luzes de navegação
+            if (radarDish) radarDish.rotation.y += dt * 2.8;
+            const blink = Math.sin(time * 4.5) > 0.2;
+            navLights.forEach((l, i) => {
+                if (i === 2) l.visible = blink; // Luz do mastro pisca
+            });
+
+            // 3. Manter oceano e icebergs centralizados no navio (mundo infinito)
+            oceanMesh.position.x = shipGroup.position.x;
+            oceanMesh.position.z = shipGroup.position.z;
+
+            // Ondas suaves
+            const pos = oceanGeo.attributes.position;
+            for (let i = 0; i < pos.count; i++) {
+                const vx = pos.getX(i) + oceanMesh.position.x;
+                const vz = pos.getZ(i) + oceanMesh.position.z;
+                const wave = Math.sin(vx * 0.07 + time * 1.2) * 0.35 + Math.cos(vz * 0.06 + time * 0.9) * 0.28;
+                pos.setY(i, oceanBaseY[i] + wave);
+            }
+            pos.needsUpdate = true;
+
+            // Reposicionar placas de gelo e calcular colisões com a proa
+            const bowX = shipGroup.position.x + forwardX * 14.5;
+            const bowZ = shipGroup.position.z + forwardZ * 14.5;
+            const activeIceCount = Math.floor(iceFloes.length * shipState.iceDensity);
+
+            for (let i = 0; i < iceFloes.length; i++) {
+                const f = iceFloes[i];
+                f.mesh.visible = i < activeIceCount;
+                if (!f.mesh.visible) continue;
+
+                // Movimento residual
+                f.mesh.position.x += f.vx * dt;
+                f.mesh.position.z += f.vz * dt;
+                f.mesh.rotation.y += f.vr * dt;
+                f.vx *= 0.96;
+                f.vz *= 0.96;
+                f.vr *= 0.96;
+                f.sinkOffset *= 0.94;
+                if (f.hitCooldown > 0) f.hitCooldown -= dt;
+
+                // Flutuação
+                f.mesh.position.y = 0.05 + Math.sin(time * 1.3 + f.bobPhase) * 0.12 - f.sinkOffset;
+
+                // Colisão simplificada com a proa / casco
+                const dx = f.mesh.position.x - bowX;
+                const dz = f.mesh.position.z - bowZ;
+                const dist = Math.hypot(dx, dz);
+                const minDist = f.size + 4.8;
+
+                if (dist < minDist && Math.abs(shipState.speed) > 0.3) {
+                    const nx = dx / (dist || 1);
+                    const nz = dz / (dist || 1);
+                    const pushForce = Math.abs(shipState.speed) * 0.85 + 2.5;
+                    f.vx += nx * pushForce * dt * 8;
+                    f.vz += nz * pushForce * dt * 8;
+                    f.vr += (Math.random() - 0.5) * 2.5 * dt;
+                    f.sinkOffset = Math.min(0.65, f.sinkOffset + 0.18);
+
+                    if (f.hitCooldown <= 0) {
+                        f.hitCooldown = 2.0;
+                        shipState.brokenIceCount++;
+                        // Espuma e fragmentos de gelo
+                        for (let k = 0; k < 5; k++) {
+                            spawnWakeParticle(
+                                f.mesh.position.x + (Math.random() - 0.5) * 2,
+                                0.5,
+                                f.mesh.position.z + (Math.random() - 0.5) * 2,
+                                nx * (2 + Math.random() * 3),
+                                1.5 + Math.random() * 2.5,
+                                nz * (2 + Math.random() * 3),
+                                1.1
+                            );
+                        }
+                    }
+                }
+
+                // Reciclar placas muito distantes para manter densidade ao redor do navio
+                const dShipX = f.mesh.position.x - shipGroup.position.x;
+                const dShipZ = f.mesh.position.z - shipGroup.position.z;
+                if (Math.hypot(dShipX, dShipZ) > 195) {
+                    const angle = Math.random() * Math.PI * 2;
+                    f.mesh.position.x = shipGroup.position.x + Math.cos(angle) * 165;
+                    f.mesh.position.z = shipGroup.position.z + Math.sin(angle) * 165;
+                    f.vx = f.vz = f.vr = 0;
+                }
+            }
+
+            // 3b. Colisão física com os Icebergs grandes
+            for (let i = 0; i < icebergs.length; i++) {
+                const berg = icebergs[i];
+                const dx = shipGroup.position.x - berg.mesh.position.x;
+                const dz = shipGroup.position.z - berg.mesh.position.z;
+                const dist = Math.hypot(dx, dz);
+                const minDist = berg.radius + 10.5; // Raio do iceberg + metade do navio
+
+                if (dist < minDist) {
+                    const nx = dx / (dist || 1);
+                    const nz = dz / (dist || 1);
+                    const overlap = minDist - dist;
+
+                    // Empurra o navio para fora do iceberg
+                    shipGroup.position.x += nx * overlap;
+                    shipGroup.position.z += nz * overlap;
+
+                    // Desacelera e gera efeito de impacto se houver velocidade
+                    if (Math.abs(shipState.speed) > 1.2) {
+                        shipState.speed *= -0.35;
+                        screenShake = 0.65;
+                        collisionAlertTimer = 1.6;
+                        for (let k = 0; k < 10; k++) {
+                            spawnWakeParticle(
+                                berg.mesh.position.x + nx * berg.radius,
+                                1.2 + Math.random() * 2,
+                                berg.mesh.position.z + nz * berg.radius,
+                                nx * (3 + Math.random() * 5) + (Math.random() - 0.5) * 3,
+                                2.5 + Math.random() * 4,
+                                nz * (3 + Math.random() * 5) + (Math.random() - 0.5) * 3,
+                                1.4
+                            );
+                        }
+                    } else {
+                        shipState.speed = 0;
+                    }
+                }
+            }
+
+            // Alerta visual de colisão no HUD
+            const alertEl = document.getElementById('collision-alert');
+            if (collisionAlertTimer > 0) {
+                collisionAlertTimer -= dt;
+                alertEl.classList.remove('hidden');
+            } else {
+                alertEl.classList.add('hidden');
+            }
+
+            // Fumaça da chaminé proporcional à potência do motor
+            if (Math.abs(shipState.throttle) > 0.05 && Math.random() < 0.35) {
+                const funnelWorld = new THREE.Vector3(0, 14.9, 1.8).applyMatrix4(shipGroup.matrixWorld);
+                spawnSmokeParticle(funnelWorld.x, funnelWorld.y, funnelWorld.z);
+            }
+            for (let i = smokeParticles.length - 1; i >= 0; i--) {
+                const s = smokeParticles[i];
+                s.life -= dt;
+                if (s.life <= 0) {
+                    scene.remove(s.mesh);
+                    s.mesh.material.dispose();
+                    smokeParticles.splice(i, 1);
+                    continue;
+                }
+                s.mesh.position.x += s.vx * dt;
+                s.mesh.position.y += s.vy * dt;
+                s.mesh.position.z += s.vz * dt;
+                const progress = 1 - (s.life / s.maxLife);
+                const scale = 1 + progress * 3.8;
+                s.mesh.scale.set(scale, scale, scale);
+                s.mesh.material.opacity = (1 - progress) * 0.4;
+            }
+
+            // Atualizar partículas de espuma/gelo
+            for (let i = wakeParticles.length - 1; i >= 0; i--) {
+                const p = wakeParticles[i];
+                p.life -= dt;
+                if (p.life <= 0) {
+                    scene.remove(p.mesh);
+                    p.mesh.material.dispose();
+                    wakeParticles.splice(i, 1);
+                    continue;
+                }
+                p.mesh.position.x += p.vx * dt;
+                p.mesh.position.y += p.vy * dt;
+                p.mesh.position.z += p.vz * dt;
+                if (p.mesh.position.y > 0.25) p.vy -= 5.0 * dt;
+                p.mesh.material.opacity = (p.life / p.maxLife) * 0.8;
+            }
+
+            // 5. Neve caindo ao redor do navio
+            snowParticles.position.set(shipGroup.position.x, 0, shipGroup.position.z);
+            const snowPos = snowParticles.geometry.attributes.position;
+            for (let i = 0; i < snowPos.count; i++) {
+                let sy = snowPos.getY(i) - dt * 5.2;
+                let sx = snowPos.getX(i) + Math.sin(time + i) * dt * 1.1;
+                if (sy < 0) sy = 75;
+                snowPos.setY(i, sy);
+                snowPos.setX(i, sx);
+            }
+            snowPos.needsUpdate = true;
+
+            // 6. Atualização da Câmera
+            if (shipState.cameraMode === 'orbit') {
+                const deltaX = forwardX * shipState.speed * dt;
+                const deltaZ = forwardZ * shipState.speed * dt;
+                camera.position.x += deltaX;
+                camera.position.z += deltaZ;
+                controls.target.set(shipGroup.position.x, shipGroup.position.y + 4, shipGroup.position.z);
+                controls.update();
+            } else if (shipState.cameraMode === 'bridge') {
+                // Ponte de comando (1ª pessoa)
+                const camX = shipGroup.position.x + forwardX * 6.5;
+                const camZ = shipGroup.position.z + forwardZ * 6.5;
+                camera.position.set(camX, shipGroup.position.y + 11.4, camZ);
+                camera.lookAt(shipGroup.position.x + forwardX * 50, shipGroup.position.y + 5.5, shipGroup.position.z + forwardZ * 50);
+            } else if (shipState.cameraMode === 'chase') {
+                // Acompanhamento (3ª pessoa na popa)
+                const targetX = shipGroup.position.x - forwardX * 36;
+                const targetZ = shipGroup.position.z - forwardZ * 36;
+                camera.position.lerp(new THREE.Vector3(targetX, shipGroup.position.y + 15, targetZ), dt * 4);
+                camera.lookAt(shipGroup.position.x + forwardX * 12, shipGroup.position.y + 4, shipGroup.position.z + forwardZ * 12);
+            } else if (shipState.cameraMode === 'drone') {
+                // Vista aérea
+                const targetX = shipGroup.position.x - forwardX * 18 + Math.sin(time * 0.25) * 18;
+                const targetZ = shipGroup.position.z - forwardZ * 18 + Math.cos(time * 0.25) * 18;
+                camera.position.lerp(new THREE.Vector3(targetX, shipGroup.position.y + 48, targetZ), dt * 2.5);
+                camera.lookAt(shipGroup.position.x, 0, shipGroup.position.z);
+            }
+
+            // Tremor de câmera (Screen Shake) ao colidir com iceberg
+            if (screenShake > 0.01) {
+                camera.position.x += (Math.random() - 0.5) * screenShake;
+                camera.position.y += (Math.random() - 0.5) * screenShake;
+                screenShake *= 0.88;
+            }
+            // 7. Atualizar Telemetria no HUD
+            const speedKnots = Math.abs(shipState.speed * 1.15).toFixed(1);
+            const headingDeg = (((-shipState.heading * 180 / Math.PI) % 360) + 360) % 360;
+            shipState.lat += (forwardZ * shipState.speed * dt) * -0.00008;
+            shipState.lon += (forwardX * shipState.speed * dt) * 0.00018;
+
+            document.getElementById('tel-speed').textContent = `${speedKnots} nós`;
+            document.getElementById('tel-heading').textContent = `${String(Math.round(headingDeg)).padStart(3, '0')}°`;
+            document.getElementById('tel-ice').textContent = shipState.brokenIceCount;
+            document.getElementById('tel-coords').textContent = `${shipState.lat.toFixed(2)}°N ${shipState.lon.toFixed(2)}°E`;
+
+            renderer.render(scene, camera);
+        }
+
+        // ==========================================
+        // EVENTOS DE INTERFACE, TECLADO E CLIMA
+        // ==========================================
+        function updateHudLabels() {
+            const throttlePct = Math.round(shipState.throttle * 100);
+            const lblThrottle = document.getElementById('lbl-throttle');
+            if (throttlePct > 0) lblThrottle.textContent = `Avante ${throttlePct}%`;
+            else if (throttlePct < 0) lblThrottle.textContent = `Ré ${Math.abs(throttlePct)}%`;
+            else lblThrottle.textContent = 'Parado (0%)';
+
+            const rudderDeg = Math.round(shipState.rudder);
+            const lblRudder = document.getElementById('lbl-rudder');
+            if (rudderDeg < 0) lblRudder.textContent = `${Math.abs(rudderDeg)}° Bombordo`;
+            else if (rudderDeg > 0) lblRudder.textContent = `${rudderDeg}° Boreste`;
+            else lblRudder.textContent = '0° (Centro)';
+
+            const lblIce = document.getElementById('lbl-ice-density');
+            if (shipState.iceDensity < 0.35) lblIce.textContent = 'Baixa';
+            else if (shipState.iceDensity < 0.75) lblIce.textContent = 'Média';
+            else lblIce.textContent = 'Alta';
+        }
+
+        function applyWeather(mode) {
+            const preset = WEATHER_PRESETS[mode];
+            if (!preset) return;
+            shipState.weatherMode = mode;
+
+            scene.background.setHex(preset.bg);
+            scene.fog.color.setHex(preset.fogColor);
+            scene.fog.density = preset.fogDensity;
+
+            sunLight.color.setHex(preset.sunColor);
+            sunLight.intensity = preset.sunIntensity;
+            sunLight.position.set(...preset.sunPos);
+
+            hemiLight.color.setHex(preset.hemiSky);
+            hemiLight.groundColor.setHex(preset.hemiGround);
+            hemiLight.intensity = preset.hemiIntensity;
+
+            ambientLight.intensity = preset.ambientIntensity;
+            if (oceanMesh) oceanMesh.material.color.setHex(preset.waterColor);
+            if (searchlight) searchlight.intensity = preset.searchlight;
+        }
+
+        function setupEvents() {
+            // Sliders
+            const ctrlThrottle = document.getElementById('ctrl-throttle');
+            ctrlThrottle.addEventListener('input', (e) => {
+                shipState.throttle = parseFloat(e.target.value) / 100;
+                updateHudLabels();
+            });
+
+            const ctrlRudder = document.getElementById('ctrl-rudder');
+            ctrlRudder.addEventListener('input', (e) => {
+                shipState.rudder = parseFloat(e.target.value);
+                updateHudLabels();
+            });
+
+            document.getElementById('btn-center-rudder').addEventListener('click', () => {
+                shipState.rudder = 0;
+                ctrlRudder.value = 0;
+                updateHudLabels();
+            });
+
+            document.getElementById('ctrl-ice-density').addEventListener('input', (e) => {
+                shipState.iceDensity = parseFloat(e.target.value) / 100;
+                updateHudLabels();
+            });
+
+            // Botões de Câmera
+            document.querySelectorAll('[data-cam]').forEach((btn) => {
+                btn.addEventListener('click', () => {
+                    document.querySelectorAll('[data-cam]').forEach((b) => b.classList.remove('active'));
+                    btn.classList.add('active');
+                    shipState.cameraMode = btn.dataset.cam;
+                });
+            });
+
+            // Botões de Clima
+            document.querySelectorAll('[data-weather]').forEach((btn) => {
+                btn.addEventListener('click', () => {
+                    document.querySelectorAll('[data-weather]').forEach((b) => b.classList.remove('active'));
+                    btn.classList.add('active');
+                    applyWeather(btn.dataset.weather);
+                });
+            });
+
+            // Toggle HUD Mobile
+            const toggleBtn = document.getElementById('toggle-hud-btn');
+            const hudPanel = document.getElementById('hud-panel');
+            if (toggleBtn && hudPanel) {
+                toggleBtn.addEventListener('click', () => {
+                    hudPanel.classList.toggle('hidden');
+                });
+            }
+
+            // Teclado
+            window.addEventListener('keydown', (e) => {
+                if (e.key in keys) keys[e.key] = true;
+            });
+            window.addEventListener('keyup', (e) => {
+                if (e.key in keys) keys[e.key] = false;
+            });
+
+            // Redimensionamento da janela
+            window.addEventListener('resize', () => {
+                camera.aspect = window.innerWidth / window.innerHeight;
+                camera.updateProjectionMatrix();
+                renderer.setSize(window.innerWidth, window.innerHeight);
+            });
+        }
+
+        // Iniciar ao carregar a janela
+        window.onload = init;
+    </script>
+</body>
+</html>

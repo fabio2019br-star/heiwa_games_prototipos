@@ -1,0 +1,639 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Simulador 3D — Rotor Principal e Transmissão de Helicóptero</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            font-family: 'Inter', sans-serif;
+            background-color: #cbd5e1;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        #canvas-container {
+            width: 100vw;
+            height: 100vh;
+            display: block;
+        }
+        #yolo-overlay {
+            position: fixed;
+            inset: 0;
+            width: 100vw;
+            height: 100vh;
+            pointer-events: none;
+            z-index: 6;
+        }
+        .glass {
+            background: rgba(15, 23, 42, 0.72);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.16);
+            box-shadow: 0 10px 32px rgba(0, 0, 0, 0.32);
+        }
+        .glass-btn {
+            background: rgba(255, 255, 255, 0.08);
+            border: 1px solid rgba(255, 255, 255, 0.14);
+            transition: all 0.18s ease;
+        }
+        .glass-btn:hover {
+            background: rgba(255, 255, 255, 0.2);
+        }
+        .glass-btn.active {
+            background: rgba(249, 115, 22, 0.42);
+            border-color: rgba(253, 186, 116, 0.9);
+            color: #fff;
+            font-weight: 600;
+        }
+        input[type=range] {
+            -webkit-appearance: none;
+            background: rgba(255, 255, 255, 0.22);
+            height: 6px;
+            border-radius: 999px;
+            outline: none;
+        }
+        input[type=range]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            width: 18px;
+            height: 18px;
+            border-radius: 50%;
+            background: #f97316;
+            border: 2px solid #ffffff;
+            cursor: pointer;
+            box-shadow: 0 0 10px rgba(249, 115, 22, 0.85);
+        }
+        .flow-step {
+            position: relative;
+            transition: all 0.2s ease;
+        }
+        .flow-step.active {
+            border-color: rgba(251, 146, 60, 0.95);
+            background: rgba(249, 115, 22, 0.22);
+            box-shadow: 0 0 14px rgba(249, 115, 22, 0.35);
+        }
+    </style>
+</head>
+<body class="text-white antialiased">
+
+    <div id="canvas-container"></div>
+    <canvas id="yolo-overlay"></canvas>
+
+    <!-- Cabeçalho -->
+    <header class="fixed top-4 left-4 z-10 glass rounded-2xl px-4 py-3 max-w-md">
+        <div class="flex items-center gap-2.5">
+            <span class="w-2.5 h-2.5 rounded-full bg-orange-400 shadow-[0_0_8px_#fb923c]"></span>
+            <h1 class="text-sm sm:text-base font-bold tracking-tight">
+                Helicopter Main Rotor & Transmission 3D
+            </h1>
+        </div>
+        <p class="text-[11px] sm:text-xs text-slate-300 mt-1">
+            Swashplate, atuadores hidráulicos, caixa de redução, eixo de cauda e fluxo de potência
+        </p>
+    </header>
+
+    <!-- Telemetria -->
+    <aside class="fixed top-4 right-4 z-10 glass rounded-2xl px-4 py-3 text-xs min-w-[225px]">
+        <div class="text-[10px] uppercase tracking-wider text-orange-300 font-semibold mb-2 flex justify-between">
+            <span>Telemetria da Transmissão</span>
+            <span id="tel-clutch" class="text-emerald-300">ENGAJADA</span>
+        </div>
+        <div class="grid grid-cols-2 gap-x-4 gap-y-2">
+            <div>
+                <div class="text-slate-400 text-[10px]">Turbina (N1)</div>
+                <div id="tel-n1" class="text-sm font-semibold tabular-nums">88%</div>
+            </div>
+            <div>
+                <div class="text-slate-400 text-[10px]">Rotor Principal</div>
+                <div id="tel-nr" class="text-sm font-semibold text-orange-300 tabular-nums">382 RPM</div>
+            </div>
+            <div>
+                <div class="text-slate-400 text-[10px]">Rotor de Cauda</div>
+                <div id="tel-tr" class="text-sm font-semibold tabular-nums">2,140 RPM</div>
+            </div>
+            <div>
+                <div class="text-slate-400 text-[10px]">Torque / PSI</div>
+                <div id="tel-psi" class="text-sm font-semibold tabular-nums">2,850 PSI</div>
+            </div>
+        </div>
+    </aside>
+
+    <!-- Barra de Fluxo de Potência (Power Flow Through Transmission) -->
+    <section class="fixed bottom-28 lg:bottom-24 left-4 right-4 z-10 pointer-events-none hidden sm:block">
+        <div class="glass rounded-2xl px-3 py-2 max-w-6xl mx-auto pointer-events-auto">
+            <div class="text-[10px] uppercase tracking-wider text-orange-300 font-semibold mb-1.5 flex justify-between">
+                <span>Power Flow Through Transmission</span>
+                <span id="flow-status" class="text-slate-300">Turboshaft → Gearbox → Main & Tail Rotor</span>
+            </div>
+            <div id="flow-chain" class="grid grid-cols-8 gap-1.5 text-[10px] text-center">
+                <div class="flow-step active rounded-xl px-2 py-1.5 bg-slate-900/60 border border-white/10">
+                    <div class="font-bold text-orange-300">1. Turboshaft</div>
+                    <div class="text-slate-300 truncate">Produces Power</div>
+                </div>
+                <div class="flow-step active rounded-xl px-2 py-1.5 bg-slate-900/60 border border-white/10">
+                    <div class="font-bold text-amber-300">2. Clutch</div>
+                    <div class="text-slate-300 truncate">Overrunning</div>
+                </div>
+                <div class="flow-step active rounded-xl px-2 py-1.5 bg-slate-900/60 border border-white/10">
+                    <div class="font-bold text-emerald-300">3. Main Trans.</div>
+                    <div class="text-slate-300 truncate">Gear Reducer</div>
+                </div>
+                <div class="flow-step active rounded-xl px-2 py-1.5 bg-slate-900/60 border border-white/10">
+                    <div class="font-bold text-sky-300">4. Drive Shaft</div>
+                    <div class="text-slate-300 truncate">Transfer Power</div>
+                </div>
+                <div class="flow-step active rounded-xl px-2 py-1.5 bg-slate-900/60 border border-white/10">
+                    <div class="font-bold text-indigo-300">5. Tail Gearbox</div>
+                    <div class="text-slate-300 truncate">Changes Dir.</div>
+                </div>
+                <div class="flow-step active rounded-xl px-2 py-1.5 bg-slate-900/60 border border-white/10">
+                    <div class="font-bold text-rose-300">6. Main Rotor</div>
+                    <div class="text-slate-300 truncate">Lift Blades</div>
+                </div>
+                <div class="flow-step active rounded-xl px-2 py-1.5 bg-slate-900/60 border border-white/10">
+                    <div class="font-bold text-fuchsia-300">7. Tail Rotor</div>
+                    <div class="text-slate-300 truncate">Anti-Torque</div>
+                </div>
+                <div class="flow-step active rounded-xl px-2 py-1.5 bg-slate-900/60 border border-white/10">
+                    <div class="font-bold text-lime-300">8. Swashplate</div>
+                    <div class="text-slate-300 truncate">Cyclic/Coll.</div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- Controles Inferiores -->
+    <div class="fixed bottom-4 left-4 right-4 z-10 flex flex-col lg:flex-row gap-3 items-stretch lg:items-end justify-between pointer-events-none">
+        <div class="glass rounded-2xl p-3.5 pointer-events-auto w-full lg:w-[460px]">
+            <div class="grid grid-cols-3 gap-3 mb-2.5">
+                <div>
+                    <div class="flex justify-between text-[11px] mb-1">
+                        <span>RPM Rotor</span>
+                        <span id="lbl-rpm" class="font-semibold text-orange-300">78%</span>
+                    </div>
+                    <input type="range" id="ctrl-rpm" min="0" max="100" value="78" class="w-full">
+                </div>
+                <div>
+                    <div class="flex justify-between text-[11px] mb-1">
+                        <span>Coletivo</span>
+                        <span id="lbl-coll" class="font-semibold text-sky-300">50%</span>
+                    </div>
+                    <input type="range" id="ctrl-coll" min="0" max="100" value="50" class="w-full">
+                </div>
+                <div>
+                    <div class="flex justify-between text-[11px] mb-1">
+                        <span>Cíclico</span>
+                        <span id="lbl-cyc" class="font-semibold text-emerald-300">0°</span>
+                    </div>
+                    <input type="range" id="ctrl-cyc" min="-30" max="30" value="0" class="w-full">
+                </div>
+            </div>
+
+            <div class="flex gap-2">
+                <button id="btn-autorot" class="glass-btn rounded-xl px-3 py-1.5 text-xs flex-1 font-medium">
+                    ⚙ Freewheel / Autorrotação
+                </button>
+                <button id="btn-yolo" class="glass-btn active rounded-xl px-3 py-1.5 text-xs font-medium">
+                    🎯 YOLO: ON
+                </button>
+                <button id="btn-audio" class="glass-btn rounded-xl px-3 py-1.5 text-xs font-medium">
+                    🔊 Som: OFF
+                </button>
+            </div>
+        </div>
+
+        <div class="glass rounded-2xl p-3.5 pointer-events-auto flex flex-col gap-1.5">
+            <div class="text-[10px] uppercase tracking-wider text-orange-300 font-semibold">Câmera</div>
+            <div class="flex flex-wrap gap-1.5">
+                <button class="glass-btn active rounded-xl px-2.5 py-1.5 text-[11px]" data-cam="diagram">Diagrama Geral</button>
+                <button class="glass-btn rounded-xl px-2.5 py-1.5 text-[11px]" data-cam="swashplate">Swashplate & Mast</button>
+                <button class="glass-btn rounded-xl px-2.5 py-1.5 text-[11px]" data-cam="tail">Tail Gearbox</button>
+                <button class="glass-btn rounded-xl px-2.5 py-1.5 text-[11px]" data-cam="orbit">Orbitar Livre</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // ==========================================
+        // ESTADO E VARIÁVEIS GLOBAIS
+        // ==========================================
+        let scene, camera, renderer, controls;
+        let yoloCanvas, yoloCtx;
+        let rotorHubGroup, blades = [], swashplateUpper, swashplateLower, actuators = [];
+        let mainGearMesh, tailDriveShaft, tailGearboxGroup, tailRotorGroup, turbineFan;
+        let audioCtx = null, thumpGain = null, turbineOsc = null, turbineGain = null, audioOn = false;
+
+        const sim = {
+            rpmNorm: 0.78,
+            currentRpm: 0.78,
+            collective: 0.5,
+            cyclicDeg: 0,
+            freewheel: false,
+            yoloOn: true,
+            cameraMode: 'diagram',
+            rotorAngle: 0,
+            tailAngle: 0,
+            shaftAngle: 0,
+            yoloConf: 61,
+            yoloTimer: 0
+        };
+
+        const clock = new THREE.Clock();
+
+        // ==========================================
+        // ÁUDIO SINTÉTICO (BATIDA DO ROTOR + TURBINA)
+        // ==========================================
+        function toggleAudio() {
+            audioOn = !audioOn;
+            const btn = document.getElementById('btn-audio');
+            btn.textContent = audioOn ? '🔊 Som: ON' : '🔇 Som: OFF';
+            btn.classList.toggle('active', audioOn);
+
+            if (audioOn && !audioCtx) {
+                const AudioContext = window.AudioContext || window.webkitAudioContext;
+                audioCtx = new AudioContext();
+
+                turbineOsc = audioCtx.createOscillator();
+                turbineOsc.type = 'sawtooth';
+                turbineOsc.frequency.value = 180;
+                const lpf = audioCtx.createBiquadFilter();
+                lpf.type = 'lowpass';
+                lpf.frequency.value = 520;
+                turbineGain = audioCtx.createGain();
+                turbineGain.gain.value = 0.0001;
+                turbineOsc.connect(lpf);
+                lpf.connect(turbineGain);
+                turbineGain.connect(audioCtx.destination);
+                turbineOsc.start();
+
+                const bufSize = audioCtx.sampleRate * 2;
+                const buf = audioCtx.createBuffer(1, bufSize, audioCtx.sampleRate);
+                const ch = buf.getChannelData(0);
+                for (let i = 0; i < bufSize; i++) ch[i] = Math.random() * 2 - 1;
+                const src = audioCtx.createBufferSource();
+                src.buffer = buf;
+                src.loop = true;
+                const bp = audioCtx.createBiquadFilter();
+                bp.type = 'bandpass';
+                bp.frequency.value = 190;
+                bp.Q.value = 2.5;
+                thumpGain = audioCtx.createGain();
+                thumpGain.gain.value = 0.0001;
+                src.connect(bp);
+                bp.connect(thumpGain);
+                thumpGain.connect(audioCtx.destination);
+                src.start();
+            }
+            if (audioCtx && audioCtx.state === 'suspended' && audioOn) audioCtx.resume();
+        }
+
+        function updateAudio(t) {
+            if (!audioCtx || !turbineOsc || !turbineGain || !thumpGain) return;
+            const now = audioCtx.currentTime;
+            if (!audioOn) {
+                turbineGain.gain.setTargetAtTime(0.0001, now, 0.08);
+                thumpGain.gain.setTargetAtTime(0.0001, now, 0.08);
+                return;
+            }
+            const engineFactor = sim.freewheel ? 0.12 : sim.currentRpm;
+            turbineOsc.frequency.setTargetAtTime(90 + engineFactor * 260, now, 0.08);
+            turbineGain.gain.setTargetAtTime(0.015 + engineFactor * 0.035, now, 0.08);
+
+            const beat = Math.pow(Math.abs(Math.sin(t * (4 + sim.currentRpm * 14))), 4);
+            thumpGain.gain.setTargetAtTime(sim.currentRpm * beat * 0.09, now, 0.03);
+        }
+
+        // ==========================================
+        // CENA 3D E CONSTRUÇÃO DO TREM DE TRANSMISSÃO
+        // ==========================================
+        function init() {
+            const container = document.getElementById('canvas-container');
+            yoloCanvas = document.getElementById('yolo-overlay');
+            yoloCtx = yoloCanvas.getContext('2d');
+
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0xd8dfe6);
+            scene.fog = new THREE.FogExp2(0xd8dfe6, 0.008);
+
+            camera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.1, 300);
+            camera.position.set(1.2, 4.2, 16.5);
+
+            renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            renderer.shadowMap.enabled = true;
+            renderer.toneMapping = THREE.ACESFilmicToneMapping;
+            renderer.toneMappingExposure = 1.06;
+            container.appendChild(renderer.domElement);
+
+            controls = new THREE.OrbitControls(camera, renderer.domElement);
+            controls.enableDamping = true;
+            controls.target.set(1.8, 0.3, 0);
+
+            const hemi = new THREE.HemisphereLight(0xffffff, 0x64748b, 1.25);
+            scene.add(hemi);
+
+            const sun = new THREE.DirectionalLight(0xfffbeb, 1.55);
+            sun.position.set(12, 20, 14);
+            sun.castShadow = true;
+            scene.add(sun);
+
+            buildTransmissionAssembly();
+            setupEvents();
+            resizeOverlay();
+            animate();
+        }
+
+        function buildTransmissionAssembly() {
+            const steelMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.32, metalness: 0.85 });
+            const darkMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.48, metalness: 0.78 });
+            const hydMat = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.35, metalness: 0.65 });
+            const bladeMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.45, metalness: 0.4 });
+            const tipMat = new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.4 });
+
+            // Base de corte (cutaway) da transmissão principal
+            const baseHousing = new THREE.Mesh(new THREE.CylinderGeometry(2.35, 2.55, 2.5, 24, 1, false, 0, Math.PI * 1.45), darkMat);
+            baseHousing.position.set(0, -1.65, 0);
+            baseHousing.castShadow = true;
+            scene.add(baseHousing);
+
+            mainGearMesh = new THREE.Mesh(new THREE.CylinderGeometry(1.75, 1.75, 0.85, 24), steelMat);
+            mainGearMesh.position.set(0, -1.15, 0);
+            scene.add(mainGearMesh);
+
+            // Motor Turboeixo (Turboshaft Engine) à esquerda
+            const engineBody = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 1.15, 4.2, 20), darkMat);
+            engineBody.rotation.z = Math.PI / 2;
+            engineBody.position.set(-4.3, -1.6, 0);
+            scene.add(engineBody);
+
+            turbineFan = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.75, 0.28, 12), hydMat);
+            turbineFan.rotation.z = Math.PI / 2;
+            turbineFan.position.set(-6.35, -1.6, 0);
+            scene.add(turbineFan);
+
+            // Eixo principal (Main Rotor Mast)
+            const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.52, 4.6, 20), steelMat);
+            mast.position.set(0, 1.1, 0);
+            scene.add(mast);
+
+            // Swashplate inferior (estacionário) e superior (rotativo)
+            swashplateLower = new THREE.Mesh(new THREE.TorusGeometry(1.25, 0.14, 12, 28), hydMat);
+            swashplateLower.rotation.x = Math.PI / 2;
+            swashplateLower.position.set(0, 0.85, 0);
+            scene.add(swashplateLower);
+
+            swashplateUpper = new THREE.Mesh(new THREE.TorusGeometry(1.28, 0.15, 12, 28), steelMat);
+            swashplateUpper.rotation.x = Math.PI / 2;
+            swashplateUpper.position.set(0, 1.25, 0);
+            scene.add(swashplateUpper);
+
+            // Atuadores hidráulicos (Blade Pitch Actuators)
+            for (let i = 0; i < 3; i++) {
+                const ang = (i / 3) * Math.PI * 2;
+                const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 2.2, 10), hydMat);
+                rod.position.set(Math.cos(ang) * 1.35, 0.1, Math.sin(ang) * 1.35);
+                scene.add(rod);
+                actuators.push({ mesh: rod, angle: ang });
+            }
+
+            // Cabeça do Rotor Principal + 4 pás
+            rotorHubGroup = new THREE.Group();
+            rotorHubGroup.position.set(0, 3.25, 0);
+            scene.add(rotorHubGroup);
+
+            const hubCap = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 0.95, 0.75, 20), steelMat);
+            rotorHubGroup.add(hubCap);
+
+            for (let i = 0; i < 4; i++) {
+                const arm = new THREE.Group();
+                arm.rotation.y = (i / 4) * Math.PI * 2;
+
+                const grip = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.28, 0.42), hydMat);
+                grip.position.set(0.8, 0, 0);
+                arm.add(grip);
+
+                const blade = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.11, 0.58), bladeMat);
+                blade.position.set(5.1, 0, 0);
+                blade.castShadow = true;
+                arm.add(blade);
+
+                const tip = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.12, 0.59), tipMat);
+                tip.position.set(8.85, 0, 0);
+                arm.add(tip);
+
+                rotorHubGroup.add(arm);
+                blades.push(arm);
+            }
+
+            // Eixo de Cauda (Tail Drive Shaft) + suportes
+            tailDriveShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 9.8, 12), steelMat);
+            tailDriveShaft.rotation.z = Math.PI / 2;
+            tailDriveShaft.position.set(5.2, -1.55, 0);
+            scene.add(tailDriveShaft);
+
+            for (let x = 2.4; x <= 9.2; x += 2.2) {
+                const hanger = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.06, 8, 16), darkMat);
+                hanger.rotation.y = Math.PI / 2;
+                hanger.position.set(x, -1.55, 0);
+                scene.add(hanger);
+            }
+
+            // Caixa de Engrenagens da Cauda (Tail Gearbox) + Rotor de Cauda
+            tailGearboxGroup = new THREE.Group();
+            tailGearboxGroup.position.set(10.3, -1.25, 0);
+            scene.add(tailGearboxGroup);
+
+            const tgbCase = new THREE.Mesh(new THREE.BoxGeometry(1.35, 1.45, 1.25), darkMat);
+            tgbCase.castShadow = true;
+            tailGearboxGroup.add(tgbCase);
+
+            const pylon = new THREE.Mesh(new THREE.BoxGeometry(0.95, 2.5, 0.45), steelMat);
+            pylon.position.set(0.1, 1.25, 0);
+            tailGearboxGroup.add(pylon);
+
+            tailRotorGroup = new THREE.Group();
+            tailRotorGroup.position.set(0.45, 0.35, 0.85);
+            tailGearboxGroup.add(tailRotorGroup);
+
+            const tHub = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.26, 0.45, 12), hydMat);
+            tHub.rotation.x = Math.PI / 2;
+            tailRotorGroup.add(tHub);
+
+            for (let i = 0; i < 4; i++) {
+                const tb = new THREE.Mesh(new THREE.BoxGeometry(0.22, 2.35, 0.08), bladeMat);
+                tb.position.y = 1.22;
+                const holder = new THREE.Group();
+                holder.rotation.z = (i / 4) * Math.PI * 2;
+                holder.add(tb);
+                tailRotorGroup.add(holder);
+            }
+        }
+
+        // ==========================================
+        // OVERLAY YOLO (PERSON / TAIL ROTOR)
+        // ==========================================
+        function drawYolo() {
+            yoloCtx.clearRect(0, 0, yoloCanvas.width, yoloCanvas.height);
+            if (!sim.yoloOn) return;
+
+            const corners = [
+                new THREE.Vector3(9.4, -2.5, -1.4), new THREE.Vector3(12.2, -2.5, -1.4),
+                new THREE.Vector3(9.4, 2.4, -1.4), new THREE.Vector3(12.2, 2.4, -1.4),
+                new THREE.Vector3(9.4, -2.5, 2.8), new THREE.Vector3(12.2, -2.5, 2.8),
+                new THREE.Vector3(9.4, 2.4, 2.8), new THREE.Vector3(12.2, 2.4, 2.8)
+            ];
+            let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+            corners.forEach((c) => {
+                c.project(camera);
+                const x = (c.x * 0.5 + 0.5) * yoloCanvas.width;
+                const y = (-c.y * 0.5 + 0.5) * yoloCanvas.height;
+                minX = Math.min(minX, x); minY = Math.min(minY, y);
+                maxX = Math.max(maxX, x); maxY = Math.max(maxY, y);
+            });
+            const w = maxX - minX, h = maxY - minY;
+            if (w < 16 || h < 16) return;
+
+            yoloCtx.strokeStyle = '#e879f9';
+            yoloCtx.lineWidth = 2.5;
+            yoloCtx.strokeRect(minX, minY, w, h);
+
+            const label = `person (${sim.yoloConf}%)`;
+            yoloCtx.font = 'bold 12px Inter, sans-serif';
+            const tw = yoloCtx.measureText(label).width + 12;
+            yoloCtx.fillStyle = '#e879f9';
+            yoloCtx.fillRect(minX, Math.max(0, minY - 20), tw, 20);
+            yoloCtx.fillStyle = '#0f172a';
+            yoloCtx.fillText(label, minX + 6, Math.max(14, minY - 6));
+        }
+
+        // ==========================================
+        // LOOP DE ANIMAÇÃO
+        // ==========================================
+        function animate() {
+            requestAnimationFrame(animate);
+            const dt = Math.min(clock.getDelta(), 0.05);
+            const t = clock.getElapsedTime();
+
+            const targetRpm = sim.freewheel ? Math.max(0.18, sim.rpmNorm * 0.45) : sim.rpmNorm;
+            sim.currentRpm += (targetRpm - sim.currentRpm) * dt * 2.2;
+
+            // Rotação dos componentes
+            const mainSpeed = sim.currentRpm * 18.5;
+            sim.rotorAngle += mainSpeed * dt;
+            sim.tailAngle += mainSpeed * 4.6 * dt;
+            sim.shaftAngle += mainSpeed * 2.5 * dt;
+
+            rotorHubGroup.rotation.y = sim.rotorAngle;
+            tailRotorGroup.rotation.z = sim.tailAngle;
+            tailDriveShaft.rotation.x = sim.shaftAngle;
+            mainGearMesh.rotation.y = -sim.rotorAngle * 0.5;
+            turbineFan.rotation.x += (sim.freewheel ? 1.5 : sim.rpmNorm * 38) * dt;
+
+            // Coletivo e cíclico no swashplate e pás
+            const collOffset = (sim.collective - 0.5) * 0.55;
+            const cycRad = THREE.MathUtils.degToRad(sim.cyclicDeg);
+            swashplateLower.position.y = 0.85 + collOffset;
+            swashplateLower.rotation.x = Math.PI / 2 + cycRad;
+            swashplateUpper.position.y = 1.25 + collOffset;
+            swashplateUpper.rotation.x = Math.PI / 2 + cycRad;
+
+            blades.forEach((arm, idx) => {
+                const pitch = (sim.collective - 0.5) * 0.35 + Math.sin(sim.rotorAngle + idx * 1.57) * cycRad * 0.55;
+                arm.rotation.x = pitch;
+            });
+
+            actuators.forEach((act) => {
+                act.mesh.position.y = 0.1 + collOffset * 0.65 + Math.cos(act.angle) * cycRad * 0.5;
+            });
+
+            // Atualização intermitente da confiança YOLO (como no vídeo)
+            sim.yoloTimer -= dt;
+            if (sim.yoloTimer <= 0) {
+                sim.yoloTimer = 0.65;
+                sim.yoloConf = Math.min(96, Math.max(54, Math.round(62 + Math.sin(t * 2.2) * 28)));
+            }
+
+            // Câmeras
+            if (sim.cameraMode === 'diagram') {
+                camera.position.lerp(new THREE.Vector3(1.2, 4.2, 16.5), dt * 3);
+                controls.target.lerp(new THREE.Vector3(2.2, 0.2, 0), dt * 3);
+            } else if (sim.cameraMode === 'swashplate') {
+                camera.position.lerp(new THREE.Vector3(2.6, 2.4, 5.4), dt * 3);
+                controls.target.lerp(new THREE.Vector3(0, 1.3, 0), dt * 3);
+            } else if (sim.cameraMode === 'tail') {
+                camera.position.lerp(new THREE.Vector3(12.8, 0.5, 6.2), dt * 3);
+                controls.target.lerp(new THREE.Vector3(10.3, -1.0, 0), dt * 3);
+            }
+            controls.update();
+
+            updateAudio(t);
+
+            // Telemetria
+            const nr = Math.round(sim.currentRpm * 490);
+            const tr = Math.round(nr * 5.6);
+            const n1 = sim.freewheel ? 12 : Math.round(sim.rpmNorm * 102);
+            const psi = Math.round(900 + sim.currentRpm * 2400);
+
+            document.getElementById('lbl-rpm').textContent = `${Math.round(sim.rpmNorm * 100)}%`;
+            document.getElementById('lbl-coll').textContent = `${Math.round(sim.collective * 100)}%`;
+            document.getElementById('lbl-cyc').textContent = `${Math.round(sim.cyclicDeg)}°`;
+            document.getElementById('tel-n1').textContent = `${n1}%`;
+            document.getElementById('tel-nr').textContent = `${nr} RPM`;
+            document.getElementById('tel-tr').textContent = `${tr.toLocaleString()} RPM`;
+            document.getElementById('tel-psi').textContent = `${psi.toLocaleString()} PSI`;
+            document.getElementById('tel-clutch').textContent = sim.freewheel ? 'FREEWHEEL' : 'ENGAJADA';
+            document.getElementById('flow-status').textContent = sim.freewheel
+                ? 'Freewheel ativo: rotor impulsiona transmissão (autorrotação)'
+                : 'Turboshaft → Gearbox → Main & Tail Rotor';
+
+            renderer.render(scene, camera);
+            drawYolo();
+        }
+
+        function resizeOverlay() {
+            yoloCanvas.width = window.innerWidth;
+            yoloCanvas.height = window.innerHeight;
+        }
+
+        function setupEvents() {
+            document.getElementById('ctrl-rpm').addEventListener('input', (e) => { sim.rpmNorm = parseFloat(e.target.value) / 100; });
+            document.getElementById('ctrl-coll').addEventListener('input', (e) => { sim.collective = parseFloat(e.target.value) / 100; });
+            document.getElementById('ctrl-cyc').addEventListener('input', (e) => { sim.cyclicDeg = parseFloat(e.target.value); });
+
+            document.getElementById('btn-autorot').addEventListener('click', (e) => {
+                sim.freewheel = !sim.freewheel;
+                e.currentTarget.classList.toggle('active', sim.freewheel);
+            });
+            document.getElementById('btn-yolo').addEventListener('click', (e) => {
+                sim.yoloOn = !sim.yoloOn;
+                e.currentTarget.classList.toggle('active', sim.yoloOn);
+                e.currentTarget.textContent = sim.yoloOn ? '🎯 YOLO: ON' : '🎯 YOLO: OFF';
+            });
+            document.getElementById('btn-audio').addEventListener('click', toggleAudio);
+
+            document.querySelectorAll('[data-cam]').forEach((btn) => {
+                btn.addEventListener('click', () => {
+                    document.querySelectorAll('[data-cam]').forEach((b) => b.classList.remove('active'));
+                    btn.classList.add('active');
+                    sim.cameraMode = btn.dataset.cam;
+                });
+            });
+
+            window.addEventListener('resize', () => {
+                camera.aspect = window.innerWidth / window.innerHeight;
+                camera.updateProjectionMatrix();
+                renderer.setSize(window.innerWidth, window.innerHeight);
+                resizeOverlay();
+            });
+        }
+
+        window.onload = init;
+    </script>
+</body>
+</html>

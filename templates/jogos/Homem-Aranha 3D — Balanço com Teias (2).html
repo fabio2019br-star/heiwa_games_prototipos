@@ -1,0 +1,917 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Homem-Aranha 3D — Balanço com Teias</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&display=swap');
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #060911;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: none;
+    }
+    #canvas-wrap {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+    .glass {
+      background: rgba(8, 12, 22, 0.72);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+    }
+    .crosshair {
+      position: fixed;
+      left: 50%;
+      top: 50%;
+      width: 24px;
+      height: 24px;
+      transform: translate(-50%, -50%);
+      pointer-events: none;
+      z-index: 20;
+    }
+    .crosshair::before, .crosshair::after {
+      content: '';
+      position: absolute;
+      background: rgba(255, 255, 255, 0.75);
+      border-radius: 999px;
+    }
+    .crosshair::before { left: 11px; top: 0; width: 2px; height: 24px; }
+    .crosshair::after { top: 11px; left: 0; height: 2px; width: 24px; }
+    .crosshair.locked::before, .crosshair.locked::after {
+      background: #ef4444;
+      box-shadow: 0 0 10px rgba(239, 68, 68, 0.9);
+    }
+
+    /* Joystick virtual tátil */
+    #joystick-base {
+      position: relative;
+      width: 132px;
+      height: 132px;
+      border-radius: 999px;
+      background: rgba(10, 16, 30, 0.65);
+      border: 2px solid rgba(255, 255, 255, 0.2);
+      box-shadow: inset 0 0 24px rgba(0, 0, 0, 0.55);
+      touch-action: none;
+    }
+    #joystick-knob {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: 56px;
+      height: 56px;
+      margin-left: -28px;
+      margin-top: -28px;
+      border-radius: 999px;
+      background: radial-gradient(circle at 32% 30%, #ff5a6b, #b91c1c);
+      border: 2px solid rgba(255, 255, 255, 0.45);
+      box-shadow: 0 8px 20px rgba(220, 38, 38, 0.45);
+      transform: translate3d(0, 0, 0);
+      transition: transform 0.12s ease-out;
+      pointer-events: none;
+    }
+    .icon-btn {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 1.15rem;
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      transition: transform 0.1s ease, background-color 0.15s ease;
+      touch-action: manipulation;
+    }
+    .icon-btn:active {
+      transform: scale(0.93);
+    }
+  </style>
+</head>
+<body class="text-slate-100">
+  <div id="canvas-wrap"></div>
+  <div id="crosshair" class="crosshair"></div>
+
+  <!-- HUD Superior Esquerdo -->
+  <div class="fixed top-3 left-3 z-30 flex flex-col gap-2 max-w-[78vw] sm:max-w-xs pointer-events-none">
+    <div class="glass rounded-2xl px-3.5 py-2.5 shadow-xl">
+      <div class="flex items-center justify-between gap-2.5">
+        <div class="flex items-center gap-2">
+          <span class="inline-block w-2.5 h-2.5 rounded-full bg-red-500 shadow-[0_0_10px_#ef4444]"></span>
+          <h1 class="text-xs sm:text-sm font-extrabold tracking-wide uppercase">Homem-Aranha 3D</h1>
+        </div>
+        <span id="status-badge" class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-sky-500/20 text-sky-300 border border-sky-400/30">
+          NO AR
+        </span>
+      </div>
+      <div class="grid grid-cols-4 gap-1.5 mt-2 text-center">
+        <div class="rounded-lg bg-white/5 px-1.5 py-1">
+          <div class="text-[9px] text-slate-400 uppercase">Vel.</div>
+          <div id="hud-speed" class="text-xs font-bold text-white">0</div>
+        </div>
+        <div class="rounded-lg bg-white/5 px-1.5 py-1">
+          <div class="text-[9px] text-slate-400 uppercase">Alt.</div>
+          <div id="hud-alt" class="text-xs font-bold text-white">0m</div>
+        </div>
+        <div class="rounded-lg bg-white/5 px-1.5 py-1">
+          <div class="text-[9px] text-slate-400 uppercase">Combo</div>
+          <div id="hud-combo" class="text-xs font-bold text-red-400">0x</div>
+        </div>
+        <div class="rounded-lg bg-white/5 px-1.5 py-1">
+          <div class="text-[9px] text-slate-400 uppercase">FPS</div>
+          <div id="hud-fps" class="text-xs font-bold text-emerald-400">60</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Botões Superiores Direitos (Pausa, Áudio, Técnicas) -->
+  <div class="fixed top-3 right-3 z-30 flex items-center gap-2">
+    <button id="btn-pause" title="Pausa" aria-label="Pausa" class="icon-btn glass w-11 h-11 text-white hover:bg-white/15">
+      <svg id="icon-pause" class="w-5 h-5" viewBox="0 0 24 24" fill="currentColor">
+        <rect x="6" y="4" width="4" height="16" rx="1"></rect>
+        <rect x="14" y="4" width="4" height="16" rx="1"></rect>
+      </svg>
+      <svg id="icon-play" class="w-5 h-5 hidden" viewBox="0 0 24 24" fill="currentColor">
+        <path d="M8 5.5v13l10.5-6.5L8 5.5z"></path>
+      </svg>
+    </button>
+
+    <button id="btn-audio" title="Áudio" aria-label="Áudio" class="icon-btn glass w-11 h-11 text-slate-200 hover:bg-white/15">
+      <svg id="icon-audio-off" class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M11 5L6 9H2v6h4l5 4V5z"></path>
+        <line x1="23" y1="9" x2="17" y2="15"></line>
+        <line x1="17" y1="9" x2="23" y2="15"></line>
+      </svg>
+      <svg id="icon-audio-on" class="w-5 h-5 hidden text-emerald-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M11 5L6 9H2v6h4l5 4V5z"></path>
+        <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+        <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+      </svg>
+    </button>
+
+    <button id="btn-drawer" title="Técnicas do vídeo" aria-label="Técnicas do vídeo" class="icon-btn glass px-3 h-11 text-xs font-bold text-red-300 border-red-400/30 hover:bg-red-500/20 gap-1.5">
+      <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <line x1="4" y1="6" x2="20" y2="6"></line>
+        <line x1="4" y1="12" x2="20" y2="12"></line>
+        <line x1="4" y1="18" x2="20" y2="18"></line>
+      </svg>
+      <span class="hidden sm:inline">Técnicas</span>
+    </button>
+  </div>
+
+  <!-- Painel das 8 Técnicas (começa recolhido) -->
+  <aside id="drawer" class="fixed top-16 right-3 z-30 w-80 max-w-[calc(100vw-1.5rem)] max-h-[70vh] overflow-y-auto glass rounded-2xl p-4 shadow-2xl hidden">
+    <div class="flex items-center justify-between mb-2">
+      <h2 class="text-xs font-extrabold uppercase tracking-wider text-red-400">8 Técnicas do Vídeo</h2>
+      <button id="btn-close-drawer" class="text-xs text-slate-400 hover:text-white px-2 py-0.5 rounded">✕</button>
+    </div>
+    <p class="text-[11px] text-slate-400 mb-3">Ajuste ou alterne cada pilar visual em tempo real.</p>
+    <div id="tech-list" class="space-y-2 text-xs"></div>
+  </aside>
+
+  <!-- Toast discreto -->
+  <div id="toast" class="fixed top-20 left-1/2 -translate-x-1/2 z-30 glass rounded-full px-4 py-1.5 text-xs font-medium text-slate-100 opacity-0 transition-opacity duration-200 pointer-events-none"></div>
+
+  <!-- Controlos Inferiores: Joystick Tátil (Esquerda) + Botões com Ícones SVG (Direita) -->
+  <div class="fixed bottom-4 left-4 right-4 z-30 flex items-end justify-between pointer-events-none">
+    <div class="pointer-events-auto flex flex-col items-center gap-1.5">
+      <div id="joystick-base" aria-label="Joystick virtual">
+        <div id="joystick-knob"></div>
+      </div>
+      <span class="text-[10px] uppercase tracking-wider text-slate-300/80 glass px-2.5 py-0.5 rounded-full">Mover</span>
+    </div>
+
+    <div class="pointer-events-auto flex items-end gap-2.5">
+      <!-- Câmara / Recentrar -->
+      <div class="flex flex-col gap-2">
+        <button id="btn-cam" title="Câmara" aria-label="Câmara" class="icon-btn glass w-12 h-12 text-sky-300 hover:bg-sky-500/20">
+          <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path>
+            <circle cx="12" cy="13" r="4"></circle>
+          </svg>
+        </button>
+        <button id="btn-reset" title="Recentrar" aria-label="Recentrar" class="icon-btn glass w-12 h-12 text-slate-200 hover:bg-white/15">
+          <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path>
+            <path d="M3 3v5h5"></path>
+          </svg>
+        </button>
+      </div>
+
+      <!-- Impulso / Salto -->
+      <button id="btn-boost" title="Impulso / Salto" aria-label="Impulso / Salto" class="icon-btn glass w-14 h-14 text-amber-300 border-amber-400/35 hover:bg-amber-500/20">
+        <svg class="w-7 h-7" viewBox="0 0 24 24" fill="currentColor">
+          <path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"></path>
+        </svg>
+      </button>
+
+      <!-- Disparar / Lançar Teia -->
+      <button id="btn-web" title="Disparar teia" aria-label="Disparar teia" class="icon-btn w-20 h-20 text-white bg-gradient-to-br from-red-500 to-red-700 border-red-300/50 shadow-[0_10px_28px_rgba(220,38,38,0.5)]">
+        <svg class="w-10 h-10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="2.2" fill="currentColor"></circle>
+          <circle cx="12" cy="12" r="5.5"></circle>
+          <circle cx="12" cy="12" r="9.5"></circle>
+          <line x1="12" y1="2" x2="12" y2="22"></line>
+          <line x1="2" y1="12" x2="22" y2="12"></line>
+          <line x1="4.9" y1="4.9" x2="19.1" y2="19.1"></line>
+          <line x1="19.1" y1="4.9" x2="4.9" y2="19.1"></line>
+        </svg>
+      </button>
+    </div>
+  </div>
+
+  <!-- Fallback de segurança (WebGL / CDN / Canvas 2D) -->
+  <div id="fallback-screen" class="fixed inset-0 z-50 hidden flex-col items-center justify-center bg-slate-950/95 p-6 text-center">
+    <div class="max-w-md glass rounded-2xl p-6">
+      <h2 class="text-lg font-bold text-red-400 mb-2">Modo de contingência activo</h2>
+      <p id="fallback-reason" class="text-sm text-slate-300 mb-4">O WebGL ou o Three.js não puderam ser iniciados neste dispositivo.</p>
+      <button id="btn-retry" class="px-4 py-2 rounded-xl bg-red-600 text-white text-sm font-bold hover:bg-red-500">Tentar novamente</button>
+    </div>
+  </div>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js" onerror="window.__THREE_FAILED__ = true;"></script>
+  <script>
+    (function () {
+      'use strict';
+
+      const fallbackScreen = document.getElementById('fallback-screen');
+      const fallbackReason = document.getElementById('fallback-reason');
+      const toastEl = document.getElementById('toast');
+      let toastTimer = null;
+
+      function notify(msg) {
+        toastEl.textContent = msg;
+        toastEl.style.opacity = '1';
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => { toastEl.style.opacity = '0'; }, 1800);
+      }
+
+      function showFallback(reason) {
+        fallbackReason.textContent = reason;
+        fallbackScreen.classList.remove('hidden');
+        fallbackScreen.classList.add('flex');
+      }
+
+      document.getElementById('btn-retry').addEventListener('click', () => window.location.reload());
+
+      if (window.__THREE_FAILED__ || typeof THREE === 'undefined') {
+        showFallback('Falha ao carregar o Three.js via CDN. Verifique a ligação à Internet e tente novamente.');
+        return;
+      }
+
+      // Estado das 8 técnicas do vídeo (painel começa recolhido)
+      const techState = {
+        procedural: { label: '1. Geometria procedural', enabled: true, intensity: 1.0 },
+        rigged:     { label: '2. Herói articulado',     enabled: true, intensity: 1.0 },
+        cloth:      { label: '3. Física de tecido',     enabled: true, intensity: 1.0 },
+        pbr:        { label: '4. Materiais PBR',        enabled: true, intensity: 1.0 },
+        emissive:   { label: '5. Janelas emissivas',    enabled: true, intensity: 1.0 },
+        fog:        { label: '6. Névoa e feixes',       enabled: true, intensity: 1.0 },
+        rain:       { label: '7. Chuva leve 3D',        enabled: true, intensity: 1.0 },
+        wet:        { label: '8. Piso reflexivo',        enabled: true, intensity: 1.0 },
+      };
+
+      const techListEl = document.getElementById('tech-list');
+      Object.entries(techState).forEach(([key, cfg]) => {
+        const card = document.createElement('div');
+        card.className = 'rounded-xl bg-white/5 p-2.5 border border-white/10';
+        card.innerHTML = `
+          <div class="flex items-center justify-between gap-2">
+            <span class="font-semibold text-slate-100">${cfg.label}</span>
+            <input type="checkbox" data-tech-toggle="${key}" ${cfg.enabled ? 'checked' : ''} class="w-4 h-4 accent-red-500 cursor-pointer" />
+          </div>
+          <input type="range" min="0" max="2" step="0.1" value="${cfg.intensity}" data-tech-slider="${key}" class="w-full mt-2 h-1.5 accent-red-500 cursor-pointer" />
+        `;
+        techListEl.appendChild(card);
+      });
+
+      const drawer = document.getElementById('drawer');
+      document.getElementById('btn-drawer').addEventListener('click', () => drawer.classList.toggle('hidden'));
+      document.getElementById('btn-close-drawer').addEventListener('click', () => drawer.classList.add('hidden'));
+
+      // Áudio Web Audio leve
+      const audio = {
+        ctx: null,
+        enabled: false,
+        windGain: null,
+        init() {
+          if (this.ctx) return;
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          if (!AudioCtx) return;
+          this.ctx = new AudioCtx();
+          const buf = this.ctx.createBuffer(1, this.ctx.sampleRate, this.ctx.sampleRate);
+          const data = buf.getChannelData(0);
+          for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+          const src = this.ctx.createBufferSource();
+          src.buffer = buf;
+          src.loop = true;
+          const filter = this.ctx.createBiquadFilter();
+          filter.type = 'bandpass';
+          filter.frequency.value = 460;
+          this.windGain = this.ctx.createGain();
+          this.windGain.gain.value = 0;
+          src.connect(filter).connect(this.windGain).connect(this.ctx.destination);
+          src.start();
+        },
+        shoot() {
+          if (!this.enabled || !this.ctx) return;
+          const t = this.ctx.currentTime;
+          const osc = this.ctx.createOscillator();
+          const g = this.ctx.createGain();
+          osc.type = 'triangle';
+          osc.frequency.setValueAtTime(880, t);
+          osc.frequency.exponentialRampToValueAtTime(220, t + 0.12);
+          g.gain.setValueAtTime(0.12, t);
+          g.gain.exponentialRampToValueAtTime(0.001, t + 0.13);
+          osc.connect(g).connect(this.ctx.destination);
+          osc.start(t);
+          osc.stop(t + 0.14);
+        },
+        update(speed, paused) {
+          if (!this.enabled || !this.ctx) return;
+          const target = paused ? 0 : Math.min(0.12, speed * 0.0018);
+          this.windGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.08);
+        }
+      };
+
+      const iconAudioOff = document.getElementById('icon-audio-off');
+      const iconAudioOn = document.getElementById('icon-audio-on');
+      document.getElementById('btn-audio').addEventListener('click', () => {
+        audio.init();
+        audio.enabled = !audio.enabled;
+        if (audio.enabled && audio.ctx && audio.ctx.state === 'suspended') audio.ctx.resume();
+        iconAudioOff.classList.toggle('hidden', audio.enabled);
+        iconAudioOn.classList.toggle('hidden', !audio.enabled);
+        notify(audio.enabled ? 'Áudio ligado' : 'Áudio desligado');
+      });
+
+      // Pausa
+      let paused = false;
+      const iconPause = document.getElementById('icon-pause');
+      const iconPlay = document.getElementById('icon-play');
+      document.getElementById('btn-pause').addEventListener('click', () => {
+        paused = !paused;
+        iconPause.classList.toggle('hidden', paused);
+        iconPlay.classList.toggle('hidden', !paused);
+        notify(paused ? 'Jogo em pausa' : 'A retomar');
+      });
+
+      // Inicialização WebGL com try/catch
+      const wrap = document.getElementById('canvas-wrap');
+      let scene, camera, renderer, fog;
+      try {
+        scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x070d1a);
+        fog = new THREE.FogExp2(0x0c182c, 0.0038);
+        scene.fog = fog;
+
+        camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.5, 950);
+        renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.shadowMap.enabled = false; // Otimização: sem sombra pesada por frame
+        renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        renderer.toneMappingExposure = 1.15;
+        wrap.appendChild(renderer.domElement);
+      } catch (err) {
+        showFallback('WebGL indisponível ou bloqueado neste navegador.');
+        return;
+      }
+
+      // Luzes leves
+      scene.add(new THREE.HemisphereLight(0x6994cc, 0x111726, 1.0));
+      const dirLight = new THREE.DirectionalLight(0xa9cbff, 1.25);
+      dirLight.position.set(120, 220, 90);
+      scene.add(dirLight);
+
+      // Textura emissiva de janelas reutilizada
+      function createWindowTextures() {
+        const c = document.createElement('canvas');
+        c.width = 128;
+        c.height = 256;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#0d1626';
+        ctx.fillRect(0, 0, 128, 256);
+
+        const em = document.createElement('canvas');
+        em.width = 128;
+        em.height = 256;
+        const ectx = em.getContext('2d');
+        ectx.fillStyle = '#000000';
+        ectx.fillRect(0, 0, 128, 256);
+
+        for (let r = 0; r < 18; r++) {
+          for (let col = 0; col < 6; col++) {
+            const x = 6 + col * 20;
+            const y = 6 + r * 13.5;
+            if (Math.random() < 0.42) {
+              const warm = Math.random() < 0.72;
+              ctx.fillStyle = warm ? '#ffe6a3' : '#9be7ff';
+              ectx.fillStyle = warm ? '#ffcf6e' : '#66d9ff';
+              ctx.fillRect(x, y, 12, 8);
+              ectx.fillRect(x, y, 12, 8);
+            }
+          }
+        }
+        return {
+          map: new THREE.CanvasTexture(c),
+          emissiveMap: new THREE.CanvasTexture(em),
+        };
+      }
+      const winTex = createWindowTextures();
+
+      // Piso reflexivo (reutilizando materiais)
+      const groundGroup = new THREE.Group();
+      scene.add(groundGroup);
+      const roadMat = new THREE.MeshStandardMaterial({ color: 0x0b111d, roughness: 0.16, metalness: 0.72 });
+      const roadGeo = new THREE.PlaneGeometry(1200, 1200);
+      const roadMesh = new THREE.Mesh(roadGeo, roadMat);
+      roadMesh.rotation.x = -Math.PI / 2;
+      groundGroup.add(roadMesh);
+
+      const grid = new THREE.GridHelper(1100, 32, 0x2c4b75, 0x15243b);
+      grid.position.y = 0.2;
+      groundGroup.add(grid);
+
+      // Cidade procedural com geometrias e materiais reutilizados
+      const cityGroup = new THREE.Group();
+      scene.add(cityGroup);
+      const unitBoxGeo = new THREE.BoxGeometry(1, 1, 1);
+      const buildingMat = new THREE.MeshStandardMaterial({
+        map: winTex.map,
+        emissive: new THREE.Color(0xffd27d),
+        emissiveMap: winTex.emissiveMap,
+        emissiveIntensity: 1.2,
+        roughness: 0.3,
+        metalness: 0.55,
+      });
+      const ledgeMat = new THREE.MeshStandardMaterial({ color: 0x1d2738, roughness: 0.85, metalness: 0.15 });
+
+      const anchors = [];
+      const step = 68;
+      for (let gx = -5; gx <= 5; gx++) {
+        for (let gz = -5; gz <= 5; gz++) {
+          if (gx === 0 && Math.abs(gz) < 3) continue;
+          const x = gx * step;
+          const z = gz * step;
+          const w = 34 + ((Math.abs(gx * 17 + gz * 31) % 12));
+          const d = 34 + ((Math.abs(gx * 23 + gz * 13) % 12));
+          const h = 52 + ((Math.abs(gx * 53 + gz * 79) % 135));
+
+          const b = new THREE.Mesh(unitBoxGeo, buildingMat);
+          b.scale.set(w, h, d);
+          b.position.set(x, h * 0.5, z);
+          cityGroup.add(b);
+
+          const ledge = new THREE.Mesh(unitBoxGeo, ledgeMat);
+          ledge.scale.set(w + 3, 3, d + 3);
+          ledge.position.set(x, h, z);
+          cityGroup.add(ledge);
+
+          anchors.push(new THREE.Vector3(x, Math.min(h + 10, 175), z));
+        }
+      }
+
+      // Névoa + feixes leves
+      const beamGroup = new THREE.Group();
+      scene.add(beamGroup);
+      const beamGeo = new THREE.ConeGeometry(13, 140, 10, 1, true);
+      const beamMat = new THREE.MeshBasicMaterial({
+        color: 0x7dd3fc,
+        transparent: true,
+        opacity: 0.1,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+      });
+      for (let i = 0; i < 6; i++) {
+        const cone = new THREE.Mesh(beamGeo, beamMat);
+        const a = (i / 6) * Math.PI * 2;
+        cone.position.set(Math.cos(a) * 180, 70, Math.sin(a) * 180);
+        cone.rotation.z = Math.cos(a) * 0.2;
+        cone.rotation.x = Math.sin(a) * 0.2;
+        beamGroup.add(cone);
+      }
+
+      // Chuva leve 3D (contagem reduzida para 60 FPS)
+      const rainCount = 700;
+      const rainPos = new Float32Array(rainCount * 3);
+      for (let i = 0; i < rainCount; i++) {
+        rainPos[i * 3] = (Math.random() - 0.5) * 180;
+        rainPos[i * 3 + 1] = Math.random() * 110;
+        rainPos[i * 3 + 2] = (Math.random() - 0.5) * 180;
+      }
+      const rainGeo = new THREE.BufferGeometry();
+      rainGeo.setAttribute('position', new THREE.BufferAttribute(rainPos, 3));
+      const rainMat = new THREE.PointsMaterial({ color: 0xbfe6ff, size: 0.8, transparent: true, opacity: 0.5 });
+      const rainPoints = new THREE.Points(rainGeo, rainMat);
+      scene.add(rainPoints);
+
+      // Herói articulado
+      const hero = new THREE.Group();
+      scene.add(hero);
+      const redMat = new THREE.MeshStandardMaterial({ color: 0xd91e2a, roughness: 0.55, metalness: 0.08 });
+      const blueMat = new THREE.MeshStandardMaterial({ color: 0x163a8a, roughness: 0.5, metalness: 0.14 });
+      const lensMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+
+      const torso = new THREE.Mesh(unitBoxGeo, redMat);
+      torso.scale.set(1.1, 1.8, 0.7);
+      hero.add(torso);
+
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.56, 10, 10), redMat);
+      head.position.y = 1.35;
+      hero.add(head);
+
+      const eyeL = new THREE.Mesh(unitBoxGeo, lensMat);
+      eyeL.scale.set(0.22, 0.12, 0.12);
+      eyeL.position.set(-0.22, 1.38, 0.5);
+      const eyeR = eyeL.clone();
+      eyeR.position.x = 0.22;
+      hero.add(eyeL, eyeR);
+
+      function makeLimb(w, h, d, mat) {
+        const pivot = new THREE.Group();
+        const mesh = new THREE.Mesh(unitBoxGeo, mat);
+        mesh.scale.set(w, h, d);
+        mesh.position.y = -h * 0.5;
+        pivot.add(mesh);
+        return pivot;
+      }
+      const armL = makeLimb(0.36, 1.4, 0.36, redMat); armL.position.set(-0.76, 0.75, 0);
+      const armR = makeLimb(0.36, 1.4, 0.36, redMat); armR.position.set(0.76, 0.75, 0);
+      const legL = makeLimb(0.44, 1.55, 0.44, blueMat); legL.position.set(-0.32, -0.9, 0);
+      const legR = makeLimb(0.44, 1.55, 0.44, blueMat); legR.position.set(0.32, -0.9, 0);
+      hero.add(armL, armR, legL, legR);
+
+      // Faixa/tecido secundário leve (malha simples)
+      const clothGeo = new THREE.PlaneGeometry(1.1, 2.5, 2, 4);
+      const clothMat = new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.78, side: THREE.DoubleSide });
+      const clothMesh = new THREE.Mesh(clothGeo, clothMat);
+      scene.add(clothMesh);
+
+      // Teia dinâmica
+      const webGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]);
+      const webLine = new THREE.Line(webGeo, new THREE.LineBasicMaterial({ color: 0xf8fafc }));
+      webLine.visible = false;
+      scene.add(webLine);
+
+      // Jogador e física
+      const player = {
+        pos: new THREE.Vector3(0, 68, 120),
+        vel: new THREE.Vector3(0, 0, -26),
+        yaw: 0,
+        swinging: false,
+        anchor: new THREE.Vector3(),
+        ropeLen: 55,
+        combo: 0,
+        camMode: 0,
+      };
+
+      // Joystick virtual tátil (zona morta + retorno suave)
+      const joyBase = document.getElementById('joystick-base');
+      const joyKnob = document.getElementById('joystick-knob');
+      const joy = { active: false, id: null, cx: 0, cy: 0, x: 0, y: 0, maxR: 42, deadZone: 0.14 };
+
+      function updateJoyKnob(dx, dy) {
+        joyKnob.style.transform = `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0)`;
+      }
+
+      joyBase.addEventListener('pointerdown', (e) => {
+        joyBase.setPointerCapture(e.pointerId);
+        const rect = joyBase.getBoundingClientRect();
+        joy.active = true;
+        joy.id = e.pointerId;
+        joy.cx = rect.left + rect.width * 0.5;
+        joy.cy = rect.top + rect.height * 0.5;
+        const dx = e.clientX - joy.cx;
+        const dy = e.clientY - joy.cy;
+        const dist = Math.hypot(dx, dy);
+        const clamped = dist > joy.maxR ? joy.maxR / dist : 1;
+        joy.x = (dx * clamped) / joy.maxR;
+        joy.y = (dy * clamped) / joy.maxR;
+        updateJoyKnob(dx * clamped, dy * clamped);
+      });
+
+      joyBase.addEventListener('pointermove', (e) => {
+        if (!joy.active || e.pointerId !== joy.id) return;
+        const dx = e.clientX - joy.cx;
+        const dy = e.clientY - joy.cy;
+        const dist = Math.hypot(dx, dy);
+        const clamped = dist > joy.maxR ? joy.maxR / dist : 1;
+        joy.x = (dx * clamped) / joy.maxR;
+        joy.y = (dy * clamped) / joy.maxR;
+        updateJoyKnob(dx * clamped, dy * clamped);
+      });
+
+      function releaseJoy(e) {
+        if (joy.active && e.pointerId === joy.id) {
+          joy.active = false;
+          joy.id = null;
+          joy.x = 0;
+          joy.y = 0;
+          updateJoyKnob(0, 0);
+        }
+      }
+      joyBase.addEventListener('pointerup', releaseJoy);
+      joyBase.addEventListener('pointercancel', releaseJoy);
+
+      // Botões com ícones SVG
+      let boosting = false;
+      const btnWeb = document.getElementById('btn-web');
+      btnWeb.addEventListener('pointerdown', (e) => { e.preventDefault(); startWeb(); });
+      window.addEventListener('pointerup', releaseWeb);
+      window.addEventListener('pointercancel', releaseWeb);
+
+      const btnBoost = document.getElementById('btn-boost');
+      btnBoost.addEventListener('pointerdown', (e) => { e.preventDefault(); boosting = true; });
+      btnBoost.addEventListener('pointerup', () => { boosting = false; });
+      btnBoost.addEventListener('pointercancel', () => { boosting = false; });
+
+      document.getElementById('btn-cam').addEventListener('click', () => {
+        player.camMode = (player.camMode + 1) % 2;
+        notify(player.camMode === 0 ? 'Câmara dinâmica' : 'Câmara panorâmica');
+      });
+      document.getElementById('btn-reset').addEventListener('click', () => {
+        resetPlayer();
+        notify('Posição recentrada');
+      });
+
+      // Suporte opcional a teclado
+      const keys = {};
+      window.addEventListener('keydown', (e) => {
+        keys[e.code] = true;
+        if (e.code === 'Space' || e.code === 'KeyE') { e.preventDefault(); startWeb(); }
+        if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') boosting = true;
+        if (e.code === 'KeyC') { player.camMode = (player.camMode + 1) % 2; }
+        if (e.code === 'KeyR') resetPlayer();
+      });
+      window.addEventListener('keyup', (e) => {
+        keys[e.code] = false;
+        if (e.code === 'Space' || e.code === 'KeyE') releaseWeb();
+        if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') boosting = false;
+      });
+
+      // Toggles e sliders das 8 técnicas
+      document.querySelectorAll('[data-tech-toggle]').forEach((el) => {
+        el.addEventListener('change', () => {
+          techState[el.dataset.techToggle].enabled = el.checked;
+          applyTech();
+        });
+      });
+      document.querySelectorAll('[data-tech-slider]').forEach((el) => {
+        el.addEventListener('input', () => {
+          techState[el.dataset.techSlider].intensity = parseFloat(el.value);
+          applyTech();
+        });
+      });
+
+      function applyTech() {
+        cityGroup.visible = techState.procedural.enabled;
+        hero.visible = techState.rigged.enabled;
+        clothMesh.visible = techState.cloth.enabled;
+        const pbr = techState.pbr.enabled ? Math.min(1, techState.pbr.intensity) : 0;
+        buildingMat.metalness = 0.55 * pbr;
+        roadMat.metalness = 0.72 * pbr;
+        buildingMat.emissiveIntensity = techState.emissive.enabled ? 1.2 * techState.emissive.intensity : 0;
+        fog.density = techState.fog.enabled ? 0.0038 * techState.fog.intensity : 0;
+        beamGroup.visible = techState.fog.enabled;
+        rainPoints.visible = techState.rain.enabled;
+        rainMat.opacity = Math.min(0.85, 0.5 * techState.rain.intensity);
+        groundGroup.visible = techState.wet.enabled;
+        roadMat.roughness = techState.wet.enabled ? Math.max(0.05, 0.16 / Math.max(0.3, techState.wet.intensity)) : 0.9;
+      }
+      applyTech();
+
+      function startWeb() {
+        if (player.swinging || paused) return;
+        const fwd = new THREE.Vector3(-Math.sin(player.yaw), 0, -Math.cos(player.yaw));
+        let best = null;
+        let bestScore = Infinity;
+        for (let i = 0; i < anchors.length; i++) {
+          const a = anchors[i];
+          const dx = a.x - player.pos.x;
+          const dy = a.y - player.pos.y;
+          const dz = a.z - player.pos.z;
+          const dist = Math.hypot(dx, dy, dz);
+          if (dist < 18 || dist > 180) continue;
+          const align = (dx * fwd.x + dz * fwd.z) / dist;
+          if (align < 0.15) continue;
+          const score = dist * (1.4 - align);
+          if (score < bestScore) { bestScore = score; best = a; }
+        }
+        player.anchor.copy(best || player.pos.clone().addScaledVector(fwd, 70).add(new THREE.Vector3(0, 50, 0)));
+        player.ropeLen = THREE.MathUtils.clamp(player.pos.distanceTo(player.anchor) * 0.92, 22, 125);
+        player.swinging = true;
+        player.combo = Math.min(99, player.combo + 1);
+        player.vel.y = Math.max(player.vel.y, 4);
+        webLine.visible = true;
+        audio.shoot();
+      }
+
+      function releaseWeb() {
+        if (!player.swinging) return;
+        player.swinging = false;
+        webLine.visible = false;
+        const fwd = new THREE.Vector3(-Math.sin(player.yaw), 0, -Math.cos(player.yaw));
+        player.vel.addScaledVector(fwd, 8);
+        player.vel.y += 10;
+      }
+
+      function resetPlayer() {
+        player.pos.set(0, 68, 120);
+        player.vel.set(0, 0, -26);
+        player.yaw = 0;
+        player.swinging = false;
+        player.combo = 0;
+        webLine.visible = false;
+      }
+
+      // Loop resiliente com clamp de deltaTime e FPS
+      const crosshairEl = document.getElementById('crosshair');
+      const hudSpeed = document.getElementById('hud-speed');
+      const hudAlt = document.getElementById('hud-alt');
+      const hudCombo = document.getElementById('hud-combo');
+      const hudFps = document.getElementById('hud-fps');
+      const statusBadge = document.getElementById('status-badge');
+
+      let lastTime = performance.now();
+      let elapsed = 0;
+      let fpsFrames = 0;
+      let fpsTimer = 0;
+
+      const tmpFwd = new THREE.Vector3();
+      const tmpToAnchor = new THREE.Vector3();
+
+      function loop(now) {
+        requestAnimationFrame(loop);
+        try {
+          const rawDt = (now - lastTime) * 0.001;
+          lastTime = now;
+          const dt = Math.min(Math.max(rawDt, 0.001), 0.05); // clamp deltaTime
+
+          fpsFrames++;
+          fpsTimer += rawDt;
+          if (fpsTimer >= 0.5) {
+            hudFps.textContent = String(Math.round(fpsFrames / fpsTimer));
+            fpsFrames = 0;
+            fpsTimer = 0;
+          }
+
+          if (!paused) {
+            elapsed += dt;
+
+            // Entrada do joystick (com zona morta) + teclado
+            let turnInput = 0;
+            let throttleInput = 0;
+            if (joy.active) {
+              const mag = Math.hypot(joy.x, joy.y);
+              if (mag > joy.deadZone) {
+                turnInput = -joy.x;
+                throttleInput = -joy.y;
+              }
+            }
+            if (keys['KeyA'] || keys['ArrowLeft']) turnInput += 1;
+            if (keys['KeyD'] || keys['ArrowRight']) turnInput -= 1;
+            if (keys['KeyW'] || keys['ArrowUp']) throttleInput += 1;
+            if (keys['KeyS'] || keys['ArrowDown']) throttleInput -= 1;
+
+            player.yaw += turnInput * 1.75 * dt;
+            tmpFwd.set(-Math.sin(player.yaw), 0, -Math.cos(player.yaw));
+
+            player.vel.addScaledVector(tmpFwd, throttleInput * (player.swinging ? 34 : 18) * dt);
+            if (boosting) {
+              player.vel.y -= 26 * dt;
+              player.vel.addScaledVector(tmpFwd, 26 * dt);
+            }
+            player.vel.y -= 24 * dt;
+            player.pos.addScaledVector(player.vel, dt);
+
+            if (player.swinging) {
+              tmpToAnchor.subVectors(player.anchor, player.pos);
+              const dist = tmpToAnchor.length();
+              if (dist > player.ropeLen) {
+                const dir = tmpToAnchor.divideScalar(dist || 1);
+                player.pos.copy(player.anchor).addScaledVector(dir, -player.ropeLen);
+                const radialVel = player.vel.dot(dir);
+                if (radialVel < 0) player.vel.addScaledVector(dir, -radialVel * 1.04);
+                player.vel.addScaledVector(tmpFwd, 10 * dt);
+              }
+              const posAttr = webGeo.getAttribute('position');
+              posAttr.setXYZ(0, player.pos.x, player.pos.y + 1.1, player.pos.z);
+              posAttr.setXYZ(1, player.anchor.x, player.anchor.y, player.anchor.z);
+              posAttr.needsUpdate = true;
+            }
+
+            if (player.pos.y < 2.2) {
+              player.pos.y = 2.2;
+              player.vel.y = Math.abs(player.vel.y) * 0.45 + 14;
+              player.vel.multiplyScalar(0.86);
+              if (!player.swinging) player.combo = 0;
+            }
+
+            player.vel.multiplyScalar(1 - 0.14 * dt);
+
+            const bound = 380;
+            if (player.pos.x > bound) player.pos.x = -bound;
+            if (player.pos.x < -bound) player.pos.x = bound;
+            if (player.pos.z > bound) player.pos.z = -bound;
+            if (player.pos.z < -bound) player.pos.z = bound;
+
+            const speed = player.vel.length();
+            hero.position.copy(player.pos);
+            hero.rotation.y = player.yaw;
+            hero.rotation.x = THREE.MathUtils.clamp(player.vel.y * 0.022, -1.1, 0.8);
+
+            if (player.swinging) {
+              armR.rotation.x = -2.3;
+              armL.rotation.x = 0.5;
+            } else {
+              armL.rotation.x = Math.sin(elapsed * 8) * 0.35;
+              armR.rotation.x = -Math.sin(elapsed * 8) * 0.35;
+            }
+
+            if (techState.cloth.enabled) {
+              clothMesh.position.copy(player.pos).addScaledVector(tmpFwd, -0.75).add(new THREE.Vector3(0, 0.35, 0));
+              clothMesh.rotation.y = player.yaw;
+              clothMesh.rotation.x = -0.95 + Math.sin(elapsed * 10) * 0.14 * techState.cloth.intensity;
+            }
+
+            beamGroup.rotation.y = elapsed * 0.12;
+
+            if (techState.rain.enabled) {
+              const rAttr = rainGeo.getAttribute('position');
+              for (let i = 0; i < rainCount; i++) {
+                let ry = rAttr.getY(i) - (62 + speed * 0.35) * dt;
+                if (ry < 0) {
+                  rAttr.setXYZ(
+                    i,
+                    player.pos.x + (Math.random() - 0.5) * 180,
+                    player.pos.y + 45 + Math.random() * 55,
+                    player.pos.z + (Math.random() - 0.5) * 180
+                  );
+                } else {
+                  rAttr.setY(i, ry);
+                }
+              }
+              rAttr.needsUpdate = true;
+            }
+
+            const camDist = player.camMode === 0 ? 14 : 28;
+            const camHeight = player.camMode === 0 ? 5.5 : 13;
+            const desiredCam = player.pos.clone().addScaledVector(tmpFwd, -camDist).add(new THREE.Vector3(0, camHeight, 0));
+            camera.position.lerp(desiredCam, 0.12);
+            camera.lookAt(player.pos.x + tmpFwd.x * 16, player.pos.y + 2, player.pos.z + tmpFwd.z * 16);
+
+            hudSpeed.textContent = `${Math.round(speed * 3.2)}`;
+            hudAlt.textContent = `${Math.max(0, Math.round(player.pos.y))}m`;
+            hudCombo.textContent = `${player.combo}x`;
+
+            if (player.swinging) {
+              statusBadge.textContent = 'A BALANÇAR';
+              statusBadge.className = 'text-[10px] font-bold px-2 py-0.5 rounded-full bg-red-500/25 text-red-300 border border-red-400/40';
+              crosshairEl.classList.add('locked');
+            } else if (boosting) {
+              statusBadge.textContent = 'IMPULSO';
+              statusBadge.className = 'text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/25 text-amber-300 border border-amber-400/40';
+              crosshairEl.classList.remove('locked');
+            } else {
+              statusBadge.textContent = 'NO AR';
+              statusBadge.className = 'text-[10px] font-bold px-2 py-0.5 rounded-full bg-sky-500/20 text-sky-300 border border-sky-400/30';
+              crosshairEl.classList.remove('locked');
+            }
+          }
+
+          audio.update(player.vel.length(), paused);
+          renderer.render(scene, camera);
+        } catch (err) {
+          console.error('Erro no loop:', err);
+        }
+      }
+
+      window.addEventListener('resize', () => {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+      });
+
+      window.onload = function () {
+        requestAnimationFrame(loop);
+        notify('Use o joystick e o botão de teia');
+      };
+    })();
+  </script>
+</body>
+</html>

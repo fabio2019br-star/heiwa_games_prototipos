@@ -1,0 +1,773 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Simulador 3D — Reabastecimento Aéreo F-15 & Boom</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            font-family: 'Inter', sans-serif;
+            background-color: #6b7d8f;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        #canvas-container {
+            width: 100vw;
+            height: 100vh;
+            display: block;
+        }
+        #yolo-overlay {
+            position: fixed;
+            inset: 0;
+            width: 100vw;
+            height: 100vh;
+            pointer-events: none;
+            z-index: 6;
+        }
+        .glass {
+            background: rgba(15, 23, 42, 0.64);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.16);
+            box-shadow: 0 10px 32px rgba(0, 0, 0, 0.38);
+        }
+        .glass-btn {
+            background: rgba(255, 255, 255, 0.08);
+            border: 1px solid rgba(255, 255, 255, 0.14);
+            transition: all 0.18s ease;
+        }
+        .glass-btn:hover {
+            background: rgba(255, 255, 255, 0.2);
+        }
+        .glass-btn.active {
+            background: rgba(56, 189, 248, 0.36);
+            border-color: rgba(125, 211, 252, 0.9);
+            color: #fff;
+            font-weight: 600;
+        }
+        input[type=range] {
+            -webkit-appearance: none;
+            background: rgba(255, 255, 255, 0.22);
+            height: 6px;
+            border-radius: 999px;
+            outline: none;
+        }
+        input[type=range]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            width: 18px;
+            height: 18px;
+            border-radius: 50%;
+            background: #38bdf8;
+            border: 2px solid #ffffff;
+            cursor: pointer;
+            box-shadow: 0 0 10px rgba(56, 189, 248, 0.85);
+        }
+    </style>
+</head>
+<body class="text-white antialiased">
+
+    <div id="canvas-container"></div>
+    <canvas id="yolo-overlay"></canvas>
+
+    <!-- Cabeçalho -->
+    <header class="fixed top-4 left-4 z-10 glass rounded-2xl px-4 py-3 max-w-sm">
+        <div class="flex items-center gap-2.5">
+            <span class="w-2.5 h-2.5 rounded-full bg-sky-400 shadow-[0_0_8px_#38bdf8]"></span>
+            <h1 class="text-sm sm:text-base font-bold tracking-tight">
+                Reabastecimento Aéreo — F-15 & 434 ARW
+            </h1>
+        </div>
+        <p class="text-[11px] sm:text-xs text-slate-300 mt-1">
+            Acoplamento do boom, receptáculo 91317, fluxo de combustível e diagnóstico YOLO
+        </p>
+    </header>
+
+    <!-- Telemetria -->
+    <aside class="fixed top-4 right-4 z-10 glass rounded-2xl px-4 py-3 text-xs min-w-[215px]">
+        <div class="text-[10px] uppercase tracking-wider text-sky-300 font-semibold mb-2 flex justify-between">
+            <span>Telemetria AAR</span>
+            <span id="tel-state" class="text-amber-300">APROXIMANDO</span>
+        </div>
+        <div class="grid grid-cols-2 gap-x-4 gap-y-2">
+            <div>
+                <div class="text-slate-400 text-[10px]">Velocidade</div>
+                <div id="tel-ktas" class="text-sm font-semibold tabular-nums">295 KTAS</div>
+            </div>
+            <div>
+                <div class="text-slate-400 text-[10px]">Distância Boom</div>
+                <div id="tel-dist" class="text-sm font-semibold text-sky-300 tabular-nums">2.4 m</div>
+            </div>
+            <div>
+                <div class="text-slate-400 text-[10px]">Transferência</div>
+                <div id="tel-fuel" class="text-sm font-semibold tabular-nums">0 lb/min</div>
+            </div>
+            <div>
+                <div class="text-slate-400 text-[10px]">Falsos Positivos</div>
+                <div id="tel-fp" class="text-sm font-semibold text-amber-300 tabular-nums">0</div>
+            </div>
+        </div>
+    </aside>
+
+    <!-- Controles Inferiores -->
+    <div class="fixed bottom-4 left-4 right-4 z-10 flex flex-col lg:flex-row gap-3 items-stretch lg:items-end justify-between pointer-events-none">
+        <div class="glass rounded-2xl p-4 pointer-events-auto w-full lg:w-[410px]">
+            <div class="flex justify-between items-center mb-2">
+                <span class="text-[10px] uppercase tracking-wider text-sky-300 font-semibold">Controle de Acoplamento</span>
+                <span class="text-[10px] text-slate-300">W/S: Proximidade • Espaço: Auto</span>
+            </div>
+
+            <div class="mb-3">
+                <div class="flex justify-between text-xs mb-1">
+                    <span>Engajamento do Boom</span>
+                    <span id="lbl-dock" class="font-semibold text-sky-300">35%</span>
+                </div>
+                <input type="range" id="ctrl-dock" min="0" max="100" value="35" class="w-full">
+            </div>
+
+            <div class="flex gap-2">
+                <button id="btn-auto" class="glass-btn active rounded-xl px-3 py-2 text-xs flex-1 font-medium">
+                    ▶ Ciclo Automático
+                </button>
+                <button id="btn-yolo" class="glass-btn active rounded-xl px-3 py-2 text-xs font-medium">
+                    🎯 YOLO: ON
+                </button>
+                <button id="btn-audio" class="glass-btn rounded-xl px-3 py-2 text-xs font-medium">
+                    🔊 Fluxo: OFF
+                </button>
+            </div>
+        </div>
+
+        <div class="glass rounded-2xl p-4 pointer-events-auto flex flex-col gap-2">
+            <div class="text-[10px] uppercase tracking-wider text-sky-300 font-semibold">Câmera</div>
+            <div class="flex flex-wrap gap-1.5">
+                <button class="glass-btn active rounded-xl px-2.5 py-1.5 text-[11px]" data-cam="boom">Boom (Vídeo)</button>
+                <button class="glass-btn rounded-xl px-2.5 py-1.5 text-[11px]" data-cam="receptacle">Receptáculo 91317</button>
+                <button class="glass-btn rounded-xl px-2.5 py-1.5 text-[11px]" data-cam="canopy">Canopy & Piloto</button>
+                <button class="glass-btn rounded-xl px-2.5 py-1.5 text-[11px]" data-cam="orbit">Orbitar Livre</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // ==========================================
+        // ESTADO E VARIÁVEIS GLOBAIS
+        // ==========================================
+        let scene, camera, renderer, controls;
+        let yoloCanvas, yoloCtx;
+        let f15Group, boomGroup, boomTip, contactLight, terrainMesh, cloudsGroup;
+        let fuelParticles = [], vortexLines = [], navBeaconL, navBeaconR, strobeLight, afterburnerRings = [];
+        let audioCtx = null, windGain = null, flowGain = null, audioOn = false;
+
+        const sim = {
+            dock: 0.35,         // 0 = afastado, 1 = acoplado no receptáculo 91317
+            targetDock: 0.35,
+            autoCycle: true,
+            autoDir: 1,
+            yoloOn: true,
+            cameraMode: 'boom',
+            fuelFlow: 0,
+            falsePositives: 0,
+            fpTimer: 0,
+            activeFp: null
+        };
+
+        const keys = { w: false, s: false, ArrowUp: false, ArrowDown: false };
+        const clock = new THREE.Clock();
+
+        // ==========================================
+        // TEXTURAS PROCEDURAIS (434 ARW, 91317, SOLO DESÉRTICO)
+        // ==========================================
+        function createBoomWingTexture(text) {
+            const canvas = document.createElement('canvas');
+            canvas.width = 512;
+            canvas.height = 160;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#181c22';
+            ctx.fillRect(0, 0, 512, 160);
+            ctx.fillStyle = '#f8fafc';
+            ctx.font = 'bold 92px Inter, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(text, 256, 86);
+            const tex = new THREE.CanvasTexture(canvas);
+            tex.anisotropy = 8;
+            return tex;
+        }
+
+        function createTailCodeTexture() {
+            const canvas = document.createElement('canvas');
+            canvas.width = 256;
+            canvas.height = 128;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#4b5259';
+            ctx.fillRect(0, 0, 256, 128);
+            ctx.fillStyle = '#e2e8f0';
+            ctx.font = 'bold 58px Inter, monospace';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText('91317', 128, 66);
+            return new THREE.CanvasTexture(canvas);
+        }
+
+        function createDesertTexture() {
+            const canvas = document.createElement('canvas');
+            canvas.width = 512;
+            canvas.height = 512;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#8b7b65';
+            ctx.fillRect(0, 0, 512, 512);
+            for (let i = 0; i < 180; i++) {
+                ctx.fillStyle = Math.random() > 0.5 ? 'rgba(68, 58, 46, 0.35)' : 'rgba(176, 158, 132, 0.35)';
+                ctx.beginPath();
+                ctx.ellipse(Math.random() * 512, Math.random() * 512, 14 + Math.random() * 44, 6 + Math.random() * 18, Math.random() * Math.PI, 0, Math.PI * 2);
+                ctx.fill();
+            }
+            const tex = new THREE.CanvasTexture(canvas);
+            tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+            tex.repeat.set(14, 14);
+            return tex;
+        }
+
+        // Mapas PBR procedurais de painéis, rebites e desgaste para o F-15
+        function createAirframePBRMaps() {
+            const bumpCanvas = document.createElement('canvas');
+            bumpCanvas.width = 512;
+            bumpCanvas.height = 512;
+            const bctx = bumpCanvas.getContext('2d');
+            bctx.fillStyle = '#808080';
+            bctx.fillRect(0, 0, 512, 512);
+
+            const roughCanvas = document.createElement('canvas');
+            roughCanvas.width = 512;
+            roughCanvas.height = 512;
+            const rctx = roughCanvas.getContext('2d');
+            rctx.fillStyle = '#8e8e8e';
+            rctx.fillRect(0, 0, 512, 512);
+
+            // Linhas de painel e inspeção
+            bctx.strokeStyle = '#383838';
+            bctx.lineWidth = 2;
+            for (let x = 64; x < 512; x += 64) {
+                bctx.beginPath(); bctx.moveTo(x, 0); bctx.lineTo(x, 512); bctx.stroke();
+            }
+            for (let y = 64; y < 512; y += 64) {
+                bctx.beginPath(); bctx.moveTo(0, y); bctx.lineTo(512, y); bctx.stroke();
+            }
+
+            // Rebites em relevo e micro-desgaste
+            for (let y = 16; y < 512; y += 32) {
+                for (let x = 12; x < 512; x += 20) {
+                    bctx.fillStyle = '#dcdcdc';
+                    bctx.beginPath(); bctx.arc(x, y, 1.8, 0, Math.PI * 2); bctx.fill();
+                }
+            }
+            for (let i = 0; i < 240; i++) {
+                rctx.fillStyle = Math.random() > 0.5 ? 'rgba(220,220,220,0.28)' : 'rgba(55,55,55,0.28)';
+                rctx.fillRect(Math.random() * 512, Math.random() * 512, 8 + Math.random() * 26, 4 + Math.random() * 14);
+            }
+
+            const bumpMap = new THREE.CanvasTexture(bumpCanvas);
+            bumpMap.wrapS = bumpMap.wrapT = THREE.RepeatWrapping;
+            bumpMap.repeat.set(3, 2);
+            const roughnessMap = new THREE.CanvasTexture(roughCanvas);
+            roughnessMap.wrapS = roughnessMap.wrapT = THREE.RepeatWrapping;
+            roughnessMap.repeat.set(3, 2);
+            return { bumpMap, roughnessMap };
+        }
+
+        // ==========================================
+        // ÁUDIO SINTÉTICO (ARRASTO AERODINÂMICO + BOMBA)
+        // ==========================================
+        function toggleAudio() {
+            audioOn = !audioOn;
+            const btn = document.getElementById('btn-audio');
+            btn.textContent = audioOn ? '🔊 Fluxo: ON' : '🔇 Fluxo: OFF';
+            btn.classList.toggle('active', audioOn);
+
+            if (audioOn && !audioCtx) {
+                const AudioContext = window.AudioContext || window.webkitAudioContext;
+                audioCtx = new AudioContext();
+
+                const buf = audioCtx.createBuffer(1, audioCtx.sampleRate * 2, audioCtx.sampleRate);
+                const ch = buf.getChannelData(0);
+                for (let i = 0; i < ch.length; i++) ch[i] = Math.random() * 2 - 1;
+
+                const windSrc = audioCtx.createBufferSource();
+                windSrc.buffer = buf;
+                windSrc.loop = true;
+                const lpf = audioCtx.createBiquadFilter();
+                lpf.type = 'lowpass';
+                lpf.frequency.value = 520;
+                windGain = audioCtx.createGain();
+                windGain.gain.value = 0.035;
+                windSrc.connect(lpf);
+                lpf.connect(windGain);
+                windGain.connect(audioCtx.destination);
+                windSrc.start();
+
+                const flowOsc = audioCtx.createOscillator();
+                flowOsc.type = 'sine';
+                flowOsc.frequency.value = 145;
+                flowGain = audioCtx.createGain();
+                flowGain.gain.value = 0.0001;
+                flowOsc.connect(flowGain);
+                flowGain.connect(audioCtx.destination);
+                flowOsc.start();
+            }
+            if (audioCtx && audioCtx.state === 'suspended' && audioOn) audioCtx.resume();
+        }
+
+        // ==========================================
+        // CENA 3D
+        // ==========================================
+        function init() {
+            const container = document.getElementById('canvas-container');
+            yoloCanvas = document.getElementById('yolo-overlay');
+            yoloCtx = yoloCanvas.getContext('2d');
+
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x7c8e9e);
+            scene.fog = new THREE.FogExp2(0x98a8b5, 0.0018);
+
+            camera = new THREE.PerspectiveCamera(46, window.innerWidth / window.innerHeight, 0.1, 1400);
+            camera.position.set(2.8, 7.6, 11.8);
+
+            renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            renderer.shadowMap.enabled = true;
+            renderer.toneMapping = THREE.ACESFilmicToneMapping;
+            renderer.toneMappingExposure = 1.06;
+            container.appendChild(renderer.domElement);
+
+            controls = new THREE.OrbitControls(camera, renderer.domElement);
+            controls.enableDamping = true;
+            controls.target.set(0.2, 1.2, -1.8);
+
+            const hemi = new THREE.HemisphereLight(0xe2e8f0, 0x475569, 1.2);
+            scene.add(hemi);
+
+            const sun = new THREE.DirectionalLight(0xfffbeb, 1.65);
+            sun.position.set(18, 36, 14);
+            sun.castShadow = true;
+            scene.add(sun);
+
+            contactLight = new THREE.PointLight(0x38bdf8, 0, 8);
+            scene.add(contactLight);
+
+            buildEnvironment();
+            buildF15();
+            buildBoom();
+            setupEvents();
+            resizeOverlay();
+            animate();
+        }
+
+        function buildEnvironment() {
+            const tGeo = new THREE.PlaneGeometry(1400, 1400, 64, 64);
+            tGeo.rotateX(-Math.PI / 2);
+            const tPos = tGeo.attributes.position;
+            for (let i = 0; i < tPos.count; i++) {
+                const x = tPos.getX(i);
+                const z = tPos.getZ(i);
+                const ridge = Math.sin(x * 0.012) * Math.cos(z * 0.01) * 34 + Math.sin(x * 0.035 + z * 0.025) * 9;
+                tPos.setY(i, -195 + ridge);
+            }
+            tGeo.computeVertexNormals();
+            terrainMesh = new THREE.Mesh(
+                tGeo,
+                new THREE.MeshStandardMaterial({ map: createDesertTexture(), roughness: 0.94, flatShading: true })
+            );
+            scene.add(terrainMesh);
+
+            cloudsGroup = new THREE.Group();
+            const cloudMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.95, transparent: true, opacity: 0.85 });
+            for (let i = 0; i < 28; i++) {
+                const puff = new THREE.Mesh(new THREE.SphereGeometry(16 + Math.random() * 20, 12, 10), cloudMat);
+                puff.scale.set(2.2, 0.42, 1.3);
+                puff.position.set((Math.random() - 0.5) * 620, -45 - Math.random() * 45, (Math.random() - 0.5) * 320);
+                cloudsGroup.add(puff);
+            }
+            scene.add(cloudsGroup);
+        }
+
+        function buildF15() {
+            f15Group = new THREE.Group();
+            scene.add(f15Group);
+
+            const airframeMaps = createAirframePBRMaps();
+            const hullMat = new THREE.MeshStandardMaterial({
+                color: 0x5c646d,
+                bumpMap: airframeMaps.bumpMap,
+                bumpScale: 0.035,
+                roughnessMap: airframeMaps.roughnessMap,
+                roughness: 0.56,
+                metalness: 0.52
+            });
+            const darkMat = new THREE.MeshStandardMaterial({ color: 0x2b3138, roughness: 0.62, metalness: 0.62 });
+            const glassMat = new THREE.MeshStandardMaterial({ color: 0x93c5fd, transparent: true, opacity: 0.34, roughness: 0.06, metalness: 0.72 });
+
+            // Fuselagem e nariz
+            const nose = new THREE.Mesh(new THREE.ConeGeometry(1.12, 7.2, 24), hullMat);
+            nose.rotation.x = Math.PI / 2;
+            nose.position.set(0, 0.2, 4.6);
+            f15Group.add(nose);
+
+            const radomeTip = new THREE.Mesh(new THREE.ConeGeometry(0.28, 1.35, 16), darkMat);
+            radomeTip.rotation.x = Math.PI / 2;
+            radomeTip.position.set(0, 0.2, 8.75);
+            f15Group.add(radomeTip);
+
+            const body = new THREE.Mesh(new THREE.BoxGeometry(3.4, 1.35, 9.5), hullMat);
+            body.position.set(0, 0.1, -1.8);
+            f15Group.add(body);
+
+            // Tomadas de ar duplas (intakes) com bordas metálicas
+            for (const s of [-1, 1]) {
+                const intake = new THREE.Mesh(new THREE.BoxGeometry(1.05, 1.15, 3.6), darkMat);
+                intake.position.set(s * 1.45, -0.15, 2.2);
+                f15Group.add(intake);
+
+                const lip = new THREE.Mesh(new THREE.BoxGeometry(1.14, 1.24, 0.16), hullMat);
+                lip.position.set(s * 1.45, -0.15, 3.98);
+                f15Group.add(lip);
+            }
+
+            // Canopy bolha + piloto
+            const canopyGroup = new THREE.Group();
+            const canopyCyl = new THREE.Mesh(new THREE.CylinderGeometry(0.66, 0.66, 2.5, 16), glassMat);
+            canopyCyl.rotation.x = Math.PI / 2;
+            const canopyCapFront = new THREE.Mesh(new THREE.SphereGeometry(0.66, 16, 12), glassMat);
+            canopyCapFront.position.z = 1.25;
+            const canopyCapBack = new THREE.Mesh(new THREE.SphereGeometry(0.66, 16, 12), glassMat);
+            canopyCapBack.position.z = -1.25;
+            canopyGroup.add(canopyCyl, canopyCapFront, canopyCapBack);
+            canopyGroup.position.set(0, 1.15, 2.3);
+            f15Group.add(canopyGroup);
+
+            const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.32, 12, 12), darkMat);
+            helmet.position.set(0, 1.05, 2.6);
+            f15Group.add(helmet);
+
+            const hudGlass = new THREE.Mesh(
+                new THREE.PlaneGeometry(0.34, 0.28),
+                new THREE.MeshBasicMaterial({ color: 0x34d399, transparent: true, opacity: 0.22, side: THREE.DoubleSide })
+            );
+            hudGlass.position.set(0, 1.22, 3.35);
+            hudGlass.rotation.x = -0.35;
+            f15Group.add(hudGlass);
+
+            // Empenagem vertical dupla (twin tails) e estabilizadores horizontais
+            for (const s of [-1, 1]) {
+                const fin = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.85, 3.4), hullMat);
+                fin.position.set(s * 1.65, 1.55, -5.8);
+                fin.rotation.x = -0.28;
+                fin.rotation.z = s * -0.06;
+                f15Group.add(fin);
+
+                const stab = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.16, 2.1), hullMat);
+                stab.position.set(s * 2.1, -0.05, -6.7);
+                f15Group.add(stab);
+
+                // Bocais de exaustão com anéis de pós-combustão
+                const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.66, 1.75, 18, 1, true), darkMat);
+                nozzle.rotation.x = Math.PI / 2;
+                nozzle.position.set(s * 1.05, 0.05, -7.15);
+                f15Group.add(nozzle);
+
+                const abRing = new THREE.Mesh(
+                    new THREE.TorusGeometry(0.42, 0.075, 10, 20),
+                    new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.72 })
+                );
+                abRing.position.set(s * 1.05, 0.05, -7.95);
+                f15Group.add(abRing);
+                afterburnerRings.push(abRing);
+            }
+
+            // Luzes de navegação (bombordo vermelha, boreste verde) e estroboscópio dorsal
+            navBeaconL = new THREE.Mesh(new THREE.SphereGeometry(0.14, 10, 10), new THREE.MeshBasicMaterial({ color: 0xef4444 }));
+            navBeaconL.position.set(-8.3, 0.05, -2.5);
+            navBeaconR = new THREE.Mesh(new THREE.SphereGeometry(0.14, 10, 10), new THREE.MeshBasicMaterial({ color: 0x22c55e }));
+            navBeaconR.position.set(8.3, 0.05, -2.5);
+            strobeLight = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 10), new THREE.MeshBasicMaterial({ color: 0xffffff }));
+            strobeLight.position.set(0, 1.55, -5.2);
+            f15Group.add(navBeaconL, navBeaconR, strobeLight);
+
+            // Rastros de vórtice nas pontas das asas
+            for (const s of [-1, 1]) {
+                const pts = [];
+                for (let i = 0; i < 18; i++) pts.push(new THREE.Vector3(s * 8.3, 0.02, -4.8 - i * 1.35));
+                const line = new THREE.Line(
+                    new THREE.BufferGeometry().setFromPoints(pts),
+                    new THREE.LineBasicMaterial({ color: 0xe2e8f0, transparent: true, opacity: 0.32 })
+                );
+                f15Group.add(line);
+                vortexLines.push(line);
+            }
+
+            // Asas + tanques conformais (CFT) + mísseis
+            const wingL = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.26, 4.6), hullMat);
+            wingL.position.set(-4.8, 0.0, -2.5);
+            wingL.rotation.y = 0.22;
+            const wingR = wingL.clone();
+            wingR.position.x = 4.8;
+            wingR.rotation.y = -0.22;
+            f15Group.add(wingL, wingR);
+
+            for (const s of [-1, 1]) {
+                const cft = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, 7.8, 12), hullMat);
+                cft.rotation.x = Math.PI / 2;
+                cft.position.set(s * 2.05, -0.35, -2.2);
+                const pylon = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.5, 2.8), darkMat);
+                pylon.position.set(s * 2.75, -0.55, -2.5);
+                f15Group.add(cft, pylon);
+            }
+
+            // Receptáculo de combustível (91317) no dorso direito
+            const codePlane = new THREE.Mesh(
+                new THREE.PlaneGeometry(1.6, 0.8),
+                new THREE.MeshBasicMaterial({ map: createTailCodeTexture() })
+            );
+            codePlane.rotation.x = -Math.PI / 2;
+            codePlane.position.set(1.25, 0.81, -0.4);
+            f15Group.add(codePlane);
+
+            const portFrame = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.14, 1.15), darkMat);
+            portFrame.position.set(1.85, 0.82, -1.65);
+            f15Group.add(portFrame);
+        }
+
+        function buildBoom() {
+            boomGroup = new THREE.Group();
+            scene.add(boomGroup);
+
+            const boomMat = new THREE.MeshStandardMaterial({ color: 0x3b424a, roughness: 0.48, metalness: 0.55 });
+            const vaneMat = new THREE.MeshStandardMaterial({ color: 0x181c22, roughness: 0.65 });
+
+            // Tubo telescópico vindo do topo/trás
+            const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.48, 16, 16), boomMat);
+            shaft.position.set(0, 7.8, 0);
+            boomGroup.add(shaft);
+
+            // Superfícies de controle em V ("434" e "ARW")
+            const vaneL = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.12, 1.35), new THREE.MeshStandardMaterial({ map: createBoomWingTexture('434'), roughness: 0.6 }));
+            vaneL.position.set(-1.75, 5.2, 0);
+            vaneL.rotation.z = -0.36;
+
+            const vaneR = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.12, 1.35), new THREE.MeshStandardMaterial({ map: createBoomWingTexture('ARW'), roughness: 0.6 }));
+            vaneR.position.set(1.75, 5.2, 0);
+            vaneR.rotation.z = 0.36;
+            boomGroup.add(vaneL, vaneR);
+
+            // Bocal (nozzle) na ponta
+            boomTip = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.3, 1.6, 12), vaneMat);
+            boomTip.position.set(0, -0.4, 0);
+            boomGroup.add(boomTip);
+        }
+
+        // ==========================================
+        // OVERLAY YOLO (DIAGNÓSTICO DE FALSOS POSITIVOS DO VÍDEO)
+        // ==========================================
+        function drawYoloBox(x, y, w, h, label, conf, color) {
+            yoloCtx.strokeStyle = color;
+            yoloCtx.lineWidth = 2.5;
+            yoloCtx.strokeRect(x, y, w, h);
+            const txt = `${label} (${conf}%)`;
+            yoloCtx.font = 'bold 12px Inter, sans-serif';
+            const tw = yoloCtx.measureText(txt).width + 12;
+            yoloCtx.fillStyle = color;
+            yoloCtx.fillRect(x, Math.max(0, y - 20), tw, 20);
+            yoloCtx.fillStyle = '#0f172a';
+            yoloCtx.fillText(txt, x + 6, Math.max(14, y - 6));
+        }
+
+        function drawYolo() {
+            yoloCtx.clearRect(0, 0, yoloCanvas.width, yoloCanvas.height);
+            if (!sim.yoloOn) return;
+
+            const w = yoloCanvas.width, h = yoloCanvas.height;
+            if (sim.activeFp) {
+                drawYoloBox(
+                    sim.activeFp.x * w, sim.activeFp.y * h,
+                    sim.activeFp.w * w, sim.activeFp.h * h,
+                    sim.activeFp.label, sim.activeFp.conf, sim.activeFp.color
+                );
+            }
+        }
+
+        // ==========================================
+        // LOOP DE ANIMAÇÃO
+        // ==========================================
+        function animate() {
+            requestAnimationFrame(animate);
+            const dt = Math.min(clock.getDelta(), 0.05);
+            const t = clock.getElapsedTime();
+
+            if (keys.w || keys.ArrowUp) { sim.autoCycle = false; sim.targetDock = Math.min(1, sim.targetDock + dt * 0.45); }
+            if (keys.s || keys.ArrowDown) { sim.autoCycle = false; sim.targetDock = Math.max(0, sim.targetDock - dt * 0.45); }
+
+            if (sim.autoCycle) {
+                sim.dock += sim.autoDir * dt * 0.16;
+                if (sim.dock >= 1) { sim.dock = 1; sim.autoDir = -1; }
+                if (sim.dock <= 0) { sim.dock = 0; sim.autoDir = 1; }
+                sim.targetDock = sim.dock;
+                document.getElementById('ctrl-dock').value = Math.round(sim.dock * 100);
+            } else {
+                sim.dock += (sim.targetDock - sim.dock) * dt * 5;
+            }
+
+            // Movimento do terreno e nuvens
+            terrainMesh.position.z += dt * 95;
+            if (terrainMesh.position.z > 140) terrainMesh.position.z = 0;
+            cloudsGroup.children.forEach((c) => {
+                c.position.z += dt * 48;
+                if (c.position.z > 160) c.position.z = -160;
+            });
+
+            // Arfagem suave do F-15 e engajamento do boom
+            f15Group.position.y = Math.sin(t * 1.3) * 0.12;
+            f15Group.rotation.x = Math.cos(t * 0.9) * 0.015;
+
+            const targetPos = new THREE.Vector3(1.85, 1.35 + f15Group.position.y, -1.65);
+            const startPos = new THREE.Vector3(1.85, 5.2 + f15Group.position.y, -1.65);
+            boomGroup.position.lerpVectors(startPos, targetPos, sim.dock);
+            boomGroup.rotation.z = Math.sin(t * 1.6) * 0.025;
+            boomGroup.rotation.x = 0.24 - sim.dock * 0.12;
+
+            const docked = sim.dock > 0.86;
+            sim.fuelFlow = docked ? Math.round(1150 + Math.sin(t * 8) * 60) : 0;
+            contactLight.position.copy(boomGroup.position);
+            contactLight.intensity = docked ? 3.2 : 0.4;
+
+            // Pulso de pós-combustão, estroboscópio e partículas de combustível/vapor no acoplamento
+            afterburnerRings.forEach((ring, idx) => {
+                const pulse = 0.86 + Math.sin(t * 24 + idx) * 0.14;
+                ring.scale.setScalar(pulse);
+                ring.material.color.setHex(docked ? 0x38bdf8 : 0xf97316);
+            });
+            if (strobeLight) strobeLight.visible = Math.sin(t * 14) > 0.65;
+
+            if (docked && fuelParticles.length < 48 && Math.random() < 0.7) {
+                const fp = new THREE.Mesh(
+                    new THREE.SphereGeometry(0.065, 8, 8),
+                    new THREE.MeshBasicMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.85 })
+                );
+                fp.position.copy(boomGroup.position).add(new THREE.Vector3((Math.random() - 0.5) * 0.25, 0.2, (Math.random() - 0.5) * 0.25));
+                scene.add(fp);
+                fuelParticles.push({ mesh: fp, life: 0.45 });
+            }
+            for (let i = fuelParticles.length - 1; i >= 0; i--) {
+                const p = fuelParticles[i];
+                p.life -= dt;
+                if (p.life <= 0) {
+                    scene.remove(p.mesh);
+                    p.mesh.geometry.dispose();
+                    p.mesh.material.dispose();
+                    fuelParticles.splice(i, 1);
+                    continue;
+                }
+                p.mesh.position.y -= dt * 2.2;
+                p.mesh.material.opacity = (p.life / 0.45) * 0.85;
+            }
+
+            // Simulação de falsos positivos intermitentes do detector YOLO (como no vídeo)
+            sim.fpTimer -= dt;
+            if (sim.fpTimer <= 0) {
+                sim.fpTimer = 1.4 + Math.random() * 2.2;
+                if (Math.random() < 0.58) {
+                    const presets = [
+                        { label: 'motorbike', conf: 30, color: '#22c55e', x: 0.22, y: 0.18, w: 0.72, h: 0.62 },
+                        { label: 'train', conf: 91, color: '#3b82f6', x: 0.34, y: 0.24, w: 0.42, h: 0.52 },
+                        { label: 'parking meter', conf: 25, color: '#22c55e', x: 0.36, y: 0.26, w: 0.34, h: 0.64 },
+                        { label: 'snowboard', conf: 28, color: '#22c55e', x: 0.08, y: 0.34, w: 0.36, h: 0.54 }
+                    ];
+                    sim.activeFp = presets[Math.floor(Math.random() * presets.length)];
+                    sim.falsePositives++;
+                } else {
+                    sim.activeFp = null;
+                }
+            }
+
+            // Câmeras
+            if (sim.cameraMode === 'boom') {
+                camera.position.lerp(new THREE.Vector3(2.8, 7.2, 11.4), dt * 3);
+                controls.target.lerp(new THREE.Vector3(0.4, 1.4, -1.4), dt * 3);
+            } else if (sim.cameraMode === 'receptacle') {
+                camera.position.lerp(new THREE.Vector3(4.2, 3.8, 0.8), dt * 3);
+                controls.target.lerp(new THREE.Vector3(1.8, 1.0, -1.5), dt * 3);
+            } else if (sim.cameraMode === 'canopy') {
+                camera.position.lerp(new THREE.Vector3(0.1, 2.2, 6.2), dt * 3);
+                controls.target.lerp(new THREE.Vector3(0, 1.0, 1.8), dt * 3);
+            }
+            controls.update();
+
+            // Áudio
+            if (audioCtx && flowGain) {
+                flowGain.gain.setTargetAtTime(audioOn && docked ? 0.045 : 0.0001, audioCtx.currentTime, 0.08);
+            }
+
+            // Telemetria
+            const pct = Math.round(sim.dock * 100);
+            document.getElementById('lbl-dock').textContent = `${pct}%`;
+            document.getElementById('tel-dist').textContent = `${((1 - sim.dock) * 3.8).toFixed(1)} m`;
+            document.getElementById('tel-fuel').textContent = `${sim.fuelFlow.toLocaleString()} lb/min`;
+            document.getElementById('tel-fp').textContent = `${sim.falsePositives}`;
+            document.getElementById('tel-state').textContent = docked ? 'ACOPLADO' : (pct > 10 ? 'ALINHANDO' : 'STANDOFF');
+
+            renderer.render(scene, camera);
+            drawYolo();
+        }
+
+        function resizeOverlay() {
+            yoloCanvas.width = window.innerWidth;
+            yoloCanvas.height = window.innerHeight;
+        }
+
+        function setupEvents() {
+            document.getElementById('ctrl-dock').addEventListener('input', (e) => {
+                sim.autoCycle = false;
+                sim.targetDock = parseFloat(e.target.value) / 100;
+            });
+            document.getElementById('btn-auto').addEventListener('click', (e) => {
+                sim.autoCycle = !sim.autoCycle;
+                e.currentTarget.classList.toggle('active', sim.autoCycle);
+            });
+            document.getElementById('btn-yolo').addEventListener('click', (e) => {
+                sim.yoloOn = !sim.yoloOn;
+                e.currentTarget.classList.toggle('active', sim.yoloOn);
+                e.currentTarget.textContent = sim.yoloOn ? '🎯 YOLO: ON' : '🎯 YOLO: OFF';
+            });
+            document.getElementById('btn-audio').addEventListener('click', toggleAudio);
+
+            document.querySelectorAll('[data-cam]').forEach((btn) => {
+                btn.addEventListener('click', () => {
+                    document.querySelectorAll('[data-cam]').forEach((b) => b.classList.remove('active'));
+                    btn.classList.add('active');
+                    sim.cameraMode = btn.dataset.cam;
+                });
+            });
+
+            window.addEventListener('keydown', (e) => {
+                if (e.key in keys) keys[e.key] = true;
+                if (e.code === 'Space') { e.preventDefault(); sim.autoCycle = !sim.autoCycle; }
+            });
+            window.addEventListener('keyup', (e) => { if (e.key in keys) keys[e.key] = false; });
+
+            window.addEventListener('resize', () => {
+                camera.aspect = window.innerWidth / window.innerHeight;
+                camera.updateProjectionMatrix();
+                renderer.setSize(window.innerWidth, window.innerHeight);
+                resizeOverlay();
+            });
+        }
+
+        window.onload = init;
+    </script>
+</body>
+</html>

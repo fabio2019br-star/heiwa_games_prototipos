@@ -1,0 +1,849 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Simulador 3D — TBM Avenger 309 Sto-Wing</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            font-family: 'Inter', sans-serif;
+            background-color: #3a4a5a;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        #canvas-container {
+            width: 100vw;
+            height: 100vh;
+            display: block;
+        }
+        #yolo-overlay {
+            position: fixed;
+            inset: 0;
+            width: 100vw;
+            height: 100vh;
+            pointer-events: none;
+            z-index: 6;
+        }
+        .glass {
+            background: rgba(12, 18, 28, 0.62);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.16);
+            box-shadow: 0 10px 32px rgba(0, 0, 0, 0.35);
+        }
+        .glass-btn {
+            background: rgba(255, 255, 255, 0.08);
+            border: 1px solid rgba(255, 255, 255, 0.14);
+            transition: all 0.18s ease;
+        }
+        .glass-btn:hover {
+            background: rgba(255, 255, 255, 0.2);
+        }
+        .glass-btn.active {
+            background: rgba(234, 179, 8, 0.42);
+            border-color: rgba(254, 240, 138, 0.9);
+            color: #fff;
+            font-weight: 600;
+        }
+        input[type=range] {
+            -webkit-appearance: none;
+            background: rgba(255, 255, 255, 0.22);
+            height: 6px;
+            border-radius: 999px;
+            outline: none;
+        }
+        input[type=range]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            width: 18px;
+            height: 18px;
+            border-radius: 50%;
+            background: #eab308;
+            border: 2px solid #ffffff;
+            cursor: pointer;
+            box-shadow: 0 0 10px rgba(234, 179, 8, 0.85);
+        }
+    </style>
+</head>
+<body class="text-white antialiased">
+
+    <div id="canvas-container"></div>
+    <canvas id="yolo-overlay"></canvas>
+
+    <!-- Cabeçalho -->
+    <header class="fixed top-4 left-4 z-10 glass rounded-2xl px-4 py-3 max-w-sm">
+        <div class="flex items-center gap-2.5">
+            <span class="w-2.5 h-2.5 rounded-full bg-amber-400 shadow-[0_0_8px_#facc15]"></span>
+            <h1 class="text-sm sm:text-base font-bold tracking-tight">
+                TBM Avenger 309 — Sto-Wing 3D
+            </h1>
+        </div>
+        <p class="text-[11px] sm:text-xs text-slate-300 mt-1">
+            Dobra hidráulica em solo, trem de pouso, cavalete e overlay YOLO
+        </p>
+    </header>
+
+    <!-- Telemetria -->
+    <aside class="fixed top-4 right-4 z-10 glass rounded-2xl px-4 py-3 text-xs min-w-[205px]">
+        <div class="text-[10px] uppercase tracking-wider text-amber-300 font-semibold mb-2 flex justify-between">
+            <span>Sistema Sto-Wing</span>
+            <span id="tel-state" class="text-emerald-300">ESTENDIDA</span>
+        </div>
+        <div class="grid grid-cols-2 gap-x-4 gap-y-2">
+            <div>
+                <div class="text-slate-400 text-[10px]">Dobra da Asa</div>
+                <div id="tel-fold" class="text-sm font-semibold tabular-nums">0%</div>
+            </div>
+            <div>
+                <div class="text-slate-400 text-[10px]">Pressão Hid.</div>
+                <div id="tel-psi" class="text-sm font-semibold text-amber-300 tabular-nums">140 PSI</div>
+            </div>
+            <div>
+                <div class="text-slate-400 text-[10px]">Travas</div>
+                <div id="tel-lock" class="text-sm font-semibold tabular-nums">TRAVADA</div>
+            </div>
+            <div>
+                <div class="text-slate-400 text-[10px]">Tripulante</div>
+                <div id="tel-crew" class="text-sm font-semibold tabular-nums">NO POSTO</div>
+            </div>
+        </div>
+    </aside>
+
+    <!-- Controles Inferiores -->
+    <div class="fixed bottom-4 left-4 right-4 z-10 flex flex-col lg:flex-row gap-3 items-stretch lg:items-end justify-between pointer-events-none">
+        <div class="glass rounded-2xl p-4 pointer-events-auto w-full lg:w-[395px]">
+            <div class="flex justify-between items-center mb-2">
+                <span class="text-[10px] uppercase tracking-wider text-amber-300 font-semibold">Controle Sto-Wing & Hangar</span>
+                <span class="text-[10px] text-slate-300">Espaço: Ciclar</span>
+            </div>
+
+            <div class="mb-3">
+                <div class="flex justify-between text-xs mb-1">
+                    <span>Ângulo de Dobramento</span>
+                    <span id="lbl-fold" class="font-semibold text-amber-300">0% (Voo/Solo)</span>
+                </div>
+                <input type="range" id="ctrl-fold" min="0" max="100" value="0" class="w-full">
+            </div>
+
+            <div class="flex gap-2">
+                <button id="btn-cycle" class="glass-btn active rounded-xl px-3 py-2 text-xs flex-1 font-medium">
+                    ▶ Ciclar Asa
+                </button>
+                <button id="btn-yolo" class="glass-btn active rounded-xl px-3 py-2 text-xs font-medium">
+                    🎯 YOLO: ON
+                </button>
+                <button id="btn-audio" class="glass-btn rounded-xl px-3 py-2 text-xs font-medium">
+                    🔊 Som: OFF
+                </button>
+            </div>
+        </div>
+
+        <div class="glass rounded-2xl p-4 pointer-events-auto flex flex-col gap-2">
+            <div class="text-[10px] uppercase tracking-wider text-amber-300 font-semibold">Câmera</div>
+            <div class="flex flex-wrap gap-1.5">
+                <button class="glass-btn active rounded-xl px-2.5 py-1.5 text-[11px]" data-cam="hinge">Junta & Trem</button>
+                <button class="glass-btn rounded-xl px-2.5 py-1.5 text-[11px]" data-cam="side">Perfil 309</button>
+                <button class="glass-btn rounded-xl px-2.5 py-1.5 text-[11px]" data-cam="cockpit">Cabine & Torre</button>
+                <button class="glass-btn rounded-xl px-2.5 py-1.5 text-[11px]" data-cam="orbit">Orbitar Livre</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // ==========================================
+        // ESTADO E VARIÁVEIS GLOBAIS
+        // ==========================================
+        let scene, camera, renderer, controls;
+        let yoloCanvas, yoloCtx;
+        let aircraftGroup, outerWingGroup, hydraulicRod, pilotGroup, hangarBg;
+        let audioCtx = null, hydOsc = null, hydGain = null, soundOn = false;
+
+        const sim = {
+            fold: 0,            // 0 = estendida, 1 = dobrada para trás/cima (Sto-Wing)
+            targetFold: 0,
+            vel: 0,
+            autoCycle: false,
+            autoDir: 1,
+            yoloOn: true,
+            cameraMode: 'hinge',
+            lastFold: 0,
+            prevLocked: true,
+            shake: 0
+        };
+
+        const clock = new THREE.Clock();
+
+        // ==========================================
+        // TEXTURAS PROCEDURAIS PBR (FUSELAGEM, REBITES, INSÍGNIAS, PISTA)
+        // ==========================================
+        function createFuselageTexture() {
+            const canvas = document.createElement('canvas');
+            canvas.width = 1024;
+            canvas.height = 512;
+            const ctx = canvas.getContext('2d');
+
+            ctx.fillStyle = '#385d6e';
+            ctx.fillRect(0, 0, 1024, 345);
+            ctx.fillStyle = '#9aa6b2';
+            ctx.fillRect(0, 345, 1024, 167);
+
+            // Desgaste e rebites
+            for (let i = 0; i < 420; i++) {
+                ctx.fillStyle = Math.random() > 0.4 ? 'rgba(226,232,240,0.22)' : 'rgba(15,23,42,0.28)';
+                ctx.fillRect(Math.random() * 1024, Math.random() * 512, 3 + Math.random() * 18, 2 + Math.random() * 7);
+            }
+
+            ctx.fillStyle = '#f8fafc';
+            ctx.font = 'bold 54px Inter, sans-serif';
+            ctx.fillText('309', 835, 155);
+            ctx.font = 'bold 18px Inter, sans-serif';
+            ctx.fillText('Ghost Squadron', 130, 175);
+            ctx.fillText('COMMEMORATIVE AIR FORCE', 310, 255);
+
+            // Estrela militar na cauda/fuselagem
+            ctx.fillStyle = '#f8fafc';
+            ctx.beginPath();
+            ctx.arc(690, 330, 42, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = '#1e3a8a';
+            ctx.beginPath();
+            ctx.arc(690, 330, 36, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = '#f8fafc';
+            ctx.fillRect(652, 316, 76, 28);
+
+            const tex = new THREE.CanvasTexture(canvas);
+            tex.anisotropy = 8;
+            return tex;
+        }
+
+        function createWingTexture() {
+            const canvas = document.createElement('canvas');
+            canvas.width = 1024;
+            canvas.height = 512;
+            const ctx = canvas.getContext('2d');
+
+            ctx.fillStyle = '#5a7384';
+            ctx.fillRect(0, 0, 1024, 512);
+
+            // Desgaste e marcas de operação na asa
+            for (let i = 0; i < 360; i++) {
+                ctx.fillStyle = Math.random() > 0.45 ? 'rgba(226,232,240,0.20)' : 'rgba(15,23,42,0.24)';
+                ctx.fillRect(Math.random() * 1024, Math.random() * 512, 4 + Math.random() * 22, 2 + Math.random() * 8);
+            }
+
+            // Insígnia militar (estrela branca em círculo azul)
+            ctx.fillStyle = '#f8fafc';
+            ctx.beginPath();
+            ctx.arc(540, 256, 86, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.fillStyle = '#1e3a8a';
+            ctx.beginPath();
+            ctx.arc(540, 256, 74, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.fillStyle = '#f8fafc';
+            ctx.fillRect(462, 228, 156, 56);
+            ctx.fillRect(512, 178, 56, 156);
+
+            const tex = new THREE.CanvasTexture(canvas);
+            tex.anisotropy = 8;
+            tex.needsUpdate = true;
+            return tex;
+        }
+
+        function createMetalMaps(seed = 1) {
+            const bumpCanvas = document.createElement('canvas');
+            bumpCanvas.width = 512;
+            bumpCanvas.height = 512;
+            const bctx = bumpCanvas.getContext('2d');
+            bctx.fillStyle = '#808080';
+            bctx.fillRect(0, 0, 512, 512);
+
+            const roughCanvas = document.createElement('canvas');
+            roughCanvas.width = 512;
+            roughCanvas.height = 512;
+            const rctx = roughCanvas.getContext('2d');
+            rctx.fillStyle = '#9c9c9c';
+            rctx.fillRect(0, 0, 512, 512);
+
+            // Linhas de painel e rebites em relevo para quebrar superfícies planas
+            bctx.strokeStyle = '#383838';
+            bctx.lineWidth = 3;
+            for (let x = 48; x < 512; x += 64) {
+                bctx.beginPath();
+                bctx.moveTo(x, 0);
+                bctx.lineTo(x, 512);
+                bctx.stroke();
+            }
+            for (let y = 24; y < 512; y += 36) {
+                for (let x = 14; x < 512; x += 24) {
+                    bctx.fillStyle = '#e6e6e6';
+                    bctx.beginPath();
+                    bctx.arc(x, y, 2.3, 0, Math.PI * 2);
+                    bctx.fill();
+                }
+            }
+
+            // Variação de rugosidade (óleo, sujeira e alumínio exposto)
+            for (let i = 0; i < 220; i++) {
+                const rx = ((i * 73 + seed * 31) % 512);
+                const ry = ((i * 137 + seed * 17) % 512);
+                const rw = 8 + (i % 28);
+                const rh = 4 + (i % 14);
+                rctx.fillStyle = i % 2 === 0 ? 'rgba(235,235,235,0.35)' : 'rgba(65,65,65,0.32)';
+                rctx.fillRect(rx, ry, rw, rh);
+            }
+
+            const bumpMap = new THREE.CanvasTexture(bumpCanvas);
+            bumpMap.wrapS = bumpMap.wrapT = THREE.RepeatWrapping;
+            bumpMap.repeat.set(2, 1);
+            bumpMap.anisotropy = 8;
+
+            const roughnessMap = new THREE.CanvasTexture(roughCanvas);
+            roughnessMap.wrapS = roughnessMap.wrapT = THREE.RepeatWrapping;
+            roughnessMap.repeat.set(2, 1);
+            roughnessMap.anisotropy = 8;
+            return { bumpMap, roughnessMap };
+        }
+
+        function createApronTexture() {
+            const canvas = document.createElement('canvas');
+            canvas.width = 512;
+            canvas.height = 512;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#9ea6ad';
+            ctx.fillRect(0, 0, 512, 512);
+            ctx.strokeStyle = 'rgba(30,41,59,0.22)';
+            ctx.lineWidth = 3;
+            for (let i = 0; i < 512; i += 64) {
+                ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, 512); ctx.stroke();
+                ctx.beginPath(); ctx.moveTo(0, i); ctx.lineTo(512, i); ctx.stroke();
+            }
+            const tex = new THREE.CanvasTexture(canvas);
+            tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+            tex.repeat.set(18, 18);
+            return tex;
+        }
+
+        // ==========================================
+        // ÁUDIO SINTÉTICO HIDRÁULICO (WEB AUDIO API)
+        // ==========================================
+        function toggleAudio() {
+            soundOn = !soundOn;
+            const btn = document.getElementById('btn-audio');
+            btn.textContent = soundOn ? '🔊 Som: ON' : '🔇 Som: OFF';
+            btn.classList.toggle('active', soundOn);
+
+            if (soundOn && !audioCtx) {
+                const AudioContext = window.AudioContext || window.webkitAudioContext;
+                audioCtx = new AudioContext();
+                hydOsc = audioCtx.createOscillator();
+                hydGain = audioCtx.createGain();
+                const filter = audioCtx.createBiquadFilter();
+                hydOsc.type = 'sawtooth';
+                hydOsc.frequency.value = 95;
+                filter.type = 'lowpass';
+                filter.frequency.value = 420;
+                hydGain.gain.value = 0.0001;
+                hydOsc.connect(filter);
+                filter.connect(hydGain);
+                hydGain.connect(audioCtx.destination);
+                hydOsc.start();
+            }
+            if (audioCtx && audioCtx.state === 'suspended' && soundOn) audioCtx.resume();
+        }
+
+        function playLockClick(freq = 140) {
+            if (!audioCtx || !soundOn) return;
+            const now = audioCtx.currentTime;
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.type = 'square';
+            osc.frequency.setValueAtTime(freq, now);
+            osc.frequency.exponentialRampToValueAtTime(freq * 0.35, now + 0.14);
+            gain.gain.setValueAtTime(0.08, now);
+            gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.14);
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            osc.start(now);
+            osc.stop(now + 0.14);
+        }
+
+        // ==========================================
+        // CONSTRUÇÃO DA CENA 3D
+        // ==========================================
+        function init() {
+            const container = document.getElementById('canvas-container');
+            yoloCanvas = document.getElementById('yolo-overlay');
+            yoloCtx = yoloCanvas.getContext('2d');
+
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x6d859c);
+            scene.fog = new THREE.FogExp2(0x8fa4b8, 0.0042);
+
+            camera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.2, 500);
+            camera.position.set(1.5, 4.2, 22);
+
+            renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            renderer.shadowMap.enabled = true;
+            renderer.toneMapping = THREE.ACESFilmicToneMapping;
+            renderer.toneMappingExposure = 1.06;
+            container.appendChild(renderer.domElement);
+
+            controls = new THREE.OrbitControls(camera, renderer.domElement);
+            controls.enableDamping = true;
+            controls.maxPolarAngle = Math.PI / 2 - 0.02;
+            controls.target.set(0.8, 2.8, 0);
+
+            const hemi = new THREE.HemisphereLight(0xe2e8f0, 0x475569, 1.15);
+            scene.add(hemi);
+
+            const sun = new THREE.DirectionalLight(0xfffbeb, 1.75);
+            sun.position.set(18, 26, 20);
+            sun.castShadow = true;
+            sun.shadow.mapSize.set(2048, 2048);
+            scene.add(sun);
+
+            buildApronAndHangar();
+            buildTBM();
+            setupEvents();
+            resizeOverlay();
+            animate();
+        }
+
+        function buildApronAndHangar() {
+            const apron = new THREE.Mesh(
+                new THREE.PlaneGeometry(360, 360),
+                new THREE.MeshStandardMaterial({ map: createApronTexture(), roughness: 0.92 })
+            );
+            apron.rotation.x = -Math.PI / 2;
+            apron.receiveShadow = true;
+            scene.add(apron);
+
+            // Hangar ao fundo como no vídeo
+            hangarBg = new THREE.Group();
+            const wallMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.85 });
+            const roofMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.78 });
+            const doorMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.72, metalness: 0.25 });
+            const stripeMat = new THREE.MeshBasicMaterial({ color: 0xeab308 });
+            const wall = new THREE.Mesh(new THREE.BoxGeometry(44, 11, 1.2), wallMat);
+            wall.position.set(2, 5.5, -18);
+            const roof = new THREE.Mesh(new THREE.BoxGeometry(46, 1.2, 14), roofMat);
+            roof.position.set(2, 11.4, -14);
+            const hangarDoor = new THREE.Mesh(new THREE.BoxGeometry(28, 7.6, 0.35), doorMat);
+            hangarDoor.position.set(2, 3.8, -17.35);
+            for (let s = 1; s <= 5; s++) {
+                const seam = new THREE.Mesh(new THREE.BoxGeometry(28, 0.08, 0.42), new THREE.MeshBasicMaterial({ color: 0x334155 }));
+                seam.position.set(2, s * 1.25, -17.32);
+                hangarBg.add(seam);
+            }
+            const apronLine = new THREE.Mesh(new THREE.BoxGeometry(120, 0.04, 0.45), stripeMat);
+            apronLine.position.set(0, 0.03, 9.5);
+            scene.add(apronLine);
+            hangarBg.add(wall, roof, hangarDoor);
+            scene.add(hangarBg);
+
+            // Cavalete vermelho de manutenção sob a asa
+            const standMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.45, metalness: 0.3 });
+            const leg1 = new THREE.Mesh(new THREE.BoxGeometry(0.14, 2.2, 0.14), standMat);
+            leg1.position.set(3.4, 1.1, -0.6);
+            leg1.rotation.z = 0.25;
+            const leg2 = leg1.clone();
+            leg2.rotation.z = -0.25;
+            const topBar = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.16, 0.22), standMat);
+            topBar.position.set(3.4, 2.15, -0.6);
+            scene.add(leg1, leg2, topBar);
+        }
+
+        function buildTBM() {
+            aircraftGroup = new THREE.Group();
+            scene.add(aircraftGroup);
+
+            const fuseMaps = createMetalMaps(2);
+            const wingMaps = createMetalMaps(5);
+
+            const fuseMat = new THREE.MeshStandardMaterial({
+                map: createFuselageTexture(),
+                bumpMap: fuseMaps.bumpMap,
+                bumpScale: 0.045,
+                roughnessMap: fuseMaps.roughnessMap,
+                roughness: 0.56,
+                metalness: 0.42
+            });
+            const wingMat = new THREE.MeshStandardMaterial({
+                map: createWingTexture(),
+                bumpMap: wingMaps.bumpMap,
+                bumpScale: 0.04,
+                roughnessMap: wingMaps.roughnessMap,
+                roughness: 0.52,
+                metalness: 0.48
+            });
+            const yellowMat = new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.35 });
+            const darkMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.5, metalness: 0.85 });
+            const steelMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.2, metalness: 0.92 });
+            const redHydMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.35, metalness: 0.35 });
+            const hoseMat = new THREE.MeshStandardMaterial({ color: 0x181c22, roughness: 0.88, metalness: 0.15 });
+            const brassMat = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.32, metalness: 0.85 });
+            const glassMat = new THREE.MeshStandardMaterial({ color: 0x93c5fd, transparent: true, opacity: 0.25, roughness: 0.08 });
+
+            // Fuselagem orgânica (nariz radial, corpo principal e cone de cauda afilado)
+            const fuse = new THREE.Mesh(new THREE.CylinderGeometry(1.42, 1.52, 8.8, 32), fuseMat);
+            fuse.rotation.z = Math.PI / 2;
+            fuse.position.set(-1.1, 3.65, 0);
+            fuse.castShadow = true;
+            aircraftGroup.add(fuse);
+
+            const tailCone = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 1.42, 4.4, 28), fuseMat);
+            tailCone.rotation.z = Math.PI / 2;
+            tailCone.position.set(5.45, 3.72, 0);
+            tailCone.castShadow = true;
+            aircraftGroup.add(tailCone);
+
+            const noseCap = new THREE.Mesh(new THREE.SphereGeometry(1.48, 24, 18), fuseMat);
+            noseCap.scale.set(0.55, 1, 1);
+            noseCap.position.set(-5.55, 3.65, 0);
+            aircraftGroup.add(noseCap);
+
+            const cowlRing = new THREE.Mesh(new THREE.TorusGeometry(1.48, 0.24, 14, 30), yellowMat);
+            cowlRing.rotation.y = Math.PI / 2;
+            cowlRing.position.set(-5.7, 3.65, 0);
+            aircraftGroup.add(cowlRing);
+
+            // Cilindros radiais internos e escapamento lateral
+            for (let c = 0; c < 9; c++) {
+                const ang = (c / 9) * Math.PI * 2;
+                const cyl = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.52, 8), darkMat);
+                cyl.rotation.z = Math.PI / 2;
+                cyl.position.set(-5.55, 3.65 + Math.cos(ang) * 0.96, Math.sin(ang) * 0.96);
+                aircraftGroup.add(cyl);
+            }
+            const exhaustPipe = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.2, 1.3, 12), darkMat);
+            exhaustPipe.rotation.z = Math.PI / 2;
+            exhaustPipe.position.set(-4.35, 3.05, 1.46);
+            aircraftGroup.add(exhaustPipe);
+
+            // Hélice parada/lenta na proa com spinner cônico
+            const prop = new THREE.Group();
+            prop.position.set(-6.05, 3.65, 0);
+            const spinner = new THREE.Mesh(new THREE.ConeGeometry(0.42, 1.15, 18), darkMat);
+            spinner.rotation.z = Math.PI / 2;
+            spinner.position.x = -0.35;
+            prop.add(spinner);
+            for (let i = 0; i < 3; i++) {
+                const b = new THREE.Mesh(new THREE.BoxGeometry(0.14, 3.4, 0.42), darkMat);
+                b.rotation.x = (i / 3) * Math.PI * 2;
+                prop.add(b);
+            }
+            aircraftGroup.add(prop);
+
+            // Deriva vertical "309" com filete dorsal
+            const dorsalFillet = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.85, 3.2, 14), fuseMat);
+            dorsalFillet.rotation.z = Math.PI / 2;
+            dorsalFillet.position.set(4.5, 4.95, 0);
+            aircraftGroup.add(dorsalFillet);
+
+            const vTail = new THREE.Mesh(new THREE.BoxGeometry(2.6, 3.3, 0.32), fuseMat);
+            vTail.position.set(5.4, 5.3, 0);
+            vTail.castShadow = true;
+            aircraftGroup.add(vTail);
+
+            // Canopy aberto + torre dorsal
+            const canopyFrame = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.14, 1.5), darkMat);
+            canopyFrame.position.set(-0.5, 5.45, 0);
+            aircraftGroup.add(canopyFrame);
+            const canopyGlass = new THREE.Mesh(new THREE.BoxGeometry(4.0, 1.15, 1.42), glassMat);
+            canopyGlass.position.set(-0.5, 4.9, 0);
+            aircraftGroup.add(canopyGlass);
+
+            const turretRing = new THREE.Mesh(new THREE.TorusGeometry(0.88, 0.12, 10, 24), darkMat);
+            turretRing.rotation.x = Math.PI / 2;
+            turretRing.position.set(1.5, 5.05, 0);
+            aircraftGroup.add(turretRing);
+
+            // Tripulante na cabine (cabeça, capacete, fone, ombros e torso)
+            pilotGroup = new THREE.Group();
+            pilotGroup.position.set(-0.2, 4.65, 0.15);
+            const head = new THREE.Mesh(new THREE.SphereGeometry(0.32, 16, 16), new THREE.MeshStandardMaterial({ color: 0xd6a58c, roughness: 0.72 }));
+            const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.35, 16, 16, 0, Math.PI * 2, 0, Math.PI * 0.65), darkMat);
+            const headset = new THREE.Mesh(new THREE.TorusGeometry(0.34, 0.045, 8, 20), darkMat);
+            headset.rotation.y = Math.PI / 2;
+            const shoulders = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.56, 0.72, 14), new THREE.MeshStandardMaterial({ color: 0x3f4d3b, roughness: 0.85 }));
+            shoulders.position.y = -0.58;
+            pilotGroup.add(head, helmet, headset, shoulders);
+            aircraftGroup.add(pilotGroup);
+
+            // Raiz da asa fixa + baía hidráulica exposta (longarinas, mangueiras e conexões)
+            const rootBay = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.68, 2.5), new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.7 }));
+            rootBay.position.set(-2.3, 3.05, 1.35);
+            aircraftGroup.add(rootBay);
+
+            for (const sx of [-3.4, -2.3, -1.25]) {
+                const spar = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.58, 2.35), darkMat);
+                spar.position.set(sx, 3.12, 1.35);
+                aircraftGroup.add(spar);
+            }
+            for (let h = 0; h < 3; h++) {
+                const curve = new THREE.CatmullRomCurve3([
+                    new THREE.Vector3(-2.9, 3.05 - h * 0.14, 1.75),
+                    new THREE.Vector3(-2.1, 2.88 - h * 0.12, 2.28),
+                    new THREE.Vector3(-1.45, 3.05 - h * 0.12, 1.92)
+                ]);
+                const hose = new THREE.Mesh(new THREE.TubeGeometry(curve, 16, 0.045, 8, false), hoseMat);
+                aircraftGroup.add(hose);
+            }
+
+            hydraulicRod = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.16, 1.85, 12), redHydMat);
+            hydraulicRod.rotation.z = Math.PI / 2 - 0.32;
+            hydraulicRod.position.set(-2.5, 2.85, 2.25);
+            aircraftGroup.add(hydraulicRod);
+            const hydFitting = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.22, 10), brassMat);
+            hydFitting.rotation.z = Math.PI / 2 - 0.32;
+            hydFitting.position.set(-2.05, 3.0, 2.25);
+            aircraftGroup.add(hydFitting);
+
+            // Trem de pouso principal esquerdo (amortecedor, tesoura e frisos do pneu)
+            const strut = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.2, 2.35, 12), steelMat);
+            strut.position.set(-3.4, 1.55, 2.25);
+            strut.rotation.z = 0.14;
+            aircraftGroup.add(strut);
+
+            const dragBrace = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 1.65, 8), darkMat);
+            dragBrace.position.set(-2.78, 1.85, 2.25);
+            dragBrace.rotation.z = -0.68;
+            aircraftGroup.add(dragBrace);
+
+            const tire = new THREE.Mesh(
+                new THREE.TorusGeometry(0.62, 0.26, 14, 24),
+                new THREE.MeshStandardMaterial({ color: 0x1e242b, roughness: 0.9 })
+            );
+            tire.rotation.y = Math.PI / 2;
+            tire.position.set(-3.55, 0.62, 2.25);
+            tire.castShadow = true;
+            aircraftGroup.add(tire);
+
+            for (let t = 0; t < 16; t++) {
+                const ang = (t / 16) * Math.PI * 2;
+                const lug = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.08, 0.07), new THREE.MeshStandardMaterial({ color: 0x14181d, roughness: 0.95 }));
+                lug.position.set(-3.55, 0.62 + Math.cos(ang) * 0.85, 2.25 + Math.sin(ang) * 0.85);
+                lug.rotation.x = -ang;
+                aircraftGroup.add(lug);
+            }
+
+            const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.38, 16), steelMat);
+            rim.rotation.z = Math.PI / 2;
+            rim.position.set(-3.55, 0.62, 2.25);
+            aircraftGroup.add(rim);
+
+            // Asa externa articulada (Sto-Wing) com ponta arredondada e dobradiças
+            outerWingGroup = new THREE.Group();
+            outerWingGroup.position.set(-1.35, 3.15, 1.45);
+
+            const wingShape = new THREE.Shape();
+            wingShape.moveTo(-1.85, 0);
+            wingShape.lineTo(1.75, 0);
+            wingShape.lineTo(1.25, 6.85);
+            wingShape.quadraticCurveTo(0.15, 7.55, -1.15, 6.85);
+            wingShape.closePath();
+
+            const wingGeo = new THREE.ExtrudeGeometry(wingShape, {
+                depth: 0.36,
+                bevelEnabled: true,
+                bevelThickness: 0.14,
+                bevelSize: 0.12,
+                bevelSegments: 2
+            });
+            wingGeo.rotateX(Math.PI / 2);
+
+            const outerWingMesh = new THREE.Mesh(wingGeo, wingMat);
+            outerWingMesh.position.set(-0.2, 0.12, 0);
+            outerWingMesh.castShadow = true;
+            outerWingGroup.add(outerWingMesh);
+
+            for (const hz of [-1.25, 0.0, 1.25]) {
+                const hinge = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.55, 10), steelMat);
+                hinge.rotation.z = Math.PI / 2;
+                hinge.position.set(-0.2, 0.25, hz);
+                outerWingGroup.add(hinge);
+            }
+
+            aircraftGroup.add(outerWingGroup);
+        }
+
+        // ==========================================
+        // OVERLAY YOLO (CAIXAS DE DETECÇÃO OPCIONAIS)
+        // ==========================================
+        function drawYoloOverlay() {
+            yoloCtx.clearRect(0, 0, yoloCanvas.width, yoloCanvas.height);
+            if (!sim.yoloOn) return;
+
+            const projectBox = (minVec, maxVec, label, conf, color) => {
+                const corners = [
+                    new THREE.Vector3(minVec.x, minVec.y, minVec.z),
+                    new THREE.Vector3(maxVec.x, minVec.y, minVec.z),
+                    new THREE.Vector3(minVec.x, maxVec.y, minVec.z),
+                    new THREE.Vector3(maxVec.x, maxVec.y, minVec.z),
+                    new THREE.Vector3(minVec.x, minVec.y, maxVec.z),
+                    new THREE.Vector3(maxVec.x, minVec.y, maxVec.z),
+                    new THREE.Vector3(minVec.x, maxVec.y, maxVec.z),
+                    new THREE.Vector3(maxVec.x, maxVec.y, maxVec.z)
+                ];
+                let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+                corners.forEach((c) => {
+                    c.project(camera);
+                    const x = (c.x * 0.5 + 0.5) * yoloCanvas.width;
+                    const y = (-c.y * 0.5 + 0.5) * yoloCanvas.height;
+                    minX = Math.min(minX, x); minY = Math.min(minY, y);
+                    maxX = Math.max(maxX, x); maxY = Math.max(maxY, y);
+                });
+                const w = maxX - minX;
+                const h = maxY - minY;
+                if (w < 12 || h < 12) return;
+
+                yoloCtx.strokeStyle = color;
+                yoloCtx.lineWidth = 2.5;
+                yoloCtx.strokeRect(minX, minY, w, h);
+
+                const text = `${label} (${conf}%)`;
+                yoloCtx.font = 'bold 12px Inter, sans-serif';
+                const tw = yoloCtx.measureText(text).width + 12;
+                yoloCtx.fillStyle = color;
+                yoloCtx.fillRect(minX, Math.max(0, minY - 20), tw, 20);
+                yoloCtx.fillStyle = '#0f172a';
+                yoloCtx.fillText(text, minX + 6, Math.max(14, minY - 6));
+            };
+
+            projectBox(new THREE.Vector3(-6.2, 0.3, -2.5), new THREE.Vector3(6.8, 6.8, 7.2), 'aeroplane', 78, '#facc15');
+            projectBox(new THREE.Vector3(-0.65, 4.35, -0.25), new THREE.Vector3(0.25, 5.2, 0.65), 'person', 86, '#e879f9');
+        }
+
+        // ==========================================
+        // LOOP DE ANIMAÇÃO E FÍSICA
+        // ==========================================
+        function animate() {
+            requestAnimationFrame(animate);
+            const dt = Math.min(clock.getDelta(), 0.05);
+            const t = clock.getElapsedTime();
+
+            if (sim.autoCycle) {
+                sim.fold += sim.autoDir * dt * 0.22;
+                if (sim.fold >= 1) { sim.fold = 1; sim.autoDir = -1; playLockClick(105); sim.shake = 0.03; }
+                if (sim.fold <= 0) { sim.fold = 0; sim.autoDir = 1; playLockClick(160); sim.shake = 0.03; }
+                sim.targetFold = sim.fold;
+                document.getElementById('ctrl-fold').value = Math.round(sim.fold * 100);
+            } else {
+                const force = (sim.targetFold - sim.fold) * 26 - sim.vel * 9.2;
+                sim.vel += force * dt;
+                sim.fold = Math.max(0, Math.min(1, sim.fold + sim.vel * dt));
+            }
+
+            const speed = Math.abs(sim.fold - sim.lastFold) / (dt || 0.016);
+            sim.lastFold = sim.fold;
+
+            if (audioCtx && hydGain) {
+                const now = audioCtx.currentTime;
+                const active = soundOn && speed > 0.04;
+                hydGain.gain.setTargetAtTime(active ? 0.065 : 0.0001, now, 0.06);
+                hydOsc.frequency.setTargetAtTime(85 + Math.min(1, speed * 4) * 120, now, 0.05);
+            }
+
+            const locked = sim.fold < 0.03 || sim.fold > 0.97;
+            if (locked !== sim.prevLocked) {
+                sim.prevLocked = locked;
+                if (locked) { playLockClick(125); sim.shake = 0.025; }
+            }
+
+            // Sto-Wing: pivota para cima e para trás em direção à cauda
+            outerWingGroup.rotation.x = -sim.fold * 1.38;
+            outerWingGroup.rotation.y = sim.fold * 0.62;
+            hydraulicRod.position.z = 2.25 - sim.fold * 0.42;
+
+            // Movimento sutil do tripulante na cabine
+            pilotGroup.rotation.y = Math.sin(t * 0.7) * 0.25;
+
+            // Câmeras
+            if (sim.cameraMode === 'hinge') {
+                camera.position.lerp(new THREE.Vector3(-0.4, 3.6, 13.8), dt * 3);
+                controls.target.lerp(new THREE.Vector3(-1.4, 2.8, 1.5), dt * 3);
+            } else if (sim.cameraMode === 'side') {
+                camera.position.lerp(new THREE.Vector3(0.5, 4.4, 22.5), dt * 3);
+                controls.target.lerp(new THREE.Vector3(0.8, 3.1, 0), dt * 3);
+            } else if (sim.cameraMode === 'cockpit') {
+                camera.position.lerp(new THREE.Vector3(-2.5, 7.2, 8.8), dt * 3);
+                controls.target.lerp(new THREE.Vector3(0.4, 4.6, 0), dt * 3);
+            }
+
+            if (sim.shake > 0.001) {
+                aircraftGroup.position.set((Math.random() - 0.5) * sim.shake, (Math.random() - 0.5) * sim.shake, 0);
+                sim.shake *= 0.85;
+            } else {
+                aircraftGroup.position.set(0, 0, 0);
+            }
+
+            controls.update();
+
+            // Telemetria
+            const pct = Math.round(sim.fold * 100);
+            document.getElementById('lbl-fold').textContent = `${pct}% ${pct > 85 ? '(Dobrada)' : pct > 5 ? '(Articulando)' : '(Estendida)'}`;
+            document.getElementById('tel-fold').textContent = `${pct}%`;
+            document.getElementById('tel-psi').textContent = `${Math.round(140 + speed * 420)} PSI`;
+            document.getElementById('tel-lock').textContent = locked ? 'TRAVADA' : 'DESTRAVADA';
+            document.getElementById('tel-state').textContent = speed > 0.05 ? 'ACIONANDO' : (pct > 85 ? 'DOBRADA' : 'ESTENDIDA');
+
+            renderer.render(scene, camera);
+            drawYoloOverlay();
+        }
+
+        function resizeOverlay() {
+            yoloCanvas.width = window.innerWidth;
+            yoloCanvas.height = window.innerHeight;
+        }
+
+        function setupEvents() {
+            document.getElementById('ctrl-fold').addEventListener('input', (e) => {
+                sim.autoCycle = false;
+                sim.targetFold = parseFloat(e.target.value) / 100;
+            });
+            document.getElementById('btn-cycle').addEventListener('click', (e) => {
+                sim.autoCycle = !sim.autoCycle;
+                e.currentTarget.classList.toggle('active', sim.autoCycle);
+            });
+            document.getElementById('btn-yolo').addEventListener('click', (e) => {
+                sim.yoloOn = !sim.yoloOn;
+                e.currentTarget.classList.toggle('active', sim.yoloOn);
+                e.currentTarget.textContent = sim.yoloOn ? '🎯 YOLO: ON' : '🎯 YOLO: OFF';
+            });
+            document.getElementById('btn-audio').addEventListener('click', toggleAudio);
+
+            document.querySelectorAll('[data-cam]').forEach((btn) => {
+                btn.addEventListener('click', () => {
+                    document.querySelectorAll('[data-cam]').forEach((b) => b.classList.remove('active'));
+                    btn.classList.add('active');
+                    sim.cameraMode = btn.dataset.cam;
+                });
+            });
+
+            window.addEventListener('keydown', (e) => {
+                if (e.code === 'Space') { e.preventDefault(); sim.autoCycle = !sim.autoCycle; }
+            });
+
+            window.addEventListener('resize', () => {
+                camera.aspect = window.innerWidth / window.innerHeight;
+                camera.updateProjectionMatrix();
+                renderer.setSize(window.innerWidth, window.innerHeight);
+                resizeOverlay();
+            });
+        }
+
+        window.onload = init;
+    </script>
+</body>
+</html>
